@@ -1,0 +1,87 @@
+# P2 M0 时序与事务契约
+
+本记录约束新模型。现有阻塞核和内存路径的可执行参考分别在
+tests/e2e/bare_metal.py::check_timing 和 tests/e2e/traffic.py::check_traffic。
+参考实现包含 c7fbb74 引入的机器态 CSR、trap 比较和外部 MTIP 注入。
+
+## 时钟与兼容性
+
+CPU 边沿从 tick 0 起，每 P 个 tick 一次，P 必须为正。
+响应抵达 t 时，若 t % P 为零则可在该边沿消费，否则在
+t + (P - t % P) 消费；加法溢出报错。取指消费后一个周期执行，
+数据响应在消费边沿提交。周期 2、取指延迟 3、tick 0 发出的首个取指，
+旧模型在 5 执行，新规则在 6 执行。旧裸机总 tick 继续由原测试核对；
+新模型须独立按边沿递推，不能覆盖旧期望值。周期 1 的无附加延迟
+BlockingCore 路径要求逐事务和提交时间等价。
+
+同 tick 依次处理服务完成、响应交付、retry、CPU/Traffic 推进、请求仲裁。
+零延迟响应沿保存的返回路径按拓扑逆序交付，零延迟转发按拓扑正序处理。
+同级仲裁使用具名端口优先序，持续竞争使用轮转。build 拒绝环；
+同 tick 禁止调度已结束相位，模型的私有循环定时事件必须使用正延迟。
+M1 用能自行续约的测试组件验证私有事件，在注册顺序互换后比较事件轨迹。
+
+## 接收、返回与故障
+
+容量零的兼容互连仅在下游接受时向上游返回 Accepted，当场预留返回路由。
+有缓冲互连接收时占一个槽并保存上游端口、事务 ID 和拥有的数据；
+下游拒收时保留请求直到唤醒，终结响应转发后释放槽。拒收与等待登记是
+同一调度动作。槽释放才唤醒相邻等待者，按端口去重，retry 后仍需重新仲裁。
+撤回等待通过请求代际忽略迟到的唤醒。所有成功接收包括地址故障都按 ID
+恰好返回一次。响应带宽或多核出现时重新设计预留责任。
+M2 在同一端口并发发往快慢目标，检查后发先回；两级转发各增加 2 tick
+返回延迟时，对无竞争单请求断言总耗时恰增 4。
+
+## 地址、缓存与可见性
+
+build 沿每条请求路径求窗口交集。整行的每个字节须属于同一可读写
+cacheable RAM 区域；拒绝跨边界的行及可写缓存/旁路别名。MMIO 仅走
+旁路。每个缓存只有一个需求槽，释放发生在上游响应交付时，之后进入
+retry 相位。dirty miss 顺序为写回确认、fill、安装、合并需求操作、响应。
+fill fault 释放槽，writeback fault 记录原脏行与事务并终止。M3 检查一行
+内连续 store/load、同 set 的脏替换、跨属性边界、旁路 UART 和故障释放。
+当引入 DMA 或自修改代码时重新定义唯一最新副本规则。
+
+## 停止、观察与计数
+
+退出或架构故障在提交边界关闭新需求，记录运行结束 tick，再使用独立
+预算排空已接收的请求及必要子事务。硬预算到期直接记录未完成责任。
+排空无需回写空闲脏行；成功排空后按数据路径读脏行或 RAM，观察不改变
+时间、替换状态或统计。M3 用同一地址分别读取原始 RAM 和一致视图。
+排空失败须保留测量结束原因与排空错误。
+
+ROI 在 begin 提交之后取起始快照，在 end 提交之前取结束快照。周期使用
+边沿计数，接受和完成分别按各自事件归属区间。busy tick 对占用区间取交集。
+零分母 IPC/CPI 返回空值。每周期主停顿原因按较老指令优先，依次为
+数据等待、load-use、控制冲刷、取指等待；各模型资源占用单列，可重叠。
+M4 检查 D 等待时老 WB 排空，错误代际 IF 响应释放资源且留下 cache 污染；
+M5 对跨 begin/end 的同一事务核对接受、完成和占用的三个计数。
+
+## Python 接线草案
+
+沿用 Board.connect(RequestOut, TargetIn) 和独立 IRQ 接线。下表的 handle
+字段为 M1–M3 拟实现的接口。签名落地时扩展 tests/typing 的正反例；
+多余连接、跨 Board、窗口和别名属于 build 时的实例检查。
+
+| 用途 | 类型检查通过 | 类型检查拒绝 |
+| --- | --- | --- |
+| 取指 | board.connect(cpu.ifetch, icache.upstream) | board.connect(icache.upstream, cpu.ifetch) |
+| 数据 | board.connect(cpu.daccess, dcache.upstream) | board.connect(cpu.daccess, dcache.downstream) |
+| 多跳 | board.connect(bus.outputs[0], next_bus.inputs[0]) | board.connect(bus.outputs[0], next_bus.outputs[0]) |
+| 缓存下游 | board.connect(dcache.downstream, ram.input) | board.connect(dcache.downstream, cpu.daccess) |
+| IRQ | board.connect_interrupt(timer.interrupt, cpu.timer_interrupt) | board.connect_interrupt(cpu.ifetch, cpu.timer_interrupt) |
+
+## 旧无缓存路径回归样本
+
+在 c7fbb74 加上 6e9643a 的 timer 除法等价改写后，执行 devenv shell --
+just check-mvp。Rust nextest 65 项通过、8 项跳过。安装后的 Python 包、
+类型接线、裸机对照通过。以下四次运行均成功退出，退出码 0，Spike 提交匹配。
+配置取自 tests/e2e/bare_metal.py，CPU 周期 2、Exit 延迟 1、RAM 容量 1。
+
+| ELF | SHA-256 | commits | RAM 延迟 3 时结束 tick | RAM 延迟 7 时结束 tick |
+| --- | --- | ---: | ---: | ---: |
+| rv64i.elf | 3ae782c78c4794db58fc062e5ba3b0f64e6c0712310440e6c1fbe65452505a60 | 74 | 416 | 772 |
+| loop.elf | 736173f6f7028716b6158a702c3982ed5bae953b605021a210b9a2c9062a0ca7 | 123 | 742 | 1402 |
+
+Traffic 的单写在 tick 10 完成；双源同地址竞争分别在 tick 10、20 完成，
+一次拒收、一次 retry。不同 bank 的两批工作在单槽 RAM 上最后完成于 tick 41，
+在 DualBankRam 上为 31。两种注册顺序的逐事务断言保留在 tests/e2e/traffic.py。
