@@ -1,0 +1,88 @@
+{
+  "workload": "thread-os",
+  "mainargs": "test",
+  "expected_items": [
+    "thread-A",
+    "thread-B",
+    "thread-C",
+    "thread-D",
+    "thread-E"
+  ],
+  "machine_mode": true,
+  "excluded_by_configuration": [],
+  "build_key": "4c1a7235fce23259350a2422b4d6edeecec0242d2d30dba331254b41273ddfe1",
+  "elf_sha256": "f0dd307a1275b1244f395590e1df8144a527e5249b10035db9aaf1c203020309",
+  "compiler": "riscv64-none-elf-gcc (GCC) 16.2.0\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "configuration": {
+    "ram": {
+      "start": 2147483648,
+      "size_bytes": 16777216
+    },
+    "console": {
+      "start": 268435456,
+      "size_bytes": 4096
+    },
+    "stack_bytes": 65536,
+    "tick_femtoseconds": 1000,
+    "cpu_period": 1000,
+    "pio_latency": 1000,
+    "tick_budget": null,
+    "event_budget": null,
+    "instruction_budget": 6000000,
+    "m5_enabled": true,
+    "timer": {
+      "start": 33554432,
+      "size_bytes": 16
+    },
+    "timer_clock": "simulated",
+    "timer_frequency_hz": 1000000,
+    "timer_interval_us": 1000
+  },
+  "ram_latency": 1000,
+  "cpu": "blocking",
+  "cache": null,
+  "difftest": null,
+  "git_revision": "621a717d7f1b47c8f5ac93bd4475ac6c62c50dee",
+  "git_dirty": false,
+  "devenv_lock_sha256": "2ef5301d851d47d3de85ca131a0a0d852614ed690be85bbb91830348f781e7a6",
+  "host_seconds": 8.843635251992964,
+  "final_tick": 15572171000,
+  "stop_reason": "instruction_limit",
+  "exit_code": null,
+  "fault": null,
+  "statistics": {
+    "events": 44288634,
+    "accepted": 9572154,
+    "rejected": 0,
+    "retries": 0,
+    "fetches": 6000017,
+    "reads": 2379532,
+    "writes": 1192605,
+    "committed": 6000000,
+    "timer_interrupts": 15
+  },
+  "regions": [],
+  "console": "Thread-B on CPU #0\nThread-C on CPU #0\nThread-D on CPU #0\nThread-E on CPU #0\nThread-A on CPU #0\nThread-B on CPU #0\nThread-C on CPU #0\nThread-D on CPU #0\nThread-E on CPU #0\nThread-A on CPU #0\nThread-B on CPU #0\nThread-C on CPU #0\nThread-D on CPU #0\nThread-E on CPU #0\nThread-A on CPU #0\n",
+  "items": [
+    {
+      "name": "thread-A",
+      "status": "bounded-progress"
+    },
+    {
+      "name": "thread-B",
+      "status": "bounded-progress"
+    },
+    {
+      "name": "thread-C",
+      "status": "bounded-progress"
+    },
+    {
+      "name": "thread-D",
+      "status": "bounded-progress"
+    },
+    {
+      "name": "thread-E",
+      "status": "bounded-progress"
+    }
+  ]
+}

@@ -101,3 +101,12 @@ MicroBench JSON。使用 devenv shell -- python -m tools.am_benchmark --difftest
 
 比较器检查全部十项、ELF、配置、事务统计、ROI、console、终止状态和 Spike
 比较记录。源码版本和主机用时仅作溯源，不参与相等断言。wall 定时器只验进展。
+
+### 机器态与定时器
+
+同目录的 yield-os 和 thread-os ELF/JSON 固定模拟时间运行的前缀。分别用
+--workload yield-os --instruction-budget 3000000 与
+--workload thread-os --instruction-budget 6000000 --timer-clock simulated
+调用 tools.am_benchmark。两者均经 CLI 验证并按指令预算停止，结束时间分别为
+7,799,551,000 和 15,572,171,000 tick。JSON 记录完整 console 和中断计数。
+这两个样本关闭 difftest；开启差分的等价性由 tests/e2e/am.py 另行检查。
