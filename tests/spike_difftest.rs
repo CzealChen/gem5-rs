@@ -447,8 +447,7 @@ mod process_failures {
             ("exec sleep 60", "timeout"),
         ] {
             // Consume the request before closing stdin so this tests the response path.
-            let script = Script::new(&format!("read request
-{script}"));
+            let script = Script::new(&format!("read request\n{script}"));
             let start = Instant::now();
             let error = Reference::start(&script.config())
                 .err()

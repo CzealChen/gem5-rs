@@ -33,7 +33,7 @@ enum Phase {
     Stopped,
 }
 
-pub struct Cpu {
+pub struct BlockingCore {
     pc: u64,
     machine: Option<crate::machine::Machine>,
     timer: Option<crate::timer::Line>,
@@ -52,7 +52,46 @@ pub struct Cpu {
     observation_error: Option<String>,
 }
 
-impl Cpu {
+/// Single-port reference callers use the same ISA and machine-mode implementation.
+pub type Cpu = BlockingCore;
+
+/// Architectural observations collected after component execution.
+#[derive(Default)]
+pub(crate) struct CoreReport<'a> {
+    pub commits: &'a [Commit],
+    pub committed: u64,
+    pub timer_interrupts: u64,
+    pub fault: Option<&'a Fault>,
+    pub observation_error: Option<&'a str>,
+    pub instruction_limit: bool,
+    pub exit: Option<crate::experiment::Exit>,
+    pub regions: &'a [crate::experiment::Region],
+}
+
+pub(crate) trait CoreModel: Source {
+    fn report(&self) -> CoreReport<'_>;
+}
+
+impl CoreModel for BlockingCore {
+    fn report(&self) -> CoreReport<'_> {
+        CoreReport {
+            commits: self.commits(),
+            committed: self.committed(),
+            timer_interrupts: self.timer_interrupts(),
+            fault: self.fault(),
+            observation_error: self.observation_error(),
+            instruction_limit: self.instruction_limit(),
+            exit: self
+                .experiment()
+                .and_then(crate::experiment::Experiment::exit),
+            regions: self
+                .experiment()
+                .map_or(&[], crate::experiment::Experiment::regions),
+        }
+    }
+}
+
+impl BlockingCore {
     pub fn new(entry: u64, stack_pointer: u64, cycle: u64) -> Self {
         let mut registers = [0; 32];
         registers[2] = stack_pointer;
@@ -327,7 +366,7 @@ impl Cpu {
     }
 }
 
-impl Source for Cpu {
+impl Source for BlockingCore {
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
         let action = match (phase, event) {

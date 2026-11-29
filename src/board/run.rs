@@ -1,6 +1,9 @@
 use super::graph::{MountTarget, Plan, Scheduled, Source};
 use super::{EncodeSnafu, EngineSnafu, RunError};
-use crate::{cpu::Cpu, memory};
+use crate::{
+    cpu::{BlockingCore, CoreModel, CoreReport},
+    memory,
+};
 use serde::Serialize;
 use snafu::ResultExt;
 use std::{
@@ -75,45 +78,49 @@ struct Transaction<'a> {
     fault: Option<memory::Fault>,
 }
 
+fn instantiate_core(
+    source: &Source,
+    trace: bool,
+    timer: Option<&crate::timer::Line>,
+    reference: Option<&std::rc::Rc<RefCell<crate::difftest::Driver>>>,
+) -> Option<Box<dyn CoreModel>> {
+    let Source::Core {
+        image,
+        stack_pointer,
+        cycle,
+        experiment,
+        machine_mode,
+        ..
+    } = source
+    else {
+        return None;
+    };
+    let mut core = BlockingCore::new(image.entry, *stack_pointer, *cycle)
+        .with_trace(trace)
+        .with_machine_mode(*machine_mode);
+    if let Some(timer) = timer {
+        core = core.with_timer(timer.clone());
+    }
+    if let Some(config) = experiment {
+        core = core.with_experiment(
+            crate::experiment::Experiment::new(*config).expect("validated config"),
+        );
+    }
+    if let Some(reference) = reference {
+        core = core.with_observer(crate::observation::Shared(reference.clone()));
+    }
+    Some(Box::new(core))
+}
+
 pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<String, RunError> {
     let driver = start_reference(plan)?;
     let timer = plan.routes.iter().find_map(|mount| match mount.target {
         MountTarget::Timer { clock, .. } => Some(std::rc::Rc::new(RefCell::new(clock.build()))),
         _ => None,
     });
-    let mut cpu = plan.sources.iter().find_map(|req| match &req.source {
-        Source::Core {
-            image,
-            stack_pointer,
-            cycle,
-            experiment,
-            machine_mode,
-            ..
-        } => {
-            let cpu = Cpu::new(image.entry, *stack_pointer, *cycle)
-                .with_trace(trace)
-                .with_machine_mode(*machine_mode);
-            let cpu = if let Some(timer) = &timer {
-                cpu.with_timer(timer.clone())
-            } else {
-                cpu
-            };
-            Some(match experiment {
-                Some(config) => cpu.with_experiment(
-                    crate::experiment::Experiment::new(*config).expect("validated config"),
-                ),
-                None => cpu,
-            })
-        }
-        _ => None,
+    let mut cpu = plan.sources.iter().find_map(|request| {
+        instantiate_core(&request.source, trace, timer.as_ref(), driver.as_ref())
     });
-    if let Some(driver) = &driver {
-        cpu = Some(
-            cpu.take()
-                .unwrap()
-                .with_observer(crate::observation::Shared(driver.clone())),
-        );
-    }
     let deliveries = DeliveryLog::default();
     let console = RefCell::new(Vec::new());
     let mut machine = memory::System::new(plan.port_order.clone())?;
@@ -156,7 +163,7 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
                 .map(|id| (id, req.name.as_str()))
         })
         .collect::<BTreeMap<_, _>>();
-    let mut core_source = cpu.as_mut();
+    let mut core_source = cpu.as_deref_mut();
     for req in &plan.sources {
         let registration = match &req.source {
             Source::Traffic(operations) => {
@@ -217,23 +224,19 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
         .context(EngineSnafu {
             location: "event queue",
         })?;
-    if let Some(error) = cpu.as_ref().and_then(Cpu::observation_error) {
+    let core = cpu.as_deref().map(CoreModel::report).unwrap_or_default();
+    if let Some(error) = core.observation_error {
         return Err(error.to_owned().into());
     }
     let difftest = if let Some(driver) = driver {
         let exit = match result.stop {
-            memory::StopReason::Exit(code) => Some(
-                cpu.as_ref()
-                    .and_then(Cpu::experiment)
-                    .and_then(crate::experiment::Experiment::exit)
-                    .unwrap_or(crate::experiment::Exit {
-                        code,
-                        failed: false,
-                    }),
-            ),
+            memory::StopReason::Exit(code) => Some(core.exit.unwrap_or(crate::experiment::Exit {
+                code,
+                failed: false,
+            })),
             _ => None,
         };
-        let instruction_limit = cpu.as_ref().is_some_and(Cpu::instruction_limit);
+        let instruction_limit = core.instruction_limit;
         let compared = if instruction_limit {
             driver.borrow_mut().finish_instruction_limit()
         } else {
@@ -242,8 +245,7 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
         Some(compared.map_err(|error| {
             RunError::from(format!(
                 "{error}; DUT stop={:?}, fault={:?}",
-                result.stop,
-                cpu.as_ref().and_then(Cpu::fault)
+                result.stop, core.fault
             ))
         })?)
     } else {
@@ -253,7 +255,7 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
         &result,
         deliveries.into_inner(),
         &names,
-        cpu.as_ref(),
+        &core,
         console.into_inner(),
         trace,
         difftest,
@@ -264,16 +266,16 @@ fn encode(
     result: &memory::RunResult,
     deliveries: Vec<(usize, u64)>,
     names: &BTreeMap<usize, &str>,
-    cpu: Option<&Cpu>,
+    core: &CoreReport,
     console: Vec<crate::console::Byte>,
     trace: bool,
     difftest: Option<crate::difftest::Statistics>,
 ) -> Result<String, RunError> {
-    let commits = cpu.map_or(&[][..], Cpu::commits);
+    let commits = core.commits;
     let mut stats = Stats {
         events: result.events,
-        committed: cpu.map_or(0, Cpu::committed),
-        timer_interrupts: cpu.map_or(0, Cpu::timer_interrupts),
+        committed: core.committed,
+        timer_interrupts: core.timer_interrupts,
         ..Stats::default()
     };
     let mut responses = BTreeMap::<_, VecDeque<_>>::new();
@@ -344,10 +346,7 @@ fn encode(
     let (stop_reason, exit_code, fault) = match &result.stop {
         memory::StopReason::Idle => (Stop::Idle, None, None),
         memory::StopReason::Exit(code) => {
-            let failed = cpu
-                .and_then(Cpu::experiment)
-                .and_then(crate::experiment::Experiment::exit)
-                .is_some_and(|exit| exit.failed);
+            let failed = core.exit.is_some_and(|exit| exit.failed);
             (
                 if failed { Stop::Fail } else { Stop::Exit },
                 Some(*code),
@@ -356,11 +355,11 @@ fn encode(
         }
         memory::StopReason::EventLimit => (Stop::EventLimit, None, None),
         memory::StopReason::TickLimit => (Stop::TickLimit, None, None),
-        memory::StopReason::SourceStopped { .. } if cpu.is_some_and(Cpu::instruction_limit) => {
+        memory::StopReason::SourceStopped { .. } if core.instruction_limit => {
             (Stop::InstructionLimit, None, None)
         }
         memory::StopReason::SourceStopped { source, reason } => {
-            let Some(details) = cpu.and_then(Cpu::fault) else {
+            let Some(details) = core.fault else {
                 return Err(format!("{}: {reason}", names[source]).into());
             };
             (
@@ -384,9 +383,7 @@ fn encode(
         stats,
         console,
         difftest,
-        regions: cpu
-            .and_then(Cpu::experiment)
-            .map_or(&[], crate::experiment::Experiment::regions),
+        regions: core.regions,
     })
     .context(EncodeSnafu)
 }
