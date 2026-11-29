@@ -91,6 +91,9 @@ def main() -> None:
         corrected = corrected.replace(
             "split.daccess, split.ifetch", "split.daccess, banks.input"
         )
+        corrected = corrected.replace(
+            "up.outputs[0], down.outputs[0]", "up.outputs[0], down.inputs[0]"
+        )
         case.write_text(corrected, encoding="utf-8")
         _check_clean(_mypy(mypy, interpreter, case))
 

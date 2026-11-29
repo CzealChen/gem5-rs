@@ -1,4 +1,4 @@
-from gem5rs import BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, Router, Rv64Core, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, Router, Rv64Core, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -22,3 +22,7 @@ def assemble() -> None:
     split = board.add(BlockingCore(elf=b"", stack_pointer=Address(64)))
     board.connect(split.ifetch, split.daccess)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
     board.connect(split.daccess, split.ifetch)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
+
+    up = board.add(Interconnect(1, [AddressRange(Address(0), 64)], capacity=2))
+    down = board.add(Interconnect(1, [AddressRange(Address(0), 64)], capacity=1))
+    board.connect(up.outputs[0], down.outputs[0])  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"

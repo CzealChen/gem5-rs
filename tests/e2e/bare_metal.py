@@ -12,6 +12,7 @@ from gem5rs import (
     Board,
     Exit,
     FixedRam,
+    Interconnect,
     Machine,
     RequestOut,
     Router,
@@ -38,7 +39,12 @@ EXIT_LATENCY = Tick(1)
 
 
 def build(
-    elf: bytes, latency: Tick, cycle: Tick = CYCLE, *, split: bool = False
+    elf: bytes,
+    latency: Tick,
+    cycle: Tick = CYCLE,
+    *,
+    split: bool = False,
+    network: bool = False,
 ) -> Machine:
     board = Board()
     stack = Address(RAM_BASE + RAM_SIZE - 16)
@@ -51,18 +57,22 @@ def build(
         outputs = (legacy.requests,)
     ram = board.add(FixedRam(RAM_SIZE, latency, capacity=1), name="ram")
     exit_port = board.add(Exit(Address(EXIT_ADDRESS), width_bytes=4), name="exit")
-    router = board.add(
-        Router(
-            len(outputs),
-            [
-                AddressRange(Address(RAM_BASE), RAM_SIZE),
-                AddressRange(Address(EXIT_ADDRESS), 4),
-            ],
+    ram_window = AddressRange(Address(RAM_BASE), RAM_SIZE)
+    ranges = [ram_window, AddressRange(Address(EXIT_ADDRESS), 4)]
+    if network:
+        router = board.add(
+            Interconnect(len(outputs), ranges, capacity=2, response_latency=Tick(2))
         )
-    )
+        memory_bus = board.add(
+            Interconnect(1, [ram_window], capacity=1, response_latency=Tick(3))
+        )
+        board.connect(router.outputs[0], memory_bus.inputs[0])
+        board.connect(memory_bus.outputs[0], ram.input)
+    else:
+        router = board.add(Router(len(outputs), ranges))
+        board.connect(router.outputs[0], ram.input)
     for output, ingress in zip(outputs, router.inputs, strict=True):
         board.connect(output, ingress)
-    board.connect(router.outputs[0], ram.input)
     board.connect(router.outputs[1], exit_port.input)
     return board.build()
 
@@ -192,6 +202,17 @@ def check_elf(path: Path, expected_ticks: tuple[int, int]) -> None:
     for latency in (Tick(3), Tick(7)):
         aligned = build(elf, latency, Tick(1), split=True).run(LIMIT)
         assert aligned == build(elf, latency, Tick(1)).run(LIMIT)
+        buffered = build(elf, latency, Tick(1), split=True, network=True).run(LIMIT)
+        assert buffered.stop_reason == StopReason.EXIT and buffered.exit_code == 0
+        assert compare_trace(reference, architectural_trace(buffered)) is None
+        # All accesses except the final Exit store use both response links.
+        assert (
+            buffered.final_tick
+            == aligned.final_tick + (len(aligned.transactions) - 1) * 5 + 2
+        )
+        assert [(x.id, x.kind, x.addr, x.data) for x in buffered.transactions] == [
+            (x.id, x.kind, x.addr, x.data) for x in aligned.transactions
+        ]
         rounded = build(elf, latency, split=True).run(LIMIT)
         assert compare_trace(reference, architectural_trace(rounded)) is None
         assert all(commit.at % CYCLE == 0 for commit in rounded.commits)

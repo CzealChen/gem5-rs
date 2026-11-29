@@ -11,6 +11,7 @@ from gem5rs import (
     Exit,
     Fault,
     FixedRam,
+    Interconnect,
     MachineTimer,
     Read,
     RequestorHandle,
@@ -107,3 +108,9 @@ def timer_assembly(elf: bytes) -> None:
     board.connect_interrupt(timer.interrupt, core.timer_interrupt)
     # Wall time is an alternative clock configuration on the same device/ports.
     MachineTimer(Address(0x2000000), WallTimerClock(frequency_hz=1_000_000), Tick(10))
+
+
+def serial_interconnects(board: Board, window: AddressRange) -> None:
+    first = board.add(Interconnect(1, [window], capacity=2))
+    second = board.add(Interconnect(1, [window], capacity=1))
+    board.connect(first.outputs[0], second.inputs[0])
