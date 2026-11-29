@@ -110,3 +110,13 @@ MicroBench JSON。使用 devenv shell -- python -m tools.am_benchmark --difftest
 调用 tools.am_benchmark。两者均经 CLI 验证并按指令预算停止，结束时间分别为
 7,799,551,000 和 15,572,171,000 tick。JSON 记录完整 console 和中断计数。
 这两个样本关闭 difftest；开启差分的等价性由 tests/e2e/am.py 另行检查。
+
+## M2 多跳互连
+
+在 Board 中添加具名 Interconnect，以 inputs 接上游请求端口、outputs 接下游输入。每一项地址窗口对应同序号输出。多个实例可串联、分流或汇聚；构建时检查环路及下游对窗口的覆盖。旧的单 Router 配置仍可重放 M0 基线。多跳图的路由节点统一使用 Interconnect。
+
+capacity 是该实例可同时持有的事务数。请求获准进入后占一个槽，下游拒收时由发送方持有原请求，直至获得重试机会。目标产生响应后，响应沿本次请求经过的节点逆序返回，各跳计入各自的 response_latency 并释放槽。forward_latency 和 response_latency 均以 Tick 表示，默认值均为零。事务记录中的 completed_at 是目标完成时间，源收到响应的时间还包括返回延迟。
+
+RunResult.interconnects 按实例名提供计数。accepted、forwarded 和 responses 记录本跳接收、转发和返回的事务数；rejected 和 retries 记录背压及重试，peak_occupied 可与 capacity 核对。request_bytes 与 response_bytes 统计请求及响应实际携带的数据字节。
+
+运行 just check-mvp 可复核 Traffic 争用、乱序返回、逐跳延迟、端口类型和裸机 Spike 差分。just check-am 重放冻结的 ELF，同时以零延迟的双跳内存路径核对模拟时间、架构计数、ROI 和串口输出。互连仲裁和传输各自产生事件，因此事件数按拓扑分别核对。

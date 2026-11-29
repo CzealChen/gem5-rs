@@ -1,6 +1,6 @@
 # P2：在已完成的 benchmark 平台上建立可组合时序模型
 
-> 状态：M1 已完成本地验收，M2 开始实施。独立 L1 与 FiveStageCore 待实施。
+> 状态：M1 与 M2 已完成本地验收。独立 L1 与 FiveStageCore 待实施。
 >
 > 起点：当前阻塞 CPU 已完成 AM MicroBench 完整十项 test、自检、ROI、性能输出和 Spike 流式差分；单核 yield-os/thread-os 与可选时钟定时器也已接入。
 >
@@ -17,7 +17,7 @@
 | 能力 | 当前实现与验证边界 |
 | --- | --- |
 | 阻塞 CPU | Python `Rv64Core`、Rust `src/cpu.rs::Cpu`；全核最多一个未完成请求，无 cache |
-| 事件与内存 | 确定性 `(tick, phase, sequence)` 队列；Traffic、FixedRam、DualBankRam、Router 和 Exit；当前 Machine 集中管理事务，board 限制单 router |
+| 事件与内存 | 确定性 `(tick, phase, sequence)` 队列；Traffic、FixedRam、DualBankRam、Router 和 Exit；M0 的 board 限制单 router；M2 已支持多个有限容量 Interconnect |
 | AM 构建 | 上游 Makefile、RV64I/LP64、具名物理平台、链接脚本和堆栈校验；正式源码在 `third_party`，`target` 存构建产物 |
 | MicroBench | 完整十项 test，顺序为 qsort、queen、bf、fib、sieve、15pz、dinic、lzip、ssort、md5；保留上游算法、输入和自检 |
 | 输入规模 | `--input test/train/ref/huge` 已开放；test 完整验收，较大输入已有构建与限额启动覆盖，不声称完成全部较大输入 |
@@ -281,6 +281,8 @@ src/memory/system.rs、tests/memory_transactions.rs 与 tests/e2e/traffic.py。
 同一请求端口至少同时持有两个已接收事务，分别路由到不同延迟目标，使后发先回；按 ID 检查结果。给返回路径增加已知延迟，完成时间必须增加相应数值。换 DualBankRam 验证资源并行。
 
 **完成门槛**：多 outstanding 和乱序响应是实际验证过的公共能力；没有隐式无限队列或响应直达捷径；迁移基线仍通过。
+
+M2 验收记录：两源经两级互连争用 FixedRam，最后一个响应在 tick 27 到达；换成 DualBankRam 为 tick 17。三路汇聚触发三次拒收和三次重试。UART 争用只输出预期的两个字节。同一端口的后发事务在 tick 4 先返回，慢路径增加 5 tick 后，其响应从 tick 11 移至 16。裸机 Spike 差分、冻结的十项 MicroBench 和两份 OS 的零延迟多跳基线均通过。复现命令为 `devenv shell -- just check-mvp check-am check-spike`。
 
 ### M3：独立 L1 与最终数据观察
 

@@ -47,6 +47,20 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
         == expected["console"]
     )
     assert (asdict(run.difftest) if run.difftest else None) == expected["difftest"]
+    # The normal CLI above exercises the compatibility topology. Reuse the very
+    # same ELF with a buffered CPU ingress and a second hop on the RAM path.
+    buffered = run_guest(
+        elf, platform, machine_mode=workload != "microbench", interconnect_capacity=1
+    )
+    assert buffered.interconnects["bus"].responses == run.stats.accepted
+    ram_stats = buffered.interconnects["memory_bus"]
+    assert 0 < ram_stats.accepted == ram_stats.responses <= run.stats.accepted
+    assert buffered.stats.events > run.stats.events
+    assert replace(
+        buffered,
+        interconnects={},
+        stats=replace(buffered.stats, events=run.stats.events),
+    ) == replace(run, difftest=None)
     print(f"{fixture}: M0 binary, tick, counters, ROI and console match", flush=True)
 
 

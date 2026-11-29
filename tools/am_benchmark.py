@@ -23,6 +23,7 @@ from gem5rs import (
     DifftestConfig,
     ExperimentConfig,
     FixedRam,
+    Interconnect,
     MachineTimer,
     Router,
     RunLimit,
@@ -267,6 +268,7 @@ def run_guest(
     platform: BareMetalPlatform,
     *,
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
+    interconnect_capacity: int | None = None,
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
@@ -301,10 +303,21 @@ def run_guest(
     ranges = [platform.ram, platform.console]
     if platform.timer is not None:
         ranges.append(platform.timer)
-    router = board.add(Router(2, ranges), name="bus")
+    if interconnect_capacity is None:
+        router = board.add(Router(2, ranges), name="bus")
+        board.connect(router.outputs[0], ram.input)
+    else:
+        router = board.add(
+            Interconnect(2, ranges, capacity=interconnect_capacity), name="bus"
+        )
+        memory_bus = board.add(
+            Interconnect(1, [platform.ram], capacity=interconnect_capacity),
+            name="memory_bus",
+        )
+        board.connect(router.outputs[0], memory_bus.inputs[0])
+        board.connect(memory_bus.outputs[0], ram.input)
     board.connect(core.ifetch, router.inputs[0])
     board.connect(core.daccess, router.inputs[1])
-    board.connect(router.outputs[0], ram.input)
     board.connect(router.outputs[1], uart.input)
     if platform.timer is not None:
         clock = (
