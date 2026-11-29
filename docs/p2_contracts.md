@@ -85,3 +85,19 @@ just check-mvp。Rust nextest 65 项通过、8 项跳过。安装后的 Python �
 Traffic 的单写在 tick 10 完成；双源同地址竞争分别在 tick 10、20 完成，
 一次拒收、一次 retry。不同 bank 的两批工作在单槽 RAM 上最后完成于 tick 41，
 在 DualBankRam 上为 31。两种注册顺序的逐事务断言保留在 tests/e2e/traffic.py。
+
+### MicroBench test
+
+tests/baselines/p2 保存两份裸机 ELF、十项 MicroBench ELF 和未裁剪的
+MicroBench JSON。使用 devenv shell -- python -m tools.am_benchmark --difftest
+生成报告。采集时 HEAD 为 61e3d42，工作区中的未提交文件是报告比较脚本。
+报告保留 ELF 哈希、工具版本、完整配置、十项 ROI、console 和 Spike 计数。
+对应 1,131,242 次架构提交、2,371,203,000 tick。当前 AM 配置所有服务延迟
+均为整 CPU 周期，因而 M1 边沿对齐迁移须保留该时间基线。
+
+复核同一配置的重跑结果：
+
+    devenv shell -- python tools/check_p2_baseline.py tests/baselines/p2/microbench-test.json target/am-results/acceptance.json
+
+比较器检查全部十项、ELF、配置、事务统计、ROI、console、终止状态和 Spike
+比较记录。源码版本和主机用时仅作溯源，不参与相等断言。wall 定时器只验进展。

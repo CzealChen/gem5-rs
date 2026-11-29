@@ -1,0 +1,184 @@
+{
+  "workload": "microbench",
+  "mainargs": "test",
+  "expected_items": [
+    "qsort",
+    "queen",
+    "bf",
+    "fib",
+    "sieve",
+    "15pz",
+    "dinic",
+    "lzip",
+    "ssort",
+    "md5"
+  ],
+  "machine_mode": false,
+  "excluded_by_configuration": [],
+  "build_key": "87bc4a71e4f749ecf02a0c7b5350a9709e2f028cdc3aa4df7a762f8360cf8f61",
+  "elf_sha256": "89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e",
+  "compiler": "riscv64-none-elf-gcc (GCC) 16.2.0\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "configuration": {
+    "ram": {
+      "start": 2147483648,
+      "size_bytes": 16777216
+    },
+    "console": {
+      "start": 268435456,
+      "size_bytes": 4096
+    },
+    "stack_bytes": 65536,
+    "tick_femtoseconds": 1000,
+    "cpu_period": 1000,
+    "pio_latency": 1000,
+    "tick_budget": null,
+    "event_budget": null,
+    "instruction_budget": null,
+    "m5_enabled": true,
+    "timer": null,
+    "timer_clock": "simulated",
+    "timer_frequency_hz": 1000000,
+    "timer_interval_us": 1000
+  },
+  "ram_latency": 1000,
+  "cpu": "blocking",
+  "cache": null,
+  "difftest": {
+    "protocol_version": 2,
+    "reference_commit": "d140cbc0ae4ef4fc64ad323f3f175ff15f6dca56",
+    "compared": 1130465,
+    "synced_m5": 43,
+    "synced_console": 734,
+    "synced_exit": 0,
+    "passed": true,
+    "synced_mmio": 0,
+    "traps": 0,
+    "interrupts": 0,
+    "csr_compared": 0,
+    "bounded": false
+  },
+  "git_revision": "61e3d4244d4d1f5c8ff410ac2830350691f0847a",
+  "git_dirty": true,
+  "devenv_lock_sha256": "2ef5301d851d47d3de85ca131a0a0d852614ed690be85bbb91830348f781e7a6",
+  "host_seconds": 137.58086914599699,
+  "final_tick": 2371203000,
+  "stop_reason": "exit",
+  "exit_code": 0,
+  "fault": null,
+  "statistics": {
+    "events": 6091087,
+    "accepted": 1239961,
+    "rejected": 0,
+    "retries": 0,
+    "fetches": 1131242,
+    "reads": 62166,
+    "writes": 46553,
+    "committed": 1131242,
+    "timer_interrupts": 0
+  },
+  "regions": [
+    {
+      "id": 1,
+      "begin_tick": 22879000,
+      "end_tick": 40812000,
+      "committed": 7630
+    },
+    {
+      "id": 2,
+      "begin_tick": 61919000,
+      "end_tick": 269843000,
+      "committed": 88903
+    },
+    {
+      "id": 3,
+      "begin_tick": 308536000,
+      "end_tick": 576886000,
+      "committed": 122514
+    },
+    {
+      "id": 4,
+      "begin_tick": 585990000,
+      "end_tick": 886156000,
+      "committed": 147844
+    },
+    {
+      "id": 5,
+      "begin_tick": 895331000,
+      "end_tick": 902991000,
+      "committed": 3584
+    },
+    {
+      "id": 6,
+      "begin_tick": 911869000,
+      "end_tick": 962964000,
+      "committed": 24221
+    },
+    {
+      "id": 7,
+      "begin_tick": 1188969000,
+      "end_tick": 1220480000,
+      "committed": 13486
+    },
+    {
+      "id": 8,
+      "begin_tick": 1503509000,
+      "end_tick": 1518317000,
+      "committed": 6551
+    },
+    {
+      "id": 9,
+      "begin_tick": 1699329000,
+      "end_tick": 2290650000,
+      "committed": 292237
+    },
+    {
+      "id": 10,
+      "begin_tick": 2320134000,
+      "end_tick": 2330625000,
+      "committed": 4935
+    }
+  ],
+  "console": "======= Running MicroBench [input *test*] =======\n[qsort] Quick sort: * Passed.\nAM_RESULT qsort passed\n[queen] Queen placement: * Passed.\nAM_RESULT queen passed\n[bf] Brainf**k interpreter: * Passed.\nAM_RESULT bf passed\n[fib] Fibonacci number: * Passed.\nAM_RESULT fib passed\n[sieve] Eratosthenes sieve: * Passed.\nAM_RESULT sieve passed\n[15pz] A* 15-puzzle search: * Passed.\nAM_RESULT 15pz passed\n[dinic] Dinic's maxflow algorithm: * Passed.\nAM_RESULT dinic passed\n[lzip] Lzip compression: * Passed.\nAM_RESULT lzip passed\n[ssort] Suffix sort: * Passed.\nAM_RESULT ssort passed\n[md5] MD5 digest: * Passed.\nAM_RESULT md5 passed\n==================================================\nMicroBench PASS\nScored time: 1.517 ms\nTotal  time: 2.334 ms\n",
+  "items": [
+    {
+      "name": "qsort",
+      "status": "passed"
+    },
+    {
+      "name": "queen",
+      "status": "passed"
+    },
+    {
+      "name": "bf",
+      "status": "passed"
+    },
+    {
+      "name": "fib",
+      "status": "passed"
+    },
+    {
+      "name": "sieve",
+      "status": "passed"
+    },
+    {
+      "name": "15pz",
+      "status": "passed"
+    },
+    {
+      "name": "dinic",
+      "status": "passed"
+    },
+    {
+      "name": "lzip",
+      "status": "passed"
+    },
+    {
+      "name": "ssort",
+      "status": "passed"
+    },
+    {
+      "name": "md5",
+      "status": "passed"
+    }
+  ]
+}
