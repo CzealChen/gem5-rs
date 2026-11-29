@@ -477,3 +477,31 @@ fn tick_budget_preserves_partial_transaction_timing() {
     );
     assert!(source.received.is_empty());
 }
+
+#[test]
+fn simultaneous_source_stops_follow_port_order_across_registrations() {
+    for order in [[3, 5], [5, 3]] {
+        let mut system = Machine::new(vec![5, 3]).unwrap();
+        for id in order {
+            system
+                .add_source(
+                    id,
+                    7,
+                    Probe {
+                        actions: vec![SourceAction::Stop(format!("stop {id}"))],
+                        ..Probe::default()
+                    },
+                )
+                .unwrap();
+        }
+        let run = system.run(LIMITS).unwrap();
+        assert_eq!(
+            run.stop,
+            StopReason::SourceStopped {
+                source: 5,
+                reason: "stop 5".into()
+            }
+        );
+        assert_eq!((run.events, run.tick), (1, 7));
+    }
+}

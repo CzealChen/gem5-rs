@@ -64,6 +64,7 @@ pub struct System<'a> {
     queue: Queue<Event>,
     private: Vec<Box<dyn PrivateComponent + 'a>>,
     starts: BTreeMap<String, (u64, usize)>,
+    source_starts: BTreeMap<usize, (u64, SourceId)>,
     additional_outputs: BTreeMap<(SourceId, usize), SourceId>,
     owners: BTreeMap<SourceId, SourceId>,
     clocks: BTreeMap<SourceId, crate::clock::CpuClock>,
@@ -89,6 +90,7 @@ impl<'a> System<'a> {
             queue: Queue::new(),
             private: Vec::new(),
             starts: BTreeMap::new(),
+            source_starts: BTreeMap::new(),
             additional_outputs: BTreeMap::new(),
             owners: BTreeMap::new(),
             clocks: BTreeMap::new(),
@@ -130,7 +132,7 @@ impl<'a> System<'a> {
         if self.sources.contains_key(&id) || self.owners.contains_key(&id) {
             return Err(format!("source {id} is already registered"));
         }
-        self.queue.schedule(first_at, SOURCE, Event::Wake(id))?;
+        self.source_starts.insert(self.ranks[&id], (first_at, id));
         self.sources.insert(id, Box::new(source));
         Ok(())
     }
@@ -291,6 +293,9 @@ impl<'a> System<'a> {
             .find(|id| !self.sources.contains_key(id) && !self.owners.contains_key(id))
         {
             return Err(format!("request port for source {id} is unbound"));
+        }
+        for (_, (first, id)) in std::mem::take(&mut self.source_starts) {
+            self.queue.schedule(first, SOURCE, Event::Wake(id))?;
         }
         for (_, (first, id)) in std::mem::take(&mut self.starts) {
             self.queue.schedule(first, SOURCE, Event::Private(id))?;
