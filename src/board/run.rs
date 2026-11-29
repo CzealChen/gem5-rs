@@ -113,7 +113,7 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
     }
     let deliveries = DeliveryLog::default();
     let console = RefCell::new(Vec::new());
-    let mut machine = memory::Machine::new(plan.sources.iter().map(|req| req.id).collect())?;
+    let mut machine = memory::System::new(plan.sources.iter().map(|req| req.id).collect())?;
     for mount in &plan.routes {
         let mounted = match mount.target {
             MountTarget::Timer { base, latency, .. } => machine.add_target(
