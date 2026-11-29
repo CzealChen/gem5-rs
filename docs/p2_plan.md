@@ -1,6 +1,6 @@
 # P2：在已完成的 benchmark 平台上建立可组合时序模型
 
-> 状态：计划，尚未实施 System、多跳互连、独立 L1 或 FiveStageCore。
+> 状态：M1 已完成本地验收，M2 开始实施。独立 L1 与 FiveStageCore 待实施。
 >
 > 起点：当前阻塞 CPU 已完成 AM MicroBench 完整十项 test、自检、ROI、性能输出和 Spike 流式差分；单核 yield-os/thread-os 与可选时钟定时器也已接入。
 >
@@ -263,6 +263,14 @@ devenv shell -- just check-am
 保留旧实现为临时测试参考，逐项比对事务、提交和 tick；添加私有事件组件，验证扩展模型无需修改内核派发。迁移时落实运行预算与停止责任，避免引入默认限制。
 
 **完成门槛**：旧无 cache 行为按约定归一化后一致；完整 MicroBench test/Spike、yield-os/thread-os 和平台错误路径通过；注册次序不改变 simulated 模式结果。
+
+**M1 验收记录（68bc587）**：check-mvp 的启动顺序回归连同其余 68 项 Rust 测试通过。
+旧/新裸机配置比较事务、提交和 tick，安装 wheel 后检查接线正反例。
+check-am 通过十项 MicroBench、Spike、两种 OS 的有界执行和平台错误路径。
+冻结的三个 ELF 重放匹配原 tick、统计、ROI 和 console；MicroBench 为
+1,131,242 次提交和 2,371,203,000 tick。check-spike 的 10 项全部通过。
+私有组件按名字启动，请求源按显式端口顺序启动；交换注册顺序的测试位于
+src/memory/system.rs、tests/memory_transactions.rs 与 tests/e2e/traffic.py。
 
 ### M2：多跳互连与背压
 
