@@ -1,5 +1,6 @@
 //! Event-driven transactions shared by request sources and memory targets.
 
+pub mod cache;
 pub(crate) mod fabric;
 pub use fabric::InterconnectStats;
 use std::num::NonZeroU64;
@@ -123,6 +124,9 @@ pub struct Route {
 /// Offsets are relative to the route's base. The machine checks that the complete
 /// access fits inside the route before calling the target.
 pub trait MemoryTarget {
+    fn observe(&self, _offset: usize) -> Option<u8> {
+        None
+    }
     /// Exactly-once notification after acceptance and response scheduling.
     /// Rejected requests never reach this method.
     fn accepted(&mut self, _at: u64, _offset: usize, _request: &Request) {}
@@ -198,8 +202,12 @@ impl TransactionStats {
     }
 }
 
+pub type Observations = std::collections::BTreeMap<String, Vec<(u64, u8, u8)>>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
+    pub caches: std::collections::BTreeMap<String, cache::CacheStats>,
+    pub observations: Observations,
     pub stats: TransactionStats,
     pub interconnects: std::collections::BTreeMap<String, InterconnectStats>,
     pub stop: StopReason,
@@ -215,6 +223,9 @@ struct Ram {
 }
 
 impl MemoryTarget for Ram {
+    fn observe(&self, offset: usize) -> Option<u8> {
+        self.bytes.get(offset).copied()
+    }
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         if !request
             .address

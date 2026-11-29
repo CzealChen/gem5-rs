@@ -123,6 +123,9 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
         .with_response_latency(crate::clock::Tick(plan.response_latency))
         .with_network(plan.network.clone())
         .with_trace(trace);
+    for (port, (name, cfg)) in &plan.caches {
+        machine.add_cache(*port, name.clone(), cfg.clone())?;
+    }
     for mount in &plan.routes {
         let mounted = match mount.target {
             MountTarget::Timer { base, latency, .. } => machine.add_target(
@@ -360,6 +363,8 @@ fn encode(
         }
     };
     serde_json::to_string(&Report {
+        caches: &result.caches,
+        observations: &result.observations,
         interconnects: &result.interconnects,
         stop_reason,
         final_tick: result.tick,
@@ -401,6 +406,8 @@ struct Fault<'a> {
 }
 #[derive(Serialize)]
 struct Report<'a> {
+    caches: &'a BTreeMap<String, memory::cache::CacheStats>,
+    observations: &'a memory::Observations,
     interconnects: &'a BTreeMap<String, memory::InterconnectStats>,
     stop_reason: Stop,
     final_tick: u64,

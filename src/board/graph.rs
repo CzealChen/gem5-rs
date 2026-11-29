@@ -30,6 +30,9 @@ struct Node {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Model {
+    L1 {
+        config: memory::cache::Config,
+    },
     Traffic {
         operations: Vec<Value>,
     },
@@ -123,6 +126,7 @@ enum Side {
 type Port = (usize, u64);
 
 pub(super) struct Plan {
+    pub caches: BTreeMap<usize, (String, memory::cache::Config)>,
     pub sources: Vec<Requestor>,
     pub port_order: Vec<usize>,
     pub response_latency: u64,
@@ -317,6 +321,43 @@ impl Graph {
             }
         }
 
+        let mut caches = BTreeMap::new();
+        for (id, node) in self.nodes.iter().enumerate() {
+            if let Model::L1 { config } = &node.model {
+                let src = incoming[&(id, 0)];
+                let dst = outgoing[&(id, 0)];
+                if !self.nodes[src.0].is_requestor() || requestors.len() != 1 {
+                    return Err("L1 needs a dedicated source port and a single data owner".into());
+                }
+                if matches!(self.nodes[src.0].model, Model::Rv64Core { .. })
+                    && (self.nodes[src.0].port_count(Side::Output) != 2
+                        || config.read_only != (src.1 == 0))
+                {
+                    return Err(
+                        "BlockingCore instruction and data caches must match their ports".into(),
+                    );
+                }
+                if !config.line_bytes.is_power_of_two()
+                    || !config.sets.is_power_of_two()
+                    || config.lookup_latency == 0
+                    || !config.start.is_multiple_of(config.line_bytes as u64)
+                    || !config.size_bytes.is_multiple_of(config.line_bytes as u64)
+                {
+                    return Err("invalid L1 geometry, line alignment or lookup latency".into());
+                }
+                outgoing.insert(src, dst);
+                incoming.insert(dst, src);
+                let port = if src.1 == 0 {
+                    src.0
+                } else {
+                    self.nodes.len() + src.0
+                };
+                if caches.values().any(|(name, _)| name == &node.name) {
+                    return Err("duplicate L1 name".into());
+                }
+                caches.insert(port, (node.name.clone(), config.clone()));
+            }
+        }
         let mut routes = Vec::new();
         let mut port_order = Vec::new();
         let mut response_latency = 0;
@@ -402,6 +443,25 @@ impl Graph {
             routes.push(self.nodes[outgoing[&(id, 0)].0].mount(None)?);
         }
 
+        for (_, cfg) in caches.values() {
+            let range = address_range(cfg.start, cfg.size_bytes)?;
+            if !routes.iter().any(|mount| {
+                matches!(
+                    mount.target,
+                    MountTarget::Memory(memory::Route {
+                        target: memory::Target::FixedRam { .. }
+                            | memory::Target::BankedRam { .. },
+                        ..
+                    })
+                ) && mount.range.start <= range.start
+                    && range.end <= mount.range.end
+            }) {
+                return Err("L1 coverage must lie entirely in one RAM target".into());
+            }
+            if cfg.observe.iter().any(|a| !range.contains(a)) {
+                return Err("observation outside L1 RAM coverage".into());
+            }
+        }
         let mut has_core = false;
         let sources = requestors
             .into_iter()
@@ -473,6 +533,7 @@ impl Graph {
             })
             .collect::<Result<_, ConfigError>>()?;
         Ok(Plan {
+            caches,
             network,
             response_latency,
             sources,
@@ -685,6 +746,7 @@ impl Node {
 
     fn port_count(&self, side: Side) -> u64 {
         match (&self.model, side) {
+            (Model::L1 { .. }, _) => 1,
             (Model::Router { inputs, .. }, Side::Input) => *inputs,
             (Model::Router { ranges, .. }, Side::Output) => ranges.len() as u64,
             (
