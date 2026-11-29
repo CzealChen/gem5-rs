@@ -1,6 +1,7 @@
 //! Event-driven transactions shared by request sources and memory targets.
 
 pub(crate) mod fabric;
+pub use fabric::InterconnectStats;
 use std::num::NonZeroU64;
 
 pub type SourceId = usize;
@@ -178,6 +179,7 @@ pub struct Transaction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
+    pub interconnects: std::collections::BTreeMap<String, InterconnectStats>,
     pub stop: StopReason,
     pub tick: u64,
     pub events: u64,

@@ -521,7 +521,13 @@ impl Graph {
             }
         }
         let mut indegree = vec![0; routers.len()];
+        let mut names = std::collections::BTreeSet::new();
         for &node in routers {
+            if !names.insert(&self.nodes[node].name) {
+                return Err(
+                    format!("duplicate interconnect name {}", self.nodes[node].name).into(),
+                );
+            }
             let Model::Router {
                 ranges,
                 priority,
@@ -573,6 +579,7 @@ impl Graph {
                 links.push(Link { range, next });
             }
             net.hops.push(Hop {
+                name: self.nodes[node].name.clone(),
                 depth: 0,
                 capacity,
                 offer_limits: priority

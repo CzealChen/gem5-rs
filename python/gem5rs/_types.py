@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import NewType
 
@@ -261,6 +261,18 @@ class Statistics:
 
 
 @dataclass(frozen=True, slots=True)
+class InterconnectStatistics:
+    accepted: int
+    rejected: int
+    retries: int
+    forwarded: int
+    responses: int
+    request_bytes: int
+    response_bytes: int
+    peak_occupied: int
+
+
+@dataclass(frozen=True, slots=True)
 class RunResult:
     stop_reason: StopReason
     final_tick: Tick
@@ -272,6 +284,7 @@ class RunResult:
     console: tuple[ConsoleByte, ...] = ()
     regions: tuple[Region, ...] = ()
     difftest: DifftestStatistics | None = None
+    interconnects: dict[str, InterconnectStatistics] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

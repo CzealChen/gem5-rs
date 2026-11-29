@@ -8,6 +8,7 @@ from ._types import (
     ConsoleByte,
     DifftestStatistics,
     Fault,
+    InterconnectStatistics,
     Region,
     RegisterWrite,
     RunResult,
@@ -112,6 +113,20 @@ def _statistics(value: object) -> Statistics:
     )
 
 
+def _interconnect(value: object) -> InterconnectStatistics:
+    stats = _record(value)
+    return InterconnectStatistics(
+        accepted=_uint(stats["accepted"]),
+        rejected=_uint(stats["rejected"]),
+        retries=_uint(stats["retries"]),
+        forwarded=_uint(stats["forwarded"]),
+        responses=_uint(stats["responses"]),
+        request_bytes=_uint(stats["request_bytes"]),
+        response_bytes=_uint(stats["response_bytes"]),
+        peak_occupied=_uint(stats["peak_occupied"]),
+    )
+
+
 def decode_result(payload: str) -> RunResult:
     decoded: object = json.loads(payload)
     result = _record(decoded)
@@ -127,6 +142,10 @@ def decode_result(payload: str) -> RunResult:
         console=tuple(_console(byte) for byte in _items(result.get("console", []))),
         regions=tuple(_region(region) for region in _items(result.get("regions", []))),
         difftest=_difftest(result.get("difftest")),
+        interconnects={
+            _text(name): _interconnect(stats)
+            for name, stats in _record(result.get("interconnects", {})).items()
+        },
     )
 
 

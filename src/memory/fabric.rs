@@ -17,6 +17,7 @@ pub(crate) struct Link {
 
 #[derive(Clone)]
 pub(crate) struct Hop {
+    pub name: String,
     pub depth: usize,
     pub capacity: usize,
     pub forward: u64,
@@ -29,6 +30,18 @@ pub(crate) struct Hop {
 pub(crate) struct Network {
     pub hops: Vec<Hop>,
     pub entries: BTreeMap<usize, Ingress>,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct InterconnectStats {
+    pub accepted: u64,
+    pub rejected: u64,
+    pub retries: u64,
+    pub forwarded: u64,
+    pub responses: u64,
+    pub request_bytes: u64,
+    pub response_bytes: u64,
+    pub peak_occupied: usize,
 }
 
 #[derive(Default)]
@@ -44,6 +57,7 @@ pub(crate) struct Arbiter {
     occupied: usize,
     capacity: usize,
     pub scheduled: bool,
+    pub stats: InterconnectStats,
 }
 
 impl Arbiter {
@@ -60,6 +74,7 @@ impl Arbiter {
             occupied: 0,
             capacity,
             scheduled: false,
+            stats: InterconnectStats::default(),
         }
     }
 
@@ -89,11 +104,14 @@ impl Arbiter {
                 && (!sender.rejected || wake)
             {
                 let accepted = self.occupied < self.capacity;
+                self.stats.retries += u64::from(sender.rejected);
+                self.stats.rejected += u64::from(!accepted);
                 attempt(tx, sender.rejected, accepted);
                 if accepted {
                     sender.offers.pop_front();
                     sender.rejected = false;
                     self.occupied += 1;
+                    self.stats.peak_occupied = self.stats.peak_occupied.max(self.occupied);
                     grants.push(tx);
                     self.next = (rank + 1) % count;
                     idle = 0;

@@ -221,13 +221,17 @@ def check_multihop() -> None:
             ("A", 1): b"A",
             ("B", 1): b"B",
         }
+        for counters in run.interconnects.values():
+            assert counters.accepted == counters.forwarded == counters.responses == 4
+            assert counters.request_bytes == counters.response_bytes == 2
+            assert counters.peak_occupied == 4
         if not banked:
             assert run.stats.rejected == run.stats.retries == 6
 
     # Three upstream buffers converge on one slot. Each source keeps its own ID 0.
     board = Board()
     downstream = board.add(
-        Interconnect(3, window, capacity=1, response_latency=Tick(2))
+        Interconnect(3, window, capacity=1, response_latency=Tick(2)), name="join"
     )
     target = board.add(FixedRam(16, Tick(4), 1))
     board.connect(downstream.outputs[0], target.input)
@@ -244,6 +248,10 @@ def check_multihop() -> None:
     assert [
         (tx.source, tx.id, tx.accepted_at, tx.completed_at) for tx in run.transactions
     ] == [("0", 0, 0, 4), ("1", 0, 0, 10), ("2", 0, 0, 16)]
+    join = run.interconnects["join"]
+    assert join.peak_occupied == 1
+    assert join.accepted == join.responses == join.forwarded == 3
+    assert join.retries == join.rejected == 3
     assert run.final_tick == 19
     assert run.stats.rejected == run.stats.retries == 3
 

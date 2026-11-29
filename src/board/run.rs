@@ -376,6 +376,7 @@ fn encode(
         }
     };
     serde_json::to_string(&Report {
+        interconnects: &result.interconnects,
         stop_reason,
         final_tick: result.tick,
         exit_code,
@@ -416,6 +417,7 @@ struct Fault<'a> {
 }
 #[derive(Serialize)]
 struct Report<'a> {
+    interconnects: &'a BTreeMap<String, memory::InterconnectStats>,
     stop_reason: Stop,
     final_tick: u64,
     exit_code: Option<u64>,

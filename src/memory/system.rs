@@ -189,6 +189,11 @@ impl<'a> System<'a> {
                 record.accepted_at = Some(at);
                 self.in_flight += 1;
             }
+            let stats = &mut self.arbiters[hop].stats;
+            stats.accepted += 1;
+            if let Operation::Write { data } = &record.request.operation {
+                stats.request_bytes += data.len() as u64;
+            }
             self.paths.entry(tx).or_default().push(hop);
             let stage = &self.network.hops[hop];
             let send_at = at
@@ -216,6 +221,7 @@ impl<'a> System<'a> {
             }
             Ok(link.next)
         });
+        self.arbiters[hop].stats.forwarded += u64::from(next.is_ok());
         match next {
             Ok(Some(input)) => self.offer(input, tx),
             Ok(None) => self.enqueue_target(tx, self.slot(req)),
@@ -465,6 +471,11 @@ impl<'a> System<'a> {
                 Event::HopGrant(hop) => self.grant_hop(hop)?,
                 Event::Forward { hop, tx } => self.forward(hop, tx)?,
                 Event::Return { hop, tx, exit } => {
+                    let stats = &mut self.arbiters[hop].stats;
+                    stats.responses += 1;
+                    if let Some(ResponseResult::ReadData(data)) = &self.transactions[tx].result {
+                        stats.response_bytes += data.len() as u64;
+                    }
                     self.release_hop(hop)?;
                     self.return_response(tx, exit)?;
                 }
@@ -485,6 +496,13 @@ impl<'a> System<'a> {
             }
         };
         Ok(RunResult {
+            interconnects: self
+                .network
+                .hops
+                .into_iter()
+                .zip(self.arbiters)
+                .map(|(h, a)| (h.name, a.stats))
+                .collect(),
             stop,
             tick,
             events,
