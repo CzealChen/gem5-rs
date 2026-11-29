@@ -76,6 +76,8 @@ enum Model {
         inputs: u64,
         ranges: Vec<Window>,
         priority: Vec<u64>,
+        #[serde(default)]
+        response_latency: u64,
     },
 }
 
@@ -119,6 +121,7 @@ type Port = (usize, u64);
 pub(super) struct Plan {
     pub sources: Vec<Requestor>,
     pub port_order: Vec<usize>,
+    pub response_latency: u64,
     pub routes: Vec<Mount>,
 }
 
@@ -289,6 +292,7 @@ impl Graph {
                 inputs,
                 ranges,
                 priority,
+                ..
             } = &node.model
             {
                 node.check_router(*inputs, ranges, priority)?;
@@ -316,14 +320,19 @@ impl Graph {
 
         let mut routes = Vec::new();
         let mut port_order = Vec::new();
+        let mut response_latency = 0;
         if let Some(rid) = router {
             let router = &self.nodes[rid];
             let Model::Router {
-                ranges, priority, ..
+                ranges,
+                priority,
+                response_latency: latency,
+                ..
             } = &router.model
             else {
                 unreachable!()
             };
+            response_latency = *latency;
             for &id in &requestors {
                 for port in 0..self.nodes[id].port_count(Side::Output) {
                     let dst = outgoing[&(id, port)];
@@ -445,6 +454,7 @@ impl Graph {
             })
             .collect::<Result<_, ConfigError>>()?;
         Ok(Plan {
+            response_latency,
             sources,
             routes,
             port_order,

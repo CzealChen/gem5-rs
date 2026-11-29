@@ -138,9 +138,10 @@ def _node(model: _Model) -> dict[str, object]:
                     "allow_instruction_limit": difftest.allow_instruction_limit,
                 },
             }
-        case Router(inputs, ranges, priority):
+        case Router(inputs, ranges, priority, response_latency):
             return {
                 "kind": "router",
+                "response_latency": response_latency,
                 "inputs": inputs,
                 "ranges": [
                     {"start": window.start, "size_bytes": window.size_bytes}

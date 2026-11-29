@@ -175,6 +175,39 @@ def check_causes() -> None:
         raise AssertionError("Expected an overflowing event completion diagnostic")
 
 
+def check_out_of_order_returns() -> None:
+    for delay in (Tick(0), Tick(4)):
+        board = Board()
+        source = board.add(
+            Traffic([Read(Tick(0), Address(0), 1), Read(Tick(1), Address(8), 2)])
+        )
+        bus = board.add(
+            Router(
+                1,
+                [AddressRange(Address(0), 8), AddressRange(Address(8), 8)],
+                response_latency=delay,
+            )
+        )
+        slow = board.add(FixedRam(8, Tick(9), 1))
+        fast = board.add(FixedRam(8, Tick(2), 1))
+        board.connect(source.requests, bus.inputs[0])
+        board.connect(bus.outputs[0], slow.input)
+        board.connect(bus.outputs[1], fast.input)
+        machine = board.build()
+        run = machine.run(LIMIT)
+        assert [
+            (tx.id, tx.accepted_at, tx.completed_at, tx.data) for tx in run.transactions
+        ] == [
+            (1, 1, 3, bytes(2)),
+            (0, 0, 9, bytes(1)),
+        ]
+        assert run.final_tick == 9 + delay
+        before = machine.run(RunLimit(events=100, ticks=Tick(2 + delay)))
+        assert before.stats.accepted == 2 and not before.transactions
+        first = machine.run(RunLimit(events=100, ticks=Tick(3 + delay)))
+        assert [tx.id for tx in first.transactions] == [1]
+
+
 def check_traffic() -> None:
     assert experiment() == (10,), (
         "Single direct write completes after its 10-tick service"
@@ -235,6 +268,7 @@ def check_traffic() -> None:
 
 
 if __name__ == "__main__":
+    check_out_of_order_returns()
     check_traffic()
     check_graphs()
     check_initial_state()

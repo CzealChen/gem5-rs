@@ -119,6 +119,7 @@ class Router:
     inputs: int
     ranges: Sequence[AddressRange]
     priority: Sequence[int] | None = None
+    response_latency: Tick = Tick(0)
 
 
 @dataclass(frozen=True, slots=True)

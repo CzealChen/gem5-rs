@@ -54,6 +54,10 @@ enum Event {
         tx: usize,
         slot: Result<Slot, Fault>,
     },
+    RouterResponse {
+        tx: usize,
+        exit: Option<u64>,
+    },
     Respond {
         tx: usize,
         exit: Option<u64>,
@@ -68,6 +72,7 @@ pub struct System<'a> {
     additional_outputs: BTreeMap<(SourceId, usize), SourceId>,
     owners: BTreeMap<SourceId, SourceId>,
     clocks: BTreeMap<SourceId, crate::clock::CpuClock>,
+    response_latency: u64,
     ranks: BTreeMap<SourceId, usize>,
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
     routes: BTreeMap<u64, Mounted<'a>>,
@@ -94,6 +99,7 @@ impl<'a> System<'a> {
             additional_outputs: BTreeMap::new(),
             owners: BTreeMap::new(),
             clocks: BTreeMap::new(),
+            response_latency: 0,
             ranks,
             sources: BTreeMap::new(),
             routes: BTreeMap::new(),
@@ -103,6 +109,12 @@ impl<'a> System<'a> {
             exit_latched: false,
             stopping: None,
         })
+    }
+
+    /// Response transit time across the board's shared router.
+    pub fn with_response_latency(mut self, latency: crate::clock::Tick) -> Self {
+        self.response_latency = latency.0;
+        self
     }
 
     pub fn add_component(
@@ -324,6 +336,7 @@ impl<'a> System<'a> {
             events += 1;
             match event {
                 Event::Complete { tx, slot } => self.complete(tx, slot)?,
+                Event::RouterResponse { tx, exit } => self.schedule_delivery(at, tx, exit)?,
                 Event::Respond { tx, exit } => self.respond(tx, exit)?,
                 _ if self.stopping.is_some() => {}
                 Event::Private(id) => {
@@ -570,7 +583,23 @@ impl<'a> System<'a> {
         };
         record.completed_at = Some(at);
         record.result = Some(result);
-        let port = record.request.source;
+        if self.response_latency == 0 {
+            self.schedule_delivery(at, tx, exit)?;
+        } else {
+            self.queue.schedule_after(
+                self.response_latency,
+                RESPOND,
+                Event::RouterResponse { tx, exit },
+            )?;
+        }
+        if let Ok(slot) = slot {
+            self.schedule_arbitration(slot)?;
+        }
+        Ok(())
+    }
+
+    fn schedule_delivery(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
+        let port = self.transactions[tx].request.source;
         let owner = self.owners.get(&port).copied().unwrap_or(port);
         let delivery = if let Some(clock) = self.clocks.get(&owner) {
             clock
@@ -581,11 +610,7 @@ impl<'a> System<'a> {
             at
         };
         self.queue
-            .schedule(delivery, RESPOND, Event::Respond { tx, exit })?;
-        if let Ok(slot) = slot {
-            self.schedule_arbitration(slot)?;
-        }
-        Ok(())
+            .schedule(delivery, RESPOND, Event::Respond { tx, exit })
     }
 
     fn respond(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {

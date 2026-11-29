@@ -123,7 +123,8 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
     });
     let deliveries = DeliveryLog::default();
     let console = RefCell::new(Vec::new());
-    let mut machine = memory::System::new(plan.port_order.clone())?;
+    let mut machine = memory::System::new(plan.port_order.clone())?
+        .with_response_latency(crate::clock::Tick(plan.response_latency));
     for mount in &plan.routes {
         let mounted = match mount.target {
             MountTarget::Timer { base, latency, .. } => machine.add_target(
