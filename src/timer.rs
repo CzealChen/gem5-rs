@@ -81,7 +81,7 @@ impl Timer {
     }
     pub fn time(&self, at: u64) -> u64 {
         match self.clock {
-            Clock::Simulated(period) => at / period.get(),
+            Clock::Simulated(period) => at / period,
             Clock::Wall {
                 frequency_hz,
                 start,
