@@ -17,6 +17,7 @@ pub(crate) struct Link {
 
 #[derive(Clone)]
 pub(crate) struct Hop {
+    pub depth: usize,
     pub capacity: usize,
     pub forward: u64,
     pub response: u64,

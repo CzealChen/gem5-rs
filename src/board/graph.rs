@@ -573,6 +573,7 @@ impl Graph {
                 links.push(Link { range, next });
             }
             net.hops.push(Hop {
+                depth: 0,
                 capacity,
                 offer_limits: priority
                     .iter()
@@ -595,10 +596,13 @@ impl Graph {
             .enumerate()
             .filter_map(|(i, &d)| (d == 0).then_some(i))
             .collect();
+        let mut depth = vec![0; routers.len()];
         let mut visited = 0;
         while let Some(id) = ready.pop() {
             visited += 1;
+            net.hops[id].depth = depth[id];
             for next in net.hops[id].links.iter().filter_map(|link| link.next) {
+                depth[next.hop] = depth[next.hop].max(depth[id] + 1);
                 indegree[next.hop] -= 1;
                 if indegree[next.hop] == 0 {
                     ready.push(next.hop);

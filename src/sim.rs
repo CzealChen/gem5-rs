@@ -16,7 +16,7 @@ pub enum StopReason {
 }
 
 struct Entry<E> {
-    key: (u64, u8, u64),
+    key: (u64, usize, u64),
     event: E,
 }
 
@@ -60,6 +60,10 @@ impl<E> Queue<E> {
     }
 
     pub fn schedule(&mut self, at: u64, phase: u8, event: E) -> Result<(), String> {
+        self.schedule_phase(at, usize::from(phase), event)
+    }
+
+    pub(crate) fn schedule_phase(&mut self, at: u64, phase: usize, event: E) -> Result<(), String> {
         if at < self.now {
             return Err(format!(
                 "event tick {at} precedes current tick {}",

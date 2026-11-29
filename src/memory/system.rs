@@ -87,6 +87,7 @@ pub struct System<'a> {
     awakened: BTreeSet<usize>,
     paths: BTreeMap<usize, Vec<usize>>,
     ram_waiters: BTreeSet<usize>,
+    target_phase: usize,
     response_latency: u64,
     ranks: BTreeMap<SourceId, usize>,
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
@@ -119,6 +120,7 @@ impl<'a> System<'a> {
             awakened: BTreeSet::new(),
             paths: BTreeMap::new(),
             ram_waiters: BTreeSet::new(),
+            target_phase: usize::from(ARBITRATE),
             response_latency: 0,
             ranks,
             sources: BTreeMap::new(),
@@ -143,6 +145,7 @@ impl<'a> System<'a> {
             .iter()
             .map(|h| fabric::Arbiter::new(&h.offer_limits, h.capacity))
             .collect();
+        self.target_phase = usize::from(ARBITRATE) + network.hops.len() * 2;
         self.network = network;
         self
     }
@@ -150,8 +153,11 @@ impl<'a> System<'a> {
     fn schedule_hop(&mut self, hop: usize) -> Result<(), String> {
         if !self.arbiters[hop].scheduled {
             self.arbiters[hop].scheduled = true;
-            self.queue
-                .schedule(self.queue.now(), ARBITRATE, Event::HopGrant(hop))?;
+            self.queue.schedule_phase(
+                self.queue.now(),
+                usize::from(ARBITRATE) + 2 * self.network.hops[hop].depth,
+                Event::HopGrant(hop),
+            )?;
         }
         Ok(())
     }
@@ -184,9 +190,13 @@ impl<'a> System<'a> {
                 self.in_flight += 1;
             }
             self.paths.entry(tx).or_default().push(hop);
-            self.queue.schedule_after(
-                self.network.hops[hop].forward,
-                ARBITRATE,
+            let stage = &self.network.hops[hop];
+            let send_at = at
+                .checked_add(stage.forward)
+                .ok_or("interconnect forwarding tick overflow")?;
+            self.queue.schedule_phase(
+                send_at,
+                usize::from(ARBITRATE) + 2 * stage.depth + 1,
                 Event::Forward { hop, tx },
             )?;
         }
@@ -609,8 +619,11 @@ impl<'a> System<'a> {
         let lane = self.lane_mut(slot);
         if !lane.scheduled && !lane.pending.is_empty() {
             lane.scheduled = true;
-            self.queue
-                .schedule(self.queue.now(), ARBITRATE, Event::Arbitrate(slot))?;
+            self.queue.schedule_phase(
+                self.queue.now(),
+                self.target_phase,
+                Event::Arbitrate(slot),
+            )?;
         }
         Ok(())
     }

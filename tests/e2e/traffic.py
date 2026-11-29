@@ -248,6 +248,61 @@ def check_multihop() -> None:
     assert run.stats.rejected == run.stats.retries == 3
 
 
+def check_path_specific_returns() -> None:
+    # First request goes through both hops; second takes the fast branch at root.
+    for extra in (Tick(0), Tick(5)):
+        board = Board()
+        low, high = AddressRange(Address(0), 8), AddressRange(Address(8), 8)
+        source = board.add(
+            Traffic([Read(Tick(0), Address(0), 1), Read(Tick(1), Address(8), 2)])
+        )
+        root = board.add(
+            Interconnect(1, [low, high], capacity=2, response_latency=Tick(2))
+        )
+        leaf = board.add(Interconnect(1, [low], capacity=1, response_latency=extra))
+        fast = board.add(FixedRam(8, Tick(1), 1))
+        slow = board.add(FixedRam(8, Tick(9), 1))
+        board.connect(source.requests, root.inputs[0])
+        board.connect(root.outputs[0], leaf.inputs[0])
+        board.connect(leaf.outputs[0], slow.input)
+        board.connect(root.outputs[1], fast.input)
+        machine = board.build()
+        early = machine.run(RunLimit(events=100, ticks=Tick(4)))
+        assert early.stats.accepted == 2
+        assert [(tx.id, tx.data) for tx in early.transactions] == [(1, bytes(2))]
+        run = machine.run(LIMIT)
+        assert [(tx.id, tx.data) for tx in run.transactions] == [
+            (1, bytes(2)),
+            (0, bytes(1)),
+        ]
+        assert run.final_tick == 11 + extra
+
+
+def check_network_errors() -> None:
+    window = [AddressRange(Address(0), 8)]
+    board = Board()
+    a = board.add(Interconnect(1, window, capacity=1))
+    b = board.add(Interconnect(1, window, capacity=1))
+    board.connect(a.outputs[0], b.inputs[0])
+    board.connect(b.outputs[0], a.inputs[0])
+    expect_graph_error(board.build, "cycle")
+
+    board = Board()
+    source = board.add(
+        Traffic([Write(Tick(0), Address(7), b"XY"), Read(Tick(0), Address(7), 1)])
+    )
+    a = board.add(Interconnect(1, window, capacity=1, response_latency=Tick(2)))
+    b = board.add(Interconnect(1, window, capacity=1, response_latency=Tick(3)))
+    ram = board.add(FixedRam(8, Tick(1), 1))
+    board.connect(source.requests, a.inputs[0])
+    board.connect(a.outputs[0], b.inputs[0])
+    board.connect(b.outputs[0], ram.input)
+    run = board.build().run(LIMIT)
+    assert len(run.transactions) == 2 and run.transactions[0].fault is not None
+    assert run.transactions[1].data == bytes(1)
+    assert run.final_tick == 9  # root fault at 1+2, then read at 1+3+2
+
+
 def check_out_of_order_returns() -> None:
     for delay in (Tick(0), Tick(4)):
         board = Board()
@@ -341,6 +396,8 @@ def check_traffic() -> None:
 
 
 if __name__ == "__main__":
+    check_network_errors()
+    check_path_specific_returns()
     check_multihop()
     check_out_of_order_returns()
     check_traffic()
