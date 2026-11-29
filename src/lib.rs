@@ -1,4 +1,5 @@
 pub mod board;
+pub mod clock;
 pub mod console;
 pub mod cpu;
 pub mod difftest;
