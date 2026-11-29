@@ -78,6 +78,10 @@ enum Model {
         priority: Vec<u64>,
         #[serde(default)]
         response_latency: u64,
+        #[serde(default)]
+        capacity: Option<usize>,
+        #[serde(default)]
+        forward_latency: u64,
     },
 }
 
@@ -122,6 +126,7 @@ pub(super) struct Plan {
     pub sources: Vec<Requestor>,
     pub port_order: Vec<usize>,
     pub response_latency: u64,
+    pub network: memory::fabric::Network,
     pub routes: Vec<Mount>,
 }
 
@@ -285,7 +290,7 @@ impl Graph {
             }
         }
 
-        let mut router = None;
+        let mut routers = Vec::new();
         let mut requestors = Vec::new();
         for (id, node) in self.nodes.iter().enumerate() {
             if let Model::Router {
@@ -296,13 +301,7 @@ impl Graph {
             } = &node.model
             {
                 node.check_router(*inputs, ranges, priority)?;
-                if let Some(previous) = router.replace(id) {
-                    return Err(ConfigError::from(format!(
-                        "{} and {}: a board uses one router",
-                        self.nodes[previous].port(Side::Input, 0),
-                        node.port(Side::Input, 0)
-                    )));
-                }
+                routers.push(id);
             } else if node.is_requestor() {
                 requestors.push(id);
             }
@@ -321,7 +320,27 @@ impl Graph {
         let mut routes = Vec::new();
         let mut port_order = Vec::new();
         let mut response_latency = 0;
-        if let Some(rid) = router {
+        let mut network = memory::fabric::Network::default();
+        if routers.iter().any(|&r| {
+            matches!(
+                self.nodes[r].model,
+                Model::Router {
+                    capacity: Some(_),
+                    ..
+                }
+            )
+        }) {
+            network = self.network(&routers, &outgoing, &incoming, &requestors, &mut routes)?;
+            requestors.sort_by_key(|&id| (&self.nodes[id].name, id));
+            for &id in &requestors {
+                port_order.push(id);
+                if self.nodes[id].port_count(Side::Output) == 2 {
+                    port_order.push(self.nodes.len() + id);
+                }
+            }
+        } else if routers.len() > 1 {
+            return Err("use finite-capacity Interconnect for multi-hop boards".into());
+        } else if let Some(&rid) = routers.first() {
             let router = &self.nodes[rid];
             let Model::Router {
                 ranges,
@@ -454,11 +473,149 @@ impl Graph {
             })
             .collect::<Result<_, ConfigError>>()?;
         Ok(Plan {
+            network,
             response_latency,
             sources,
             routes,
             port_order,
         })
+    }
+
+    fn network(
+        &self,
+        routers: &[usize],
+        outgoing: &BTreeMap<Port, Port>,
+        incoming: &BTreeMap<Port, Port>,
+        sources: &[usize],
+        mounts: &mut Vec<Mount>,
+    ) -> Result<memory::fabric::Network, ConfigError> {
+        use memory::fabric::{Hop, Ingress, Link, Network};
+        let indices: BTreeMap<_, _> = routers
+            .iter()
+            .enumerate()
+            .map(|(i, &node)| (node, i))
+            .collect();
+        let ingress = |(node, port): Port| -> Result<Ingress, ConfigError> {
+            let Model::Router { priority, .. } = &self.nodes[node].model else {
+                return Err("network request outputs must enter an interconnect".into());
+            };
+            Ok(Ingress {
+                hop: indices[&node],
+                rank: priority
+                    .iter()
+                    .position(|&p| p == port)
+                    .expect("validated priority"),
+            })
+        };
+        let mut net = Network::default();
+        for &node in sources {
+            for port in 0..self.nodes[node].port_count(Side::Output) {
+                net.entries.insert(
+                    if port == 0 {
+                        node
+                    } else {
+                        self.nodes.len() + node
+                    },
+                    ingress(outgoing[&(node, port)])?,
+                );
+            }
+        }
+        let mut indegree = vec![0; routers.len()];
+        for &node in routers {
+            let Model::Router {
+                ranges,
+                priority,
+                capacity,
+                forward_latency,
+                response_latency,
+                ..
+            } = &self.nodes[node].model
+            else {
+                unreachable!()
+            };
+            let capacity = capacity
+                .filter(|&c| c > 0)
+                .ok_or("each interconnect in a buffered network needs positive capacity")?;
+            let mut links = Vec::new();
+            for (port, window) in ranges.iter().enumerate() {
+                let dest = outgoing[&(node, port as u64)];
+                let range = address_range(window.start, window.size_bytes)?;
+                let next = if let Model::Router {
+                    ranges: downstream, ..
+                } = &self.nodes[dest.0].model
+                {
+                    let next = ingress(dest)?;
+                    indegree[next.hop] += 1;
+                    let mut coverage = downstream
+                        .iter()
+                        .map(|w| address_range(w.start, w.size_bytes))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    coverage.sort_by_key(|r| r.start);
+                    let mut end = range.start;
+                    for child in coverage {
+                        if child.start <= end {
+                            end = end.max(child.end);
+                        }
+                    }
+                    if end < range.end {
+                        return Err(format!(
+                            "{}: window lacks downstream coverage",
+                            self.nodes[node].port(Side::Output, port as u64)
+                        )
+                        .into());
+                    }
+                    Some(next)
+                } else {
+                    let label = self.nodes[node].port(Side::Output, port as u64);
+                    mounts.push(self.nodes[dest.0].mount(Some((window, &label)))?);
+                    None
+                };
+                links.push(Link { range, next });
+            }
+            net.hops.push(Hop {
+                capacity,
+                offer_limits: priority
+                    .iter()
+                    .map(
+                        |input| match &self.nodes[incoming[&(node, *input)].0].model {
+                            Model::Traffic { operations } => operations.len(),
+                            Model::Rv64Core { .. } => 1,
+                            Model::Router { capacity, .. } => capacity.unwrap_or(0),
+                            _ => unreachable!("validated sender"),
+                        },
+                    )
+                    .collect(),
+                forward: *forward_latency,
+                response: *response_latency,
+                links,
+            });
+        }
+        let mut ready: Vec<_> = indegree
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &d)| (d == 0).then_some(i))
+            .collect();
+        let mut visited = 0;
+        while let Some(id) = ready.pop() {
+            visited += 1;
+            for next in net.hops[id].links.iter().filter_map(|link| link.next) {
+                indegree[next.hop] -= 1;
+                if indegree[next.hop] == 0 {
+                    ready.push(next.hop);
+                }
+            }
+        }
+        if visited != routers.len() {
+            return Err("interconnect request cycle".into());
+        }
+        mounts.sort_by_key(|m| m.range.start);
+        if mounts
+            .windows(2)
+            .any(|pair| pair[0].range.end > pair[1].range.start)
+        {
+            return Err("overlapping physical target windows".into());
+        }
+        Ok(net)
     }
 
     fn check_interrupts(&self) -> Result<(), ConfigError> {

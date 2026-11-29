@@ -10,6 +10,7 @@ from gem5rs import (
     ConfigurationError,
     DualBankRam,
     FixedRam,
+    Interconnect,
     Machine,
     Read,
     Router,
@@ -175,6 +176,78 @@ def check_causes() -> None:
         raise AssertionError("Expected an overflowing event completion diagnostic")
 
 
+def check_multihop() -> None:
+    window = [AddressRange(Address(0), 16)]
+    for banked in (False, True):
+        board = Board()
+        writers = [
+            board.add(
+                Traffic(
+                    [
+                        Write(Tick(0), Address(offset), value),
+                        Read(Tick(0), Address(offset), 1),
+                    ]
+                ),
+                name=name,
+            )
+            for name, offset, value in [("A", 0, b"A"), ("B", 8, b"B")]
+        ]
+        front = board.add(
+            Interconnect(
+                2, window, capacity=4, forward_latency=Tick(1), response_latency=Tick(2)
+            )
+        )
+        back = board.add(
+            Interconnect(
+                1, window, capacity=4, forward_latency=Tick(1), response_latency=Tick(3)
+            )
+        )
+        target = board.add(
+            DualBankRam(16, Tick(5), 8) if banked else FixedRam(16, Tick(5), 1)
+        )
+        for writer, ingress in zip(writers, front.inputs, strict=True):
+            board.connect(writer.requests, ingress)
+        board.connect(front.outputs[0], back.inputs[0])
+        board.connect(back.outputs[0], target.input)
+        run = board.build().run(RunLimit(events=200))
+        assert run.stop_reason == StopReason.IDLE
+        assert run.final_tick == (17 if banked else 27), run
+        assert len(run.transactions) == run.stats.accepted == 4
+        assert run.stats.reads == run.stats.writes == 2
+        assert all(tx.accepted_at == 0 for tx in run.transactions)
+        assert {(tx.source, tx.id): tx.data for tx in run.transactions} == {
+            ("A", 0): None,
+            ("B", 0): None,
+            ("A", 1): b"A",
+            ("B", 1): b"B",
+        }
+        if not banked:
+            assert run.stats.rejected == run.stats.retries == 6
+
+    # Three upstream buffers converge on one slot. Each source keeps its own ID 0.
+    board = Board()
+    downstream = board.add(
+        Interconnect(3, window, capacity=1, response_latency=Tick(2))
+    )
+    target = board.add(FixedRam(16, Tick(4), 1))
+    board.connect(downstream.outputs[0], target.input)
+    for i in range(3):
+        source = board.add(
+            Traffic([Write(Tick(0), Address(i), bytes([i]))]), name=str(i)
+        )
+        upstream = board.add(
+            Interconnect(1, window, capacity=1, response_latency=Tick(1))
+        )
+        board.connect(source.requests, upstream.inputs[0])
+        board.connect(upstream.outputs[0], downstream.inputs[i])
+    run = board.build().run(LIMIT)
+    assert [
+        (tx.source, tx.id, tx.accepted_at, tx.completed_at) for tx in run.transactions
+    ] == [("0", 0, 0, 4), ("1", 0, 0, 10), ("2", 0, 0, 16)]
+    assert run.final_tick == 19
+    assert run.stats.rejected == run.stats.retries == 3
+
+
 def check_out_of_order_returns() -> None:
     for delay in (Tick(0), Tick(4)):
         board = Board()
@@ -268,6 +341,7 @@ def check_traffic() -> None:
 
 
 if __name__ == "__main__":
+    check_multihop()
     check_out_of_order_returns()
     check_traffic()
     check_graphs()

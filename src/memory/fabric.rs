@@ -20,7 +20,7 @@ pub(crate) struct Hop {
     pub capacity: usize,
     pub forward: u64,
     pub response: u64,
-    pub inputs: usize,
+    pub offer_limits: Vec<usize>,
     pub links: Vec<Link>,
 }
 
@@ -33,6 +33,7 @@ pub(crate) struct Network {
 #[derive(Default)]
 struct Sender {
     offers: VecDeque<usize>,
+    limit: usize,
     rejected: bool,
 }
 
@@ -45,9 +46,15 @@ pub(crate) struct Arbiter {
 }
 
 impl Arbiter {
-    pub fn new(inputs: usize, capacity: usize) -> Self {
+    pub fn new(offer_limits: &[usize], capacity: usize) -> Self {
         Self {
-            senders: (0..inputs).map(|_| Sender::default()).collect(),
+            senders: offer_limits
+                .iter()
+                .map(|&limit| Sender {
+                    limit,
+                    ..Sender::default()
+                })
+                .collect(),
             next: 0,
             occupied: 0,
             capacity,
@@ -55,8 +62,13 @@ impl Arbiter {
         }
     }
 
-    pub fn offer(&mut self, rank: usize, tx: usize) {
-        self.senders[rank].offers.push_back(tx);
+    pub fn offer(&mut self, rank: usize, tx: usize) -> Result<(), String> {
+        let sender = &mut self.senders[rank];
+        if sender.offers.len() >= sender.limit {
+            return Err(format!("input {rank} exceeded its sender offer limit"));
+        }
+        sender.offers.push_back(tx);
+        Ok(())
     }
 
     /// A rejected head stays at its sender until a release wakes that input.
@@ -108,9 +120,9 @@ mod tests {
 
     #[test]
     fn retry_loser_keeps_the_same_offer_until_granted() {
-        let mut bus = Arbiter::new(3, 1);
+        let mut bus = Arbiter::new(&[1; 3], 1);
         for i in 0..3 {
-            bus.offer(i, i);
+            bus.offer(i, i).unwrap();
         }
         let mut attempts = Vec::new();
         assert_eq!(

@@ -122,6 +122,12 @@ class Router:
     response_latency: Tick = Tick(0)
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Interconnect(Router):
+    capacity: int
+    forward_latency: Tick = Tick(0)
+
+
 @dataclass(frozen=True, slots=True)
 class RequestOut:
     _graph_id: int

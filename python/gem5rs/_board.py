@@ -13,6 +13,7 @@ from ._types import (
     DualBankRam,
     Exit,
     FixedRam,
+    Interconnect,
     InterruptIn,
     InterruptOut,
     MachineTimer,
@@ -142,6 +143,14 @@ def _node(model: _Model) -> dict[str, object]:
             return {
                 "kind": "router",
                 "response_latency": response_latency,
+                **(
+                    {
+                        "capacity": model.capacity,
+                        "forward_latency": model.forward_latency,
+                    }
+                    if isinstance(model, Interconnect)
+                    else {}
+                ),
                 "inputs": inputs,
                 "ranges": [
                     {"start": window.start, "size_bytes": window.size_bytes}

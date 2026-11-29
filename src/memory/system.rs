@@ -46,6 +46,16 @@ pub trait PrivateComponent {
 }
 
 enum Event {
+    HopGrant(usize),
+    Forward {
+        hop: usize,
+        tx: usize,
+    },
+    Return {
+        hop: usize,
+        tx: usize,
+        exit: Option<u64>,
+    },
     Private(usize),
     Wake(SourceId),
     Arrival(Request),
@@ -72,6 +82,11 @@ pub struct System<'a> {
     additional_outputs: BTreeMap<(SourceId, usize), SourceId>,
     owners: BTreeMap<SourceId, SourceId>,
     clocks: BTreeMap<SourceId, crate::clock::CpuClock>,
+    network: fabric::Network,
+    arbiters: Vec<fabric::Arbiter>,
+    awakened: BTreeSet<usize>,
+    paths: BTreeMap<usize, Vec<usize>>,
+    ram_waiters: BTreeSet<usize>,
     response_latency: u64,
     ranks: BTreeMap<SourceId, usize>,
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
@@ -99,6 +114,11 @@ impl<'a> System<'a> {
             additional_outputs: BTreeMap::new(),
             owners: BTreeMap::new(),
             clocks: BTreeMap::new(),
+            network: fabric::Network::default(),
+            arbiters: Vec::new(),
+            awakened: BTreeSet::new(),
+            paths: BTreeMap::new(),
+            ram_waiters: BTreeSet::new(),
             response_latency: 0,
             ranks,
             sources: BTreeMap::new(),
@@ -115,6 +135,103 @@ impl<'a> System<'a> {
     pub fn with_response_latency(mut self, latency: crate::clock::Tick) -> Self {
         self.response_latency = latency.0;
         self
+    }
+
+    pub(crate) fn with_network(mut self, network: fabric::Network) -> Self {
+        self.arbiters = network
+            .hops
+            .iter()
+            .map(|h| fabric::Arbiter::new(&h.offer_limits, h.capacity))
+            .collect();
+        self.network = network;
+        self
+    }
+
+    fn schedule_hop(&mut self, hop: usize) -> Result<(), String> {
+        if !self.arbiters[hop].scheduled {
+            self.arbiters[hop].scheduled = true;
+            self.queue
+                .schedule(self.queue.now(), ARBITRATE, Event::HopGrant(hop))?;
+        }
+        Ok(())
+    }
+
+    fn offer(&mut self, input: fabric::Ingress, tx: usize) -> Result<(), String> {
+        self.arbiters[input.hop].offer(input.rank, tx)?;
+        self.schedule_hop(input.hop)
+    }
+
+    fn grant_hop(&mut self, hop: usize) -> Result<(), String> {
+        let at = self.queue.now();
+        let grants =
+            self.arbiters[hop].arbitrate(self.awakened.remove(&hop), |tx, retry, accepted| {
+                let record = &mut self.transactions[tx];
+                if retry {
+                    record.retries.push(at);
+                }
+                if !accepted || record.accepted_at.is_none() {
+                    record.attempts.push(at);
+                }
+            });
+        for tx in grants {
+            let record = &mut self.transactions[tx];
+            if record.accepted_at.is_none() {
+                if self.stopping.is_some() {
+                    self.release_hop(hop)?;
+                    continue;
+                }
+                record.accepted_at = Some(at);
+                self.in_flight += 1;
+            }
+            self.paths.entry(tx).or_default().push(hop);
+            self.queue.schedule_after(
+                self.network.hops[hop].forward,
+                ARBITRATE,
+                Event::Forward { hop, tx },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn forward(&mut self, hop: usize, tx: usize) -> Result<(), String> {
+        let req = &self.transactions[tx].request;
+        let next = range_end(req.address, req.operation.size()).and_then(|end| {
+            let link = self.network.hops[hop]
+                .links
+                .iter()
+                .find(|l| l.range.contains(&req.address))
+                .ok_or(Fault::Unmapped)?;
+            if !link.range.contains(&end) {
+                return Err(Fault::CrossesRoute);
+            }
+            Ok(link.next)
+        });
+        match next {
+            Ok(Some(input)) => self.offer(input, tx),
+            Ok(None) => self.enqueue_target(tx, self.slot(req)),
+            Err(fault) => self.accept(tx, Err(fault), 1),
+        }
+    }
+
+    fn release_hop(&mut self, hop: usize) -> Result<(), String> {
+        if self.arbiters[hop].release() {
+            self.awakened.insert(hop);
+            self.schedule_hop(hop)?;
+        }
+        Ok(())
+    }
+
+    fn return_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
+        if let Some(hop) = self.paths.get_mut(&tx).and_then(Vec::pop) {
+            self.queue.schedule_after(
+                self.network.hops[hop].response,
+                RESPOND,
+                Event::Return { hop, tx, exit },
+            )
+        } else {
+            self.paths.remove(&tx);
+            self.schedule_delivery(self.queue.now(), tx, exit)
+        }
     }
 
     pub fn add_component(
@@ -335,6 +452,13 @@ impl<'a> System<'a> {
             tick = at;
             events += 1;
             match event {
+                Event::HopGrant(hop) => self.grant_hop(hop)?,
+                Event::Forward { hop, tx } => self.forward(hop, tx)?,
+                Event::Return { hop, tx, exit } => {
+                    self.release_hop(hop)?;
+                    self.return_response(tx, exit)?;
+                }
+                Event::Arbitrate(slot) if !self.network.hops.is_empty() => self.arbitrate(slot)?,
                 Event::Complete { tx, slot } => self.complete(tx, slot)?,
                 Event::RouterResponse { tx, exit } => self.schedule_delivery(at, tx, exit)?,
                 Event::Respond { tx, exit } => self.respond(tx, exit)?,
@@ -439,7 +563,7 @@ impl<'a> System<'a> {
                 request.source, request.id
             ));
         }
-        let slot = self.slot(&request);
+        let port = request.source;
         let tx = self.transactions.len();
         self.transactions.push(Transaction {
             request,
@@ -450,6 +574,13 @@ impl<'a> System<'a> {
             completed_at: None,
             result: None,
         });
+        if let Some(&input) = self.network.entries.get(&port) {
+            return self.offer(input, tx);
+        }
+        self.enqueue_target(tx, self.slot(&self.transactions[tx].request))
+    }
+
+    fn enqueue_target(&mut self, tx: usize, slot: Result<Slot, Fault>) -> Result<(), String> {
         match slot {
             Ok(slot) => {
                 if slot.lane >= self.routes[&slot.base].lanes.len() {
@@ -462,7 +593,9 @@ impl<'a> System<'a> {
                 self.schedule_arbitration(slot)
             }
             Err(fault) => {
-                self.transactions[tx].attempts.push(self.queue.now());
+                if self.transactions[tx].accepted_at.is_none() {
+                    self.transactions[tx].attempts.push(self.queue.now());
+                }
                 self.accept(tx, Err(fault), 1)
             }
         }
@@ -493,13 +626,19 @@ impl<'a> System<'a> {
         let mut blocked = Vec::new();
         for tx in std::mem::take(&mut lane.pending) {
             let record = &mut self.transactions[tx];
-            if record.attempts.is_empty() || retry_waiters {
-                if !record.attempts.is_empty() {
+            let retry = self.ram_waiters.contains(&tx);
+            if !retry || retry_waiters {
+                if retry {
                     record.retries.push(at);
                 }
                 record.attempts.push(at);
+                self.ram_waiters.insert(tx);
                 ready
-                    .entry(self.ranks[&record.request.source])
+                    .entry(if self.network.hops.is_empty() {
+                        self.ranks[&record.request.source]
+                    } else {
+                        0
+                    })
                     .or_default()
                     .push_back(tx);
             } else {
@@ -528,6 +667,10 @@ impl<'a> System<'a> {
         lane.next_port = cursor;
         lane.occupied += accepted.len();
         for tx in accepted {
+            self.ram_waiters.remove(&tx);
+            if self.transactions[tx].accepted_at.is_some() {
+                self.transactions[tx].attempts.pop();
+            }
             let request = &self.transactions[tx].request;
             let offset = (request.address - slot.base) as usize;
             let latency = self.routes[&slot.base]
@@ -545,8 +688,10 @@ impl<'a> System<'a> {
             .ok_or_else(|| format!("completion tick overflow at {at}"))?;
         self.queue
             .schedule(complete_at, COMPLETE, Event::Complete { tx, slot })?;
-        self.transactions[tx].accepted_at = Some(at);
-        self.in_flight += 1;
+        if self.transactions[tx].accepted_at.is_none() {
+            self.transactions[tx].accepted_at = Some(at);
+            self.in_flight += 1;
+        }
         if let Ok(slot) = slot {
             let request = &self.transactions[tx].request;
             self.routes.get_mut(&slot.base).unwrap().target.accepted(
@@ -583,7 +728,9 @@ impl<'a> System<'a> {
         };
         record.completed_at = Some(at);
         record.result = Some(result);
-        if self.response_latency == 0 {
+        if self.paths.contains_key(&tx) {
+            self.return_response(tx, exit)?;
+        } else if self.response_latency == 0 {
             self.schedule_delivery(at, tx, exit)?;
         } else {
             self.queue.schedule_after(

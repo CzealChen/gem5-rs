@@ -1,5 +1,6 @@
 //! Event-driven transactions shared by request sources and memory targets.
 
+pub(crate) mod fabric;
 use std::num::NonZeroU64;
 
 pub type SourceId = usize;
