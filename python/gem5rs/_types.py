@@ -88,7 +88,7 @@ class DifftestConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class Rv64Core:
+class _CoreConfig:
     elf: bytes
     stack_pointer: Address
     cycle: Tick = Tick(1)
@@ -96,6 +96,16 @@ class Rv64Core:
     stack_bytes: int = 16
     difftest: DifftestConfig | None = None
     machine_mode: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class BlockingCore(_CoreConfig):
+    """Single-outstanding core with clocked, separate instruction/data ports."""
+
+
+@dataclass(frozen=True, slots=True)
+class Rv64Core(_CoreConfig):
+    """Legacy single-port timing reference for migration tests."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +156,13 @@ class InterruptIn:
 
 @dataclass(frozen=True, slots=True)
 class CoreHandle(RequestorHandle):
+    timer_interrupt: InterruptIn
+
+
+@dataclass(frozen=True, slots=True)
+class BlockingCoreHandle:
+    ifetch: RequestOut
+    daccess: RequestOut
     timer_interrupt: InterruptIn
 
 

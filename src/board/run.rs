@@ -12,15 +12,18 @@ type DeliveryLog = RefCell<Vec<(usize, u64)>>;
 
 struct Observe<'a, S> {
     source: S,
-    deliveries: &'a DeliveryLog,
+    deliveries: Option<&'a DeliveryLog>,
+    split: bool,
 }
 
 impl<S: memory::Source> memory::Source for Observe<'_, S> {
+    fn output(&self, operation: &memory::Operation) -> usize {
+        usize::from(self.split && !matches!(operation, memory::Operation::Fetch { .. }))
+    }
+
     fn on_event(&mut self, at: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
-        if let memory::SourceEvent::Response(response) = &event {
-            self.deliveries
-                .borrow_mut()
-                .push((response.source, response.id));
+        if let (Some(log), memory::SourceEvent::Response(response)) = (self.deliveries, &event) {
+            log.borrow_mut().push((response.source, response.id));
         }
         self.source.on_event(at, event)
     }
@@ -113,7 +116,7 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
     }
     let deliveries = DeliveryLog::default();
     let console = RefCell::new(Vec::new());
-    let mut machine = memory::System::new(plan.sources.iter().map(|req| req.id).collect())?;
+    let mut machine = memory::System::new(plan.port_order.clone())?;
     for mount in &plan.routes {
         let mounted = match mount.target {
             MountTarget::Timer { base, latency, .. } => machine.add_target(
@@ -147,7 +150,11 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
     let names = plan
         .sources
         .iter()
-        .map(|req| (req.id, req.name.as_str()))
+        .flat_map(|req| {
+            std::iter::once(req.id)
+                .chain(req.data_port)
+                .map(|id| (id, req.name.as_str()))
+        })
         .collect::<BTreeMap<_, _>>();
     let mut core_source = cpu.as_mut();
     for req in &plan.sources {
@@ -159,11 +166,12 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
                     first_at,
                     Observe {
                         source: Traffic(operations.clone()),
-                        deliveries: &deliveries,
+                        deliveries: trace.then_some(&deliveries),
+                        split: req.data_port.is_some(),
                     },
                 )
             }
-            Source::Core { image, .. } => {
+            Source::Core { image, cycle, .. } => {
                 for segment in &image.segments {
                     // RAM starts zeroed and validated ELF segments are disjoint.
                     machine
@@ -173,14 +181,25 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
                             location: req.label.clone(),
                         })?;
                 }
-                machine.add_source(
-                    req.id,
-                    0,
-                    Observe {
-                        source: core_source.take().unwrap(),
-                        deliveries: &deliveries,
-                    },
-                )
+                machine
+                    .add_source(
+                        req.id,
+                        0,
+                        Observe {
+                            source: core_source.take().unwrap(),
+                            deliveries: trace.then_some(&deliveries),
+                            split: req.data_port.is_some(),
+                        },
+                    )
+                    .and_then(|()| {
+                        if let Some(port) = req.data_port {
+                            machine.bind_output(req.id, 1, port)?;
+                            let clock = crate::clock::CpuClock::new(crate::clock::Tick(*cycle))
+                                .expect("validated period");
+                            machine.set_input_clock(req.id, clock)?;
+                        }
+                        Ok(())
+                    })
             }
         };
         registration

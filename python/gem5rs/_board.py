@@ -7,6 +7,8 @@ from typing import Protocol, overload
 
 from . import _native
 from ._types import (
+    BlockingCore,
+    BlockingCoreHandle,
     CoreHandle,
     DualBankRam,
     Exit,
@@ -29,6 +31,7 @@ from ._types import (
     TimerHandle,
     Traffic,
     Write,
+    _CoreConfig,
 )
 from ._wire import decode_result
 
@@ -38,11 +41,14 @@ type _Model = (
     | DualBankRam
     | Exit
     | SimpleUart
+    | BlockingCore
     | Rv64Core
     | Router
     | MachineTimer
 )
-type _Handle = RequestorHandle | TargetHandle | RouterHandle | TimerHandle
+type _Handle = (
+    BlockingCoreHandle | RequestorHandle | TargetHandle | RouterHandle | TimerHandle
+)
 
 _graph_ids = count(1)
 
@@ -105,11 +111,12 @@ def _node(model: _Model) -> dict[str, object]:
                 "clock": clock_config,
                 "latency": latency,
             }
-        case Rv64Core(
+        case _CoreConfig(
             elf, stack_pointer, cycle, experiment, stack_bytes, difftest, machine_mode
         ):
             return {
                 "kind": "rv64_core",
+                "split_ports": isinstance(model, BlockingCore),
                 "machine_mode": machine_mode,
                 "elf": list(elf),
                 "stack_pointer": stack_pointer,
@@ -162,6 +169,11 @@ class Board:
     def add(self, model: Traffic, *, name: str | None = None) -> RequestorHandle: ...
 
     @overload
+    def add(
+        self, model: BlockingCore, *, name: str | None = None
+    ) -> BlockingCoreHandle: ...
+
+    @overload
     def add(self, model: Rv64Core, *, name: str | None = None) -> CoreHandle: ...
 
     @overload
@@ -185,7 +197,13 @@ class Board:
         node["name"] = f"{node['kind']}[{index}]" if name is None else name
         graph_id = self._graph_id
         handle: _Handle
-        if isinstance(model, Rv64Core):
+        if isinstance(model, BlockingCore):
+            handle = BlockingCoreHandle(
+                RequestOut(graph_id, index, 0),
+                RequestOut(graph_id, index, 1),
+                InterruptIn(graph_id, index, 0),
+            )
+        elif isinstance(model, Rv64Core):
             handle = CoreHandle(
                 RequestOut(graph_id, index, 0), InterruptIn(graph_id, index, 0)
             )

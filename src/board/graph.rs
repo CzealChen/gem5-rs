@@ -34,6 +34,8 @@ enum Model {
         operations: Vec<Value>,
     },
     Rv64Core {
+        #[serde(default)]
+        split_ports: bool,
         elf: Vec<u8>,
         stack_pointer: u64,
         cycle: u64,
@@ -116,6 +118,7 @@ type Port = (usize, u64);
 
 pub(super) struct Plan {
     pub sources: Vec<Requestor>,
+    pub port_order: Vec<usize>,
     pub routes: Vec<Mount>,
 }
 
@@ -124,6 +127,7 @@ pub(super) struct Requestor {
     pub name: String,
     pub label: String,
     pub source: Source,
+    pub data_port: Option<usize>,
 }
 
 pub(super) enum Source {
@@ -311,6 +315,7 @@ impl Graph {
         }
 
         let mut routes = Vec::new();
+        let mut port_order = Vec::new();
         if let Some(rid) = router {
             let router = &self.nodes[rid];
             let Model::Router {
@@ -320,20 +325,28 @@ impl Graph {
                 unreachable!()
             };
             for &id in &requestors {
-                let dst = outgoing[&(id, 0)];
-                if dst.0 != rid {
-                    return Err(ConfigError::from(format!(
-                        "{} connects to {}; all requestors on this board must enter {}",
-                        self.nodes[id].port(Side::Output, 0),
-                        self.label(dst, Side::Input),
-                        router.name
-                    )));
+                for port in 0..self.nodes[id].port_count(Side::Output) {
+                    let dst = outgoing[&(id, port)];
+                    if dst.0 != rid {
+                        return Err(ConfigError::from(format!(
+                            "{} connects to {}; all requestors on this board must enter {}",
+                            self.nodes[id].port(Side::Output, port),
+                            self.label(dst, Side::Input),
+                            router.name
+                        )));
+                    }
                 }
             }
-            requestors = priority
-                .iter()
-                .map(|&index| incoming[&(rid, index)].0)
-                .collect();
+            requestors.clear();
+            for index in priority {
+                let (node, port) = incoming[&(rid, *index)];
+                if port == 0 {
+                    requestors.push(node);
+                    port_order.push(node);
+                } else {
+                    port_order.push(self.nodes.len() + node);
+                }
+            }
             for (index, window) in ranges.iter().enumerate() {
                 let dst = outgoing[&(rid, index as u64)];
                 let label = router.port(Side::Output, index as u64);
@@ -354,6 +367,10 @@ impl Graph {
                     self.nodes[other].port(Side::Output, 0)
                 )));
             }
+            if self.nodes[id].port_count(Side::Output) > 1 {
+                return Err("split request ports must enter a shared router".into());
+            }
+            port_order.push(id);
             routes.push(self.nodes[outgoing[&(id, 0)].0].mount(None)?);
         }
 
@@ -385,6 +402,7 @@ impl Graph {
                         stack_bytes,
                         difftest,
                         machine_mode,
+                        ..
                     } => {
                         if std::mem::replace(&mut has_core, true) {
                             return Err(ConfigError::from(format!(
@@ -418,13 +436,19 @@ impl Graph {
                 };
                 Ok(Requestor {
                     id,
+                    data_port: (node.port_count(Side::Output) == 2)
+                        .then_some(self.nodes.len() + id),
                     name: node.name.clone(),
                     label,
                     source,
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
-        Ok(Plan { sources, routes })
+        Ok(Plan {
+            sources,
+            routes,
+            port_order,
+        })
     }
 
     fn check_interrupts(&self) -> Result<(), ConfigError> {
@@ -485,6 +509,12 @@ impl Node {
         match (&self.model, side) {
             (Model::Router { inputs, .. }, Side::Input) => *inputs,
             (Model::Router { ranges, .. }, Side::Output) => ranges.len() as u64,
+            (
+                Model::Rv64Core {
+                    split_ports: true, ..
+                },
+                Side::Output,
+            ) => 2,
             (_, Side::Input) => u64::from(!self.is_requestor()),
             (_, Side::Output) => u64::from(self.is_requestor()),
         }
@@ -495,6 +525,20 @@ impl Node {
         match (&self.model, side, index) {
             (Model::Router { .. }, Side::Input, i) => format!("{name}.inputs[{i}]"),
             (Model::Router { .. }, Side::Output, i) => format!("{name}.outputs[{i}]"),
+            (
+                Model::Rv64Core {
+                    split_ports: true, ..
+                },
+                Side::Output,
+                0,
+            ) => format!("{name}.ifetch"),
+            (
+                Model::Rv64Core {
+                    split_ports: true, ..
+                },
+                Side::Output,
+                1,
+            ) => format!("{name}.daccess"),
             (_, Side::Input, 0) if !self.is_requestor() => format!("{name}.input"),
             (_, Side::Output, 0) if self.is_requestor() => format!("{name}.requests"),
             (_, Side::Input, i) => format!("{name}.input[{i}]"),

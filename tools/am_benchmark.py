@@ -18,6 +18,7 @@ from gem5rs import (
     Address,
     AddressRange,
     BareMetalPlatform,
+    BlockingCore,
     Board,
     DifftestConfig,
     ExperimentConfig,
@@ -26,7 +27,6 @@ from gem5rs import (
     Router,
     RunLimit,
     RunResult,
-    Rv64Core,
     SimpleUart,
     SimulatedTimerClock,
     SimulationError,
@@ -273,7 +273,7 @@ def run_guest(
 ) -> RunResult:
     board = Board()
     core = board.add(
-        Rv64Core(
+        BlockingCore(
             elf=elf,
             stack_pointer=platform.stack_top,
             cycle=platform.cpu_period,
@@ -301,8 +301,9 @@ def run_guest(
     ranges = [platform.ram, platform.console]
     if platform.timer is not None:
         ranges.append(platform.timer)
-    router = board.add(Router(1, ranges), name="bus")
-    board.connect(core.requests, router.inputs[0])
+    router = board.add(Router(2, ranges), name="bus")
+    board.connect(core.ifetch, router.inputs[0])
+    board.connect(core.daccess, router.inputs[1])
     board.connect(router.outputs[0], ram.input)
     board.connect(router.outputs[1], uart.input)
     if platform.timer is not None:

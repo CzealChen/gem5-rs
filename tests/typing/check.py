@@ -85,6 +85,12 @@ def main() -> None:
         corrected = corrected.replace(
             "connect(timer.interrupt,", "connect(core.requests,"
         )
+        corrected = corrected.replace(
+            "split.ifetch, split.daccess", "split.ifetch, ram.input"
+        )
+        corrected = corrected.replace(
+            "split.daccess, split.ifetch", "split.daccess, banks.input"
+        )
         case.write_text(corrected, encoding="utf-8")
         _check_clean(_mypy(mypy, interpreter, case))
 

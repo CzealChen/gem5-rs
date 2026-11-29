@@ -75,10 +75,19 @@ pub enum SourceAction {
 /// A request producer driven by its timers and transaction responses.
 /// The machine holds each sent request until it is accepted and completed.
 pub trait Source {
+    /// Local output number used for this request.
+    fn output(&self, _operation: &Operation) -> usize {
+        0
+    }
+
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction>;
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn output(&self, operation: &Operation) -> usize {
+        (**self).output(operation)
+    }
+
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         (**self).on_event(at, event)
     }

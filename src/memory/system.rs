@@ -64,6 +64,9 @@ pub struct System<'a> {
     queue: Queue<Event>,
     private: Vec<Box<dyn PrivateComponent + 'a>>,
     starts: BTreeMap<String, (u64, usize)>,
+    additional_outputs: BTreeMap<(SourceId, usize), SourceId>,
+    owners: BTreeMap<SourceId, SourceId>,
+    clocks: BTreeMap<SourceId, crate::clock::CpuClock>,
     ranks: BTreeMap<SourceId, usize>,
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
     routes: BTreeMap<u64, Mounted<'a>>,
@@ -86,6 +89,9 @@ impl<'a> System<'a> {
             queue: Queue::new(),
             private: Vec::new(),
             starts: BTreeMap::new(),
+            additional_outputs: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            clocks: BTreeMap::new(),
             ranks,
             sources: BTreeMap::new(),
             routes: BTreeMap::new(),
@@ -121,11 +127,43 @@ impl<'a> System<'a> {
         if !self.ranks.contains_key(&id) {
             return Err(format!("source {id} has no request port"));
         }
-        if self.sources.contains_key(&id) {
+        if self.sources.contains_key(&id) || self.owners.contains_key(&id) {
             return Err(format!("source {id} is already registered"));
         }
         self.queue.schedule(first_at, SOURCE, Event::Wake(id))?;
         self.sources.insert(id, Box::new(source));
+        Ok(())
+    }
+
+    pub fn bind_output(
+        &mut self,
+        owner: SourceId,
+        index: usize,
+        port: SourceId,
+    ) -> Result<(), String> {
+        if index == 0
+            || !self.sources.contains_key(&owner)
+            || !self.ranks.contains_key(&port)
+            || self.sources.contains_key(&port)
+            || self.owners.contains_key(&port)
+            || self.additional_outputs.contains_key(&(owner, index))
+        {
+            return Err(format!("invalid output {owner}.{index} for port {port}"));
+        }
+        self.additional_outputs.insert((owner, index), port);
+        self.owners.insert(port, owner);
+        Ok(())
+    }
+
+    pub fn set_input_clock(
+        &mut self,
+        owner: SourceId,
+        clock: crate::clock::CpuClock,
+    ) -> Result<(), String> {
+        if !self.sources.contains_key(&owner) {
+            return Err(format!("unknown source {owner}"));
+        }
+        self.clocks.insert(owner, clock);
         Ok(())
     }
 
@@ -247,7 +285,11 @@ impl<'a> System<'a> {
     }
 
     pub fn run(mut self, limits: RunLimits) -> Result<RunResult, String> {
-        if let Some(id) = self.ranks.keys().find(|id| !self.sources.contains_key(id)) {
+        if let Some(id) = self
+            .ranks
+            .keys()
+            .find(|id| !self.sources.contains_key(id) && !self.owners.contains_key(id))
+        {
             return Err(format!("request port for source {id} is unbound"));
         }
         for (_, (first, id)) in std::mem::take(&mut self.starts) {
@@ -337,16 +379,27 @@ impl<'a> System<'a> {
                     id: tx,
                     address,
                     operation,
-                } => self.queue.schedule(
-                    at,
-                    SOURCE,
-                    Event::Arrival(Request {
-                        source: id,
-                        id: tx,
-                        address,
-                        operation,
-                    }),
-                )?,
+                } => {
+                    let index = self.sources[&id].output(&operation);
+                    let port = if index == 0 {
+                        id
+                    } else {
+                        *self
+                            .additional_outputs
+                            .get(&(id, index))
+                            .ok_or_else(|| format!("unbound output {id}.{index}"))?
+                    };
+                    self.queue.schedule(
+                        at,
+                        SOURCE,
+                        Event::Arrival(Request {
+                            source: port,
+                            id: tx,
+                            address,
+                            operation,
+                        }),
+                    )?;
+                }
                 SourceAction::WakeAt(at) => self.queue.schedule(at, SOURCE, Event::Wake(id))?,
                 SourceAction::Stop(reason) => {
                     self.stopping = Some(StopReason::SourceStopped { source: id, reason });
@@ -512,8 +565,18 @@ impl<'a> System<'a> {
         };
         record.completed_at = Some(at);
         record.result = Some(result);
+        let port = record.request.source;
+        let owner = self.owners.get(&port).copied().unwrap_or(port);
+        let delivery = if let Some(clock) = self.clocks.get(&owner) {
+            clock
+                .edge_at_or_after(crate::clock::Tick(at))
+                .ok_or("response edge tick overflow")?
+                .0
+        } else {
+            at
+        };
         self.queue
-            .schedule(at, RESPOND, Event::Respond { tx, exit })?;
+            .schedule(delivery, RESPOND, Event::Respond { tx, exit })?;
         if let Ok(slot) = slot {
             self.schedule_arbitration(slot)?;
         }
@@ -527,17 +590,22 @@ impl<'a> System<'a> {
             id: record.request.id,
             result: record.result.clone().unwrap(),
         };
+        let owner = self
+            .owners
+            .get(&response.source)
+            .copied()
+            .unwrap_or(response.source);
         self.live.remove(&(response.source, response.id));
         self.in_flight -= 1;
         if let Some(code) = exit {
             self.sources
-                .get_mut(&response.source)
+                .get_mut(&owner)
                 .unwrap()
                 .on_event(self.queue.now(), SourceEvent::Response(response));
             self.stopping = Some(StopReason::Exit(code));
             Ok(())
         } else {
-            self.notify(response.source, SourceEvent::Response(response))
+            self.notify(owner, SourceEvent::Response(response))
         }
     }
 }

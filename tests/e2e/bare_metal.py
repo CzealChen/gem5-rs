@@ -8,10 +8,12 @@ from gem5rs import (
     AccessKind,
     Address,
     AddressRange,
+    BlockingCore,
     Board,
     Exit,
     FixedRam,
     Machine,
+    RequestOut,
     Router,
     RunLimit,
     RunResult,
@@ -35,23 +37,31 @@ CYCLE = Tick(2)
 EXIT_LATENCY = Tick(1)
 
 
-def build(elf: bytes, latency: Tick, cycle: Tick = CYCLE) -> Machine:
+def build(
+    elf: bytes, latency: Tick, cycle: Tick = CYCLE, *, split: bool = False
+) -> Machine:
     board = Board()
-    cpu = board.add(
-        Rv64Core(elf, Address(RAM_BASE + RAM_SIZE - 16), cycle), name="core"
-    )
+    stack = Address(RAM_BASE + RAM_SIZE - 16)
+    outputs: tuple[RequestOut, ...]
+    if split:
+        core = board.add(BlockingCore(elf, stack, cycle), name="core")
+        outputs = (core.ifetch, core.daccess)
+    else:
+        legacy = board.add(Rv64Core(elf, stack, cycle), name="core")
+        outputs = (legacy.requests,)
     ram = board.add(FixedRam(RAM_SIZE, latency, capacity=1), name="ram")
     exit_port = board.add(Exit(Address(EXIT_ADDRESS), width_bytes=4), name="exit")
     router = board.add(
         Router(
-            1,
+            len(outputs),
             [
                 AddressRange(Address(RAM_BASE), RAM_SIZE),
                 AddressRange(Address(EXIT_ADDRESS), 4),
             ],
         )
     )
-    board.connect(cpu.requests, router.inputs[0])
+    for output, ingress in zip(outputs, router.inputs, strict=True):
+        board.connect(output, ingress)
     board.connect(router.outputs[0], ram.input)
     board.connect(router.outputs[1], exit_port.input)
     return board.build()
@@ -180,6 +190,12 @@ def check_elf(path: Path, expected_ticks: tuple[int, int]) -> None:
     elf = path.read_bytes()
     runs: list[RunResult] = []
     for latency in (Tick(3), Tick(7)):
+        aligned = build(elf, latency, Tick(1), split=True).run(LIMIT)
+        assert aligned == build(elf, latency, Tick(1)).run(LIMIT)
+        rounded = build(elf, latency, split=True).run(LIMIT)
+        assert compare_trace(reference, architectural_trace(rounded)) is None
+        assert all(commit.at % CYCLE == 0 for commit in rounded.commits)
+        assert rounded.commits[0].at == ((latency + CYCLE - 1) // CYCLE + 1) * CYCLE
         machine = build(elf, latency)
         run = machine.run(LIMIT)
         runs.append(run)
