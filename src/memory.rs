@@ -177,8 +177,30 @@ pub struct Transaction {
     pub result: Option<ResponseResult>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct TransactionStats {
+    pub accepted: u64,
+    pub rejected: u64,
+    pub retries: u64,
+    pub fetches: u64,
+    pub reads: u64,
+    pub writes: u64,
+}
+
+impl TransactionStats {
+    fn accept(&mut self, operation: &Operation) {
+        self.accepted += 1;
+        match operation {
+            Operation::Fetch { .. } => self.fetches += 1,
+            Operation::Read { .. } => self.reads += 1,
+            Operation::Write { .. } => self.writes += 1,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
+    pub stats: TransactionStats,
     pub interconnects: std::collections::BTreeMap<String, InterconnectStats>,
     pub stop: StopReason,
     pub tick: u64,

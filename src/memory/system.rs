@@ -92,7 +92,10 @@ pub struct System<'a> {
     ranks: BTreeMap<SourceId, usize>,
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
     routes: BTreeMap<u64, Mounted<'a>>,
-    transactions: Vec<Transaction>,
+    transactions: BTreeMap<usize, Transaction>,
+    trace: bool,
+    next_tx: usize,
+    stats: TransactionStats,
     live: BTreeSet<(SourceId, u64)>,
     in_flight: usize,
     exit_latched: bool,
@@ -125,7 +128,10 @@ impl<'a> System<'a> {
             ranks,
             sources: BTreeMap::new(),
             routes: BTreeMap::new(),
-            transactions: Vec::new(),
+            transactions: BTreeMap::new(),
+            trace: true,
+            next_tx: 0,
+            stats: TransactionStats::default(),
             live: BTreeSet::new(),
             in_flight: 0,
             exit_latched: false,
@@ -171,21 +177,24 @@ impl<'a> System<'a> {
         let at = self.queue.now();
         let grants =
             self.arbiters[hop].arbitrate(self.awakened.remove(&hop), |tx, retry, accepted| {
-                let record = &mut self.transactions[tx];
-                if retry {
+                let record = self.transactions.get_mut(&tx).expect("live transaction");
+                self.stats.retries += u64::from(retry);
+                if retry && self.trace {
                     record.retries.push(at);
                 }
-                if !accepted || record.accepted_at.is_none() {
+                self.stats.rejected += u64::from(!accepted);
+                if self.trace && (!accepted || record.accepted_at.is_none()) {
                     record.attempts.push(at);
                 }
             });
         for tx in grants {
-            let record = &mut self.transactions[tx];
+            let record = self.transactions.get_mut(&tx).expect("live transaction");
             if record.accepted_at.is_none() {
                 if self.stopping.is_some() {
                     self.release_hop(hop)?;
                     continue;
                 }
+                self.stats.accept(&record.request.operation);
                 record.accepted_at = Some(at);
                 self.in_flight += 1;
             }
@@ -209,7 +218,7 @@ impl<'a> System<'a> {
     }
 
     fn forward(&mut self, hop: usize, tx: usize) -> Result<(), String> {
-        let req = &self.transactions[tx].request;
+        let req = &self.transactions[&tx].request;
         let next = range_end(req.address, req.operation.size()).and_then(|end| {
             let link = self.network.hops[hop]
                 .links
@@ -248,6 +257,12 @@ impl<'a> System<'a> {
             self.paths.remove(&tx);
             self.schedule_delivery(self.queue.now(), tx, exit)
         }
+    }
+
+    /// Disable historical transaction storage; statistics still include live work.
+    pub fn with_trace(mut self, trace: bool) -> Self {
+        self.trace = trace;
+        self
     }
 
     pub fn add_component(
@@ -473,7 +488,7 @@ impl<'a> System<'a> {
                 Event::Return { hop, tx, exit } => {
                     let stats = &mut self.arbiters[hop].stats;
                     stats.responses += 1;
-                    if let Some(ResponseResult::ReadData(data)) = &self.transactions[tx].result {
+                    if let Some(ResponseResult::ReadData(data)) = &self.transactions[&tx].result {
                         stats.response_bytes += data.len() as u64;
                     }
                     self.release_hop(hop)?;
@@ -506,7 +521,12 @@ impl<'a> System<'a> {
             stop,
             tick,
             events,
-            transactions: self.transactions,
+            stats: self.stats,
+            transactions: if self.trace {
+                self.transactions.into_values().collect()
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -592,20 +612,24 @@ impl<'a> System<'a> {
             ));
         }
         let port = request.source;
-        let tx = self.transactions.len();
-        self.transactions.push(Transaction {
-            request,
-            arrived_at: self.queue.now(),
-            attempts: Vec::new(),
-            retries: Vec::new(),
-            accepted_at: None,
-            completed_at: None,
-            result: None,
-        });
+        let tx = self.next_tx;
+        self.next_tx = tx.checked_add(1).ok_or("transaction sequence exhausted")?;
+        self.transactions.insert(
+            tx,
+            Transaction {
+                request,
+                arrived_at: self.queue.now(),
+                attempts: Vec::new(),
+                retries: Vec::new(),
+                accepted_at: None,
+                completed_at: None,
+                result: None,
+            },
+        );
         if let Some(&input) = self.network.entries.get(&port) {
             return self.offer(input, tx);
         }
-        self.enqueue_target(tx, self.slot(&self.transactions[tx].request))
+        self.enqueue_target(tx, self.slot(&self.transactions[&tx].request))
     }
 
     fn enqueue_target(&mut self, tx: usize, slot: Result<Slot, Fault>) -> Result<(), String> {
@@ -621,8 +645,12 @@ impl<'a> System<'a> {
                 self.schedule_arbitration(slot)
             }
             Err(fault) => {
-                if self.transactions[tx].accepted_at.is_none() {
-                    self.transactions[tx].attempts.push(self.queue.now());
+                if self.trace && self.transactions[&tx].accepted_at.is_none() {
+                    self.transactions
+                        .get_mut(&tx)
+                        .expect("live transaction")
+                        .attempts
+                        .push(self.queue.now());
                 }
                 self.accept(tx, Err(fault), 1)
             }
@@ -656,13 +684,16 @@ impl<'a> System<'a> {
         let mut ready = BTreeMap::<usize, VecDeque<usize>>::new();
         let mut blocked = Vec::new();
         for tx in std::mem::take(&mut lane.pending) {
-            let record = &mut self.transactions[tx];
+            let record = self.transactions.get_mut(&tx).expect("live transaction");
             let retry = self.ram_waiters.contains(&tx);
             if !retry || retry_waiters {
-                if retry {
+                self.stats.retries += u64::from(retry);
+                if retry && self.trace {
                     record.retries.push(at);
                 }
-                record.attempts.push(at);
+                if self.trace {
+                    record.attempts.push(at);
+                }
                 self.ram_waiters.insert(tx);
                 ready
                     .entry(if self.network.hops.is_empty() {
@@ -693,16 +724,23 @@ impl<'a> System<'a> {
             available -= 1;
             cursor = (rank + 1) % self.ranks.len();
         }
-        blocked.extend(ready.into_values().flatten());
+        for rejected in ready.into_values() {
+            self.stats.rejected += rejected.len() as u64;
+            blocked.extend(rejected);
+        }
         lane.pending = blocked;
         lane.next_port = cursor;
         lane.occupied += accepted.len();
         for tx in accepted {
             self.ram_waiters.remove(&tx);
-            if self.transactions[tx].accepted_at.is_some() {
-                self.transactions[tx].attempts.pop();
+            if self.trace && self.transactions[&tx].accepted_at.is_some() {
+                self.transactions
+                    .get_mut(&tx)
+                    .expect("live transaction")
+                    .attempts
+                    .pop();
             }
-            let request = &self.transactions[tx].request;
+            let request = &self.transactions[&tx].request;
             let offset = (request.address - slot.base) as usize;
             let latency = self.routes[&slot.base]
                 .target
@@ -719,12 +757,16 @@ impl<'a> System<'a> {
             .ok_or_else(|| format!("completion tick overflow at {at}"))?;
         self.queue
             .schedule(complete_at, COMPLETE, Event::Complete { tx, slot })?;
-        if self.transactions[tx].accepted_at.is_none() {
-            self.transactions[tx].accepted_at = Some(at);
+        if self.transactions[&tx].accepted_at.is_none() {
+            self.stats.accept(&self.transactions[&tx].request.operation);
+            self.transactions
+                .get_mut(&tx)
+                .expect("live transaction")
+                .accepted_at = Some(at);
             self.in_flight += 1;
         }
         if let Ok(slot) = slot {
-            let request = &self.transactions[tx].request;
+            let request = &self.transactions[&tx].request;
             self.routes.get_mut(&slot.base).unwrap().target.accepted(
                 at,
                 (request.address - slot.base) as usize,
@@ -736,7 +778,7 @@ impl<'a> System<'a> {
 
     fn complete(&mut self, tx: usize, slot: Result<Slot, Fault>) -> Result<(), String> {
         let at = self.queue.now();
-        let record = &mut self.transactions[tx];
+        let record = self.transactions.get_mut(&tx).expect("live transaction");
         let mut exit = None;
         let result = match slot {
             Err(fault) => ResponseResult::Fault(fault),
@@ -777,7 +819,7 @@ impl<'a> System<'a> {
     }
 
     fn schedule_delivery(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let port = self.transactions[tx].request.source;
+        let port = self.transactions[&tx].request.source;
         let owner = self.owners.get(&port).copied().unwrap_or(port);
         let delivery = if let Some(clock) = self.clocks.get(&owner) {
             clock
@@ -792,7 +834,7 @@ impl<'a> System<'a> {
     }
 
     fn respond(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let record = &self.transactions[tx];
+        let record = &self.transactions[&tx];
         let response = Response {
             source: record.request.source,
             id: record.request.id,
@@ -805,6 +847,9 @@ impl<'a> System<'a> {
             .unwrap_or(response.source);
         self.live.remove(&(response.source, response.id));
         self.in_flight -= 1;
+        if !self.trace {
+            self.transactions.remove(&tx);
+        }
         if let Some(code) = exit {
             self.sources
                 .get_mut(&owner)

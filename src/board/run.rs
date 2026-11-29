@@ -55,12 +55,8 @@ impl memory::Source for Traffic {
 #[derive(Default, Serialize)]
 struct Stats {
     events: u64,
-    accepted: u64,
-    rejected: u64,
-    retries: u64,
-    fetches: u64,
-    reads: u64,
-    writes: u64,
+    #[serde(flatten)]
+    transactions: memory::TransactionStats,
     committed: u64,
     timer_interrupts: u64,
 }
@@ -125,7 +121,8 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
     let console = RefCell::new(Vec::new());
     let mut machine = memory::System::new(plan.port_order.clone())?
         .with_response_latency(crate::clock::Tick(plan.response_latency))
-        .with_network(plan.network.clone());
+        .with_network(plan.network.clone())
+        .with_trace(trace);
     for mount in &plan.routes {
         let mounted = match mount.target {
             MountTarget::Timer { base, latency, .. } => machine.add_target(
@@ -274,31 +271,18 @@ fn encode(
     difftest: Option<crate::difftest::Statistics>,
 ) -> Result<String, RunError> {
     let commits = core.commits;
-    let mut stats = Stats {
+    let stats = Stats {
         events: result.events,
         committed: core.committed,
         timer_interrupts: core.timer_interrupts,
-        ..Stats::default()
+        transactions: result.stats,
     };
     let mut responses = BTreeMap::<_, VecDeque<_>>::new();
     for tx in &result.transactions {
-        let accepted = u64::from(tx.accepted_at.is_some());
-        stats.accepted += accepted;
-        stats.rejected += tx.attempts.len() as u64 - accepted;
-        stats.retries += tx.retries.len() as u64;
         let (kind, size_bytes) = match &tx.request.operation {
-            memory::Operation::Fetch { size } => {
-                stats.fetches += accepted;
-                (AccessKind::Fetch, *size)
-            }
-            memory::Operation::Read { size } => {
-                stats.reads += accepted;
-                (AccessKind::Read, *size)
-            }
-            memory::Operation::Write { data } => {
-                stats.writes += accepted;
-                (AccessKind::Write, data.len())
-            }
+            memory::Operation::Fetch { size } => (AccessKind::Fetch, *size),
+            memory::Operation::Read { size } => (AccessKind::Read, *size),
+            memory::Operation::Write { data } => (AccessKind::Write, data.len()),
         };
         let (Some(accepted_at), Some(completed_at), Some(response)) =
             (tx.accepted_at, tx.completed_at, tx.result.as_ref())
