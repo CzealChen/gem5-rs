@@ -446,7 +446,9 @@ mod process_failures {
             ("printf '%20000s\\n' x", "oversized"),
             ("exec sleep 60", "timeout"),
         ] {
-            let script = Script::new(script);
+            // Consume the request before closing stdin so this tests the response path.
+            let script = Script::new(&format!("read request
+{script}"));
             let start = Instant::now();
             let error = Reference::start(&script.config())
                 .err()
