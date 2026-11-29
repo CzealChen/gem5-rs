@@ -17,6 +17,7 @@ from gem5rs import (
     RunLimit,
     RunResult,
     Rv64Core,
+    SimpleUart,
     SimulationError,
     StopReason,
     Tick,
@@ -286,6 +287,26 @@ def check_path_specific_returns() -> None:
         assert run.final_tick == 11 + extra
 
 
+def check_uart_contention() -> None:
+    window = [AddressRange(Address(4096), 4096)]
+    board = Board()
+    direct = board.add(Traffic([Write(Tick(0), Address(4096), b"B")]))
+    relayed = board.add(Traffic([Write(Tick(0), Address(4096), b"A")]))
+    upstream = board.add(Interconnect(1, window, capacity=1))
+    join = board.add(Interconnect(2, window, capacity=1, priority=[1, 0]), name="join")
+    uart = board.add(SimpleUart(Address(4096), 4096, Tick(3)))
+    board.connect(direct.requests, join.inputs[0])
+    board.connect(relayed.requests, upstream.inputs[0])
+    board.connect(upstream.outputs[0], join.inputs[1])
+    board.connect(join.outputs[0], uart.input)
+    run = board.build().run(LIMIT)
+    assert run.stop_reason == StopReason.IDLE
+    assert bytes(entry.value for entry in run.console) == b"AB"
+    stats = run.interconnects["join"]
+    assert stats.rejected == stats.retries == 1
+    assert stats.accepted == stats.responses == len(run.transactions) == 2
+
+
 def check_network_errors() -> None:
     window = [AddressRange(Address(0), 8)]
     board = Board()
@@ -404,6 +425,7 @@ def check_traffic() -> None:
 
 
 if __name__ == "__main__":
+    check_uart_contention()
     check_network_errors()
     check_path_specific_returns()
     check_multihop()
