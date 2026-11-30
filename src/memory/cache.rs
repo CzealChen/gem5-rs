@@ -153,6 +153,10 @@ impl L1 {
         })
     }
 
+    pub(super) fn waiting_for_fill(&self) -> bool {
+        matches!(self.pending, Some(Pending::Fill(_)))
+    }
+
     fn fill(&mut self, demand: Demand) -> Action {
         let (_, base, _) = self.locate(demand.address);
         self.pending = Some(Pending::Fill(demand));
@@ -317,10 +321,16 @@ mod transport_tests {
         }
     }
 
-    fn system(requests: Burst, ram: FaultRam) -> System<'static> {
+    fn system(
+        requests: Burst,
+        ram: FaultRam,
+        other_at: u64,
+        other: impl Source + 'static,
+    ) -> System<'static> {
+        let offers = requests.0.len();
         let mut system = System::new(vec![0, 1]).unwrap();
         system.add_source(0, 0, requests).unwrap();
-        system.add_source(1, 6, Stop).unwrap();
+        system.add_source(1, other_at, other).unwrap();
         system.add_target(0, 8, &[1], ram).unwrap();
         system
             .add_cache(
@@ -338,6 +348,7 @@ mod transport_tests {
                     install_latency: 0,
                     observe: vec![],
                 },
+                offers,
             )
             .unwrap();
         system
@@ -351,6 +362,8 @@ mod transport_tests {
                 fail_fill: true,
                 fail_write: false,
             },
+            6,
+            Stop,
         );
         let run = system
             .run(RunLimits {
@@ -373,6 +386,32 @@ mod transport_tests {
     }
 
     #[test]
+    fn rejected_fill_retries_without_repeating_demand_or_installation() {
+        let read = Burst(vec![(0, Operation::Read { size: 1 })]);
+        let competing = Burst(vec![(4, Operation::Read { size: 1 })]);
+        let system = system(
+            read,
+            FaultRam {
+                fail_fill: false,
+                fail_write: false,
+            },
+            0,
+            competing,
+        );
+        let run = system
+            .run(RunLimits {
+                events: 100,
+                ticks: 100,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::Idle);
+        assert_eq!((run.stats.rejected, run.stats.retries, run.tick), (1, 1, 6));
+        assert_eq!(run.stats.accepted, 2);
+        let cache = &run.caches["L1"];
+        assert_eq!((cache.accepted, cache.misses, cache.fill_bytes), (1, 1, 4));
+    }
+
+    #[test]
     fn writeback_fault_while_draining_overrides_exit() {
         let requests = Burst(vec![
             (0, Operation::Write { data: vec![1] }),
@@ -384,6 +423,8 @@ mod transport_tests {
                 fail_fill: false,
                 fail_write: true,
             },
+            6,
+            Stop,
         );
         let error = system
             .run(RunLimits {
@@ -392,7 +433,9 @@ mod transport_tests {
             })
             .unwrap_err();
         assert!(
-            error.contains("L1 demand 0:1") && error.contains("writeback at 0x0 for demand at 0x4")
+            error.contains("draining after Exit(0)")
+                && error.contains("L1 demand 0:1")
+                && error.contains("writeback at 0x0 for demand at 0x4")
         );
     }
 }

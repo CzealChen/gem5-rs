@@ -124,7 +124,16 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
         .with_network(plan.network.clone())
         .with_trace(trace);
     for (port, (name, cfg)) in &plan.caches {
-        machine.add_cache(*port, name.clone(), cfg.clone())?;
+        let owner = plan
+            .sources
+            .iter()
+            .find(|s| s.id == *port || s.data_port == Some(*port))
+            .expect("validated cache owner");
+        let offers = match &owner.source {
+            Source::Traffic(ops) => ops.len(),
+            Source::Core { .. } => 1,
+        };
+        machine.add_cache(*port, name.clone(), cfg.clone(), offers)?;
     }
     for mount in &plan.routes {
         let mounted = match mount.target {
