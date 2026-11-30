@@ -529,7 +529,9 @@ def main() -> None:
         help="guest timer rearm interval in microseconds (default: 1000)",
     )
     parser.add_argument("--cpu", choices=("blocking", "five-stage"), default="blocking")
-    parser.add_argument("--cache", choices=("none", "l1"), default="none")
+    parser.add_argument(
+        "--cache", choices=("none", "l1"), default="l1", help="cache model (default: l1)"
+    )
     parser.add_argument(
         "--cpu-period", type=positive_int, default=am_test_platform().cpu_period
     )

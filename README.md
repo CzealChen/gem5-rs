@@ -28,6 +28,10 @@ python -m tools.am_benchmark --workload hello --cpu five-stage --cache l1 --swee
 
 矩阵索引指向四份独立报告。扫描以命令行配置为基线，分别加倍 CPU 周期、RAM 延迟、L1 查找延迟和每个 L1 的组数，共五次运行。可用 `--cpu-period`、`--ram-latency`、`--cache-latency` 和 `--cache-sets` 指定基线。前三项以 tick 计，每行固定 32 字节。各次运行共用同一 ELF，从冷缓存开始，套件内按原顺序保留缓存状态。
 
+AM 命令默认启用独立 I/D L1；`--cache none` 用于显式无缓存对照。经验参数配置见 [P3 计划](docs/p3_plan.md#5-经验配置实验)。
+
+后续实施分为 [P3：单核内存子系统](docs/p3_plan.md) 与 [P4：完整五级顺序核与性能优化](docs/p4_plan.md)。
+
 报告中 `measurement` 给出运行区间与 IPC/CPI，`roi` 给出各段的起止 tick、提交及按实例分层的统计，`drain` 给出排空结果。时序口径及旧接口迁移见[实验契约](docs/p2_contracts.md#m5-实验报告与接口迁移)。
 
 单核 `yield-os` 已支持机器态异常与协作式上下文切换。在 `devenv shell` 中安装

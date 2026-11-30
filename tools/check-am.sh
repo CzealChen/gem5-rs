@@ -19,4 +19,4 @@ mypy --strict --python-executable "$py" -p gem5rs
 mypy --strict --python-executable "$py" am_benchmark.py am.py frozen_am.py experiments.py
 export GEM5RS_REPO_ROOT="$root"
 "$py" -E -s experiments.py
-"$py" -E -s am_benchmark.py --difftest --output "$root/target/am-results/acceptance.json"
+"$py" -E -s am_benchmark.py --cache none --difftest --output "$root/target/am-results/acceptance.json"
