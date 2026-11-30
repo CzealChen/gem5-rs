@@ -9,6 +9,7 @@ from . import _native
 from ._types import (
     BlockingCore,
     BlockingCoreHandle,
+    CacheHandle,
     CoreHandle,
     DualBankRam,
     Exit,
@@ -16,6 +17,7 @@ from ._types import (
     Interconnect,
     InterruptIn,
     InterruptOut,
+    L1Cache,
     MachineTimer,
     Read,
     RequestorHandle,
@@ -38,6 +40,7 @@ from ._wire import decode_result
 
 type _Model = (
     Traffic
+    | L1Cache
     | FixedRam
     | DualBankRam
     | Exit
@@ -48,7 +51,12 @@ type _Model = (
     | MachineTimer
 )
 type _Handle = (
-    BlockingCoreHandle | RequestorHandle | TargetHandle | RouterHandle | TimerHandle
+    CacheHandle
+    | BlockingCoreHandle
+    | RequestorHandle
+    | TargetHandle
+    | RouterHandle
+    | TimerHandle
 )
 
 _graph_ids = count(1)
@@ -72,6 +80,22 @@ def _operation(operation: Read | Write) -> dict[str, object]:
 
 def _node(model: _Model) -> dict[str, object]:
     match model:
+        case L1Cache():
+            return {
+                "kind": "l1",
+                "config": {
+                    "start": model.coverage.start,
+                    "size_bytes": model.coverage.size_bytes,
+                    "read_only": model.read_only,
+                    "line_bytes": model.line_bytes,
+                    "sets": model.sets,
+                    "lookup_latency": model.lookup_latency,
+                    "response_latency": model.response_latency,
+                    "bypass_latency": model.bypass_latency,
+                    "install_latency": model.install_latency,
+                    "observe": list(model.observe),
+                },
+            }
         case Traffic(operations):
             return {
                 "kind": "traffic",
@@ -176,6 +200,9 @@ class Board:
         self._interrupt_connections: list[dict[str, dict[str, int]]] = []
 
     @overload
+    def add(self, model: L1Cache, *, name: str | None = None) -> CacheHandle: ...
+
+    @overload
     def add(self, model: Traffic, *, name: str | None = None) -> RequestorHandle: ...
 
     @overload
@@ -207,7 +234,11 @@ class Board:
         node["name"] = f"{node['kind']}[{index}]" if name is None else name
         graph_id = self._graph_id
         handle: _Handle
-        if isinstance(model, BlockingCore):
+        if isinstance(model, L1Cache):
+            handle = CacheHandle(
+                TargetIn(graph_id, index, 0), RequestOut(graph_id, index, 0)
+            )
+        elif isinstance(model, BlockingCore):
             handle = BlockingCoreHandle(
                 RequestOut(graph_id, index, 0),
                 RequestOut(graph_id, index, 1),

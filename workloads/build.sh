@@ -17,4 +17,7 @@ for file in start.S rv64i.S loop.c term.c; do
 done
 "$cc" "${flags[@]}" "${link[@]}" "$out/start.o" "$out/rv64i.o" -o "$out/rv64i.elf"
 "$cc" "${flags[@]}" "${link[@]}" "$out/start.o" "$out/loop.o" "$out/term.o" -o "$out/loop.elf"
+for probe in dcache_reuse dcache_conflict dirty_evict; do
+    "$cc" "${flags[@]}" "${link[@]}" "$out/start.o" "$src/$probe.S" -o "$out/$probe.elf"
+done
 printf 'Built %s\n' "$out/rv64i.elf" "$out/loop.elf"

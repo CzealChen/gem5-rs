@@ -11,6 +11,7 @@ from gem5rs import (
     DualBankRam,
     FixedRam,
     Interconnect,
+    L1Cache,
     Machine,
     Read,
     Router,
@@ -287,6 +288,113 @@ def check_path_specific_returns() -> None:
         assert run.final_tick == 11 + extra
 
 
+def cache_probe(operations: list[Read | Write]) -> Machine:
+    board = Board()
+    source = board.add(Traffic(operations))
+    cache = board.add(
+        L1Cache(
+            AddressRange(Address(0), 128),
+            sets=1,
+            lookup_latency=Tick(2),
+            install_latency=Tick(3),
+            response_latency=Tick(1),
+            observe=[Address(0), Address(32)],
+        ),
+        name="data",
+    )
+    ram = board.add(FixedRam(128, Tick(5), 1))
+    board.connect(source.requests, cache.input)
+    board.connect(cache.requests, ram.input)
+    return board.build()
+
+
+def check_cache_windows_and_bypass() -> None:
+    ram_range = AddressRange(Address(0), 64)
+    uart_range = AddressRange(Address(4096), 32)
+
+    def assemble(coverage: AddressRange, *, read_only: bool = False) -> Machine:
+        board = Board()
+        source = board.add(
+            Traffic([Write(Tick(0), Address(4096), b"Z"), Read(Tick(0), Address(0), 1)])
+        )
+        cache = board.add(
+            L1Cache(
+                coverage,
+                read_only=read_only,
+                lookup_latency=Tick(2),
+                bypass_latency=Tick(4),
+                response_latency=Tick(1),
+            ),
+            name="l1",
+        )
+        router = board.add(Router(1, [ram_range, uart_range]))
+        ram = board.add(FixedRam(64, Tick(2), 1))
+        uart = board.add(SimpleUart(Address(4096), 32, Tick(3)))
+        board.connect(source.requests, cache.input)
+        board.connect(cache.requests, router.inputs[0])
+        board.connect(router.outputs[0], ram.input)
+        board.connect(router.outputs[1], uart.input)
+        return board.build()
+
+    expect_graph_error(lambda: assemble(uart_range), "one RAM target")
+    expect_graph_error(
+        lambda: assemble(AddressRange(Address(16), 32)), "line alignment"
+    )
+    expect_graph_error(lambda: assemble(AddressRange(Address(0), 96)), "one RAM target")
+    run = assemble(ram_range).run(LIMIT)
+    stats = run.caches["l1"]
+    assert (stats.bypasses, stats.misses, stats.fill_bytes) == (1, 1, 32)
+    assert bytes(b.value for b in run.console) == b"Z"
+    assert run.transactions[0].completed_at == 10
+    protected = assemble(ram_range, read_only=True).run(LIMIT)
+    assert not protected.console and protected.transactions[0].fault is not None
+    assert protected.transactions[1].data == bytes(1)
+
+
+def dcache_reuse() -> None:
+    run = cache_probe([Read(Tick(0), Address(0), 1) for _ in range(3)]).run(LIMIT)
+    assert [(t.accepted_at, t.completed_at) for t in run.transactions] == [
+        (0, 11),
+        (11, 14),
+        (14, 17),
+    ]
+    stats = run.caches["data"]
+    assert (stats.hits, stats.misses, stats.fill_bytes, stats.rejected) == (2, 1, 32, 2)
+    assert stats.accepted == 3 and stats.occupied_ticks == 17
+
+
+def dcache_conflict() -> None:
+    run = cache_probe([Read(Tick(0), Address(a), 1) for a in (0, 32, 0)]).run(LIMIT)
+    stats = run.caches["data"]
+    assert (stats.hits, stats.misses, stats.writebacks, stats.fill_bytes) == (
+        0,
+        3,
+        0,
+        96,
+    )
+    assert run.final_tick == 33
+
+
+def dirty_evict() -> None:
+    board = cache_probe(
+        [Write(Tick(0), Address(0), b"A"), Write(Tick(0), Address(32), b"B")]
+    )
+    run = board.run(LIMIT)
+    stats = run.caches["data"]
+    assert (
+        stats.misses,
+        stats.writebacks,
+        stats.writeback_bytes,
+        stats.write_allocations,
+    ) == (2, 1, 32, 2)
+    assert run.final_tick == 27
+    assert [(b.address, b.backing, b.coherent) for b in run.observations["data"]] == [
+        (0, 65, 65),
+        (32, 0, 66),
+    ]
+    assert not board.run(RunLimit(events=2)).observations
+
+
 def check_uart_contention() -> None:
     window = [AddressRange(Address(4096), 4096)]
     board = Board()
@@ -425,6 +533,10 @@ def check_traffic() -> None:
 
 
 if __name__ == "__main__":
+    check_cache_windows_and_bypass()
+    dcache_reuse()
+    dcache_conflict()
+    dirty_evict()
     check_uart_contention()
     check_network_errors()
     check_path_specific_returns()

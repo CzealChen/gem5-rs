@@ -115,6 +115,46 @@ class AddressRange:
 
 
 @dataclass(frozen=True, slots=True)
+class L1Cache:
+    coverage: AddressRange
+    read_only: bool = False
+    line_bytes: int = 32
+    sets: int = 32
+    lookup_latency: Tick = Tick(1)
+    response_latency: Tick = Tick(0)
+    bypass_latency: Tick = Tick(0)
+    install_latency: Tick = Tick(0)
+    observe: Sequence[Address] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class CacheHandle:
+    input: TargetIn
+    requests: RequestOut
+
+
+@dataclass(frozen=True, slots=True)
+class CacheStatistics:
+    accepted: int
+    rejected: int
+    occupied_ticks: int
+    hits: int
+    misses: int
+    bypasses: int
+    write_allocations: int
+    writebacks: int
+    fill_bytes: int
+    writeback_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedByte:
+    address: Address
+    backing: int
+    coherent: int
+
+
+@dataclass(frozen=True, slots=True)
 class Router:
     inputs: int
     ranges: Sequence[AddressRange]
@@ -284,6 +324,8 @@ class RunResult:
     console: tuple[ConsoleByte, ...] = ()
     regions: tuple[Region, ...] = ()
     difftest: DifftestStatistics | None = None
+    caches: dict[str, CacheStatistics] = field(default_factory=dict)
+    observations: dict[str, tuple[ObservedByte, ...]] = field(default_factory=dict)
     interconnects: dict[str, InterconnectStatistics] = field(default_factory=dict)
 
 

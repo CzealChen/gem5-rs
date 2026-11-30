@@ -13,6 +13,7 @@ from gem5rs import (
     Exit,
     FixedRam,
     Interconnect,
+    L1Cache,
     Machine,
     RequestOut,
     Router,
@@ -45,6 +46,7 @@ def build(
     *,
     split: bool = False,
     network: bool = False,
+    l1: bool = False,
 ) -> Machine:
     board = Board()
     stack = Address(RAM_BASE + RAM_SIZE - 16)
@@ -71,7 +73,20 @@ def build(
     else:
         router = board.add(Router(len(outputs), ranges))
         board.connect(router.outputs[0], ram.input)
-    for output, ingress in zip(outputs, router.inputs, strict=True):
+    for index, (output, ingress) in enumerate(zip(outputs, router.inputs, strict=True)):
+        if l1:
+            cache = board.add(
+                L1Cache(
+                    ram_window,
+                    read_only=index == 0,
+                    observe=()
+                    if index == 0
+                    else (Address(RAM_BASE + 2048), Address(RAM_BASE + 3072)),
+                ),
+                name="i" if index == 0 else "d",
+            )
+            board.connect(output, cache.input)
+            output = cache.requests
         board.connect(output, ingress)
     board.connect(router.outputs[1], exit_port.input)
     return board.build()
@@ -250,11 +265,39 @@ def check_elf(path: Path, expected_ticks: tuple[int, int]) -> None:
     assert slow.final_tick - fast.final_tick == (7 - 3) * ram_accesses
 
 
+def check_cache_probes(directory: Path) -> None:
+    for name, hits, misses, writebacks in (
+        ("dcache_reuse", 2, 1, 0),
+        ("dcache_conflict", 0, 3, 0),
+        ("dirty_evict", 0, 2, 1),
+    ):
+        path = directory / f"{name}.elf"
+        reference = run_spike(path)
+        run = build(path.read_bytes(), Tick(3), split=True, network=True, l1=True).run(
+            LIMIT
+        )
+        assert run.stop_reason == StopReason.EXIT and run.exit_code == 0
+        assert compare_trace(reference, architectural_trace(run)) is None
+        stats = run.caches["d"]
+        assert (stats.hits, stats.misses, stats.writebacks, stats.bypasses) == (
+            hits,
+            misses,
+            writebacks,
+            1,
+        )
+        if name == "dirty_evict":
+            assert [(b.backing, b.coherent) for b in run.observations["d"]] == [
+                (65, 65),
+                (0, 66),
+            ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf_dir", type=Path)
     directory: object = parser.parse_args().elf_dir
     assert isinstance(directory, Path)
+    check_cache_probes(directory)
     check_cpu_errors()
     check_elf(directory / "rv64i.elf", (416, 772))
     check_elf(directory / "loop.elf", (742, 1402))

@@ -4,11 +4,13 @@ from collections.abc import Mapping, Sequence
 from ._types import (
     AccessKind,
     Address,
+    CacheStatistics,
     Commit,
     ConsoleByte,
     DifftestStatistics,
     Fault,
     InterconnectStatistics,
+    ObservedByte,
     Region,
     RegisterWrite,
     RunResult,
@@ -17,6 +19,29 @@ from ._types import (
     Tick,
     Transaction,
 )
+
+
+def _cache(value: object) -> CacheStatistics:
+    r = _record(value)
+    return CacheStatistics(
+        _uint(r["accepted"]),
+        _uint(r["rejected"]),
+        _uint(r["occupied_ticks"]),
+        _uint(r["hits"]),
+        _uint(r["misses"]),
+        _uint(r["bypasses"]),
+        _uint(r["write_allocations"]),
+        _uint(r["writebacks"]),
+        _uint(r["fill_bytes"]),
+        _uint(r["writeback_bytes"]),
+    )
+
+
+def _observed(value: object) -> ObservedByte:
+    address, backing, coherent = _items(value)
+    return ObservedByte(
+        Address(_uint(address)), _uint(backing, 255), _uint(coherent, 255)
+    )
 
 
 def _record(value: object) -> Mapping[object, object]:
@@ -142,6 +167,13 @@ def decode_result(payload: str) -> RunResult:
         console=tuple(_console(byte) for byte in _items(result.get("console", []))),
         regions=tuple(_region(region) for region in _items(result.get("regions", []))),
         difftest=_difftest(result.get("difftest")),
+        caches={
+            _text(k): _cache(v) for k, v in _record(result.get("caches", {})).items()
+        },
+        observations={
+            _text(k): tuple(_observed(x) for x in _items(v))
+            for k, v in _record(result.get("observations", {})).items()
+        },
         interconnects={
             _text(name): _interconnect(stats)
             for name, stats in _record(result.get("interconnects", {})).items()
