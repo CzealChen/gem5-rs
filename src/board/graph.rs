@@ -443,20 +443,41 @@ impl Graph {
             routes.push(self.nodes[outgoing[&(id, 0)].0].mount(None)?);
         }
 
-        for (_, cfg) in caches.values() {
+        for (&port, (_, cfg)) in &caches {
             let range = address_range(cfg.start, cfg.size_bytes)?;
             if !routes.iter().any(|mount| {
                 matches!(
                     mount.target,
                     MountTarget::Memory(memory::Route {
-                        target: memory::Target::FixedRam { .. }
-                            | memory::Target::BankedRam { .. },
+                        target: memory::Target::FixedRam { .. } | memory::Target::BankedRam { .. },
                         ..
                     })
-                ) && mount.range.start <= range.start
+                ) && mount.range.start.is_multiple_of(cfg.line_bytes as u64)
+                    && mount.range.start <= range.start
                     && range.end <= mount.range.end
             }) {
                 return Err("L1 coverage must lie entirely in one RAM target".into());
+            }
+            let src = if port >= self.nodes.len() {
+                (port - self.nodes.len(), 1)
+            } else {
+                (port, 0)
+            };
+            let mut downstream = outgoing[&src].0;
+            while let Model::Router { ranges, .. } = &self.nodes[downstream].model {
+                let output = ranges
+                    .iter()
+                    .position(|w| {
+                        w.start <= range.start
+                            && w.start
+                                .checked_add(w.size_bytes)
+                                .is_some_and(|end| range.end <= end)
+                    })
+                    .ok_or("L1 line coverage is unreachable along its downstream path")?;
+                downstream = outgoing[&(downstream, output as u64)].0;
+            }
+            if cfg.read_only && !cfg.observe.is_empty() {
+                return Err("coherent observation requires a data path".into());
             }
             if cfg.observe.iter().any(|a| !range.contains(a)) {
                 return Err("observation outside L1 RAM coverage".into());

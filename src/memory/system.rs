@@ -221,7 +221,17 @@ impl<'a> System<'a> {
         let cache = self.caches.get_mut(&req.source).unwrap();
         let cfg = &cache.config;
         let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&req.address);
-        let action = if cached
+        let coverage = cfg.start..cfg.start + cfg.size_bytes;
+        let crosses = |end: u64| {
+            req.address < coverage.end
+                && end >= coverage.start
+                && !(cached && coverage.contains(&end))
+        };
+        let action = if let Err(fault) = range_end(req.address, req.operation.size()) {
+            cache::Action::Respond(ResponseResult::Fault(fault))
+        } else if crosses(req.address + (req.operation.size() - 1) as u64) {
+            cache::Action::Respond(ResponseResult::Fault(Fault::CrossesRoute))
+        } else if cached
             && req.operation.size() > 0
             && !req.address.is_multiple_of(req.operation.size() as u64)
         {
@@ -288,11 +298,15 @@ impl<'a> System<'a> {
         let now = self.queue.now();
         let record = self.transactions.get_mut(&tx).unwrap();
         record.completed_at = Some(now);
-        let cache = self.caches.get_mut(&record.request.source).unwrap();
-        cache.model.stats.occupied_ticks += now - record.accepted_at.unwrap();
+        self.schedule_delivery(now, tx, exit)
+    }
+
+    fn release_cache(&mut self, port: SourceId, accepted_at: u64) -> Result<(), String> {
+        let now = self.queue.now();
+        let cache = self.caches.get_mut(&port).unwrap();
+        cache.model.stats.occupied_ticks += now - accepted_at;
         cache.busy = false;
         if self.stopping.is_none()
-            && exit.is_none()
             && let Some(next) = cache.waiting.pop_front()
         {
             self.stats.retries += 1;
@@ -301,7 +315,7 @@ impl<'a> System<'a> {
             }
             self.start_cache(next)?;
         }
-        self.schedule_delivery(now, tx, exit)
+        Ok(())
     }
 
     fn schedule_hop(&mut self, hop: usize) -> Result<(), String> {
@@ -1014,7 +1028,10 @@ impl<'a> System<'a> {
             let child = self.transactions.remove(&tx).unwrap();
             let cache = self.caches.get_mut(&child.request.source).unwrap();
             let installed_before = cache.model.stats.fill_bytes;
-            let action = cache.model.complete(child.result.unwrap())?;
+            let demand = &self.transactions[&parent].request;
+            let action = cache.model.complete(child.result.unwrap()).map_err(|e| {
+                format!("{} demand {}:{}: {e}", cache.name, demand.source, demand.id)
+            })?;
             let delay = if cache.model.stats.fill_bytes > installed_before {
                 cache.config.install_latency
             } else {
@@ -1043,6 +1060,10 @@ impl<'a> System<'a> {
             id: record.request.id,
             result: record.result.clone().unwrap(),
         };
+        let port = response.source;
+        let accepted_at = record
+            .accepted_at
+            .expect("response to an accepted transaction");
         let owner = self
             .owners
             .get(&response.source)
@@ -1059,10 +1080,13 @@ impl<'a> System<'a> {
                 .unwrap()
                 .on_event(self.queue.now(), SourceEvent::Response(response));
             self.stopping = Some(StopReason::Exit(code));
-            Ok(())
         } else {
-            self.notify(owner, SourceEvent::Response(response))
+            self.notify(owner, SourceEvent::Response(response))?;
         }
+        if self.caches.contains_key(&port) {
+            self.release_cache(port, accepted_at)?;
+        }
+        Ok(())
     }
 }
 

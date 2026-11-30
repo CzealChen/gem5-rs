@@ -257,3 +257,142 @@ mod tests {
         assert_eq!(cache.stats.writebacks, 1);
     }
 }
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use crate::memory::{
+        MemoryTarget, Request, RunLimits, Source, SourceAction, SourceEvent, StopReason, System,
+        TargetCompletion,
+    };
+    use std::num::NonZeroU64;
+
+    struct Burst(Vec<(u64, Operation)>);
+    impl Source for Burst {
+        fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+            match event {
+                SourceEvent::Wake => self
+                    .0
+                    .drain(..)
+                    .enumerate()
+                    .map(|(i, (address, operation))| SourceAction::Send {
+                        at,
+                        id: i as u64,
+                        address,
+                        operation,
+                    })
+                    .collect(),
+                _ => vec![],
+            }
+        }
+    }
+
+    struct Stop;
+    impl Source for Stop {
+        fn on_event(&mut self, _: u64, _: SourceEvent) -> Vec<SourceAction> {
+            vec![SourceAction::Exit(0)]
+        }
+    }
+
+    struct FaultRam {
+        fail_fill: bool,
+        fail_write: bool,
+    }
+    impl MemoryTarget for FaultRam {
+        fn select_lane(&self, _: usize, _: &Request) -> Result<usize, Fault> {
+            Ok(0)
+        }
+        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+            NonZeroU64::new(3).unwrap()
+        }
+        fn complete(&mut self, _: u64, _: usize, r: &Request) -> TargetCompletion {
+            TargetCompletion::Respond(match &r.operation {
+                Operation::Write { .. } if self.fail_write => {
+                    ResponseResult::Fault(Fault::Unmapped)
+                }
+                Operation::Write { .. } => ResponseResult::WriteAck,
+                _ if std::mem::take(&mut self.fail_fill) => ResponseResult::Fault(Fault::Unmapped),
+                _ => ResponseResult::ReadData(vec![0; r.operation.size()]),
+            })
+        }
+    }
+
+    fn system(requests: Burst, ram: FaultRam) -> System<'static> {
+        let mut system = System::new(vec![0, 1]).unwrap();
+        system.add_source(0, 0, requests).unwrap();
+        system.add_source(1, 6, Stop).unwrap();
+        system.add_target(0, 8, &[1], ram).unwrap();
+        system
+            .add_cache(
+                0,
+                "L1".into(),
+                Config {
+                    read_only: false,
+                    start: 0,
+                    size_bytes: 8,
+                    line_bytes: 4,
+                    sets: 1,
+                    lookup_latency: 1,
+                    response_latency: 0,
+                    bypass_latency: 0,
+                    install_latency: 0,
+                    observe: vec![],
+                },
+            )
+            .unwrap();
+        system
+    }
+
+    #[test]
+    fn fill_fault_releases_slot_and_accepted_retry_drains_after_stop() {
+        let system = system(
+            Burst(vec![(0, Operation::Read { size: 1 }); 3]),
+            FaultRam {
+                fail_fill: true,
+                fail_write: false,
+            },
+        );
+        let run = system
+            .run(RunLimits {
+                events: 100,
+                ticks: 100,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::Exit(0));
+        assert_eq!(run.tick, 8);
+        assert_eq!(
+            run.transactions[0].result,
+            Some(ResponseResult::Fault(Fault::Unmapped))
+        );
+        assert_eq!(
+            run.transactions[1].result,
+            Some(ResponseResult::ReadData(vec![0]))
+        );
+        assert_eq!(run.transactions[2].accepted_at, None);
+        assert_eq!(run.caches["L1"].fill_bytes, 4);
+    }
+
+    #[test]
+    fn writeback_fault_while_draining_overrides_exit() {
+        let requests = Burst(vec![
+            (0, Operation::Write { data: vec![1] }),
+            (4, Operation::Read { size: 1 }),
+        ]);
+        let system = system(
+            requests,
+            FaultRam {
+                fail_fill: false,
+                fail_write: true,
+            },
+        );
+        let error = system
+            .run(RunLimits {
+                events: 100,
+                ticks: 100,
+            })
+            .unwrap_err();
+        assert!(
+            error.contains("L1 demand 0:1") && error.contains("writeback at 0x0 for demand at 0x4")
+        );
+    }
+}
