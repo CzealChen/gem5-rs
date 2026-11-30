@@ -1,6 +1,6 @@
 # P2：在已完成的 benchmark 平台上建立可组合时序模型
 
-> 状态：M1 至 M5 已实现。完整本地验收运行 `devenv shell -- just check-p2`。
+> 状态：M1 至 M5 已通过本地验收。复核运行 `devenv shell -- just check-p2`。
 >
 > 起点：当前阻塞 CPU 已完成 AM MicroBench 完整十项 test、自检、ROI、性能输出和 Spike 流式差分；单核 yield-os/thread-os 与可选时钟定时器也已接入。
 >

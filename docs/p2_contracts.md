@@ -187,3 +187,11 @@ devenv shell -- just check-am 包含 frozen_am 的冻结 ELF 四组合差分。
 ROI 从 work_begin 提交后持续到 work_end 提交前；同 tick 按事件相位及交付顺序归属，两个标记本身不计入提交。边界只取累计值快照。缓存的接收与响应各按自身发生的事件归属，独占需求槽的 busy tick 取占用区间与 ROI 的交集。互连的往返 tick 在响应时累计；有缓冲互连从本跳获准进入算起，无缓冲路径从下游请求抵达算起。目标服务 tick 在接收时累计，完成延迟在完成时累计，包含该请求自发出以来的等待。峰值占用属于全程互连统计。
 
 五级核每个时钟区间只计一个等待原因。MEM 等待期间，EX 消费未返回 load 的寄存器时计 load-use，其余计 data；随后按分支重定向等待、前端缺指令的顺序计 control、fetch。阻塞核按实际等待 IF/D 应答的时间累计。branches 包含条件分支和直接、间接跳转，redirects 记录实际后继偏离顺序地址的次数。IPC/CPI 以区间内 CPU 边沿数计算，零分母输出 null。每个 ROI 保留之前的打印、准备和前序子项留下的状态。
+
+### M5 本地验收记录
+
+实现提交 `5bfc315` 在干净工作区通过 `just check-p2`。Rust 常规测试通过 81 项；独立 Spike 协议套件通过 10 项。安装后的 wheel 通过严格类型检查和 13 条预期接线诊断。两条 OS 前缀、定时器抢占及重放检查通过。
+
+冻结 MicroBench 四份报告各包含十段 ROI，结束 tick 和普通 Spike 比较次数与 M4 表格逐项相同。以首项 qsort 为例，BlockingCore 无缓存和 L1 的 ROI 分别为 17,933、17,996 个周期，FiveStageCore 对应为 13,066、10,525 个周期。
+
+hello 扫描使用 FiveStageCore、1,000 tick 周期、1,000 tick RAM、1 tick L1 查找以及每路 32 组。基线为 11,715,000 tick。仅将 CPU 周期、RAM 延迟、查找延迟或组数加倍，四次结果依次为 27,572,000、11,830,000、11,715,000 和 11,690,000 tick。报告索引为 `target/am-results/m5/matrix.json` 和 `target/am-results/m5/sweep.json`。
