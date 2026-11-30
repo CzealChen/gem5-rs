@@ -24,6 +24,7 @@ from gem5rs import (
     ExperimentConfig,
     FixedRam,
     Interconnect,
+    L1Cache,
     MachineTimer,
     Router,
     RunLimit,
@@ -269,6 +270,7 @@ def run_guest(
     *,
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
     interconnect_capacity: int | None = None,
+    l1: bool = False,
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
@@ -316,8 +318,15 @@ def run_guest(
         )
         board.connect(router.outputs[0], memory_bus.inputs[0])
         board.connect(memory_bus.outputs[0], ram.input)
-    board.connect(core.ifetch, router.inputs[0])
-    board.connect(core.daccess, router.inputs[1])
+    for port, output, name, read_only in (
+        (0, core.ifetch, "icache", True),
+        (1, core.daccess, "dcache", False),
+    ):
+        if l1:
+            cache = board.add(L1Cache(platform.ram, read_only=read_only), name=name)
+            board.connect(output, cache.input)
+            output = cache.requests
+        board.connect(output, router.inputs[port])
     board.connect(router.outputs[1], uart.input)
     if platform.timer is not None:
         clock = (

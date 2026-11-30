@@ -1,6 +1,6 @@
 # P2：在已完成的 benchmark 平台上建立可组合时序模型
 
-> 状态：M1 与 M2 已完成本地验收。独立 L1 与 FiveStageCore 待实施。
+> 状态：M1、M2 与 M3 已完成本地验收。下一阶段为 M4 FiveStageCore。
 >
 > 起点：当前阻塞 CPU 已完成 AM MicroBench 完整十项 test、自检、ROI、性能输出和 Spike 流式差分；单核 yield-os/thread-os 与可选时钟定时器也已接入。
 >
@@ -291,6 +291,10 @@ M2 验收记录：两源经两级互连争用 FixedRam，最后一个响应在 t
 新增 `dcache_reuse`、`dcache_conflict`、`dirty_evict` 定向探针，核对明确访问序列的命中、替换、写回和数据。退出后同时检查 RAM 可能保留旧值，而一致观察返回新值。
 
 **完成门槛**：BlockingCore 有/无 L1 均通过十项 test/Spike；OS 两条内存路径均有进展且设备不被缓存；cache 的错误和排空路径完整。
+
+M3 验收记录：Traffic 的单槽访问在 tick 0、11、14 接收，在 tick 11、14、17 完成。三个 RV64 汇编探针均经 Spike 核对。dirty_evict 成功退出后，已驱逐地址的 RAM 与一致视图均为 65，仍驻留的脏地址分别为 0 和 66。故障注入覆盖 fill 失败后释放槽、下游拒收后重试，以及排空期间 writeback 错误覆盖退出并保留上下文。
+
+BlockingCore 有、无 L1 均通过冻结的十项 MicroBench 和 Spike 差分。yield-os 的 300 万条指令与 thread-os 的 600 万条指令前缀通过差分。simulated 定时器通过中断与重放检查；wall 定时器使用同一 ELF、10 kHz 计数器、100 ms 重装间隔与 2000 万条指令预算，两条路径上五个线程均重复输出。复现命令为 `devenv shell -- just check-mvp check-am check-spike`。
 
 ### M4：FiveStageCore 与四种组合
 

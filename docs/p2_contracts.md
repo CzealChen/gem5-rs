@@ -59,15 +59,15 @@ M5 对跨 begin/end 的同一事务核对接受、完成和占用的三个计数
 ## Python 接线草案
 
 沿用 Board.connect(RequestOut, TargetIn) 和独立 IRQ 接线。下表的 handle
-字段为 M1–M3 拟实现的接口。签名落地时扩展 tests/typing 的正反例；
+字段为 M1–M3 的已实现接口。签名落地时扩展 tests/typing 的正反例；
 多余连接、跨 Board、窗口和别名属于 build 时的实例检查。
 
 | 用途 | 类型检查通过 | 类型检查拒绝 |
 | --- | --- | --- |
-| 取指 | board.connect(cpu.ifetch, icache.upstream) | board.connect(icache.upstream, cpu.ifetch) |
-| 数据 | board.connect(cpu.daccess, dcache.upstream) | board.connect(cpu.daccess, dcache.downstream) |
+| 取指 | board.connect(cpu.ifetch, icache.input) | board.connect(icache.input, cpu.ifetch) |
+| 数据 | board.connect(cpu.daccess, dcache.input) | board.connect(cpu.daccess, dcache.requests) |
 | 多跳 | board.connect(bus.outputs[0], next_bus.inputs[0]) | board.connect(bus.outputs[0], next_bus.outputs[0]) |
-| 缓存下游 | board.connect(dcache.downstream, ram.input) | board.connect(dcache.downstream, cpu.daccess) |
+| 缓存下游 | board.connect(dcache.requests, ram.input) | board.connect(dcache.requests, cpu.daccess) |
 | IRQ | board.connect_interrupt(timer.interrupt, cpu.timer_interrupt) | board.connect_interrupt(cpu.ifetch, cpu.timer_interrupt) |
 
 ## 旧无缓存路径回归样本
@@ -120,3 +120,13 @@ capacity 是该实例可同时持有的事务数。请求获准进入后占一�
 RunResult.interconnects 按实例名提供计数。accepted、forwarded 和 responses 记录本跳接收、转发和返回的事务数；rejected 和 retries 记录背压及重试，peak_occupied 可与 capacity 核对。request_bytes 与 response_bytes 统计请求及响应实际携带的数据字节。
 
 运行 just check-mvp 可复核 Traffic 争用、乱序返回、逐跳延迟、端口类型和裸机 Spike 差分。just check-am 重放冻结的 ELF，同时以零延迟的双跳内存路径核对模拟时间、架构计数、ROI 和串口输出。互连仲裁和传输各自产生事件，因此事件数按拓扑分别核对。
+
+## M3 独立阻塞式 L1
+
+BlockingCore 的 ifetch 和 daccess 各接一个 L1Cache 的 input。缓存的 requests 端口接 RAM 或通往 RAM 与设备的路由器。I 路设置 read_only=True。Traffic 可单独驱动任一实例。当前装配支持一个数据所有者；I/D 可共享只读代码，guest 应避免自修改代码。
+
+构建时为每个缓存检查 coverage、下游可达性和整行 RAM 属性。默认每行 32 字节、32 个直接映射的 set。lookup_latency 默认为 1 tick；install_latency、response_latency 和 bypass_latency 默认为零。这些参数均为绝对 Tick。单槽从接收需求保持到上游收到响应。写缺失先读整行，再合并写入；替换脏行要先得到整行写回确认。覆盖范围外的访问按原地址和宽度旁路。
+
+RunResult.caches 按实例名统计需求接收、拒收、命中、缺失、旁路、写分配、成功写回、传输字节和占用 tick。重试与下游传输单独计数。详细事务列表保留源端的需求响应。可以在数据缓存的 observe 中登记待观察的字节地址。正常退出或空闲且排空后，RunResult.observations 给出每个地址的 backing（RAM）和 coherent（沿数据路径的最新值）。硬预算截断时不发布最终观察；排空中失败的写回报告原停止原因、缓存实例、需求 ID 和脏行地址。
+
+just check-mvp 运行 Traffic、故障注入及三个裸机探针。dcache_reuse 对同一字节连续读三次，dcache_conflict 在相差 1 KiB 的两个地址之间切换，dirty_evict 依次写这两个地址并在退出时核对 RAM 与一致视图。just check-am 以同一冻结 ELF 对照无缓存与 I/D L1，包含完整十项 MicroBench 和有界 OS 前缀的 Spike 差分。

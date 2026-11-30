@@ -61,6 +61,41 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
         interconnects={},
         stats=replace(buffered.stats, events=run.stats.events),
     ) == replace(run, difftest=None)
+    cached = run_guest(
+        elf,
+        platform,
+        machine_mode=budget is not None,
+        l1=True,
+        difftest=DifftestConfig(
+            str(ROOT / "target/spike/adapter"),
+            allow_instruction_limit=budget is not None,
+        ),
+    )
+    assert cached.difftest is not None and cached.difftest.passed
+    assert cached.difftest.bounded == (budget is not None)
+    assert validate(cached, workload) == expected["items"]
+    assert cached.caches["icache"].hits > 0 and cached.caches["icache"].bypasses == 0
+    assert cached.caches["dcache"].hits > 0 and cached.caches["dcache"].bypasses >= len(
+        cached.console
+    )
+    if workload == "thread-os":
+        assert cached.difftest.interrupts == cached.stats.timer_interrupts > 0
+        assert cached.difftest.synced_mmio > 0
+        replay = run_guest(elf, platform, machine_mode=True, l1=True)
+        assert replace(cached, difftest=None) == replay
+        # Wall mode uses a bounded progress check. Allow scheduler jitter and
+        # interrupt-handler work within the instruction budget.
+        wall_platform = replace(
+            platform,
+            timer_clock="wall",
+            timer_frequency_hz=10_000,
+            timer_interval_us=platform.timer_reload * 100,
+            instruction_budget=20_000_000,
+        )
+        assert wall_platform.timer_reload == platform.timer_reload
+        for enabled in (False, True):
+            wall = run_guest(elf, wall_platform, machine_mode=True, l1=enabled)
+            assert len(validate(wall, workload)) == 5
     print(f"{fixture}: M0 binary, tick, counters, ROI and console match", flush=True)
 
 
