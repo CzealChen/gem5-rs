@@ -1,5 +1,5 @@
 use gem5rs::{
-    cpu::Cpu,
+    cpu::BlockingCore,
     experiment::{Config, Experiment},
     m5,
     memory::*,
@@ -14,7 +14,7 @@ fn csr(address: u32, rd: u32, rs1: u32, op: u32) -> u32 {
 #[test]
 fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc() {
     let line = Rc::new(RefCell::new(timer::Timer::new(NonZeroU64::new(1).unwrap())));
-    let mut cpu = Cpu::new(0, 4096, 1)
+    let mut cpu = BlockingCore::new(0, 4096, 1)
         .with_machine_mode(true)
         .with_timer(line.clone())
         .with_experiment(
@@ -46,7 +46,7 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
         0x0041_b423, // mtimecmp=MAX acknowledges interrupt
         0x3020_0073,
     ]);
-    let mut bus = Machine::new(vec![0]).unwrap();
+    let mut bus = System::new(vec![0]).unwrap();
     bus.add_route(Route {
         base: 0,
         target: Target::FixedRam {

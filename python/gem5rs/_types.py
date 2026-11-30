@@ -109,11 +109,6 @@ class FiveStageCore(_CoreConfig):
 
 
 @dataclass(frozen=True, slots=True)
-class Rv64Core(_CoreConfig):
-    """Legacy single-port timing reference for migration tests."""
-
-
-@dataclass(frozen=True, slots=True)
 class AddressRange:
     start: Address
     size_bytes: int
@@ -150,6 +145,8 @@ class CacheStatistics:
     writebacks: int
     fill_bytes: int
     writeback_bytes: int
+    responses: int = 0
+    retries: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,17 +157,13 @@ class ObservedByte:
 
 
 @dataclass(frozen=True, slots=True)
-class Router:
+class Interconnect:
     inputs: int
     ranges: Sequence[AddressRange]
     priority: Sequence[int] | None = None
     response_latency: Tick = Tick(0)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Interconnect(Router):
-    capacity: int
-    forward_latency: Tick = Tick(0)
+    capacity: int | None = field(default=None, kw_only=True)
+    forward_latency: Tick = field(default=Tick(0), kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,11 +200,6 @@ class InterruptIn:
 
 
 @dataclass(frozen=True, slots=True)
-class CoreHandle(RequestorHandle):
-    timer_interrupt: InterruptIn
-
-
-@dataclass(frozen=True, slots=True)
 class FiveStageCoreHandle:
     ifetch: RequestOut
     daccess: RequestOut
@@ -236,7 +224,7 @@ class TargetHandle:
 
 
 @dataclass(frozen=True, slots=True)
-class RouterHandle:
+class InterconnectHandle:
     inputs: tuple[TargetIn, ...]
     outputs: tuple[RequestOut, ...]
 
@@ -246,6 +234,7 @@ class RunLimit:
     events: int
     ticks: Tick = Tick((1 << 64) - 1)
     trace: bool = True
+    drain_events: int = 1_000_000
 
 
 class StopReason(StrEnum):
@@ -312,7 +301,7 @@ class Statistics:
 
 
 @dataclass(frozen=True, slots=True)
-class InterconnectStatistics:
+class InterconnectCounters:
     accepted: int
     rejected: int
     retries: int
@@ -320,7 +309,43 @@ class InterconnectStatistics:
     responses: int
     request_bytes: int
     response_bytes: int
+    forward_ticks: int = field(default=0, kw_only=True)
+    round_trip_ticks: int = field(default=0, kw_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class InterconnectStatistics(InterconnectCounters):
     peak_occupied: int
+
+
+@dataclass(frozen=True, slots=True)
+class CpuStatistics:
+    fetch_stall_ticks: Tick
+    data_stall_ticks: Tick
+    load_use_stall_ticks: Tick
+    control_stall_ticks: Tick
+    branches: int
+    redirects: int
+    discarded_fetches: int
+
+
+@dataclass(frozen=True, slots=True)
+class TargetStatistics:
+    accepted: int
+    rejected: int
+    retries: int
+    completed: int
+    service_ticks: Tick
+    completion_latency_ticks: Tick
+
+
+@dataclass(frozen=True, slots=True)
+class LayerStatistics:
+    cpus: dict[str, CpuStatistics] = field(default_factory=dict)
+    caches: dict[str, CacheStatistics] = field(default_factory=dict)
+    interconnects: dict[str, InterconnectCounters] = field(default_factory=dict)
+    targets: dict[str, TargetStatistics] = field(default_factory=dict)
+    transactions: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,6 +363,11 @@ class RunResult:
     caches: dict[str, CacheStatistics] = field(default_factory=dict)
     observations: dict[str, tuple[ObservedByte, ...]] = field(default_factory=dict)
     interconnects: dict[str, InterconnectStatistics] = field(default_factory=dict)
+    layers: LayerStatistics = field(default_factory=LayerStatistics)
+    region_layers: tuple[LayerStatistics, ...] = ()
+    measurement_end: Tick = Tick(0)
+    outstanding: int = 0
+    drain_complete: bool = True
 
 
 @dataclass(frozen=True, slots=True)

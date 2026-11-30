@@ -3,9 +3,11 @@ from typing import assert_type
 from gem5rs import (
     Address,
     AddressRange,
+    BlockingCore,
+    BlockingCoreHandle,
     Board,
     Commit,
-    CoreHandle,
+    CpuStatistics,
     DifftestStatistics,
     DualBankRam,
     Exit,
@@ -13,18 +15,18 @@ from gem5rs import (
     FiveStageCore,
     FixedRam,
     Interconnect,
+    InterconnectHandle,
+    LayerStatistics,
     MachineTimer,
     Read,
     RequestorHandle,
-    Router,
-    RouterHandle,
     RunLimit,
-    Rv64Core,
     SimpleUart,
     SimulatedTimerClock,
     Statistics,
     StopReason,
     TargetHandle,
+    TargetStatistics,
     Tick,
     TimerHandle,
     Traffic,
@@ -54,23 +56,26 @@ def console_assembly() -> None:
 def assemble(elf: bytes) -> None:
     board = Board()
     traffic = board.add(Traffic([Read(Tick(0), Address(0), 1)]))
-    core = board.add(Rv64Core(elf=elf, stack_pointer=Address(64), machine_mode=True))
+    core = board.add(
+        BlockingCore(elf=elf, stack_pointer=Address(64), machine_mode=True)
+    )
     ram = board.add(DualBankRam(64, Tick(10), 8))
     exit_port = board.add(Exit(Address(64)))
     router = board.add(
-        Router(
-            2,
+        Interconnect(
+            3,
             [AddressRange(Address(0), 64), AddressRange(Address(64), 8)],
-            priority=[1, 0],
+            priority=[1, 2, 0],
         )
     )
     assert_type(traffic, RequestorHandle)
-    assert_type(core, CoreHandle)
+    assert_type(core, BlockingCoreHandle)
     assert_type(ram, TargetHandle)
     assert_type(exit_port, TargetHandle)
-    assert_type(router, RouterHandle)
+    assert_type(router, InterconnectHandle)
     board.connect(traffic.requests, router.inputs[0])
-    board.connect(core.requests, router.inputs[1])
+    board.connect(core.ifetch, router.inputs[1])
+    board.connect(core.daccess, router.inputs[2])
     board.connect(router.outputs[0], ram.input)
     board.connect(router.outputs[1], exit_port.input)
     result = board.build().run(RunLimit(events=100))
@@ -82,28 +87,32 @@ def assemble(elf: bytes) -> None:
     assert_type(result.transactions[0].data, bytes | None)
     assert_type(result.commits, tuple[Commit, ...])
     assert_type(result.commits[0].pc, Address)
+    assert_type(result.region_layers, tuple[LayerStatistics, ...])
+    assert_type(result.layers.cpus["cpu"], CpuStatistics)
+    assert_type(result.layers.targets["ram.input"], TargetStatistics)
     assert_type(result.stats, Statistics)
     assert_type(result.difftest, DifftestStatistics | None)
 
 
 def timer_assembly(elf: bytes) -> None:
     board = Board()
-    core = board.add(Rv64Core(elf, Address(0x80010000), machine_mode=True))
+    core = board.add(BlockingCore(elf, Address(0x80010000), machine_mode=True))
     timer = board.add(
         MachineTimer(Address(0x2000000), SimulatedTimerClock(Tick(1000)), Tick(10))
     )
     assert_type(timer, TimerHandle)
     ram = board.add(FixedRam(65536, Tick(1), 1))
     router = board.add(
-        Router(
-            1,
+        Interconnect(
+            2,
             [
                 AddressRange(Address(0x80000000), 65536),
                 AddressRange(Address(0x2000000), 16),
             ],
         )
     )
-    board.connect(core.requests, router.inputs[0])
+    board.connect(core.ifetch, router.inputs[0])
+    board.connect(core.daccess, router.inputs[1])
     board.connect(router.outputs[0], ram.input)
     board.connect(router.outputs[1], timer.input)
     board.connect_interrupt(timer.interrupt, core.timer_interrupt)

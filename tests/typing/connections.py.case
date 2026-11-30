@@ -1,4 +1,4 @@
-from gem5rs import FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, Router, Rv64Core, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -7,16 +7,16 @@ def assemble() -> None:
     two = board.add(Traffic([]))
     ram = board.add(FixedRam(size_bytes=64, latency=Address(10), capacity=1))  # error: Argument "latency" to "FixedRam" has incompatible type "Address"; expected "Tick"
     banks = board.add(DualBankRam(size_bytes=64, latency=Tick(10), bank_bytes=8))
-    router = board.add(Router(1, [AddressRange(Address(0), 64)]))
+    router = board.add(Interconnect(1, [AddressRange(Address(0), 64)]))
     board.connect(one.requests, two.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
     board.connect(router.inputs[0], banks.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"
     console = board.add(SimpleUart(Address(4096), 4096, Tick(3)))
     board.connect(one.requests, console)  # error: Argument 2 to "connect" of "Board" has incompatible type "TargetHandle"; expected "TargetIn"
 
-    Rv64Core(elf=b"", stack_pointer=Address(64), machine_mode="yes")  # error: Argument "machine_mode" to "Rv64Core" has incompatible type "str"; expected "bool"
-    core = board.add(Rv64Core(elf=b"", stack_pointer=Address(64), machine_mode=True))
+    BlockingCore(elf=b"", stack_pointer=Address(64), machine_mode="yes")  # error: Argument "machine_mode" to "BlockingCore" has incompatible type "str"; expected "bool"
+    core = board.add(BlockingCore(elf=b"", stack_pointer=Address(64), machine_mode=True))
     timer = board.add(MachineTimer(Address(4096), WallTimerClock(1_000_000), Tick(1)))
-    board.connect_interrupt(core.requests, core.timer_interrupt)  # error: Argument 1 to "connect_interrupt" of "Board" has incompatible type "RequestOut"; expected "InterruptOut"
+    board.connect_interrupt(core.ifetch, core.timer_interrupt)  # error: Argument 1 to "connect_interrupt" of "Board" has incompatible type "RequestOut"; expected "InterruptOut"
     board.connect(timer.interrupt, timer.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "InterruptOut"; expected "RequestOut"
 
     split = board.add(BlockingCore(elf=b"", stack_pointer=Address(64)))

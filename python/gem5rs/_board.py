@@ -10,13 +10,13 @@ from ._types import (
     BlockingCore,
     BlockingCoreHandle,
     CacheHandle,
-    CoreHandle,
     DualBankRam,
     Exit,
     FiveStageCore,
     FiveStageCoreHandle,
     FixedRam,
     Interconnect,
+    InterconnectHandle,
     InterruptIn,
     InterruptOut,
     L1Cache,
@@ -24,11 +24,8 @@ from ._types import (
     Read,
     RequestorHandle,
     RequestOut,
-    Router,
-    RouterHandle,
     RunLimit,
     RunResult,
-    Rv64Core,
     SimpleUart,
     SimulatedTimerClock,
     TargetHandle,
@@ -49,8 +46,7 @@ type _Model = (
     | SimpleUart
     | BlockingCore
     | FiveStageCore
-    | Rv64Core
-    | Router
+    | Interconnect
     | MachineTimer
 )
 type _Handle = (
@@ -59,7 +55,7 @@ type _Handle = (
     | FiveStageCoreHandle
     | RequestorHandle
     | TargetHandle
-    | RouterHandle
+    | InterconnectHandle
     | TimerHandle
 )
 
@@ -144,9 +140,8 @@ def _node(model: _Model) -> dict[str, object]:
             elf, stack_pointer, cycle, experiment, stack_bytes, difftest, machine_mode
         ):
             return {
-                "kind": "rv64_core",
+                "kind": "core",
                 "five_stage": isinstance(model, FiveStageCore),
-                "split_ports": isinstance(model, (BlockingCore, FiveStageCore)),
                 "machine_mode": machine_mode,
                 "elf": list(elf),
                 "stack_pointer": stack_pointer,
@@ -168,16 +163,16 @@ def _node(model: _Model) -> dict[str, object]:
                     "allow_instruction_limit": difftest.allow_instruction_limit,
                 },
             }
-        case Router(inputs, ranges, priority, response_latency):
+        case Interconnect(inputs, ranges, priority, response_latency):
             return {
-                "kind": "router",
+                "kind": "interconnect",
                 "response_latency": response_latency,
                 **(
                     {
                         "capacity": model.capacity,
                         "forward_latency": model.forward_latency,
                     }
-                    if isinstance(model, Interconnect)
+                    if model.capacity is not None or model.forward_latency
                     else {}
                 ),
                 "inputs": inputs,
@@ -221,9 +216,6 @@ class Board:
     ) -> FiveStageCoreHandle: ...
 
     @overload
-    def add(self, model: Rv64Core, *, name: str | None = None) -> CoreHandle: ...
-
-    @overload
     def add(self, model: MachineTimer, *, name: str | None = None) -> TimerHandle: ...
 
     @overload
@@ -235,7 +227,9 @@ class Board:
     ) -> TargetHandle: ...
 
     @overload
-    def add(self, model: Router, *, name: str | None = None) -> RouterHandle: ...
+    def add(
+        self, model: Interconnect, *, name: str | None = None
+    ) -> InterconnectHandle: ...
 
     def add(self, model: _Model, *, name: str | None = None) -> _Handle:
         """Add a model instance and return its typed ports."""
@@ -258,18 +252,14 @@ class Board:
                 RequestOut(graph_id, index, 1),
                 InterruptIn(graph_id, index, 0),
             )
-        elif isinstance(model, Rv64Core):
-            handle = CoreHandle(
-                RequestOut(graph_id, index, 0), InterruptIn(graph_id, index, 0)
-            )
         elif isinstance(model, MachineTimer):
             handle = TimerHandle(
                 TargetIn(graph_id, index, 0), InterruptOut(graph_id, index, 0)
             )
         elif isinstance(model, Traffic):
             handle = RequestorHandle(RequestOut(graph_id, index, 0))
-        elif isinstance(model, Router):
-            handle = RouterHandle(
+        elif isinstance(model, Interconnect):
+            handle = InterconnectHandle(
                 tuple(TargetIn(graph_id, index, i) for i in range(model.inputs)),
                 tuple(RequestOut(graph_id, index, i) for i in range(len(model.ranges))),
             )
@@ -328,7 +318,13 @@ class _Machine:
             raise _native.ConfigurationError(
                 "RunLimit.ticks must fit an unsigned 64-bit count"
             )
-        payload = self._configuration.run(limit.events, limit.ticks, limit.trace)
+        if not 0 <= limit.drain_events <= (1 << 64) - 1:
+            raise _native.ConfigurationError(
+                "RunLimit.drain_events must fit an unsigned 64-bit count"
+            )
+        payload = self._configuration.run(
+            limit.events, limit.ticks, limit.trace, limit.drain_events
+        )
         try:
             return decode_result(payload)
         except (KeyError, ValueError, TypeError) as error:

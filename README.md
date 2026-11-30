@@ -3,12 +3,12 @@
 用 Python 装配 Rust 仿真模型，观察同一份工作负载在不同内存配置下的结果与耗时。
 
 ```sh
-devenv shell -- just check-mvp
+devenv shell -- just check-p2
 ```
 
 从[双请求源实验](tests/e2e/traffic.py)开始：先预测两个请求的完成时刻，再比较单服务槽与双 bank 内存。[裸机工作负载](workloads/README.md)给出了 RV64I 汇编和 C 实验的输入、预期结果与 Spike 对照方法。
 
-AM MicroBench 完整 10 项 `test`可在当前阻塞核运行：
+AM MicroBench 完整十项 `test` 支持 BlockingCore、FiveStageCore 及各自的无缓存、独立 I/D L1 配置。单独运行 AM 验收：
 
 ```sh
 devenv shell -- just check-am
@@ -16,6 +16,19 @@ devenv shell -- just check-am
 
 使用上游 Makefile 编译 RV64I guest，生成逐项自检、ROI 和端到端 JSON 报告。
 构建方式、参数和当前验证边界见 [AM 入口](workloads/am/README.md)；验收包含 AM 的逐指令 Spike 流式差分。
+
+### 比较同一份 ELF
+
+在 devenv shell 中执行 `maturin develop --release`，随后运行：
+
+```sh
+python -m tools.am_benchmark --elf tests/baselines/p2/microbench-test.elf --matrix --difftest --output target/am-results/matrix.json
+python -m tools.am_benchmark --workload hello --cpu five-stage --cache l1 --sweep --output target/am-results/sweep.json
+```
+
+矩阵索引指向四份独立报告。扫描以命令行配置为基线，分别加倍 CPU 周期、RAM 延迟、L1 查找延迟和每个 L1 的组数，共五次运行。可用 `--cpu-period`、`--ram-latency`、`--cache-latency` 和 `--cache-sets` 指定基线。前三项以 tick 计，每行固定 32 字节。各次运行共用同一 ELF，从冷缓存开始，套件内按原顺序保留缓存状态。
+
+报告中 `measurement` 给出运行区间与 IPC/CPI，`roi` 给出各段的起止 tick、提交及按实例分层的统计，`drain` 给出排空结果。时序口径及旧接口迁移见[实验契约](docs/p2_contracts.md#m5-实验报告与接口迁移)。
 
 单核 `yield-os` 已支持机器态异常与协作式上下文切换。在 `devenv shell` 中安装
 `maturin develop --release` 后运行：

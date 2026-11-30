@@ -169,3 +169,21 @@ store 不会发出数据请求。
 
 devenv shell -- just check-mvp 运行五个汇编探针和安装后类型检查。
 devenv shell -- just check-am 包含 frozen_am 的冻结 ELF 四组合差分。
+
+## M5 实验报告与接口迁移
+
+`just check-p2` 运行 MVP、Spike 和 AM 验收。AM 验收用冻结 ELF 对四种组合执行十项 test，核对每一配置的提交差分，并对 hello 执行五次单变量扫描。矩阵设置 200 万条指令、1,600 万个事件、50 亿 tick 的上限；十项自检、退出码与 Spike 结果均参与验收。普通 CLI 仍可省略预算。
+
+| 原接口 | 当前接口 |
+| --- | --- |
+| Python `Rv64Core`、`CoreHandle.requests` | `BlockingCore` 或 `FiveStageCore`，将 `ifetch` 和 `daccess` 分别接入两个输入 |
+| Python `Router`、`RouterHandle` | `Interconnect`、`InterconnectHandle`；`capacity=None` 表示无缓冲单跳，正容量支持逐跳仲裁及前向延迟 |
+| Rust `cpu::Cpu`、`memory::Machine` | `cpu::BlockingCore`、`memory::System` |
+
+旧的无对齐裸机时间基线继续用原 ELF 在 Rust System 上回放。公开双端口 BlockingCore 在 CPU 边沿消费应答，Python 测试逐事务核对对齐时间。I/D 端口与 timer IRQ 的正反类型示例在 tests/typing 下。
+
+`RunResult.layers` 和每个 `region_layers` 元素都是 LayerStatistics。CPU 和缓存按实例名取值，目标按输入端口名取值。完整运行从 tick 0 到 `measurement_end`。程序停止后，已接收的传输可以继续到 `final_tick`。独立的 `RunLimit.drain_events` 默认允许 100 万个排空事件；事件与 tick 硬上限继续生效。`drain_complete` 和 `outstanding` 报告排空结果和未完成责任。最终一致视图在成功退出或空闲并完成排空后发布。
+
+ROI 从 work_begin 提交后持续到 work_end 提交前；同 tick 按事件相位及交付顺序归属，两个标记本身不计入提交。边界只取累计值快照。缓存的接收与响应各按自身发生的事件归属，独占需求槽的 busy tick 取占用区间与 ROI 的交集。互连的往返 tick 在响应时累计；有缓冲互连从本跳获准进入算起，无缓冲路径从下游请求抵达算起。目标服务 tick 在接收时累计，完成延迟在完成时累计，包含该请求自发出以来的等待。峰值占用属于全程互连统计。
+
+五级核每个时钟区间只计一个等待原因。MEM 等待期间，EX 消费未返回 load 的寄存器时计 load-use，其余计 data；随后按分支重定向等待、前端缺指令的顺序计 control、fetch。阻塞核按实际等待 IF/D 应答的时间累计。branches 包含条件分支和直接、间接跳转，redirects 记录实际后继偏离顺序地址的次数。IPC/CPI 以区间内 CPU 边沿数计算，零分母输出 null。每个 ROI 保留之前的打印、准备和前序子项留下的状态。

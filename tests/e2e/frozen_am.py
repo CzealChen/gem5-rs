@@ -25,14 +25,7 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
         else None,
     )
     assert asdict(platform) == expected["configuration"]
-    reference = (
-        DifftestConfig(str(ROOT / "target/spike/adapter"))
-        if workload == "microbench"
-        else None
-    )
-    run = run_guest(
-        elf, platform, machine_mode=workload != "microbench", difftest=reference
-    )
+    run = run_guest(elf, platform, machine_mode=workload != "microbench")
     assert validate(run, workload) == expected["items"]
     assert (run.final_tick, run.stop_reason, run.exit_code, run.fault) == (
         expected["final_tick"],
@@ -46,9 +39,7 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
         bytes(entry.value for entry in run.console).decode("ascii")
         == expected["console"]
     )
-    assert (asdict(run.difftest) if run.difftest else None) == expected["difftest"]
-    # The normal CLI above exercises the compatibility topology. Reuse the very
-    # same ELF with a buffered CPU ingress and a second hop on the RAM path.
+    # Reuse the direct-interconnect ELF with buffered ingress and a second RAM hop.
     buffered = run_guest(
         elf, platform, machine_mode=workload != "microbench", interconnect_capacity=1
     )
@@ -56,11 +47,22 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
     ram_stats = buffered.interconnects["memory_bus"]
     assert 0 < ram_stats.accepted == ram_stats.responses <= run.stats.accepted
     assert buffered.stats.events > run.stats.events
+    for direct, hopped in [
+        (run.layers, buffered.layers),
+        *zip(run.region_layers, buffered.region_layers, strict=True),
+    ]:
+        assert hopped.interconnects["bus"] == direct.interconnects["bus"]
+        assert replace(hopped, interconnects=direct.interconnects) == direct
     assert replace(
         buffered,
-        interconnects={},
+        layers=run.layers,
+        region_layers=run.region_layers,
+        interconnects=run.interconnects,
         stats=replace(buffered.stats, events=run.stats.events),
     ) == replace(run, difftest=None)
+    if workload == "microbench":
+        # experiments.py compares the four CLI Spike reports with the frozen ELF.
+        return
     cached = run_guest(
         elf,
         platform,
@@ -78,19 +80,6 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
     assert cached.caches["dcache"].hits > 0 and cached.caches["dcache"].bypasses >= len(
         cached.console
     )
-    if workload == "microbench":
-        for use_l1 in (False, True):
-            pipeline = run_guest(
-                elf, platform, five_stage=True, l1=use_l1, difftest=reference
-            )
-            assert validate(pipeline, workload) == expected["items"]
-            assert pipeline.difftest is not None and pipeline.difftest.passed
-            stats = pipeline.difftest
-            assert (
-                stats.compared + stats.synced_m5 + stats.synced_console
-                == pipeline.stats.committed
-            )
-            assert stats.synced_m5 == expected["difftest"]["synced_m5"]
     if workload == "thread-os":
         assert cached.difftest.interrupts == cached.stats.timer_interrupts > 0
         assert cached.difftest.synced_mmio > 0

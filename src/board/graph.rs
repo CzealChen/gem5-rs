@@ -36,9 +36,7 @@ enum Model {
     Traffic {
         operations: Vec<Value>,
     },
-    Rv64Core {
-        #[serde(default)]
-        split_ports: bool,
+    Core {
         #[serde(default)]
         five_stage: bool,
         elf: Vec<u8>,
@@ -77,7 +75,7 @@ enum Model {
         clock: crate::timer::ClockConfig,
         latency: u64,
     },
-    Router {
+    Interconnect {
         inputs: u64,
         ranges: Vec<Window>,
         priority: Vec<u64>,
@@ -300,7 +298,7 @@ impl Graph {
         let mut routers = Vec::new();
         let mut requestors = Vec::new();
         for (id, node) in self.nodes.iter().enumerate() {
-            if let Model::Router {
+            if let Model::Interconnect {
                 inputs,
                 ranges,
                 priority,
@@ -308,6 +306,18 @@ impl Graph {
             } = &node.model
             {
                 node.check_router(*inputs, ranges, priority)?;
+                if matches!(
+                    node.model,
+                    Model::Interconnect {
+                        capacity: None,
+                        forward_latency: 1..,
+                        ..
+                    }
+                ) {
+                    return Err(
+                        "positive forward latency requires finite interconnect capacity".into(),
+                    );
+                }
                 routers.push(id);
             } else if node.is_requestor() {
                 requestors.push(id);
@@ -332,7 +342,7 @@ impl Graph {
                 if !self.nodes[src.0].is_requestor() || requestors.len() != 1 {
                     return Err("L1 needs a dedicated source port and a single data owner".into());
                 }
-                if matches!(self.nodes[src.0].model, Model::Rv64Core { .. })
+                if matches!(self.nodes[src.0].model, Model::Core { .. })
                     && (self.nodes[src.0].port_count(Side::Output) != 2
                         || config.read_only != (src.1 == 0))
                 {
@@ -368,7 +378,7 @@ impl Graph {
         if routers.iter().any(|&r| {
             matches!(
                 self.nodes[r].model,
-                Model::Router {
+                Model::Interconnect {
                     capacity: Some(_),
                     ..
                 }
@@ -386,7 +396,7 @@ impl Graph {
             return Err("use finite-capacity Interconnect for multi-hop boards".into());
         } else if let Some(&rid) = routers.first() {
             let router = &self.nodes[rid];
-            let Model::Router {
+            let Model::Interconnect {
                 ranges,
                 priority,
                 response_latency: latency,
@@ -395,6 +405,7 @@ impl Graph {
             else {
                 unreachable!()
             };
+            network.direct = Some(router.name.clone());
             response_latency = *latency;
             for &id in &requestors {
                 for port in 0..self.nodes[id].port_count(Side::Output) {
@@ -467,7 +478,7 @@ impl Graph {
                 (port, 0)
             };
             let mut downstream = outgoing[&src].0;
-            while let Model::Router { ranges, .. } = &self.nodes[downstream].model {
+            while let Model::Interconnect { ranges, .. } = &self.nodes[downstream].model {
                 let output = ranges
                     .iter()
                     .position(|w| {
@@ -506,7 +517,7 @@ impl Graph {
                             })
                             .collect::<Result<_, _>>()?,
                     ),
-                    Model::Rv64Core {
+                    Model::Core {
                         elf,
                         stack_pointer,
                         cycle,
@@ -515,15 +526,16 @@ impl Graph {
                         difftest,
                         machine_mode,
                         five_stage,
-                        split_ports,
                     } => {
                         if std::mem::replace(&mut has_core, true) {
                             return Err(ConfigError::from(format!(
                                 "{label}: a board uses one RV64 core"
                             )));
                         }
-                        if *five_stage && (*machine_mode || !*split_ports) {
-                            return Err(ConfigError::from(format!("{label}: FiveStageCore requires split RV64I ports and does not support machine mode")));
+                        if *five_stage && *machine_mode {
+                            return Err(ConfigError::from(format!(
+                                "{label}: machine mode requires BlockingCore"
+                            )));
                         }
                         if *cycle == 0 {
                             return Err(ConfigError::from(format!(
@@ -561,6 +573,12 @@ impl Graph {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
+        let mut target_names = std::collections::BTreeSet::new();
+        for mount in &routes {
+            if !target_names.insert(&mount.label) {
+                return Err(format!("duplicate target port name {}", mount.label).into());
+            }
+        }
         Ok(Plan {
             caches,
             network,
@@ -586,7 +604,7 @@ impl Graph {
             .map(|(i, &node)| (node, i))
             .collect();
         let ingress = |(node, port): Port| -> Result<Ingress, ConfigError> {
-            let Model::Router { priority, .. } = &self.nodes[node].model else {
+            let Model::Interconnect { priority, .. } = &self.nodes[node].model else {
                 return Err("network request outputs must enter an interconnect".into());
             };
             Ok(Ingress {
@@ -618,7 +636,7 @@ impl Graph {
                     format!("duplicate interconnect name {}", self.nodes[node].name).into(),
                 );
             }
-            let Model::Router {
+            let Model::Interconnect {
                 ranges,
                 priority,
                 capacity,
@@ -636,7 +654,7 @@ impl Graph {
             for (port, window) in ranges.iter().enumerate() {
                 let dest = outgoing[&(node, port as u64)];
                 let range = address_range(window.start, window.size_bytes)?;
-                let next = if let Model::Router {
+                let next = if let Model::Interconnect {
                     ranges: downstream, ..
                 } = &self.nodes[dest.0].model
                 {
@@ -677,8 +695,8 @@ impl Graph {
                     .map(
                         |input| match &self.nodes[incoming[&(node, *input)].0].model {
                             Model::Traffic { operations } => operations.len(),
-                            Model::Rv64Core { .. } => 1,
-                            Model::Router { capacity, .. } => capacity.unwrap_or(0),
+                            Model::Core { .. } => 1,
+                            Model::Interconnect { capacity, .. } => capacity.unwrap_or(0),
                             _ => unreachable!("validated sender"),
                         },
                     )
@@ -749,7 +767,7 @@ impl Graph {
                 Model::MachineTimer { .. }
             ) || !matches!(
                 self.nodes[edge.target.node as usize].model,
-                Model::Rv64Core {
+                Model::Core {
                     machine_mode: true,
                     ..
                 }
@@ -770,20 +788,15 @@ impl Graph {
 
 impl Node {
     fn is_requestor(&self) -> bool {
-        matches!(self.model, Model::Traffic { .. } | Model::Rv64Core { .. })
+        matches!(self.model, Model::Traffic { .. } | Model::Core { .. })
     }
 
     fn port_count(&self, side: Side) -> u64 {
         match (&self.model, side) {
             (Model::L1 { .. }, _) => 1,
-            (Model::Router { inputs, .. }, Side::Input) => *inputs,
-            (Model::Router { ranges, .. }, Side::Output) => ranges.len() as u64,
-            (
-                Model::Rv64Core {
-                    split_ports: true, ..
-                },
-                Side::Output,
-            ) => 2,
+            (Model::Interconnect { inputs, .. }, Side::Input) => *inputs,
+            (Model::Interconnect { ranges, .. }, Side::Output) => ranges.len() as u64,
+            (Model::Core { .. }, Side::Output) => 2,
             (_, Side::Input) => u64::from(!self.is_requestor()),
             (_, Side::Output) => u64::from(self.is_requestor()),
         }
@@ -792,22 +805,10 @@ impl Node {
     fn port(&self, side: Side, index: u64) -> String {
         let name = &self.name;
         match (&self.model, side, index) {
-            (Model::Router { .. }, Side::Input, i) => format!("{name}.inputs[{i}]"),
-            (Model::Router { .. }, Side::Output, i) => format!("{name}.outputs[{i}]"),
-            (
-                Model::Rv64Core {
-                    split_ports: true, ..
-                },
-                Side::Output,
-                0,
-            ) => format!("{name}.ifetch"),
-            (
-                Model::Rv64Core {
-                    split_ports: true, ..
-                },
-                Side::Output,
-                1,
-            ) => format!("{name}.daccess"),
+            (Model::Interconnect { .. }, Side::Input, i) => format!("{name}.inputs[{i}]"),
+            (Model::Interconnect { .. }, Side::Output, i) => format!("{name}.outputs[{i}]"),
+            (Model::Core { .. }, Side::Output, 0) => format!("{name}.ifetch"),
+            (Model::Core { .. }, Side::Output, 1) => format!("{name}.daccess"),
             (_, Side::Input, 0) if !self.is_requestor() => format!("{name}.input"),
             (_, Side::Output, 0) if self.is_requestor() => format!("{name}.requests"),
             (_, Side::Input, i) => format!("{name}.input[{i}]"),

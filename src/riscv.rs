@@ -70,6 +70,19 @@ pub struct Pending {
 }
 
 impl Pending {
+    pub(crate) fn feeds(&self, instruction: u32) -> bool {
+        if !matches!(self.access, Access::Read { .. }) || self.load_rd == 0 {
+            return false;
+        }
+        let opcode = instruction & 127;
+        (matches!(
+            opcode,
+            0x03 | 0x13 | 0x1b | 0x23 | 0x33 | 0x3b | 0x63 | 0x67
+        ) && (instruction >> 15 & 31) as usize == self.load_rd)
+            || (matches!(opcode, 0x23 | 0x33 | 0x3b | 0x63)
+                && (instruction >> 20 & 31) as usize == self.load_rd)
+    }
+
     pub fn access(&self) -> &Access {
         &self.access
     }

@@ -28,7 +28,6 @@ from gem5rs import (
     Interconnect,
     L1Cache,
     MachineTimer,
-    Router,
     RunLimit,
     RunResult,
     SimpleUart,
@@ -56,6 +55,7 @@ EXPECTED = (
     "md5",
 )
 DEFAULT_RAM_LATENCY = Tick(1000)
+DEFAULT_CACHE_LATENCY = Tick(1)
 # The native engine uses u64 counters; no CLI budget means their full range.
 NATIVE_MAX = (1 << 64) - 1
 type Workload = Literal["hello", "microbench", "yield-os", "thread-os"]
@@ -272,6 +272,8 @@ def run_guest(
     *,
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
     interconnect_capacity: int | None = None,
+    cache_latency: Tick = DEFAULT_CACHE_LATENCY,
+    cache_sets: int = 32,
     l1: bool = False,
     five_stage: bool = False,
     trace: bool = False,
@@ -309,7 +311,7 @@ def run_guest(
     if platform.timer is not None:
         ranges.append(platform.timer)
     if interconnect_capacity is None:
-        router = board.add(Router(2, ranges), name="bus")
+        router = board.add(Interconnect(2, ranges), name="bus")
         board.connect(router.outputs[0], ram.input)
     else:
         router = board.add(
@@ -326,7 +328,15 @@ def run_guest(
         (1, core.daccess, "dcache", False),
     ):
         if l1:
-            cache = board.add(L1Cache(platform.ram, read_only=read_only), name=name)
+            cache = board.add(
+                L1Cache(
+                    platform.ram,
+                    read_only=read_only,
+                    lookup_latency=cache_latency,
+                    sets=cache_sets,
+                ),
+                name=name,
+            )
             board.connect(output, cache.input)
             output = cache.requests
         board.connect(output, router.inputs[port])
@@ -420,6 +430,53 @@ def validate(result: RunResult, workload: Workload) -> list[dict[str, str]]:
     return actual
 
 
+@dataclass(frozen=True)
+class ModelConfig:
+    five_stage: bool
+    l1: bool
+    period: Tick
+    ram_latency: Tick
+    cache_latency: Tick
+    cache_sets: int
+
+
+def cases(base: ModelConfig, matrix: bool, sweep: bool) -> dict[str, ModelConfig]:
+    if matrix:
+        return {
+            f"{cpu}-{cache}": replace(
+                base, five_stage=cpu == "five-stage", l1=cache == "l1"
+            )
+            for cpu in ("blocking", "five-stage")
+            for cache in ("none", "l1")
+        }
+    if sweep:
+        if not base.l1:
+            raise ValueError(
+                "--sweep requires --cache l1 to measure cache latency and capacity"
+            )
+        return {
+            "baseline": base,
+            "cpu-period": replace(base, period=Tick(base.period * 2)),
+            "ram-latency": replace(base, ram_latency=Tick(base.ram_latency * 2)),
+            "cache-latency": replace(base, cache_latency=Tick(base.cache_latency * 2)),
+            "cache-capacity": replace(base, cache_sets=base.cache_sets * 2),
+        }
+    return {"baseline": base}
+
+
+def interval(begin: int, end: int, committed: int, period: Tick) -> dict[str, object]:
+    cycles = end // period - begin // period
+    return {
+        "begin_tick": begin,
+        "end_tick": end,
+        "ticks": end - begin,
+        "cycles": cycles,
+        "committed": committed,
+        "ipc": committed / cycles if cycles else None,
+        "cpi": cycles / committed if committed else None,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -471,6 +528,26 @@ def main() -> None:
         default=1000,
         help="guest timer rearm interval in microseconds (default: 1000)",
     )
+    parser.add_argument("--cpu", choices=("blocking", "five-stage"), default="blocking")
+    parser.add_argument("--cache", choices=("none", "l1"), default="none")
+    parser.add_argument(
+        "--cpu-period", type=positive_int, default=am_test_platform().cpu_period
+    )
+    parser.add_argument("--ram-latency", type=positive_int, default=DEFAULT_RAM_LATENCY)
+    parser.add_argument("--cache-latency", type=positive_int, default=1)
+    parser.add_argument("--cache-sets", type=positive_int, default=32)
+    parser.add_argument(
+        "--elf", type=Path, help="run existing guest bytes with the selected platform"
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--matrix", action="store_true", help="run both CPU models with and without L1"
+    )
+    group.add_argument(
+        "--sweep",
+        action="store_true",
+        help="double each timing or capacity parameter separately",
+    )
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--display", action="store_true")
     parser.add_argument(
@@ -478,9 +555,7 @@ def main() -> None:
         action="store_true",
         help="compare each retirement with the pinned Spike process",
     )
-    parser.add_argument(
-        "--output", type=Path, default=ROOT / "target/am-results/latest.json"
-    )
+    parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args()
     raw_workload: object = args.workload
     if raw_workload not in ("hello", "microbench", "yield-os", "thread-os"):
@@ -495,6 +570,8 @@ def main() -> None:
         else "microbench"
     )
     destination: object = args.output
+    if destination is None:
+        destination = ROOT / "target/am-results" / f"run-{time.time_ns()}.json"
     if not isinstance(destination, Path):
         raise TypeError("output must be a path")
     mainargs = input_size(args.input)
@@ -525,7 +602,44 @@ def main() -> None:
         timer_frequency_hz=positive_option(args.timer_frequency_hz),
         timer_interval_us=positive_option(args.timer_interval_us),
     )
-    build = build_guest(platform, workload, mainargs)
+    cpu: object = args.cpu
+    cache: object = args.cache
+    if cpu not in ("blocking", "five-stage") or cache not in ("none", "l1"):
+        raise ValueError("unsupported CPU or cache")
+    model = ModelConfig(
+        cpu == "five-stage",
+        cache == "l1",
+        Tick(positive_option(args.cpu_period)),
+        Tick(positive_option(args.ram_latency)),
+        Tick(positive_option(args.cache_latency)),
+        positive_option(args.cache_sets),
+    )
+    variants = cases(model, args.matrix, args.sweep)
+    if workload in ("yield-os", "thread-os") and any(
+        c.five_stage for c in variants.values()
+    ):
+        parser.error("OS workloads require --cpu blocking")
+    elf_path: object = args.elf
+    if elf_path is None:
+        build = build_guest(platform, workload, mainargs)
+    elif isinstance(elf_path, Path):
+        digest = hashlib.sha256(elf_path.read_bytes()).hexdigest()
+        compiler = "externally supplied ELF"
+        key = digest
+        if (
+            elf_path.resolve().parent == (ROOT / "tests/baselines/p2").resolve()
+            and elf_path.with_suffix(".json").is_file()
+        ):
+            metadata: object = json.loads(elf_path.with_suffix(".json").read_text())
+            if not isinstance(metadata, dict) or metadata.get("elf_sha256") != digest:
+                raise ValueError("frozen ELF hash differs from the baseline report")
+            raw_compiler: object = metadata.get("compiler")
+            raw_key: object = metadata.get("build_key")
+            if isinstance(raw_compiler, str) and isinstance(raw_key, str):
+                compiler, key = raw_compiler, raw_key
+        build = GuestBuild(elf_path.resolve(), key, compiler, digest)
+    else:
+        raise TypeError("ELF must be a path")
     if args.build_only:
         print(build.elf)
         return
@@ -536,38 +650,52 @@ def main() -> None:
             str(ROOT / "target/spike/adapter"),
             allow_instruction_limit=workload in ("yield-os", "thread-os"),
         )
-    start = time.perf_counter()
-    try:
-        result = run_guest(
-            build.elf.read_bytes(),
-            platform,
-            difftest=difftest,
-            machine_mode=workload in ("yield-os", "thread-os"),
-        )
-    except SimulationError as error:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(
-            json.dumps(
-                {
-                    "workload": workload,
-                    "mainargs": mainargs,
-                    "elf_sha256": build.elf_sha256,
-                    "configuration": asdict(platform),
-                    "reference_configuration": None
-                    if difftest is None
-                    else asdict(difftest),
-                    "passed": False,
-                    "simulation_error": str(error),
-                },
-                indent=2,
+    reports: dict[str, str] = {}
+    failures: list[str] = []
+    for label, variant in variants.items():
+        path = (
+            destination
+            if len(variants) == 1
+            else destination.with_name(
+                f"{destination.stem}-{label}{destination.suffix}"
             )
+        )
+        try:
+            run_case(
+                build,
+                replace(platform, cpu_period=variant.period),
+                workload,
+                mainargs,
+                variant,
+                difftest,
+                path,
+                args.display,
+            )
+        except (ValueError, SimulationError) as error:
+            if len(variants) == 1:
+                raise
+            failures.append(f"{label}: {error}")
+        reports[label] = path.name
+    if len(variants) > 1:
+        destination.write_text(
+            json.dumps({"elf_sha256": build.elf_sha256, "reports": reports}, indent=2)
             + "\n"
         )
-        raise
-    host_seconds = time.perf_counter() - start
-    console = bytes(byte.value for byte in result.console).decode("ascii")
-    if args.display:
-        print(console, end="\n" if workload == "yield-os" else "", flush=True)
+
+    if failures:
+        raise ValueError("\n".join(failures))
+
+
+def run_case(
+    build: GuestBuild,
+    platform: BareMetalPlatform,
+    workload: Workload,
+    mainargs: InputSize,
+    model: ModelConfig,
+    difftest: DifftestConfig | None,
+    destination: Path,
+    display: bool,
+) -> None:
     report: dict[str, object] = {
         "workload": workload,
         "mainargs": mainargs,
@@ -582,10 +710,33 @@ def main() -> None:
         "elf_sha256": build.elf_sha256,
         "compiler": build.compiler,
         "configuration": asdict(platform),
-        "ram_latency": 1000,
-        "cpu": "blocking",
-        "cache": None,
-        "difftest": None if result.difftest is None else asdict(result.difftest),
+        "elf": str(
+            build.elf.relative_to(ROOT) if build.elf.is_relative_to(ROOT) else build.elf
+        ),
+        "model_version": "p2.1",
+        "statistics_version": 1,
+        "drain_event_budget": 1_000_000,
+        "initial_state": "cold at ELF entry; suite runs in guest order",
+        "ram_latency": model.ram_latency,
+        "cpu": "five-stage" if model.five_stage else "blocking",
+        "cache": {
+            "lookup_latency": model.cache_latency,
+            "sets": model.cache_sets,
+            "line_bytes": 32,
+            "bytes_per_cache": 32 * model.cache_sets,
+            "install_latency": 0,
+            "response_latency": 0,
+            "bypass_latency": 0,
+        }
+        if model.l1
+        else None,
+        "interconnect": {
+            "name": "bus",
+            "capacity": None,
+            "forward_latency": 0,
+            "response_latency": 0,
+        },
+        "reference_configuration": asdict(difftest) if difftest else None,
         "git_revision": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
         ).strip(),
@@ -595,19 +746,80 @@ def main() -> None:
         "devenv_lock_sha256": hashlib.sha256(
             (ROOT / "devenv.lock").read_bytes()
         ).hexdigest(),
-        "host_seconds": host_seconds,
-        "final_tick": result.final_tick,
-        "stop_reason": result.stop_reason,
-        "exit_code": result.exit_code,
-        "fault": None if result.fault is None else asdict(result.fault),
-        "statistics": asdict(result.stats),
-        "regions": [asdict(region) for region in result.regions],
-        "console": console,
     }
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    start = time.perf_counter()
+    try:
+        result = run_guest(
+            build.elf.read_bytes(),
+            platform,
+            five_stage=model.five_stage,
+            l1=model.l1,
+            cache_latency=model.cache_latency,
+            cache_sets=model.cache_sets,
+            ram_latency=model.ram_latency,
+            difftest=difftest,
+            machine_mode=workload in ("yield-os", "thread-os"),
+        )
+    except (SimulationError, ValueError) as error:
+        report.update(
+            passed=False,
+            simulation_error=str(error),
+            measurement=None,
+            roi=[],
+            stop_reason="simulation_error",
+            host_seconds=time.perf_counter() - start,
+        )
+        destination.write_text(json.dumps(report, indent=2) + "\n")
+        raise
+    host_seconds = time.perf_counter() - start
+    console = bytes(byte.value for byte in result.console).decode("ascii")
+    if display:
+        print(console, end="\n" if workload == "yield-os" else "", flush=True)
+    report.update(
+        {
+            "difftest": asdict(result.difftest) if result.difftest else None,
+            "measurement": interval(
+                0, result.measurement_end, result.stats.committed, model.period
+            ),
+            "drain": {
+                "end_tick": result.final_tick,
+                "outstanding": result.outstanding,
+                "complete": result.drain_complete,
+            },
+            "layers": asdict(result.layers),
+            "transport_totals": {
+                "caches": {k: asdict(v) for k, v in result.caches.items()},
+                "interconnects": {
+                    k: asdict(v) for k, v in result.interconnects.items()
+                },
+            },
+            "roi": [
+                {
+                    "id": r.id,
+                    **interval(r.begin_tick, r.end_tick, r.committed, model.period),
+                    "layers": asdict(layers),
+                }
+                for r, layers in zip(result.regions, result.region_layers, strict=True)
+            ],
+            "host_seconds": host_seconds,
+            "final_tick": result.final_tick,
+            "stop_reason": result.stop_reason,
+            "exit_code": result.exit_code,
+            "fault": None if result.fault is None else asdict(result.fault),
+            "statistics": asdict(result.stats),
+            "regions": [asdict(region) for region in result.regions],
+            "console": console,
+        }
+    )
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         report["items"] = validate(result, workload)
+        if not result.drain_complete:
+            raise ValueError("simulation did not drain")
+        report["passed"] = True
     except ValueError as error:
+        report["passed"] = False
         report["validation_error"] = str(error)
         destination.write_text(json.dumps(report, indent=2) + "\n")
         raise

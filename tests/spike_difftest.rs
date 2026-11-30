@@ -519,7 +519,7 @@ fn machine_run(
     timer: bool,
     corrupt: Option<&'static str>,
 ) -> Result<gem5rs::difftest::Statistics, String> {
-    use gem5rs::{cpu::Cpu, experiment, memory, timer as clock};
+    use gem5rs::{cpu::BlockingCore, experiment, memory, timer as clock};
     use std::{cell::RefCell, num::NonZeroU64, rc::Rc};
     let image = image(words);
     let driver = Rc::new(RefCell::new(Driver::start(
@@ -532,7 +532,7 @@ fn machine_run(
             ..Default::default()
         },
     )?));
-    let mut cpu = Cpu::new(BASE, BASE + 4096, 1)
+    let mut cpu = BlockingCore::new(BASE, BASE + 4096, 1)
         .with_machine_mode(true)
         .with_experiment(
             experiment::Experiment::new(experiment::Config {
@@ -545,7 +545,7 @@ fn machine_run(
             driver: driver.clone(),
             corrupt,
         });
-    let mut bus = memory::Machine::new(vec![0]).unwrap();
+    let mut bus = memory::System::new(vec![0]).unwrap();
     bus.add_route(memory::Route {
         base: BASE,
         target: memory::Target::FixedRam {

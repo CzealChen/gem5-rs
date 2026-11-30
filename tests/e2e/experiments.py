@@ -1,0 +1,200 @@
+"""Check the installed CLI's four frozen MicroBench runs and one-factor sweep."""
+
+import json
+import subprocess
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+from am import main as check_compiled_guests
+from am_benchmark import ROOT, ModelConfig, cases, interval
+from frozen_am import check as check_frozen_guest
+from gem5rs import Tick
+
+
+def record(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
+        raise TypeError("expected a named record")
+    return dict(value)
+
+
+def read(path: Path) -> dict[str, object]:
+    payload: object = json.loads(path.read_text())
+    return record(payload)
+
+
+def integer(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("expected an integer")
+    return value
+
+
+def execute(destination: Path, options: list[str]) -> dict[str, Path]:
+    subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("am_benchmark.py")),
+            *options,
+            "--output",
+            str(destination),
+        ],
+        check=True,
+    )
+    reports = record(read(destination)["reports"])
+    paths: dict[str, Path] = {}
+    for key, value in reports.items():
+        if not isinstance(value, str):
+            raise TypeError("expected a report path")
+        paths[key] = destination.parent / value
+    return paths
+
+
+def check_matrix(destination: Path) -> None:
+    fixture = ROOT / "tests/baselines/p2/microbench-test.elf"
+    baseline = read(fixture.with_suffix(".json"))
+    budgets = {
+        "event_budget": 16_000_000,
+        "tick_budget": 5_000_000_000,
+        "instruction_budget": 2_000_000,
+    }
+    paths = execute(
+        destination,
+        [
+            "--elf",
+            str(fixture),
+            "--matrix",
+            "--difftest",
+            *[
+                v
+                for k, n in budgets.items()
+                for v in ("--" + k.replace("_", "-"), str(n))
+            ],
+        ],
+    )
+    assert set(paths) == {
+        "blocking-none",
+        "blocking-l1",
+        "five-stage-none",
+        "five-stage-l1",
+    }
+    for label, path in paths.items():
+        run = read(path)
+        assert (
+            run["elf_sha256"] == baseline["elf_sha256"]
+            and run["items"] == baseline["items"]
+        )
+        assert (
+            run["passed"] is True
+            and run["stop_reason"] == "exit"
+            and run["exit_code"] == 0
+        )
+        assert record(run["drain"])["complete"] is True
+        stats = record(run["statistics"])
+        diff = record(run["difftest"])
+        assert diff["passed"] is True and diff["bounded"] is False
+        assert (
+            sum(integer(diff[k]) for k in ("compared", "synced_m5", "synced_console"))
+            == stats["committed"]
+        )
+        config = record(run["configuration"])
+        assert all(config[k] == n for k, n in budgets.items())
+        roi = run["roi"]
+        assert isinstance(roi, list) and len(roi) == 10
+        for index, raw in enumerate(roi, 1):
+            region = record(raw)
+            assert region["id"] == index
+            expected = interval(
+                integer(region["begin_tick"]),
+                integer(region["end_tick"]),
+                integer(region["committed"]),
+                Tick(integer(config["cpu_period"])),
+            )
+            assert all(region[k] == v for k, v in expected.items())
+            layers = record(region["layers"])
+            assert "cpu" in record(layers["cpus"]) and "bus" in record(
+                layers["interconnects"]
+            )
+            assert "ram.input" in record(layers["targets"])
+            assert set(record(layers["caches"])) == (
+                {"icache", "dcache"} if label.endswith("-l1") else set()
+            )
+        if label == "blocking-none":
+            assert {**config, **dict.fromkeys(budgets)} == baseline["configuration"]
+            for key in ("final_tick", "statistics", "regions", "difftest", "console"):
+                assert run[key] == baseline[key], key
+
+
+def check_sweep(destination: Path) -> None:
+    paths = execute(
+        destination,
+        [
+            "--workload",
+            "hello",
+            "--cpu",
+            "five-stage",
+            "--cache",
+            "l1",
+            "--sweep",
+            "--instruction-budget",
+            "200000",
+            "--event-budget",
+            "2000000",
+            "--tick-budget",
+            "1000000000",
+        ],
+    )
+    variants = cases(
+        ModelConfig(True, True, Tick(1000), Tick(1000), Tick(1), 32), False, True
+    )
+    assert set(paths) == set(variants)
+    baseline = read(paths["baseline"])
+    for name, model in variants.items():
+        report = read(paths[name])
+        cache = record(report["cache"])
+        assert (
+            report["elf_sha256"] == baseline["elf_sha256"]
+            and report["items"] == baseline["items"]
+        )
+        assert report["passed"] is True and report["cpu"] == "five-stage"
+        assert (
+            record(report["configuration"])["cpu_period"],
+            report["ram_latency"],
+            cache["lookup_latency"],
+            cache["sets"],
+        ) == (model.period, model.ram_latency, model.cache_latency, model.cache_sets)
+        assert sum(
+            a != b
+            for a, b in zip(
+                (
+                    model.period,
+                    model.ram_latency,
+                    model.cache_latency,
+                    model.cache_sets,
+                ),
+                (1000, 1000, 1, 32),
+                strict=True,
+            )
+        ) == int(name != "baseline")
+    assert interval(0, 0, 0, Tick(10))["ipc"] is None
+    assert interval(0, 10, 0, Tick(10))["cpi"] is None
+
+
+def check_suite() -> None:
+    out = ROOT / "target/am-results/m5"
+    # The four frozen jobs only read guest artifacts. The compiled-guest suite
+    # owns the build directory until it finishes, then the sweep can reuse it.
+    with ProcessPoolExecutor(max_workers=5) as pool:
+        jobs = [
+            pool.submit(check_compiled_guests),
+            pool.submit(check_frozen_guest, "yield-os", "yield-os", 3_000_000),
+            pool.submit(check_frozen_guest, "thread-os", "thread-os", 6_000_000),
+            pool.submit(check_frozen_guest, "microbench", "microbench-test", None),
+            pool.submit(check_matrix, out / "matrix.json"),
+        ]
+        for job in jobs:
+            job.result()
+    check_sweep(out / "sweep.json")
+
+
+if __name__ == "__main__":
+    check_suite()

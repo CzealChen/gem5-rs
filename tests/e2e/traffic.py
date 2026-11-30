@@ -6,6 +6,7 @@ from gem5rs import (
     AccessKind,
     Address,
     AddressRange,
+    BlockingCore,
     Board,
     ConfigurationError,
     DualBankRam,
@@ -14,10 +15,8 @@ from gem5rs import (
     L1Cache,
     Machine,
     Read,
-    Router,
     RunLimit,
     RunResult,
-    Rv64Core,
     SimpleUart,
     SimulationError,
     StopReason,
@@ -47,7 +46,7 @@ def same_location(*, reverse: bool) -> Machine:
     }
     order = ("A", "B") if reverse else ("B", "A")
     handles = {name: board.add(models[name], name=name) for name in order}
-    router = board.add(Router(2, [AddressRange(Address(0), 64)], priority=[1, 0]))
+    router = board.add(Interconnect(2, [AddressRange(Address(0), 64)], priority=[1, 0]))
     ram = board.add(FixedRam(64, Tick(10), 1))
     board.connect(handles["B"].requests, router.inputs[0])
     board.connect(handles["A"].requests, router.inputs[1])
@@ -65,7 +64,7 @@ def different_banks(model: FixedRam | DualBankRam) -> Machine:
         Traffic([Write(Tick(0), Address(8), b"B"), Read(Tick(21), Address(8), 1)]),
         name="B",
     )
-    router = board.add(Router(2, [AddressRange(Address(0), 64)]))
+    router = board.add(Interconnect(2, [AddressRange(Address(0), 64)]))
     ram = board.add(model)
     board.connect(a.requests, router.inputs[0])
     board.connect(b.requests, router.inputs[1])
@@ -114,7 +113,7 @@ def check_graphs() -> None:
     board = Board()
     src = board.add(Traffic([]))
     router = board.add(
-        Router(1, [AddressRange(Address(0), 32), AddressRange(Address(16), 32)]),
+        Interconnect(1, [AddressRange(Address(0), 32), AddressRange(Address(16), 32)]),
         name="overlap_router",
     )
     first = board.add(FixedRam(32, Tick(10), 1))
@@ -149,13 +148,16 @@ def check_initial_state() -> None:
 
 def check_causes() -> None:
     board = Board()
-    core = board.add(Rv64Core(b"short", Address(32), Tick(1)), name="boot")
+    core = board.add(BlockingCore(b"short", Address(32), Tick(1)), name="boot")
     ram = board.add(FixedRam(64, Tick(1), 1), name="sram")
-    board.connect(core.requests, ram.input)
+    bus = board.add(Interconnect(2, [AddressRange(Address(0), 64)]))
+    board.connect(core.ifetch, bus.inputs[0])
+    board.connect(core.daccess, bus.inputs[1])
+    board.connect(bus.outputs[0], ram.input)
     try:
         board.build()
     except ConfigurationError as error:
-        assert "boot.requests" in str(error)
+        assert "boot.ifetch" in str(error)
         cause = error.__cause__
         assert cause is not None and "sram.input" in str(cause)
         assert cause.__cause__ is not None and "ELF64 header" in str(cause.__cause__)
@@ -327,7 +329,7 @@ def check_cache_windows_and_bypass() -> None:
             ),
             name="l1",
         )
-        router = board.add(Router(1, [ram_range, uart_range]))
+        router = board.add(Interconnect(1, [ram_range, uart_range]))
         ram = board.add(FixedRam(64, Tick(2), 1))
         uart = board.add(SimpleUart(Address(4096), 32, Tick(3)))
         board.connect(source.requests, cache.input)
@@ -447,7 +449,7 @@ def check_out_of_order_returns() -> None:
             Traffic([Read(Tick(0), Address(0), 1), Read(Tick(1), Address(8), 2)])
         )
         bus = board.add(
-            Router(
+            Interconnect(
                 1,
                 [AddressRange(Address(0), 8), AddressRange(Address(8), 8)],
                 response_latency=delay,

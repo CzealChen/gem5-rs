@@ -35,7 +35,7 @@ fn two_sources() -> Value {
         vec![
             traffic("reader", vec![read(0, 0)]),
             traffic("writer", vec![write(0, 0, 65)]),
-            json!({"kind": "router", "name": "bus", "inputs": 2,
+            json!({"kind": "interconnect", "name": "bus", "inputs": 2,
                    "ranges": [{"start": 0, "size_bytes": 64}], "priority": [1, 0]}),
             fix_ram("memory"),
         ],
@@ -170,7 +170,7 @@ fn router_delivers_requests_to_each_declared_window() {
                     read(11, 192),
                 ],
             ),
-            json!({"kind": "router", "name": "bus", "inputs": 1,
+            json!({"kind": "interconnect", "name": "bus", "inputs": 1,
                        "ranges": [{"start": 192, "size_bytes": 64}, {"start": 128, "size_bytes": 64}], "priority": [0]}),
             fix_ram("right"),
             fix_ram("left"),
@@ -263,13 +263,18 @@ fn rv64_elf(instructions: &[u32]) -> Vec<u8> {
 fn cpu_board(instructions: &[u32]) -> Value {
     graph(
         vec![
-            json!({"kind": "rv64_core", "name": "core", "elf": rv64_elf(instructions), "stack_pointer": 0x140, "cycle": 2}),
-            json!({"kind": "router", "name": "bus", "inputs": 1,
-                       "ranges": [{"start": 0x100, "size_bytes": 64}, {"start": 0x200, "size_bytes": 8}], "priority": [0]}),
+            json!({"kind": "core", "name": "core", "elf": rv64_elf(instructions), "stack_pointer": 0x140, "cycle": 2}),
+            json!({"kind": "interconnect", "name": "bus", "inputs": 2,
+                       "ranges": [{"start": 0x100, "size_bytes": 64}, {"start": 0x200, "size_bytes": 8}], "priority": [0,1]}),
             fix_ram("boot"),
             json!({"kind": "exit", "name": "shutdown", "addr": 0x200, "width_bytes": 8}),
         ],
-        vec![edge(0, 0, 1, 0), edge(1, 0, 2, 0), edge(1, 1, 3, 0)],
+        vec![
+            edge(0, 0, 1, 0),
+            edge(0, 1, 1, 1),
+            edge(1, 0, 2, 0),
+            edge(1, 1, 3, 0),
+        ],
     )
 }
 
@@ -288,7 +293,13 @@ fn elf_boot_commits_the_exit_store() {
     );
     assert_eq!(commits[2]["pc"], 0x108);
     assert_eq!(commits[2]["writeback"], Value::Null);
-    assert_eq!(commits[2]["at"], result["transactions"][3]["completed_at"]);
+    assert_eq!(
+        commits[2]["at"].as_u64().unwrap(),
+        result["transactions"][3]["completed_at"]
+            .as_u64()
+            .unwrap()
+            .next_multiple_of(2)
+    );
     assert_eq!(result["stats"]["fetches"], 3);
     assert_eq!(result["stats"]["writes"], 1);
 }

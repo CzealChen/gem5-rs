@@ -28,12 +28,15 @@ pub(crate) struct Hop {
 
 #[derive(Clone, Default)]
 pub(crate) struct Network {
+    pub direct: Option<String>,
     pub hops: Vec<Hop>,
     pub entries: BTreeMap<usize, Ingress>,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct InterconnectStats {
+    pub forward_ticks: u64,
+    pub round_trip_ticks: u64,
     pub accepted: u64,
     pub rejected: u64,
     pub retries: u64,

@@ -21,10 +21,17 @@ struct Configuration(board::Configuration);
 
 #[pymethods]
 impl Configuration {
-    #[pyo3(signature = (events, ticks = u64::MAX, trace = true))]
-    fn run(&self, py: Python<'_>, events: u64, ticks: u64, trace: bool) -> PyResult<String> {
+    #[pyo3(signature = (events, ticks = u64::MAX, trace = true, drain_events = 1_000_000))]
+    fn run(
+        &self,
+        py: Python<'_>,
+        events: u64,
+        ticks: u64,
+        trace: bool,
+        drain_events: u64,
+    ) -> PyResult<String> {
         self.0
-            .run_with_options(events, ticks, trace)
+            .run_with_drain_budget(events, ticks, trace, drain_events)
             .map_err(|e| chain(py, &e, SimulationError::new_err))
     }
 }

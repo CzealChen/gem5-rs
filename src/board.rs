@@ -71,7 +71,16 @@ impl Configuration {
         ticks: u64,
         trace: bool,
     ) -> Result<String, RunError> {
-        run::run(&self.0, events, ticks, trace)
+        self.run_with_drain_budget(events, ticks, trace, 1_000_000)
+    }
+    pub fn run_with_drain_budget(
+        &self,
+        events: u64,
+        ticks: u64,
+        trace: bool,
+        drain_events: u64,
+    ) -> Result<String, RunError> {
+        run::run(&self.0, events, ticks, trace, drain_events)
     }
 }
 

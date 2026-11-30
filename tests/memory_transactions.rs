@@ -1,6 +1,6 @@
 use gem5rs::memory::{
-    Fault, Machine, MemoryTarget, Operation, Request, ResponseResult, Route, RunLimits, RunResult,
-    Source, SourceAction, SourceEvent, SourceId, StopReason, Target, TargetCompletion, Transaction,
+    Fault, MemoryTarget, Operation, Request, ResponseResult, Route, RunLimits, RunResult, Source,
+    SourceAction, SourceEvent, SourceId, StopReason, System, Target, TargetCompletion, Transaction,
 };
 use std::num::NonZeroU64;
 
@@ -111,7 +111,7 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
             actions: vec![read(0, 0, 32, 2)],
             ..Probe::default()
         };
-        let mut machine = Machine::new(vec![0, 1]).unwrap();
+        let mut machine = System::new(vec![0, 1]).unwrap();
         if external {
             machine
                 .add_target(32, 2, &[1], ExternalRam([0; 2]))
@@ -157,7 +157,7 @@ fn two_sources_contend_at_zero_in_explicit_port_order() {
             actions: vec![read(0, 0, 0, 1)],
             ..Probe::default()
         };
-        let mut machine = Machine::new(vec![40, 3]).unwrap();
+        let mut machine = System::new(vec![40, 3]).unwrap();
         machine
             .add_route(Route {
                 base: 0,
@@ -203,7 +203,7 @@ fn retry_can_lose_again_and_round_robin_rotates_between_ports() {
         actions: vec![read(0, 0, 0, 1), read(0, 1, 0, 1)],
         ..Probe::default()
     };
-    let mut machine = Machine::new(vec![0, 1]).unwrap();
+    let mut machine = System::new(vec![0, 1]).unwrap();
     machine
         .add_route(Route {
             base: 0,
@@ -240,7 +240,7 @@ fn reads_sample_at_completion_even_when_admitted_before_the_write_completes() {
         actions: vec![read(0, 0, 0, 1), write(3, 1, 0, b"X"), read(4, 2, 0, 1)],
         ..Probe::default()
     };
-    let mut machine = Machine::new(vec![0]).unwrap();
+    let mut machine = System::new(vec![0]).unwrap();
     machine
         .add_route(Route {
             base: 0,
@@ -286,7 +286,7 @@ fn two_banks_keep_data_and_overlap_different_banks_only() {
             actions: vec![read(0, 0, 40, 1)],
             ..Probe::default()
         };
-        let mut machine = Machine::new(vec![0, 1]).unwrap();
+        let mut machine = System::new(vec![0, 1]).unwrap();
         machine.add_route(Route { base: 32, target }).unwrap();
         machine.load_ram(32, b"A").unwrap();
         machine.load_ram(40, b"B").unwrap();
@@ -323,7 +323,7 @@ fn invalid_accesses_return_faults_and_keep_both_routes_intact() {
         ],
         ..Probe::default()
     };
-    let mut machine = Machine::new(vec![0]).unwrap();
+    let mut machine = System::new(vec![0]).unwrap();
     machine
         .add_route(Route {
             base: 4,
@@ -382,7 +382,7 @@ fn response_drives_exit_write_and_ack_drives_commit() {
     }
 
     let mut core = Core::default();
-    let mut machine = Machine::new(vec![0]).unwrap();
+    let mut machine = System::new(vec![0]).unwrap();
     machine
         .add_route(Route {
             base: 0,
@@ -425,7 +425,7 @@ fn exit_latches_once_and_accepted_transactions_still_get_responses() {
         ],
         ..Probe::default()
     };
-    let mut machine = Machine::new(vec![0]).unwrap();
+    let mut machine = System::new(vec![0]).unwrap();
     for (base, latency) in [(16, 3), (32, 4)] {
         machine
             .add_route(Route {
@@ -455,7 +455,7 @@ fn tick_budget_preserves_partial_transaction_timing() {
         actions: vec![write(0, 0, 0, b"X")],
         ..Probe::default()
     };
-    let mut machine = Machine::new(vec![0]).unwrap();
+    let mut machine = System::new(vec![0]).unwrap();
     machine
         .add_route(Route {
             base: 0,
@@ -481,7 +481,7 @@ fn tick_budget_preserves_partial_transaction_timing() {
 #[test]
 fn simultaneous_source_stops_follow_port_order_across_registrations() {
     for order in [[3, 5], [5, 3]] {
-        let mut system = Machine::new(vec![5, 3]).unwrap();
+        let mut system = System::new(vec![5, 3]).unwrap();
         for id in order {
             system
                 .add_source(

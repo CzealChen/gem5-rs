@@ -11,11 +11,11 @@ from gem5rs import (
     Address,
     AddressRange,
     BareMetalPlatform,
+    BlockingCore,
     Board,
     ConfigurationError,
     DifftestConfig,
     MachineTimer,
-    Rv64Core,
     SimulatedTimerClock,
     SimulationError,
     StopReason,
@@ -318,7 +318,7 @@ def main() -> None:
         board = Board()
         core_board = Board() if foreign else board
         core = core_board.add(
-            Rv64Core(
+            BlockingCore(
                 threads.elf.read_bytes(),
                 thread_platform.stack_top,
                 machine_mode=enabled,

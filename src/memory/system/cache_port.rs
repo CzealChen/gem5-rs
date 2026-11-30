@@ -188,11 +188,13 @@ impl System<'_> {
     pub(super) fn release_cache(&mut self, port: SourceId, accepted_at: u64) -> Result<(), String> {
         let now = self.queue.now();
         let cache = self.caches.get_mut(&port).unwrap();
+        cache.model.stats.responses += 1;
         cache.model.stats.occupied_ticks += now - accepted_at;
         cache.busy_since = None;
         if self.stopping.is_none()
             && let Some(next) = cache.waiting.pop_front()
         {
+            cache.model.stats.retries += 1;
             self.stats.retries += 1;
             if self.trace {
                 self.transactions.get_mut(&next).unwrap().retries.push(now);

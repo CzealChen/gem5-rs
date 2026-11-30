@@ -14,6 +14,26 @@ enum Mem {
     Waiting(u64, Pending),
 }
 
+enum Stall {
+    None,
+    Fetch,
+    Data,
+    LoadUse,
+    Control,
+}
+
+impl Stall {
+    fn charge(&self, timing: &mut Timing, ticks: u64) {
+        match self {
+            Stall::Fetch => timing.fetch_stall_ticks += ticks,
+            Stall::Data => timing.data_stall_ticks += ticks,
+            Stall::LoadUse => timing.load_use_stall_ticks += ticks,
+            Stall::Control => timing.control_stall_ticks += ticks,
+            Stall::None => (),
+        }
+    }
+}
+
 pub(crate) struct FiveStageCore {
     arch: BlockingCore,
     fetch_pc: u64,
@@ -26,6 +46,8 @@ pub(crate) struct FiveStageCore {
     wb: Option<ResultSlot>,
     exit: Option<u64>,
     stopped: bool,
+    stall: Stall,
+    recovering: bool,
 }
 
 impl FiveStageCore {
@@ -42,10 +64,16 @@ impl FiveStageCore {
             wb: None,
             exit: None,
             stopped: false,
+            stall: Stall::None,
+            recovering: false,
         }
     }
 
     fn redirect(&mut self, pc: u64) {
+        self.recovering = true;
+        self.arch.timing.redirects += 1;
+        self.arch.timing.discarded_fetches +=
+            u64::from(self.decode.is_some()) + u64::from(self.fetched.is_some());
         self.generation = self.generation.wrapping_add(1);
         self.fetch_pc = pc;
         self.decode = None;
@@ -107,6 +135,7 @@ impl FiveStageCore {
         word: Result<u32, Fault>,
         actions: &mut Vec<SourceAction>,
     ) -> Mem {
+        self.recovering = false;
         let instruction = match word {
             Ok(instruction) => instruction,
             Err(fault) => return Mem::Ready(ResultSlot::Fault(fault)),
@@ -127,6 +156,8 @@ impl FiveStageCore {
         }
         match riscv::execute(pc, instruction, &registers) {
             Ok(Step::Commit(commit)) => {
+                self.arch.timing.branches +=
+                    u64::from(matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f));
                 if commit.next_pc != pc.wrapping_add(4) {
                     self.redirect(commit.next_pc);
                 }
@@ -142,6 +173,9 @@ impl FiveStageCore {
     }
 
     fn edge(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<(), Fault> {
+        self.stall
+            .charge(&mut self.arch.timing, at - self.arch.last_event);
+        self.arch.last_event = at;
         if let Some(slot) = self.wb.take() {
             if let Some(stop) = self.writeback(at, slot)? {
                 actions.push(stop);
@@ -197,6 +231,24 @@ impl FiveStageCore {
                 Err(f) => self.fetched = Some((pc, Err(isa_fault(f, None)))),
             }
         }
+        self.stall = if let Some(Mem::Waiting(_, pending)) = &self.memory {
+            if self
+                .execute
+                .as_ref()
+                .and_then(|(_, word)| word.as_ref().ok())
+                .is_some_and(|word| pending.feeds(*word))
+            {
+                Stall::LoadUse
+            } else {
+                Stall::Data
+            }
+        } else if self.recovering {
+            Stall::Control
+        } else if self.decode.is_none() && self.outstanding.is_some() {
+            Stall::Fetch
+        } else {
+            Stall::None
+        };
         match at.checked_add(self.arch.cycle) {
             Some(next) => actions.push(SourceAction::WakeAt(next)),
             None => actions.push(SourceAction::Stop("execution tick overflow".into())),
@@ -210,6 +262,9 @@ impl FiveStageCore {
             && id == r.id
         {
             self.outstanding = None;
+            if generation != self.generation {
+                self.arch.timing.discarded_fetches += 1;
+            }
             if !self.stopped && self.generation == generation {
                 self.fetched = Some((
                     pc,
@@ -240,6 +295,15 @@ impl CoreModel for FiveStageCore {
     }
 }
 impl Source for FiveStageCore {
+    fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
+        self.arch.take_roi_boundary()
+    }
+    fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
+        let mut timing = self.arch.timing;
+        self.stall.charge(&mut timing, at - self.arch.last_event);
+        crate::memory::counters(&timing)
+    }
+
     fn defer_exit(&mut self, code: u64) -> bool {
         self.exit = Some(code);
         true

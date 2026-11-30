@@ -36,7 +36,21 @@ enum Phase {
     Stopped,
 }
 
+#[derive(Default, Clone, Copy, serde::Serialize)]
+struct Timing {
+    fetch_stall_ticks: u64,
+    data_stall_ticks: u64,
+    load_use_stall_ticks: u64,
+    control_stall_ticks: u64,
+    branches: u64,
+    redirects: u64,
+    discarded_fetches: u64,
+}
+
 pub struct BlockingCore {
+    timing: Timing,
+    last_event: u64,
+    roi_boundary: Option<(bool, crate::memory::Counters)>,
     pc: u64,
     machine: Option<crate::machine::Machine>,
     timer: Option<crate::timer::Line>,
@@ -54,9 +68,6 @@ pub struct BlockingCore {
     observer: Option<Box<dyn crate::observation::Observer>>,
     observation_error: Option<String>,
 }
-
-/// Single-port reference callers use the same ISA and machine-mode implementation.
-pub type Cpu = BlockingCore;
 
 /// Architectural observations collected after component execution.
 #[derive(Default)]
@@ -99,6 +110,9 @@ impl BlockingCore {
         let mut registers = [0; 32];
         registers[2] = stack_pointer;
         Self {
+            timing: Timing::default(),
+            last_event: 0,
+            roi_boundary: None,
             pc: entry,
             machine: None,
             timer: None,
@@ -302,7 +316,13 @@ impl BlockingCore {
         match riscv::execute(self.pc, instruction, &self.registers)
             .map_err(|fault| isa_fault(fault, None))?
         {
-            Step::Commit(commit) => self.commit(at, commit, None),
+            Step::Commit(commit) => {
+                if matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f) {
+                    self.timing.branches += 1;
+                    self.timing.redirects += u64::from(commit.next_pc != self.pc.wrapping_add(4));
+                }
+                self.commit(at, commit, None)
+            }
             Step::Memory(pending) => {
                 let id = self.next_id;
                 let action = self.send_data(at, &pending);
@@ -354,6 +374,15 @@ impl BlockingCore {
         memory: Option<crate::observation::MemoryEffect>,
         service: Option<crate::m5::Operation>,
     ) -> Result<(), Fault> {
+        match service {
+            Some(crate::m5::Operation::WorkBegin) => {
+                self.roi_boundary = Some((true, crate::memory::counters(&self.timing)))
+            }
+            Some(crate::m5::Operation::WorkEnd) => {
+                self.roi_boundary = Some((false, crate::memory::counters(&self.timing)))
+            }
+            _ => (),
+        }
         self.committed = self.committed.checked_add(1).ok_or_else(|| Fault {
             reason: "commit count overflow".into(),
             pc: commit.pc,
@@ -399,7 +428,27 @@ impl BlockingCore {
 }
 
 impl Source for BlockingCore {
+    fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
+        self.roi_boundary.take()
+    }
+    fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
+        let mut timing = self.timing;
+        match self.phase {
+            Phase::Fetch(_) => timing.fetch_stall_ticks += at - self.last_event,
+            Phase::Data(..) => timing.data_stall_ticks += at - self.last_event,
+            _ => (),
+        }
+        crate::memory::counters(&timing)
+    }
+
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+        let elapsed = at - self.last_event;
+        self.last_event = at;
+        match self.phase {
+            Phase::Fetch(_) => self.timing.fetch_stall_ticks += elapsed,
+            Phase::Data(..) => self.timing.data_stall_ticks += elapsed,
+            _ => (),
+        }
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
         let action = match (phase, event) {
             (Phase::Start, SourceEvent::Wake) => self.fetch(at),
@@ -485,14 +534,70 @@ fn isa_fault(fault: riscv::Fault, target: Option<crate::memory::Fault>) -> Fault
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::{Machine, Route, RunLimits, RunResult, StopReason, Target};
+    use crate::memory::{Route, RunLimits, RunResult, StopReason, System, Target};
 
     const LD: u32 = 0x0001_3183; // ld x3, 0(x2)
     const ADDI: u32 = 0x0011_8013; // addi x0, x3, 1
     const SD: u32 = 0x0430_3023; // sd x3, 64(x0)
 
-    fn program(cpu: &mut Cpu, words: &[u32], latency: u64, limits: RunLimits) -> RunResult {
-        let mut machine = Machine::new(vec![0]).unwrap();
+    #[test]
+    fn frozen_unaligned_memory_timing_baselines() {
+        let base = 0x8000_0000;
+        for (bytes, expected) in [
+            (
+                include_bytes!("../tests/baselines/p2/rv64i.elf").as_slice(),
+                [416, 772],
+            ),
+            (
+                include_bytes!("../tests/baselines/p2/loop.elf").as_slice(),
+                [742, 1402],
+            ),
+        ] {
+            let image = crate::elf::load_at(bytes, base..base + 4096, base + 4080, 16).unwrap();
+            for (latency, tick) in [3, 7].into_iter().zip(expected) {
+                let mut cpu = BlockingCore::new(image.entry, image.initial_sp(), 2);
+                let mut system = System::new(vec![0]).unwrap();
+                system
+                    .add_route(Route {
+                        base,
+                        target: Target::FixedRam {
+                            size_bytes: 4096,
+                            capacity: 1,
+                            latency,
+                        },
+                    })
+                    .unwrap();
+                system
+                    .add_route(Route {
+                        base: 0x10_0000,
+                        target: Target::ExitMmio {
+                            width: 4,
+                            latency: 1,
+                        },
+                    })
+                    .unwrap();
+                for segment in &image.segments {
+                    system.load_ram(segment.address, &segment.data).unwrap();
+                }
+                system.add_source(0, 0, &mut cpu).unwrap();
+                let run = system
+                    .run(RunLimits {
+                        events: 10_000,
+                        ticks: u64::MAX,
+                    })
+                    .unwrap();
+                assert_eq!((run.stop, run.tick), (StopReason::Exit(0), tick));
+            }
+        }
+    }
+
+    fn program(
+        cpu: &mut BlockingCore,
+        words: &[u32],
+        latency: u64,
+        limits: RunLimits,
+    ) -> RunResult {
+        let mut machine = System::new(vec![0]).unwrap();
         machine
             .add_route(Route {
                 base: 0,
@@ -527,7 +632,7 @@ mod tests {
 
     #[test]
     fn fetch_execute_data_and_exit_ack_timeline() {
-        let mut cpu = Cpu::new(0, 32, 2);
+        let mut cpu = BlockingCore::new(0, 32, 2);
         let result = program(&mut cpu, PROGRAM, 3, LIMITS);
         assert_eq!((result.stop, result.tick), (StopReason::Exit(42), 22));
         let transfers: Vec<_> = result
@@ -593,9 +698,9 @@ mod tests {
 
     #[test]
     fn repeated_runs_reproduce_the_trace_and_ram_latency_moves_commits() {
-        let mut first = Cpu::new(0, 32, 2);
-        let mut repeated = Cpu::new(0, 32, 2);
-        let mut slower = Cpu::new(0, 32, 2);
+        let mut first = BlockingCore::new(0, 32, 2);
+        let mut repeated = BlockingCore::new(0, 32, 2);
+        let mut slower = BlockingCore::new(0, 32, 2);
         let result = program(&mut first, PROGRAM, 3, LIMITS);
         assert_eq!(program(&mut repeated, PROGRAM, 3, LIMITS), result);
         assert_eq!(repeated.commits(), first.commits());
@@ -624,7 +729,7 @@ mod tests {
 
     #[test]
     fn budgets_preserve_the_last_committed_state() {
-        let mut before_load_response = Cpu::new(0, 32, 2);
+        let mut before_load_response = BlockingCore::new(0, 32, 2);
         let result = program(
             &mut before_load_response,
             PROGRAM,
@@ -639,7 +744,7 @@ mod tests {
         assert!(before_load_response.commits().is_empty());
         assert_eq!(before_load_response.registers()[3], 0);
 
-        let mut before_exit_ack = Cpu::new(0, 32, 2);
+        let mut before_exit_ack = BlockingCore::new(0, 32, 2);
         let result = program(
             &mut before_exit_ack,
             PROGRAM,
@@ -673,7 +778,7 @@ mod tests {
             (0, 128, 6, 128, "AccessFault(Read): Unmapped", 2),
             (128, 32, 1, 128, "AccessFault(Fetch): Unmapped", 1),
         ] {
-            let mut cpu = Cpu::new(entry, stack, 2);
+            let mut cpu = BlockingCore::new(entry, stack, 2);
             let result = program(&mut cpu, PROGRAM, 3, LIMITS);
             assert_eq!(result.tick, tick);
             assert_eq!(
@@ -697,7 +802,7 @@ mod tests {
 
     #[test]
     fn overflowing_execution_tick_stops_at_fetch_delivery() {
-        let mut cpu = Cpu::new(0, 32, u64::MAX);
+        let mut cpu = BlockingCore::new(0, 32, u64::MAX);
         let result = program(&mut cpu, PROGRAM, 3, LIMITS);
         assert_eq!(result.tick, 3);
         assert_eq!(

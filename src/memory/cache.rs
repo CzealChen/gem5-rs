@@ -42,6 +42,8 @@ pub enum Action {
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CacheStats {
+    pub responses: u64,
+    pub retries: u64,
     pub accepted: u64,
     pub rejected: u64,
     pub occupied_ticks: u64,
@@ -352,6 +354,87 @@ mod transport_tests {
             )
             .unwrap();
         system
+    }
+
+    #[test]
+    fn roi_cuts_through_two_in_flight_fills_without_resetting_the_cache() {
+        struct Marker {
+            boundary: Option<bool>,
+        }
+        impl Source for Marker {
+            fn on_event(&mut self, at: u64, _: SourceEvent) -> Vec<SourceAction> {
+                self.boundary = Some(at == 2);
+                if at == 2 {
+                    vec![SourceAction::WakeAt(6)]
+                } else {
+                    Vec::new()
+                }
+            }
+            fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
+                self.boundary.take().map(|b| (b, Default::default()))
+            }
+        }
+        // Misses occupy the slot over [0,4) and [4,8). Only the second
+        // acceptance and first response belong to the [2,6) measurement.
+        let run = system(
+            Burst(vec![
+                (0, Operation::Read { size: 1 }),
+                (4, Operation::Read { size: 1 }),
+            ]),
+            FaultRam {
+                fail_fill: false,
+                fail_write: false,
+            },
+            2,
+            Marker { boundary: None },
+        )
+        .with_trace(false)
+        .run(RunLimits {
+            events: 100,
+            ticks: 100,
+        })
+        .unwrap();
+        let cache = &run.region_layers[0]["cache/L1"];
+        assert_eq!(
+            (
+                cache["accepted"],
+                cache["responses"],
+                cache["occupied_ticks"]
+            ),
+            (1, 1, 4)
+        );
+        assert_eq!(
+            (run.caches["L1"].accepted, run.caches["L1"].responses),
+            (2, 2)
+        );
+        assert!(run.transactions.is_empty());
+    }
+
+    #[test]
+    fn drain_limit_preserves_exit_and_reports_accepted_debt() {
+        for budget in [0, 100] {
+            let run = system(
+                Burst(vec![(0, Operation::Read { size: 1 })]),
+                FaultRam {
+                    fail_fill: false,
+                    fail_write: false,
+                },
+                2,
+                Stop,
+            )
+            .with_drain_budget(budget)
+            .run(RunLimits {
+                events: 100,
+                ticks: 100,
+            })
+            .unwrap();
+            assert_eq!(run.stop, StopReason::Exit(0));
+            assert_eq!(run.measurement_end, 2);
+            assert_eq!(run.drain_complete, budget > 0);
+            assert_eq!(run.outstanding, usize::from(budget == 0));
+            assert_eq!(run.tick, if budget == 0 { 2 } else { 4 });
+            assert_eq!(run.layers["cache/L1"]["occupied_ticks"], 2);
+        }
     }
 
     #[test]

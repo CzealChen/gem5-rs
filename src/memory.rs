@@ -78,6 +78,13 @@ pub enum SourceAction {
 /// A request producer driven by its timers and transaction responses.
 /// The machine holds each sent request until it is accepted and completed.
 pub trait Source {
+    fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
+        None
+    }
+    fn cpu_counters(&self, _at: u64) -> Counters {
+        Counters::new()
+    }
+
     /// A pipelined source can defer an acknowledged exit until writeback.
     fn defer_exit(&mut self, _code: u64) -> bool {
         false
@@ -92,6 +99,13 @@ pub trait Source {
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
+        (**self).take_roi_boundary()
+    }
+    fn cpu_counters(&self, at: u64) -> Counters {
+        (**self).cpu_counters(at)
+    }
+
     fn defer_exit(&mut self, code: u64) -> bool {
         (**self).defer_exit(code)
     }
@@ -211,10 +225,23 @@ impl TransactionStats {
     }
 }
 
+pub type Counters = std::collections::BTreeMap<String, u64>;
+pub(crate) fn counters(stats: &impl serde::Serialize) -> Counters {
+    serde_json::from_value(serde_json::to_value(stats).expect("numeric counters"))
+        .expect("unsigned counter fields")
+}
+pub type Layers = std::collections::BTreeMap<String, Counters>;
+
 pub type Observations = std::collections::BTreeMap<String, Vec<(u64, u8, u8)>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
+    pub layers: Layers,
+    pub region_layers: Vec<Layers>,
+    pub measurement_end: u64,
+    pub drain_complete: bool,
+    pub outstanding: usize,
+
     pub caches: std::collections::BTreeMap<String, cache::CacheStats>,
     pub observations: Observations,
     pub stats: TransactionStats,
@@ -299,6 +326,3 @@ impl MemoryTarget for ExitRegister {
 
 mod system;
 pub use system::{PrivateComponent, System};
-
-/// Migration name for existing Rust callers.
-pub type Machine<'a> = System<'a>;

@@ -1,14 +1,14 @@
 use gem5rs::{
     console,
-    cpu::Cpu,
+    cpu::BlockingCore,
     experiment::{Config, Experiment},
     m5,
     memory::*,
 };
 use std::{cell::RefCell, num::NonZeroU64};
 
-fn run(words: &[u32], enabled: bool) -> (Cpu, RunResult) {
-    let mut cpu = Cpu::new(0, 4096, 2);
+fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
+    let mut cpu = BlockingCore::new(0, 4096, 2);
     if enabled {
         cpu = cpu.with_experiment(
             Experiment::new(Config {
@@ -18,7 +18,7 @@ fn run(words: &[u32], enabled: bool) -> (Cpu, RunResult) {
             .unwrap(),
         );
     }
-    let mut machine = Machine::new(vec![0]).unwrap();
+    let mut machine = System::new(vec![0]).unwrap();
     machine
         .add_route(Route {
             base: 0,
@@ -112,7 +112,7 @@ impl Source for Writes {
 #[test]
 fn console_outputs_at_acceptance_once_per_retry_and_eot_does_not_exit() {
     let output = RefCell::new(Vec::new());
-    let mut machine = Machine::new(vec![0]).unwrap();
+    let mut machine = System::new(vec![0]).unwrap();
     machine
         .add_target(
             0x1000,
@@ -177,14 +177,14 @@ fn failure_is_distinct_even_with_zero_code_and_preserves_all_bits() {
 fn speculative_and_faulting_paths_never_reach_console() {
     for first in [0x00c0006f, 0x00100073] {
         let output = RefCell::new(Vec::new());
-        let mut cpu = Cpu::new(0, 4096, 1).with_experiment(
+        let mut cpu = BlockingCore::new(0, 4096, 1).with_experiment(
             Experiment::new(Config {
                 tick_femtoseconds: 1000,
                 instruction_budget: 100,
             })
             .unwrap(),
         );
-        let mut machine = Machine::new(vec![0]).unwrap();
+        let mut machine = System::new(vec![0]).unwrap();
         machine
             .add_route(Route {
                 base: 0,

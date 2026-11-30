@@ -1,4 +1,4 @@
-# AM test on the current blocking core
+# AM experiments on RV64 timing cores
 
 Run from the repository root:
 
@@ -10,7 +10,7 @@ This builds a release wheel, installs it into an isolated directory using the
 existing devenv/uv environment, runs strict type checks, compiles guests through
 Make, tests the platform, and writes `target/am-results/acceptance.json`.
 `just check-mvp` retains the fast baseline; `just check-spike` checks the real
-reference protocol, error injection and process failures. CI runs all three.
+reference protocol, error injection and process failures. CI runs all three through `just check-p2`. The frozen four-way matrix and one-factor sweep write per-case reports under `target/am-results/m5/`.
 AM acceptance compares hello and all ten test algorithms with Spike, checks
 difftest on/off invariance, and records protocol/source identity and sync counts.
 It also checks bounded `yield-os` progress, trace invariance, and M-mode difftest. Single-hart `thread-os` acceptance checks timer
@@ -131,7 +131,7 @@ terminal faults never count as a passing run. Handled machine traps continue
 execution after independently comparing the trap transition. The expected exit is success/code zero; the
 public `DifftestConfig` also supports explicit failure/code expectations.
 
-Python assembly can pass `DifftestConfig(adapter=...)` to `Rv64Core.difftest`.
+Python assembly can pass `DifftestConfig(adapter=...)` to the `difftest` field on either core.
 `RunResult.difftest` is optional typed statistics; without an observer no reference
 process or per-instruction communication is used. Protocol and supported-state
 boundaries are documented in [the adapter README](../../tools/spike/README.md).
@@ -139,7 +139,7 @@ boundaries are documented in [the adapter README](../../tools/spike/README.md).
 ## Cooperative OS workload
 
 `yield-os` compiles the unchanged upstream kernel with RV64I + Zicsr/LP64 and
-selects `Rv64Core(machine_mode=True)`; `thread-os` uses the same mode plus a timer.
+selects `BlockingCore(machine_mode=True)`; `thread-os` uses the same mode plus a timer.
 The benchmark workloads keep the default RV64I fault-stopping behavior. The native call signatures are unchanged: this
 optional typed core setting is serialized through the existing board graph.
 
@@ -201,12 +201,10 @@ The AM profile places this 16-byte device at `0x02000000`; it is not a full CLIN
 
 Python wires the memory request path normally and connects the dedicated typed
 ports with `board.connect_interrupt(timer.interrupt, core.timer_interrupt)`.
-`Board.add(Rv64Core(...))` now returns `CoreHandle`, a `RequestorHandle` subclass
-with the timer input; `Board.add(MachineTimer(...))` returns `TimerHandle` with
+`Board.add(BlockingCore(...))` returns `BlockingCoreHandle` with instruction, data and timer ports. `Board.add(MachineTimer(...))` returns `TimerHandle` with
 MMIO input and interrupt output. A timer must connect to the board's single
 machine-mode core; missing, cross-board or wrong-direction wiring is rejected.
-Public native call signatures and `.pyi` remain unchanged; the board graph carries
-these models and connections. Installed-wheel typing checks cover both valid and
+`RunLimit.drain_events` bounds post-stop event processing. Installed-wheel typing checks cover both valid and
 invalid interrupt wiring.
 
 `SimulatedTimerClock(Tick(...))` selects an integer simulation-tick period.

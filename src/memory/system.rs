@@ -22,7 +22,19 @@ impl Lane {
     }
 }
 
+#[derive(Default, serde::Serialize)]
+struct TargetStats {
+    accepted: u64,
+    rejected: u64,
+    retries: u64,
+    completed: u64,
+    service_ticks: u64,
+    completion_latency_ticks: u64,
+}
+
 struct Mounted<'a> {
+    name: String,
+    stats: TargetStats,
     end: u64,
     target: Box<dyn MemoryTarget + 'a>,
     lanes: Vec<Lane>,
@@ -63,6 +75,7 @@ enum Event {
     Return {
         hop: usize,
         tx: usize,
+        entered: u64,
         exit: Option<u64>,
     },
     Private(usize),
@@ -94,15 +107,20 @@ pub struct System<'a> {
     network: fabric::Network,
     arbiters: Vec<fabric::Arbiter>,
     awakened: BTreeSet<usize>,
-    paths: BTreeMap<usize, Vec<usize>>,
+    paths: BTreeMap<usize, Vec<(usize, u64)>>,
+    direct_stats: InterconnectStats,
     ram_waiters: BTreeSet<usize>,
     target_phase: usize,
     response_latency: u64,
     ranks: BTreeMap<SourceId, usize>,
+    cpu_name: String,
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
     routes: BTreeMap<u64, Mounted<'a>>,
     transactions: BTreeMap<usize, Transaction>,
     caches: BTreeMap<SourceId, PortCache>,
+    drain_budget: u64,
+    region_start: Option<Layers>,
+    region_layers: Vec<Layers>,
     trace: bool,
     next_tx: usize,
     stats: TransactionStats,
@@ -132,14 +150,19 @@ impl<'a> System<'a> {
             arbiters: Vec::new(),
             awakened: BTreeSet::new(),
             paths: BTreeMap::new(),
+            direct_stats: InterconnectStats::default(),
             ram_waiters: BTreeSet::new(),
             target_phase: usize::from(ARBITRATE),
             response_latency: 0,
             ranks,
+            cpu_name: "cpu".into(),
             sources: BTreeMap::new(),
             routes: BTreeMap::new(),
             transactions: BTreeMap::new(),
             caches: BTreeMap::new(),
+            drain_budget: 1_000_000,
+            region_start: None,
+            region_layers: Vec::new(),
             trace: true,
             next_tx: 0,
             stats: TransactionStats::default(),
@@ -214,7 +237,7 @@ impl<'a> System<'a> {
             if let Operation::Write { data } = &record.request.operation {
                 stats.request_bytes += data.len() as u64;
             }
-            self.paths.entry(tx).or_default().push(hop);
+            self.paths.entry(tx).or_default().push((hop, at));
             let stage = &self.network.hops[hop];
             let send_at = at
                 .checked_add(stage.forward)
@@ -241,6 +264,11 @@ impl<'a> System<'a> {
             }
             Ok(link.next)
         });
+        let stats = &mut self.arbiters[hop].stats;
+        stats.forward_ticks = stats
+            .forward_ticks
+            .checked_add(self.network.hops[hop].forward)
+            .ok_or("interconnect forward tick counter overflow")?;
         self.arbiters[hop].stats.forwarded += u64::from(next.is_ok());
         match next {
             Ok(Some(input)) => self.offer(input, tx),
@@ -258,11 +286,16 @@ impl<'a> System<'a> {
     }
 
     fn return_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        if let Some(hop) = self.paths.get_mut(&tx).and_then(Vec::pop) {
+        if let Some((hop, entered)) = self.paths.get_mut(&tx).and_then(Vec::pop) {
             self.queue.schedule_after(
                 self.network.hops[hop].response,
                 RESPOND,
-                Event::Return { hop, tx, exit },
+                Event::Return {
+                    hop,
+                    tx,
+                    entered,
+                    exit,
+                },
             )
         } else {
             self.paths.remove(&tx);
@@ -271,6 +304,11 @@ impl<'a> System<'a> {
     }
 
     /// Disable historical transaction storage; statistics still include live work.
+    pub fn with_drain_budget(mut self, events: u64) -> Self {
+        self.drain_budget = events;
+        self
+    }
+
     pub fn with_trace(mut self, trace: bool) -> Self {
         self.trace = trace;
         self
@@ -433,6 +471,8 @@ impl<'a> System<'a> {
         self.routes.insert(
             base,
             Mounted {
+                name: format!("{base:#x}"),
+                stats: TargetStats::default(),
                 end,
                 target,
                 lanes: capacities.iter().copied().map(Lane::new).collect(),
@@ -473,23 +513,34 @@ impl<'a> System<'a> {
         }
         let mut events = 0;
         let mut tick = self.queue.now();
+        let mut measurement_end = None;
+        let mut drain_start = 0;
+        let mut measured_layers = None;
         let stop = loop {
+            if self.stopping.is_some() && measurement_end.is_none() {
+                measurement_end = Some(tick);
+                drain_start = events;
+                measured_layers = Some(self.snapshot(tick));
+            }
             if self.in_flight == 0
                 && let Some(stop) = self.stopping.take()
             {
                 break stop;
+            }
+            if self.stopping.is_some() && events - drain_start >= self.drain_budget {
+                break self.stopping.take().unwrap();
             }
             if self.queue.is_empty() {
                 debug_assert!(self.live.is_empty());
                 break StopReason::Idle;
             }
             if events == limits.events {
-                break StopReason::EventLimit;
+                break self.stopping.take().unwrap_or(StopReason::EventLimit);
             }
             let (at, event) = self.queue.pop().unwrap();
             if at > limits.ticks {
                 tick = limits.ticks;
-                break StopReason::TickLimit;
+                break self.stopping.take().unwrap_or(StopReason::TickLimit);
             }
             tick = at;
             events += 1;
@@ -497,9 +548,18 @@ impl<'a> System<'a> {
                 Event::Model(event) => event.deliver(&mut self)?,
                 Event::HopGrant(hop) => self.grant_hop(hop)?,
                 Event::Forward { hop, tx } => self.forward(hop, tx)?,
-                Event::Return { hop, tx, exit } => {
+                Event::Return {
+                    hop,
+                    tx,
+                    entered,
+                    exit,
+                } => {
                     let stats = &mut self.arbiters[hop].stats;
                     stats.responses += 1;
+                    stats.round_trip_ticks = stats
+                        .round_trip_ticks
+                        .checked_add(at - entered)
+                        .ok_or("interconnect round trip counter overflow")?;
                     if let Some(ResponseResult::ReadData(data)) = &self.transactions[&tx].result {
                         stats.response_bytes += data.len() as u64;
                     }
@@ -512,7 +572,7 @@ impl<'a> System<'a> {
                     self.arbitrate(slot)?
                 }
                 Event::Complete { tx, slot } => self.complete(tx, slot)?,
-                Event::RouterResponse { tx, exit } => self.schedule_delivery(at, tx, exit)?,
+                Event::RouterResponse { tx, exit } => self.direct_response(at, tx, exit)?,
                 Event::Respond { tx, exit } => self.respond(tx, exit)?,
                 _ if self.stopping.is_some() => {}
                 Event::Private(id) => {
@@ -545,6 +605,7 @@ impl<'a> System<'a> {
                 observations.insert(cache.name.clone(), bytes);
             }
         }
+        let layers = measured_layers.unwrap_or_else(|| self.snapshot(tick));
         for cache in self.caches.values_mut() {
             if let Some(since) = cache.busy_since {
                 cache.model.stats.occupied_ticks += tick - since;
@@ -554,6 +615,16 @@ impl<'a> System<'a> {
             }
         }
         Ok(RunResult {
+            layers,
+            region_layers: self.region_layers,
+            measurement_end: measurement_end.unwrap_or(tick),
+            drain_complete: self.in_flight == 0
+                && !matches!(stop, StopReason::TickLimit | StopReason::EventLimit),
+            outstanding: if measurement_end.is_some() {
+                self.in_flight
+            } else {
+                self.live.len()
+            },
             observations,
             caches: self
                 .caches
@@ -566,6 +637,7 @@ impl<'a> System<'a> {
                 .into_iter()
                 .zip(self.arbiters)
                 .map(|(h, a)| (h.name, a.stats))
+                .chain(self.network.direct.map(|name| (name, self.direct_stats)))
                 .collect(),
             stop,
             tick,
@@ -602,12 +674,71 @@ impl<'a> System<'a> {
         Ok(Slot { base, lane })
     }
 
+    pub(crate) fn name_cpu(&mut self, name: &str) {
+        self.cpu_name = name.into();
+    }
+
+    pub(crate) fn name_target(&mut self, base: u64, name: &str) {
+        self.routes.get_mut(&base).expect("registered target").name = name.into();
+    }
+
+    fn snapshot(&self, at: u64) -> Layers {
+        let mut layers = Layers::new();
+        for source in self.sources.values() {
+            let counts = source.cpu_counters(at);
+            if !counts.is_empty() {
+                layers.insert(format!("cpu/{}", self.cpu_name), counts);
+            }
+        }
+        layers.insert("transactions".into(), counters(&self.stats));
+        for cache in self.caches.values() {
+            let mut counts = counters(&cache.model.stats);
+            if let Some(start) = cache.busy_since {
+                *counts.get_mut("occupied_ticks").unwrap() += at - start;
+            }
+            layers.insert(format!("cache/{}", cache.name), counts);
+        }
+        if let Some(name) = &self.network.direct {
+            let mut counts = counters(&self.direct_stats);
+            counts.remove("peak_occupied");
+            layers.insert(format!("interconnect/{name}"), counts);
+        }
+        for (hop, arbiter) in self.network.hops.iter().zip(&self.arbiters) {
+            let mut counts = counters(&arbiter.stats);
+            counts.remove("peak_occupied");
+            layers.insert(format!("interconnect/{}", hop.name), counts);
+        }
+        for target in self.routes.values() {
+            layers.insert(format!("target/{}", target.name), counters(&target.stats));
+        }
+        layers
+    }
+
     fn notify(&mut self, id: SourceId, event: SourceEvent) -> Result<(), String> {
         let actions = self
             .sources
             .get_mut(&id)
             .unwrap()
             .on_event(self.queue.now(), event);
+        if let Some((begin, cpu)) = self.sources.get_mut(&id).unwrap().take_roi_boundary() {
+            let mut snapshot = self.snapshot(self.queue.now());
+            if !cpu.is_empty() {
+                snapshot.insert(format!("cpu/{}", self.cpu_name), cpu);
+            }
+            if begin {
+                if self.region_start.replace(snapshot).is_some() {
+                    return Err("nested ROI begin".into());
+                }
+            } else {
+                let start = self.region_start.take().ok_or("ROI end without begin")?;
+                for (layer, counts) in &mut snapshot {
+                    for (name, value) in counts {
+                        *value -= start[layer][name];
+                    }
+                }
+                self.region_layers.push(snapshot);
+            }
+        }
         if self.stopping.is_some() {
             return Ok(());
         }
@@ -742,8 +873,16 @@ impl<'a> System<'a> {
         let mut blocked = Vec::new();
         for tx in std::mem::take(&mut lane.pending) {
             let record = self.transactions.get_mut(&tx).expect("live transaction");
+            if self.stopping.is_some() && record.accepted_at.is_none() {
+                self.ram_waiters.remove(&tx);
+                continue;
+            }
             let retry = self.ram_waiters.contains(&tx);
             if !retry || retry_waiters {
+                route.stats.retries += u64::from(retry);
+                if self.network.direct.is_some() {
+                    self.direct_stats.retries += u64::from(retry);
+                }
                 self.stats.retries += u64::from(retry);
                 if retry && self.trace {
                     record.retries.push(at);
@@ -782,6 +921,10 @@ impl<'a> System<'a> {
             cursor = (rank + 1) % self.ranks.len();
         }
         for rejected in ready.into_values() {
+            route.stats.rejected += rejected.len() as u64;
+            if self.network.direct.is_some() {
+                self.direct_stats.rejected += rejected.len() as u64;
+            }
             self.stats.rejected += rejected.len() as u64;
             blocked.extend(rejected);
         }
@@ -822,13 +965,25 @@ impl<'a> System<'a> {
                 .accepted_at = Some(at);
             self.in_flight += 1;
         }
+        if self.network.direct.is_some() {
+            self.direct_stats.accepted += 1;
+            self.direct_stats.forwarded += 1;
+            if let Operation::Write { data } = &self.transactions[&tx].request.operation {
+                self.direct_stats.request_bytes += data.len() as u64;
+            }
+        }
         if let Ok(slot) = slot {
             let request = &self.transactions[&tx].request;
-            self.routes.get_mut(&slot.base).unwrap().target.accepted(
-                at,
-                (request.address - slot.base) as usize,
-                request,
-            );
+            let route = self.routes.get_mut(&slot.base).unwrap();
+            route.stats.accepted += 1;
+            route.stats.service_ticks = route
+                .stats
+                .service_ticks
+                .checked_add(latency)
+                .ok_or("target service tick counter overflow")?;
+            route
+                .target
+                .accepted(at, (request.address - slot.base) as usize, request);
         }
         Ok(())
     }
@@ -841,6 +996,12 @@ impl<'a> System<'a> {
             Err(fault) => ResponseResult::Fault(fault),
             Ok(slot) => {
                 let route = self.routes.get_mut(&slot.base).unwrap();
+                route.stats.completed += 1;
+                route.stats.completion_latency_ticks = route
+                    .stats
+                    .completion_latency_ticks
+                    .checked_add(at - record.arrived_at)
+                    .ok_or("target latency counter overflow")?;
                 route.lanes[slot.lane].occupied -= 1;
                 let offset = (record.request.address - slot.base) as usize;
                 match route.target.complete(at, offset, &record.request) {
@@ -861,7 +1022,7 @@ impl<'a> System<'a> {
         if self.paths.contains_key(&tx) {
             self.return_response(tx, exit)?;
         } else if self.response_latency == 0 {
-            self.schedule_delivery(at, tx, exit)?;
+            self.direct_response(at, tx, exit)?;
         } else {
             self.queue.schedule_after(
                 self.response_latency,
@@ -873,6 +1034,22 @@ impl<'a> System<'a> {
             self.schedule_arbitration(slot)?;
         }
         Ok(())
+    }
+
+    fn direct_response(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
+        if self.network.direct.is_some() {
+            let record = &self.transactions[&tx];
+            self.direct_stats.responses += 1;
+            self.direct_stats.round_trip_ticks = self
+                .direct_stats
+                .round_trip_ticks
+                .checked_add(at - record.arrived_at)
+                .ok_or("interconnect round trip counter overflow")?;
+            if let Some(ResponseResult::ReadData(data)) = &record.result {
+                self.direct_stats.response_bytes += data.len() as u64;
+            }
+        }
+        self.schedule_delivery(at, tx, exit)
     }
 
     fn schedule_delivery(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {

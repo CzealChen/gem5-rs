@@ -18,10 +18,8 @@ from gem5rs import (
     Machine,
     Read,
     RequestOut,
-    Router,
     RunLimit,
     RunResult,
-    Rv64Core,
     SimulationError,
     StopReason,
     Tick,
@@ -47,7 +45,6 @@ def build(
     latency: Tick,
     cycle: Tick = CYCLE,
     *,
-    split: bool = False,
     five_stage: bool = False,
     icache_sets: int = 32,
     competing_read: Tick | None = None,
@@ -57,15 +54,10 @@ def build(
     board = Board()
     stack = Address(RAM_BASE + RAM_SIZE - 16)
     outputs: tuple[RequestOut, ...]
-    if split or five_stage:
-        core = board.add(
-            (FiveStageCore if five_stage else BlockingCore)(elf, stack, cycle),
-            name="core",
-        )
-        outputs = (core.ifetch, core.daccess)
-    else:
-        legacy = board.add(Rv64Core(elf, stack, cycle), name="core")
-        outputs = (legacy.requests,)
+    core = board.add(
+        (FiveStageCore if five_stage else BlockingCore)(elf, stack, cycle), name="core"
+    )
+    outputs = (core.ifetch, core.daccess)
     ram = board.add(FixedRam(RAM_SIZE, latency, capacity=1), name="ram")
     exit_port = board.add(Exit(Address(EXIT_ADDRESS), width_bytes=4), name="exit")
     ram_window = AddressRange(Address(RAM_BASE), RAM_SIZE)
@@ -81,7 +73,7 @@ def build(
         board.connect(memory_bus.outputs[0], ram.input)
     else:
         router = board.add(
-            Router(len(outputs) + int(competing_read is not None), ranges)
+            Interconnect(len(outputs) + int(competing_read is not None), ranges)
         )
         if competing_read is not None:
             traffic = board.add(Traffic([Read(competing_read, Address(RAM_BASE), 1)]))
@@ -147,7 +139,7 @@ def check_timing(run: RunResult, ref: ReferenceTrace, latency: Tick) -> int:
             expected.instruction.to_bytes(4, "little"),
             None,
         ), (index, fetch)
-        tick += latency + CYCLE
+        tick += ((latency + CYCLE - 1) // CYCLE + 1) * CYCLE
         opcode = expected.instruction & 0x7F
         if opcode in (0x03, 0x23):
             kind = AccessKind.READ if opcode == 0x03 else AccessKind.WRITE
@@ -168,7 +160,7 @@ def check_timing(run: RunResult, ref: ReferenceTrace, latency: Tick) -> int:
                 assert (data.addr, data.data) == (EXIT_ADDRESS, None), data
             else:
                 assert RAM_BASE <= data.addr < RAM_BASE + RAM_SIZE, data
-            tick += service
+            tick += (service + CYCLE - 1) // CYCLE * CYCLE
         assert actual.at == tick, (index, actual.at, tick)
 
     assert next(transactions, None) is None, (
@@ -217,12 +209,12 @@ def check_cpu_errors() -> None:
     assert (run.fault.pc, run.fault.reason, run.final_tick) == (
         RAM_BASE,
         "IllegalInstruction(4294967295)",
-        5,
+        6,
     )
     try:
         build(elf, Tick(3), Tick((1 << 64) - 1)).run(LIMIT)
     except SimulationError as error:
-        assert "execution tick overflow: 3 + 18446744073709551615" in str(error)
+        assert "execution tick overflow" in str(error)
     else:
         raise AssertionError("Expected an overflowing CPU execution tick diagnostic")
 
@@ -232,9 +224,8 @@ def check_elf(path: Path, expected_ticks: tuple[int, int]) -> None:
     elf = path.read_bytes()
     runs: list[RunResult] = []
     for latency in (Tick(3), Tick(7)):
-        aligned = build(elf, latency, Tick(1), split=True).run(LIMIT)
-        assert aligned == build(elf, latency, Tick(1)).run(LIMIT)
-        buffered = build(elf, latency, Tick(1), split=True, network=True).run(LIMIT)
+        aligned = build(elf, latency, Tick(1)).run(LIMIT)
+        buffered = build(elf, latency, Tick(1), network=True).run(LIMIT)
         assert buffered.stop_reason == StopReason.EXIT and buffered.exit_code == 0
         assert compare_trace(reference, architectural_trace(buffered)) is None
         # All accesses except the final Exit store use both response links.
@@ -245,7 +236,7 @@ def check_elf(path: Path, expected_ticks: tuple[int, int]) -> None:
         assert [(x.id, x.kind, x.addr, x.data) for x in buffered.transactions] == [
             (x.id, x.kind, x.addr, x.data) for x in aligned.transactions
         ]
-        rounded = build(elf, latency, split=True).run(LIMIT)
+        rounded = build(elf, latency).run(LIMIT)
         assert compare_trace(reference, architectural_trace(rounded)) is None
         assert all(commit.at % CYCLE == 0 for commit in rounded.commits)
         assert rounded.commits[0].at == ((latency + CYCLE - 1) // CYCLE + 1) * CYCLE
@@ -290,9 +281,7 @@ def check_cache_probes(directory: Path) -> None:
     ):
         path = directory / f"{name}.elf"
         reference = run_spike(path)
-        run = build(path.read_bytes(), Tick(3), split=True, network=True, l1=True).run(
-            LIMIT
-        )
+        run = build(path.read_bytes(), Tick(3), network=True, l1=True).run(LIMIT)
         assert run.stop_reason == StopReason.EXIT and run.exit_code == 0
         assert compare_trace(reference, architectural_trace(run)) is None
         stats = run.caches["d"]
@@ -394,8 +383,8 @@ def main() -> None:
     check_pipeline(directory)
     check_cache_probes(directory)
     check_cpu_errors()
-    check_elf(directory / "rv64i.elf", (416, 772))
-    check_elf(directory / "loop.elf", (742, 1402))
+    check_elf(directory / "rv64i.elf", (506, 862))
+    check_elf(directory / "loop.elf", (908, 1568))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,13 @@ struct Observe<'a, S> {
 }
 
 impl<S: memory::Source> memory::Source for Observe<'_, S> {
+    fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
+        self.source.take_roi_boundary()
+    }
+    fn cpu_counters(&self, at: u64) -> memory::Counters {
+        self.source.cpu_counters(at)
+    }
+
     fn defer_exit(&mut self, code: u64) -> bool {
         self.source.defer_exit(code)
     }
@@ -117,7 +124,13 @@ fn instantiate_core(
     }
 }
 
-pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<String, RunError> {
+pub(super) fn run(
+    plan: &Plan,
+    events: u64,
+    ticks: u64,
+    trace: bool,
+    drain_events: u64,
+) -> Result<String, RunError> {
     let driver = start_reference(plan)?;
     let timer = plan.routes.iter().find_map(|mount| match mount.target {
         MountTarget::Timer { clock, .. } => Some(std::rc::Rc::new(RefCell::new(clock.build()))),
@@ -131,6 +144,7 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
     let mut machine = memory::System::new(plan.port_order.clone())?
         .with_response_latency(crate::clock::Tick(plan.response_latency))
         .with_network(plan.network.clone())
+        .with_drain_budget(drain_events)
         .with_trace(trace);
     for (port, (name, cfg)) in &plan.caches {
         let owner = plan
@@ -173,6 +187,11 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
         mounted.map_err(Into::into).with_context(|_| EngineSnafu {
             location: mount.label.clone(),
         })?;
+        let base = match mount.target {
+            MountTarget::Memory(route) => route.base,
+            MountTarget::Console { base, .. } | MountTarget::Timer { base, .. } => base,
+        };
+        machine.name_target(base, &mount.label);
     }
     let names = plan
         .sources
@@ -199,6 +218,7 @@ pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<S
                 )
             }
             Source::Core { image, cycle, .. } => {
+                machine.name_cpu(&req.name);
                 for segment in &image.segments {
                     // RAM starts zeroed and validated ELF segments are disjoint.
                     machine
@@ -381,6 +401,11 @@ fn encode(
         }
     };
     serde_json::to_string(&Report {
+        layers: &result.layers,
+        region_layers: &result.region_layers,
+        measurement_end: result.measurement_end,
+        drain_complete: result.drain_complete,
+        outstanding: result.outstanding,
         caches: &result.caches,
         observations: &result.observations,
         interconnects: &result.interconnects,
@@ -424,6 +449,11 @@ struct Fault<'a> {
 }
 #[derive(Serialize)]
 struct Report<'a> {
+    layers: &'a memory::Layers,
+    region_layers: &'a [memory::Layers],
+    measurement_end: u64,
+    drain_complete: bool,
+    outstanding: usize,
     caches: &'a BTreeMap<String, memory::cache::CacheStats>,
     observations: &'a memory::Observations,
     interconnects: &'a BTreeMap<String, memory::InterconnectStats>,

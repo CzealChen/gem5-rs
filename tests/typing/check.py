@@ -80,10 +80,10 @@ def main() -> None:
         )
         corrected = corrected.replace('machine_mode="yes"', "machine_mode=True")
         corrected = corrected.replace(
-            "connect_interrupt(core.requests,", "connect_interrupt(timer.interrupt,"
+            "connect_interrupt(core.ifetch,", "connect_interrupt(timer.interrupt,"
         )
         corrected = corrected.replace(
-            "connect(timer.interrupt,", "connect(core.requests,"
+            "connect(timer.interrupt,", "connect(core.ifetch,"
         )
         corrected = corrected.replace(
             "split.ifetch, split.daccess", "split.ifetch, ram.input"

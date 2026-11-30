@@ -22,6 +22,18 @@ def main() -> None:
     files = resources.files(gem5rs)
     for name in ("py.typed", "_native.pyi"):
         assert files.joinpath(name).is_file(), f"Wheel is missing gem5rs/{name}"
+    assert {
+        "BlockingCore",
+        "FiveStageCore",
+        "Interconnect",
+        "LayerStatistics",
+        "CpuStatistics",
+        "TargetStatistics",
+    } <= set(gem5rs.__all__)
+    assert all(
+        not hasattr(gem5rs, name)
+        for name in ("Rv64Core", "Router", "CoreHandle", "RouterHandle")
+    )
     for cls in (gem5rs.ConfigurationError, gem5rs.SimulationError):
         assert cls.__module__ == "gem5rs._native", cls.__module__
         assert pickle.loads(pickle.dumps(cls)) is cls

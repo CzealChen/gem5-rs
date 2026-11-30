@@ -7,15 +7,19 @@ from ._types import (
     CacheStatistics,
     Commit,
     ConsoleByte,
+    CpuStatistics,
     DifftestStatistics,
     Fault,
+    InterconnectCounters,
     InterconnectStatistics,
+    LayerStatistics,
     ObservedByte,
     Region,
     RegisterWrite,
     RunResult,
     Statistics,
     StopReason,
+    TargetStatistics,
     Tick,
     Transaction,
 )
@@ -34,6 +38,8 @@ def _cache(value: object) -> CacheStatistics:
         _uint(r["writebacks"]),
         _uint(r["fill_bytes"]),
         _uint(r["writeback_bytes"]),
+        _uint(r["responses"]),
+        _uint(r["retries"]),
     )
 
 
@@ -149,15 +155,60 @@ def _interconnect(value: object) -> InterconnectStatistics:
         request_bytes=_uint(stats["request_bytes"]),
         response_bytes=_uint(stats["response_bytes"]),
         peak_occupied=_uint(stats["peak_occupied"]),
+        forward_ticks=_uint(stats["forward_ticks"]),
+        round_trip_ticks=_uint(stats["round_trip_ticks"]),
     )
+
+
+def _layers(value: object) -> LayerStatistics:
+    layers = LayerStatistics()
+    for raw_name, raw_stats in _record(value).items():
+        kind, _, name = _text(raw_name).partition("/")
+        stats = {_text(k): _uint(v) for k, v in _record(raw_stats).items()}
+        if kind == "cpu":
+            layers.cpus[name] = CpuStatistics(
+                Tick(stats["fetch_stall_ticks"]),
+                Tick(stats["data_stall_ticks"]),
+                Tick(stats["load_use_stall_ticks"]),
+                Tick(stats["control_stall_ticks"]),
+                stats["branches"],
+                stats["redirects"],
+                stats["discarded_fetches"],
+            )
+        elif kind == "cache":
+            layers.caches[name] = _cache(raw_stats)
+        elif kind == "interconnect":
+            layers.interconnects[name] = InterconnectCounters(**stats)
+        elif kind == "target":
+            layers.targets[name] = TargetStatistics(
+                stats["accepted"],
+                stats["rejected"],
+                stats["retries"],
+                stats["completed"],
+                Tick(stats["service_ticks"]),
+                Tick(stats["completion_latency_ticks"]),
+            )
+        elif kind == "transactions":
+            layers.transactions.update(stats)
+        else:
+            raise ValueError(f"unknown statistics layer {kind}")
+    return layers
 
 
 def decode_result(payload: str) -> RunResult:
     decoded: object = json.loads(payload)
     result = _record(decoded)
+    drain_complete = result["drain_complete"]
+    if not isinstance(drain_complete, bool):
+        raise ValueError("drain_complete must be a boolean")
     exit_code = result["exit_code"]
     return RunResult(
         stop_reason=StopReason(_text(result["stop_reason"])),
+        drain_complete=drain_complete,
+        layers=_layers(result["layers"]),
+        region_layers=tuple(_layers(v) for v in _items(result["region_layers"])),
+        measurement_end=Tick(_uint(result["measurement_end"])),
+        outstanding=_uint(result["outstanding"]),
         final_tick=Tick(_uint(result["final_tick"])),
         exit_code=None if exit_code is None else _uint(exit_code),
         fault=_fault(result["fault"]),

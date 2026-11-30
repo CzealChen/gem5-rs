@@ -1,5 +1,5 @@
 use gem5rs::{
-    cpu::Cpu,
+    cpu::BlockingCore,
     experiment::{Config, Experiment},
     m5,
     memory::*,
@@ -9,8 +9,8 @@ fn csr(address: u32, rd: u32, rs1: u32, op: u32) -> u32 {
     address << 20 | rs1 << 15 | op << 12 | rd << 7 | 0x73
 }
 
-fn run(words: &[u32], enabled: bool) -> (Cpu, RunResult) {
-    let mut cpu = Cpu::new(0, 4096, 1)
+fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
+    let mut cpu = BlockingCore::new(0, 4096, 1)
         .with_machine_mode(enabled)
         .with_experiment(
             Experiment::new(Config {
@@ -19,7 +19,7 @@ fn run(words: &[u32], enabled: bool) -> (Cpu, RunResult) {
             })
             .unwrap(),
         );
-    let mut bus = Machine::new(vec![0]).unwrap();
+    let mut bus = System::new(vec![0]).unwrap();
     bus.add_route(Route {
         base: 0,
         target: Target::FixedRam {
