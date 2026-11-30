@@ -1,4 +1,4 @@
-"""Build AM guests with Make and run them on the current blocking RV64 core."""
+"""Build AM guests with Make and run them on the selected RV64 core."""
 
 from __future__ import annotations
 
@@ -19,9 +19,11 @@ from gem5rs import (
     AddressRange,
     BareMetalPlatform,
     BlockingCore,
+    BlockingCoreHandle,
     Board,
     DifftestConfig,
     ExperimentConfig,
+    FiveStageCore,
     FixedRam,
     Interconnect,
     L1Cache,
@@ -271,13 +273,14 @@ def run_guest(
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
     interconnect_capacity: int | None = None,
     l1: bool = False,
+    five_stage: bool = False,
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
 ) -> RunResult:
     board = Board()
     core = board.add(
-        BlockingCore(
+        (FiveStageCore if five_stage else BlockingCore)(
             elf=elf,
             stack_pointer=platform.stack_top,
             cycle=platform.cpu_period,
@@ -339,6 +342,8 @@ def run_guest(
             name="timer",
         )
         board.connect(router.outputs[2], timer.input)
+        if not isinstance(core, BlockingCoreHandle):
+            raise ValueError("FiveStageCore does not support timer interrupts")
         board.connect_interrupt(timer.interrupt, core.timer_interrupt)
     return board.build().run(
         RunLimit(

@@ -11,10 +11,12 @@ from gem5rs import (
     BlockingCore,
     Board,
     Exit,
+    FiveStageCore,
     FixedRam,
     Interconnect,
     L1Cache,
     Machine,
+    Read,
     RequestOut,
     Router,
     RunLimit,
@@ -23,6 +25,7 @@ from gem5rs import (
     SimulationError,
     StopReason,
     Tick,
+    Traffic,
 )
 from spike_trace import (
     EXIT_ADDRESS,
@@ -45,14 +48,20 @@ def build(
     cycle: Tick = CYCLE,
     *,
     split: bool = False,
+    five_stage: bool = False,
+    icache_sets: int = 32,
+    competing_read: Tick | None = None,
     network: bool = False,
     l1: bool = False,
 ) -> Machine:
     board = Board()
     stack = Address(RAM_BASE + RAM_SIZE - 16)
     outputs: tuple[RequestOut, ...]
-    if split:
-        core = board.add(BlockingCore(elf, stack, cycle), name="core")
+    if split or five_stage:
+        core = board.add(
+            (FiveStageCore if five_stage else BlockingCore)(elf, stack, cycle),
+            name="core",
+        )
         outputs = (core.ifetch, core.daccess)
     else:
         legacy = board.add(Rv64Core(elf, stack, cycle), name="core")
@@ -71,14 +80,22 @@ def build(
         board.connect(router.outputs[0], memory_bus.inputs[0])
         board.connect(memory_bus.outputs[0], ram.input)
     else:
-        router = board.add(Router(len(outputs), ranges))
+        router = board.add(
+            Router(len(outputs) + int(competing_read is not None), ranges)
+        )
+        if competing_read is not None:
+            traffic = board.add(Traffic([Read(competing_read, Address(RAM_BASE), 1)]))
+            board.connect(traffic.requests, router.inputs[-1])
         board.connect(router.outputs[0], ram.input)
-    for index, (output, ingress) in enumerate(zip(outputs, router.inputs, strict=True)):
+    for index, (output, ingress) in enumerate(
+        zip(outputs, router.inputs[: len(outputs)], strict=True)
+    ):
         if l1:
             cache = board.add(
                 L1Cache(
                     ram_window,
                     read_only=index == 0,
+                    sets=icache_sets if index == 0 else 32,
                     observe=()
                     if index == 0
                     else (Address(RAM_BASE + 2048), Address(RAM_BASE + 3072)),
@@ -292,11 +309,89 @@ def check_cache_probes(directory: Path) -> None:
             ]
 
 
+def check_pipeline(directory: Path) -> None:
+    for name in (
+        "alu_chain",
+        "alu_independent",
+        "load_use",
+        "branch_pattern",
+        "ifetch_squash",
+    ):
+        path = directory / f"{name}.elf"
+        reference = run_spike(path)
+        for cached in (False, True):
+            run = build(
+                path.read_bytes(),
+                Tick(7),
+                Tick(1),
+                five_stage=True,
+                l1=cached,
+                icache_sets=1,
+            ).run(LIMIT)
+            assert run.stop_reason == StopReason.EXIT and run.exit_code == 0, run.fault
+            assert compare_trace(reference, architectural_trace(run)) is None
+            if name == "ifetch_squash" and cached:
+                # The jump at the last word of A fetches B speculatively.
+                jump = next(
+                    c
+                    for c in run.commits
+                    if c.pc % 32 == 28 and c.instruction & 127 == 0x6F
+                )
+                a, b = jump.pc - 28, jump.pc + 4
+                assert all(c.pc != b for c in run.commits)
+                visits = [tx for tx in run.transactions if tx.addr == a]
+                wrong = next(tx for tx in run.transactions if tx.addr == b)
+                assert wrong.accepted_at < jump.at <= wrong.completed_at
+                assert len(visits) == 2
+                assert visits[1].accepted_at >= wrong.completed_at
+                assert visits[1].completed_at - visits[1].accepted_at >= 7
+                # With one set every change of line replaces its predecessor,
+                # including changes caused by instructions that never retire.
+                previous_line: int | None = None
+                misses = 0
+                hits = 0
+                for tx in run.transactions:
+                    if tx.kind != AccessKind.FETCH:
+                        continue
+                    line = tx.addr // 32
+                    if line != previous_line:
+                        misses += 1
+                        assert tx.completed_at - tx.accepted_at >= 8
+                    else:
+                        hits += 1
+                        assert tx.completed_at - tx.accepted_at == 1
+                    previous_line = line
+                assert (run.caches["i"].hits, run.caches["i"].misses) == (hits, misses)
+            if name == "ifetch_squash" and not cached:
+                # Queue a competing read while the jump itself is being fetched.
+                jump = next(
+                    c
+                    for c in run.commits
+                    if c.pc % 32 == 28 and c.instruction & 127 == 0x6F
+                )
+                wrong = next(tx for tx in run.transactions if tx.addr == jump.pc + 4)
+                delayed = build(
+                    path.read_bytes(),
+                    Tick(7),
+                    Tick(1),
+                    five_stage=True,
+                    competing_read=Tick(wrong.accepted_at - 1),
+                ).run(LIMIT)
+                retried = next(
+                    tx for tx in delayed.transactions if tx.addr == jump.pc + 4
+                )
+                resolved = next(c for c in delayed.commits if c.pc == jump.pc)
+                assert retried.accepted_at > resolved.at
+                assert delayed.stats.retries > run.stats.retries
+                assert compare_trace(reference, architectural_trace(delayed)) is None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf_dir", type=Path)
     directory: object = parser.parse_args().elf_dir
     assert isinstance(directory, Path)
+    check_pipeline(directory)
     check_cache_probes(directory)
     check_cpu_errors()
     check_elf(directory / "rv64i.elf", (416, 772))

@@ -78,6 +78,19 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
     assert cached.caches["dcache"].hits > 0 and cached.caches["dcache"].bypasses >= len(
         cached.console
     )
+    if workload == "microbench":
+        for use_l1 in (False, True):
+            pipeline = run_guest(
+                elf, platform, five_stage=True, l1=use_l1, difftest=reference
+            )
+            assert validate(pipeline, workload) == expected["items"]
+            assert pipeline.difftest is not None and pipeline.difftest.passed
+            stats = pipeline.difftest
+            assert (
+                stats.compared + stats.synced_m5 + stats.synced_console
+                == pipeline.stats.committed
+            )
+            assert stats.synced_m5 == expected["difftest"]["synced_m5"]
     if workload == "thread-os":
         assert cached.difftest.interrupts == cached.stats.timer_interrupts > 0
         assert cached.difftest.synced_mmio > 0

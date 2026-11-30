@@ -100,6 +100,9 @@ def main() -> None:
         corrected = corrected.replace(
             "split.daccess, cache.requests", "split.daccess, cache.input"
         )
+        corrected = corrected.replace(
+            "pipeline.ifetch, pipeline.daccess", "pipeline.ifetch, cache.input"
+        )
         case.write_text(corrected, encoding="utf-8")
         _check_clean(_mypy(mypy, interpreter, case))
 

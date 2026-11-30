@@ -1,6 +1,6 @@
 # P2：在已完成的 benchmark 平台上建立可组合时序模型
 
-> 状态：M1、M2 与 M3 已完成本地验收。下一阶段为 M4 FiveStageCore。
+> 状态：M1 至 M4 已完成本地验收。下一阶段为 M5 实验矩阵与公开接口收尾。
 >
 > 起点：当前阻塞 CPU 已完成 AM MicroBench 完整十项 test、自检、ROI、性能输出和 Spike 流式差分；单核 yield-os/thread-os 与可选时钟定时器也已接入。
 >
@@ -305,6 +305,8 @@ BlockingCore 有、无 L1 均通过冻结的十项 MicroBench 和 Spike 差分�
 专测错误路径污染：A 已在 I-cache，接受与 A 冲突的 B 取指后冲刷 B；B 的 fill 仍完成并替换 A，随后正确路径访问 A 发生 miss。核对 B 无提交、cache 计数和延迟保留、资源已释放。
 
 **完成门槛**：四种组合运行同一 MicroBench test ELF，并通过提交差分。定向时序测试有独立依据，不要求两种 CPU tick 相同，也不假定单发射独立 ALU 流一定更快。
+
+M4 验收记录见 [五级核时序与冻结 ELF 四组合差分](p2_contracts.md#m4-五级核)。
 
 ### M5：实验矩阵、接口切换与收尾
 

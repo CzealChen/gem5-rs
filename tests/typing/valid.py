@@ -10,6 +10,7 @@ from gem5rs import (
     DualBankRam,
     Exit,
     Fault,
+    FiveStageCore,
     FixedRam,
     Interconnect,
     MachineTimer,
@@ -114,3 +115,9 @@ def serial_interconnects(board: Board, window: AddressRange) -> None:
     first = board.add(Interconnect(1, [window], capacity=2))
     second = board.add(Interconnect(1, [window], capacity=1))
     board.connect(first.outputs[0], second.inputs[0])
+
+
+def pipeline_ports(board: Board, elf: bytes) -> None:
+    core = board.add(FiveStageCore(elf, Address(4096)))
+    board.connect(core.ifetch, board.add(FixedRam(4096, Tick(1), 1)).input)
+    board.connect(core.daccess, board.add(FixedRam(4096, Tick(1), 1)).input)

@@ -25,6 +25,9 @@ pub struct Fault {
     architectural: Option<riscv::Fault>,
 }
 
+mod pipeline;
+pub(crate) use pipeline::FiveStageCore;
+
 enum Phase {
     Start,
     Fetch(u64),
@@ -187,6 +190,39 @@ impl BlockingCore {
         }
     }
 
+    fn memory_effect(
+        &self,
+        pending: &Pending,
+        result: &ResponseResult,
+    ) -> Option<crate::observation::MemoryEffect> {
+        self.observer.as_ref()?;
+        match (pending.access(), result) {
+            (Access::Read { address, .. }, ResponseResult::ReadData(data)) => {
+                Some(crate::observation::MemoryEffect {
+                    address: *address,
+                    write: false,
+                    data: data.clone(),
+                })
+            }
+            (Access::Write { address, data }, ResponseResult::WriteAck) => {
+                Some(crate::observation::MemoryEffect {
+                    address: *address,
+                    write: true,
+                    data: data.clone(),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn send_data(&mut self, at: u64, pending: &Pending) -> SourceAction {
+        let (address, operation) = match pending.access() {
+            Access::Read { address, size } => (*address, Operation::Read { size: *size }),
+            Access::Write { address, data } => (*address, Operation::Write { data: data.clone() }),
+        };
+        self.send(at, address, operation)
+    }
+
     fn fetch(&mut self, at: u64) -> Result<SourceAction, Fault> {
         let address = riscv::fetch_address(self.pc).map_err(|fault| isa_fault(fault, None))?;
         self.phase = Phase::Fetch(self.next_id);
@@ -268,14 +304,10 @@ impl BlockingCore {
         {
             Step::Commit(commit) => self.commit(at, commit, None),
             Step::Memory(pending) => {
-                let (address, operation) = match pending.access() {
-                    Access::Read { address, size } => (*address, Operation::Read { size: *size }),
-                    Access::Write { address, data } => {
-                        (*address, Operation::Write { data: data.clone() })
-                    }
-                };
-                self.phase = Phase::Data(self.next_id, pending);
-                Ok(self.send(at, address, operation))
+                let id = self.next_id;
+                let action = self.send_data(at, &pending);
+                self.phase = Phase::Data(id, pending);
+                Ok(action)
             }
         }
     }
@@ -388,27 +420,7 @@ impl Source for BlockingCore {
                     })
             }
             (Phase::Data(id, pending), SourceEvent::Response(response)) if id == response.id => {
-                let memory = if self.observer.is_some() {
-                    match (pending.access(), &response.result) {
-                        (Access::Read { address, .. }, ResponseResult::ReadData(data)) => {
-                            Some(crate::observation::MemoryEffect {
-                                address: *address,
-                                write: false,
-                                data: data.clone(),
-                            })
-                        }
-                        (Access::Write { address, data }, ResponseResult::WriteAck) => {
-                            Some(crate::observation::MemoryEffect {
-                                address: *address,
-                                write: true,
-                                data: data.clone(),
-                            })
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
+                let memory = self.memory_effect(&pending, &response.result);
                 let (response, target_fault) = isa_response(&response.result);
                 pending
                     .complete(response)

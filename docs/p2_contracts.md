@@ -130,3 +130,42 @@ BlockingCore 的 ifetch 和 daccess 各接一个 L1Cache 的 input。缓存的 r
 RunResult.caches 按实例名统计需求接收、拒收、命中、缺失、旁路、写分配、成功写回、传输字节和占用 tick。重试与下游传输单独计数。详细事务列表保留源端的需求响应。可以在数据缓存的 observe 中登记待观察的字节地址。正常退出或空闲且排空后，RunResult.observations 给出每个地址的 backing（RAM）和 coherent（沿数据路径的最新值）。硬预算截断时不发布最终观察；排空中失败的写回报告原停止原因、缓存实例、需求 ID 和脏行地址。
 
 just check-mvp 运行 Traffic、故障注入及三个裸机探针。dcache_reuse 对同一字节连续读三次，dcache_conflict 在相差 1 KiB 的两个地址之间切换，dirty_evict 依次写这两个地址并在退出时核对 RAM 与一致视图。just check-am 以同一冻结 ELF 对照无缓存与 I/D L1，包含完整十项 MicroBench 和有界 OS 前缀的 Spike 差分。
+
+## M4 五级核
+
+Board.add(FiveStageCore(...)) 返回带 ifetch 和 daccess 的 FiveStageCoreHandle。
+两个请求端口可以分别直连路由器或接入独立的 I/D L1。该核支持 RV64I 和 m5；
+build 会拒绝 machine_mode=True，handle 也不提供定时器中断输入。
+
+每个 CPU 边沿先提交 WB，再将已就绪的 MEM 结果移入 WB，最后推进 EX 和前端。
+EX 同时使用当拍写回的寄存器值及从 MEM 前递的值，包括 store 的数据。
+load 的应答决定相关 EX 的最早执行边沿。MEM 等待时允许较老 WB 排空，
+IF 至多保留一个返回的指令字。定向测试中，周期为 1，load 在 tick 4 发出，
+较老的 addi 在 5 提交；数据在 11 返回，load 与依赖它的 add 分别在 12、13 提交。
+
+IF 从顺序地址取指。EX 发现实际后继不同，就在该边沿切换代际。已经交给内存系统
+的取指仍按原 ID 完成重试和返回。错误代际的结果与取指故障均丢弃。
+ifetch_squash 探针把向后跳转放在 A 行最后一个字，一组直接映射 I-cache
+中的错误路径 B 行在跳转提交后完成填充。事务轨迹检查回到 A 时再次支付
+填充延迟；提交轨迹检查 B 从未执行。无缓存版本用竞争请求占住 RAM，
+使错误路径取指在跳转提交后才获准进入。两条轨迹均与 Spike 对齐。
+
+m5 在 WB 执行，Exit MMIO 写的应答随对应 store 到达 WB 后产生退出。
+架构故障和指令预算在提交边界生效。定向测试检查这些边界之后的年轻
+store 不会发出数据请求。
+
+### 冻结 MicroBench test 验收
+
+四种组合均使用 tests/baselines/p2/microbench-test.elf，CPU 周期和 RAM
+服务延迟均为 1,000 tick。每次完整运行十项自检，通过 Spike 差分并以
+退出码 0 停止。普通比较次数之外，各配置还同步了 43 条 m5 和 734 条串口写。
+
+| CPU | 内存路径 | 结束 tick | 架构提交 | Spike 普通比较 |
+| --- | --- | ---: | ---: | ---: |
+| BlockingCore | 无缓存 | 2,371,203,000 | 1,131,242 | 1,130,465 |
+| BlockingCore | I/D L1 | 2,390,940,000 | 1,131,258 | 1,130,481 |
+| FiveStageCore | 无缓存 | 1,536,943,000 | 1,131,239 | 1,130,462 |
+| FiveStageCore | I/D L1 | 1,479,626,000 | 1,131,203 | 1,130,426 |
+
+devenv shell -- just check-mvp 运行五个汇编探针和安装后类型检查。
+devenv shell -- just check-am 包含 frozen_am 的冻结 ELF 四组合差分。

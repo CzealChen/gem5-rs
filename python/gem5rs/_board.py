@@ -13,6 +13,8 @@ from ._types import (
     CoreHandle,
     DualBankRam,
     Exit,
+    FiveStageCore,
+    FiveStageCoreHandle,
     FixedRam,
     Interconnect,
     InterruptIn,
@@ -46,6 +48,7 @@ type _Model = (
     | Exit
     | SimpleUart
     | BlockingCore
+    | FiveStageCore
     | Rv64Core
     | Router
     | MachineTimer
@@ -53,6 +56,7 @@ type _Model = (
 type _Handle = (
     CacheHandle
     | BlockingCoreHandle
+    | FiveStageCoreHandle
     | RequestorHandle
     | TargetHandle
     | RouterHandle
@@ -141,7 +145,8 @@ def _node(model: _Model) -> dict[str, object]:
         ):
             return {
                 "kind": "rv64_core",
-                "split_ports": isinstance(model, BlockingCore),
+                "five_stage": isinstance(model, FiveStageCore),
+                "split_ports": isinstance(model, (BlockingCore, FiveStageCore)),
                 "machine_mode": machine_mode,
                 "elf": list(elf),
                 "stack_pointer": stack_pointer,
@@ -211,6 +216,11 @@ class Board:
     ) -> BlockingCoreHandle: ...
 
     @overload
+    def add(
+        self, model: FiveStageCore, *, name: str | None = None
+    ) -> FiveStageCoreHandle: ...
+
+    @overload
     def add(self, model: Rv64Core, *, name: str | None = None) -> CoreHandle: ...
 
     @overload
@@ -237,6 +247,10 @@ class Board:
         if isinstance(model, L1Cache):
             handle = CacheHandle(
                 TargetIn(graph_id, index, 0), RequestOut(graph_id, index, 0)
+            )
+        elif isinstance(model, FiveStageCore):
+            handle = FiveStageCoreHandle(
+                RequestOut(graph_id, index, 0), RequestOut(graph_id, index, 1)
             )
         elif isinstance(model, BlockingCore):
             handle = BlockingCoreHandle(

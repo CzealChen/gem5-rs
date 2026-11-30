@@ -78,6 +78,11 @@ pub enum SourceAction {
 /// A request producer driven by its timers and transaction responses.
 /// The machine holds each sent request until it is accepted and completed.
 pub trait Source {
+    /// A pipelined source can defer an acknowledged exit until writeback.
+    fn defer_exit(&mut self, _code: u64) -> bool {
+        false
+    }
+
     /// Local output number used for this request.
     fn output(&self, _operation: &Operation) -> usize {
         0
@@ -87,6 +92,10 @@ pub trait Source {
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn defer_exit(&mut self, code: u64) -> bool {
+        (**self).defer_exit(code)
+    }
+
     fn output(&self, operation: &Operation) -> usize {
         (**self).output(operation)
     }

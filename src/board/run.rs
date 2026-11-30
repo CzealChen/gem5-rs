@@ -20,6 +20,10 @@ struct Observe<'a, S> {
 }
 
 impl<S: memory::Source> memory::Source for Observe<'_, S> {
+    fn defer_exit(&mut self, code: u64) -> bool {
+        self.source.defer_exit(code)
+    }
+
     fn output(&self, operation: &memory::Operation) -> usize {
         usize::from(self.split && !matches!(operation, memory::Operation::Fetch { .. }))
     }
@@ -86,6 +90,7 @@ fn instantiate_core(
         cycle,
         experiment,
         machine_mode,
+        five_stage,
         ..
     } = source
     else {
@@ -105,7 +110,11 @@ fn instantiate_core(
     if let Some(reference) = reference {
         core = core.with_observer(crate::observation::Shared(reference.clone()));
     }
-    Some(Box::new(core))
+    if *five_stage {
+        Some(Box::new(crate::cpu::FiveStageCore::new(core)))
+    } else {
+        Some(Box::new(core))
+    }
 }
 
 pub(super) fn run(plan: &Plan, events: u64, ticks: u64, trace: bool) -> Result<String, RunError> {

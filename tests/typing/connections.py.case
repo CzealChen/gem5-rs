@@ -1,4 +1,4 @@
-from gem5rs import L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, Router, Rv64Core, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, Router, Rv64Core, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -30,3 +30,6 @@ def assemble() -> None:
     cache = board.add(L1Cache(AddressRange(Address(0), 64)))
     board.connect(cache.input, ram.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"
     board.connect(split.daccess, cache.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
+
+    pipeline = board.add(FiveStageCore(b"", Address(4096)))
+    board.connect(pipeline.ifetch, pipeline.daccess)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"

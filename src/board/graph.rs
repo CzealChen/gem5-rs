@@ -39,6 +39,8 @@ enum Model {
     Rv64Core {
         #[serde(default)]
         split_ports: bool,
+        #[serde(default)]
+        five_stage: bool,
         elf: Vec<u8>,
         stack_pointer: u64,
         cycle: u64,
@@ -145,6 +147,7 @@ pub(super) struct Requestor {
 pub(super) enum Source {
     Traffic(Vec<Scheduled>),
     Core {
+        five_stage: bool,
         image: elf::Image,
         stack_pointer: u64,
         cycle: u64,
@@ -511,12 +514,16 @@ impl Graph {
                         stack_bytes,
                         difftest,
                         machine_mode,
-                        ..
+                        five_stage,
+                        split_ports,
                     } => {
                         if std::mem::replace(&mut has_core, true) {
                             return Err(ConfigError::from(format!(
                                 "{label}: a board uses one RV64 core"
                             )));
+                        }
+                        if *five_stage && (*machine_mode || !*split_ports) {
+                            return Err(ConfigError::from(format!("{label}: FiveStageCore requires split RV64I ports and does not support machine mode")));
                         }
                         if *cycle == 0 {
                             return Err(ConfigError::from(format!(
@@ -524,6 +531,7 @@ impl Graph {
                             )));
                         }
                         Source::Core {
+                            five_stage: *five_stage,
                             image: image(elf, *stack_pointer, *stack_bytes, &routes)
                                 .map_err(Box::new)
                                 .with_context(|_| ContextSnafu {

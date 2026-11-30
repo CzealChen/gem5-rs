@@ -914,7 +914,9 @@ impl<'a> System<'a> {
         if !self.trace {
             self.transactions.remove(&tx);
         }
-        if let Some(code) = exit {
+        if let Some(code) = exit
+            && !self.sources.get_mut(&owner).unwrap().defer_exit(code)
+        {
             self.sources
                 .get_mut(&owner)
                 .unwrap()

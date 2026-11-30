@@ -104,6 +104,11 @@ class BlockingCore(_CoreConfig):
 
 
 @dataclass(frozen=True, slots=True)
+class FiveStageCore(_CoreConfig):
+    """In-order RV64I pipeline with separate instruction and data ports."""
+
+
+@dataclass(frozen=True, slots=True)
 class Rv64Core(_CoreConfig):
     """Legacy single-port timing reference for migration tests."""
 
@@ -204,6 +209,12 @@ class InterruptIn:
 @dataclass(frozen=True, slots=True)
 class CoreHandle(RequestorHandle):
     timer_interrupt: InterruptIn
+
+
+@dataclass(frozen=True, slots=True)
+class FiveStageCoreHandle:
+    ifetch: RequestOut
+    daccess: RequestOut
 
 
 @dataclass(frozen=True, slots=True)
