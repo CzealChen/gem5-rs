@@ -6,20 +6,17 @@ use crate::{
 };
 use serde::Serialize;
 use snafu::ResultExt;
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, VecDeque},
-};
+use std::{cell::RefCell, collections::BTreeMap};
 
-type DeliveryLog = RefCell<Vec<(usize, u64)>>;
-
-struct Observe<'a, S> {
+struct SourcePorts<S> {
     source: S,
-    deliveries: Option<&'a DeliveryLog>,
     split: bool,
 }
 
-impl<S: memory::Source> memory::Source for Observe<'_, S> {
+impl<S: memory::Source> memory::Source for SourcePorts<S> {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        self.source.request_window()
+    }
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         self.source.take_roi_boundary()
     }
@@ -36,9 +33,6 @@ impl<S: memory::Source> memory::Source for Observe<'_, S> {
     }
 
     fn on_event(&mut self, at: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
-        if let (Some(log), memory::SourceEvent::Response(response)) = (self.deliveries, &event) {
-            log.borrow_mut().push((response.source, response.id));
-        }
         self.source.on_event(at, event)
     }
 }
@@ -46,6 +40,9 @@ impl<S: memory::Source> memory::Source for Observe<'_, S> {
 struct Traffic(Vec<Scheduled>);
 
 impl memory::Source for Traffic {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(self.0.len().max(1)).unwrap()
+    }
     fn on_event(&mut self, _: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
         match event {
             memory::SourceEvent::Wake => self
@@ -74,13 +71,17 @@ struct Stats {
 
 #[derive(Serialize)]
 struct Transaction<'a> {
+    parent_id: Option<u64>,
+    withdrawn_at: Option<u64>,
     id: u64,
     source: &'a str,
     addr: u64,
     kind: AccessKind,
     size_bytes: usize,
-    accepted_at: u64,
-    completed_at: u64,
+    state: memory::TransactionState,
+    accepted_at: Option<u64>,
+    completed_at: Option<u64>,
+    delivered_at: Option<u64>,
     data: Option<&'a [u8]>,
     fault: Option<memory::Fault>,
 }
@@ -139,7 +140,6 @@ pub(super) fn run(
     let mut cpu = plan.sources.iter().find_map(|request| {
         instantiate_core(&request.source, trace, timer.as_ref(), driver.as_ref())
     });
-    let deliveries = DeliveryLog::default();
     let console = RefCell::new(Vec::new());
     let mut machine = memory::System::new(plan.port_order.clone())?
         .with_response_latency(crate::clock::Tick(plan.response_latency))
@@ -210,9 +210,8 @@ pub(super) fn run(
                 machine.add_source(
                     req.id,
                     first_at,
-                    Observe {
+                    SourcePorts {
                         source: Traffic(operations.clone()),
-                        deliveries: trace.then_some(&deliveries),
                         split: req.data_port.is_some(),
                     },
                 )
@@ -232,9 +231,8 @@ pub(super) fn run(
                     .add_source(
                         req.id,
                         0,
-                        Observe {
+                        SourcePorts {
                             source: core_source.take().unwrap(),
-                            deliveries: trace.then_some(&deliveries),
                             split: req.data_port.is_some(),
                         },
                     )
@@ -293,7 +291,6 @@ pub(super) fn run(
     };
     encode(
         &result,
-        deliveries.into_inner(),
         &names,
         &core,
         console.into_inner(),
@@ -304,7 +301,6 @@ pub(super) fn run(
 
 fn encode(
     result: &memory::RunResult,
-    deliveries: Vec<(usize, u64)>,
     names: &BTreeMap<usize, &str>,
     core: &CoreReport,
     console: Vec<crate::console::Byte>,
@@ -318,59 +314,40 @@ fn encode(
         timer_interrupts: core.timer_interrupts,
         transactions: result.stats,
     };
-    let mut responses = BTreeMap::<_, VecDeque<_>>::new();
-    for tx in &result.transactions {
-        let (kind, size_bytes) = match &tx.request.operation {
-            memory::Operation::Fetch { size } => (AccessKind::Fetch, *size),
-            memory::Operation::Read { size } => (AccessKind::Read, *size),
-            memory::Operation::Write { data } => (AccessKind::Write, data.len()),
-        };
-        let (Some(accepted_at), Some(completed_at), Some(response)) =
-            (tx.accepted_at, tx.completed_at, tx.result.as_ref())
-        else {
-            continue;
-        };
-        let (data, fault) = match response {
-            memory::ResponseResult::ReadData(bytes) => (Some(bytes.as_slice()), None),
-            memory::ResponseResult::WriteAck => (None, None),
-            memory::ResponseResult::Fault(fault) => (None, Some(*fault)),
-        };
-        let id = tx.request.id;
-        let source = tx.request.source;
-        if trace {
-            responses
-                .entry((source, id))
-                .or_default()
-                .push_back(Transaction {
-                    id,
-                    source: names[&source],
-                    addr: tx.request.address,
-                    kind,
-                    size_bytes,
-                    accepted_at,
-                    completed_at,
-                    data,
-                    fault,
-                });
-        }
-    }
-    // A completed operation can still be awaiting its response when the budget expires.
-    let transactions = deliveries
+    let mut records: Vec<_> = result.transactions.iter().collect();
+    records.sort_by_key(|tx| (tx.delivery_order.is_none(), tx.delivery_order));
+    let transactions = records
         .into_iter()
-        .filter(|_| trace)
-        .map(|key| {
-            responses
-                .get_mut(&key)
-                .and_then(VecDeque::pop_front)
-                .ok_or_else(|| {
-                    format!(
-                        "{}.requests: response {} has no completed transaction",
-                        names[&key.0], key.1
-                    )
-                })
+        .map(|tx| {
+            let (kind, size_bytes) = match &tx.request.operation {
+                memory::Operation::Fetch { size } => (AccessKind::Fetch, *size),
+                memory::Operation::Read { size } => (AccessKind::Read, *size),
+                memory::Operation::Write { data } => (AccessKind::Write, data.len()),
+            };
+            let (data, fault) = match &tx.result {
+                Some(memory::ResponseResult::ReadData(bytes)) => (Some(bytes.as_slice()), None),
+                Some(memory::ResponseResult::Fault(fault)) => (None, Some(*fault)),
+                _ => (None, None),
+            };
+            Transaction {
+                parent_id: tx.parent_id,
+                withdrawn_at: tx.withdrawn_at,
+                id: tx.request.id,
+                source: names[&tx.request.source],
+                addr: tx.request.address,
+                kind,
+                size_bytes,
+                state: tx.state(),
+                accepted_at: tx.accepted_at,
+                completed_at: tx.completed_at,
+                delivered_at: tx.delivered_at,
+                data,
+                fault,
+            }
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
     let (stop_reason, exit_code, fault) = match &result.stop {
+        memory::StopReason::SimulationError => (Stop::SimulationError, None, None),
         memory::StopReason::Idle => (Stop::Idle, None, None),
         memory::StopReason::Exit(code) => {
             let failed = core.exit.is_some_and(|exit| exit.failed);
@@ -401,6 +378,7 @@ fn encode(
         }
     };
     serde_json::to_string(&Report {
+        failure: result.failure.as_ref(),
         layers: &result.layers,
         region_layers: &result.region_layers,
         measurement_end: result.measurement_end,
@@ -433,6 +411,7 @@ enum AccessKind {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Stop {
+    SimulationError,
     Idle,
     Exit,
     EventLimit,
@@ -449,6 +428,7 @@ struct Fault<'a> {
 }
 #[derive(Serialize)]
 struct Report<'a> {
+    failure: Option<&'a memory::RunFailure>,
     layers: &'a memory::Layers,
     region_layers: &'a [memory::Layers],
     measurement_end: u64,

@@ -44,11 +44,14 @@ def main() -> None:
     _check_clean(_mypy(mypy, interpreter, fixtures / "valid.py"))
 
     source = (fixtures / "connections.py.case").read_text(encoding="utf-8")
-    expected = {
-        number: line.split("# error: ", 1)[1]
-        for number, line in enumerate(source.splitlines(), start=1)
-        if "# error: " in line
-    }
+    expected: dict[int, tuple[str, str]] = {}
+    for number, line in enumerate(source.splitlines(), start=1):
+        if "# error: " not in line:
+            continue
+        match = re.search(r"# error: (.*?)\s+\[([a-z-]+)\]$", line)
+        if match is None:
+            raise SystemExit(f"Malformed diagnostic annotation on line {number}")
+        expected[number] = (match[1], match[2])
     with TemporaryDirectory() as work:
         case = Path(work) / "connections.py"
         case.write_text(source, encoding="utf-8")
@@ -56,16 +59,16 @@ def main() -> None:
         remaining = expected.copy()
         for line in run.stdout.splitlines():
             match = re.fullmatch(
-                r".*connections\.py:(\d+): error: (.*?)\s+\[arg-type\]", line
+                r".*connections\.py:(\d+): error: (.*?)\s+\[([a-z-]+)\]", line
             )
             if match is None:
                 raise SystemExit(run.stdout + run.stderr)
             number = int(match[1])
-            if remaining.pop(number, None) != match[2]:
+            if remaining.pop(number, None) != (match[2], match[3]):
                 raise SystemExit(run.stdout + run.stderr)
         if run.returncode != 1 or remaining or run.stderr:
             raise SystemExit(
-                f"Expected argument diagnostics on lines {list(expected)}:\n{run.stdout}{run.stderr}"
+                f"Expected diagnostics on lines {list(expected)}:\n{run.stdout}{run.stderr}"
             )
 
         corrected = source.replace("latency=Address(10)", "latency=Tick(10)")
@@ -102,6 +105,13 @@ def main() -> None:
         )
         corrected = corrected.replace(
             "pipeline.ifetch, pipeline.daccess", "pipeline.ifetch, cache.input"
+        )
+        corrected = corrected.replace(
+            'FiveStageCore(b"", Address(4096), machine_mode=True)',
+            'FiveStageCore(b"", Address(4096))',
+        )
+        corrected = corrected.replace(
+            "pipeline.timer_interrupt", "core.timer_interrupt"
         )
         case.write_text(corrected, encoding="utf-8")
         _check_clean(_mypy(mypy, interpreter, case))

@@ -262,7 +262,7 @@ impl FiveStageCore {
             && id == r.id
         {
             self.outstanding = None;
-            if generation != self.generation {
+            if self.stopped || generation != self.generation {
                 self.arch.timing.discarded_fetches += 1;
             }
             if !self.stopped && self.generation == generation {
@@ -373,6 +373,7 @@ mod tests {
                                         ResponseResult::ReadData(word.to_le_bytes().to_vec())
                                     }),
                             ),
+                            Operation::Write { .. } => (7, ResponseResult::WriteAck),
                             _ => (7, data.clone()),
                         };
                         requests.push((at, address, operation));
@@ -384,6 +385,7 @@ mod tests {
                     }
                     SourceAction::Stop(_) | SourceAction::Exit(_) => return (cpu, requests),
                     SourceAction::WakeAt(_) => (),
+                    SourceAction::Withdraw { .. } => panic!("unexpected withdrawal"),
                 }
             }
         }
@@ -420,6 +422,81 @@ mod tests {
                 .any(|(_, _, op)| matches!(op, Operation::Write { .. }))
         );
         assert_eq!(cpu.arch.fault().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn load_value_forwards_to_store_data_before_load_writeback() {
+        let (cpu, requests) = drive(
+            &[0x00013183, 0x00313023, 0],
+            u64::MAX,
+            ResponseResult::ReadData(41u64.to_le_bytes().to_vec()),
+        );
+        assert!(requests.iter().any(|(at, address, op)| *at == 10
+            && *address == 256
+            && *op
+                == Operation::Write {
+                    data: 41u64.to_le_bytes().to_vec()
+                }));
+        assert_eq!(
+            cpu.arch.commits().iter().map(|c| c.at).collect::<Vec<_>>(),
+            [11, 18]
+        );
+        assert_eq!(cpu.cpu_counters(19)["load_use_stall_ticks"], 7);
+        assert_eq!(cpu.cpu_counters(19)["data_stall_ticks"], 7);
+    }
+
+    #[test]
+    fn taken_branch_redirects_in_ex_after_sequential_prediction() {
+        let (cpu, requests) = drive(
+            &[0x00000463, 0x00100093, 0],
+            u64::MAX,
+            ResponseResult::WriteAck,
+        );
+        let fetches: Vec<_> = requests
+            .iter()
+            .filter(|(_, _, op)| matches!(op, Operation::Fetch { .. }))
+            .map(|(at, addr, _)| (*at, *addr))
+            .collect();
+        assert_eq!(&fetches[..4], &[(0, 0), (1, 4), (2, 8), (3, 8)]);
+        assert_eq!(cpu.arch.commits()[0].at, 5);
+        assert_eq!(cpu.cpu_counters(8)["branches"], 1);
+        assert_eq!(cpu.cpu_counters(8)["redirects"], 1);
+        assert_eq!(cpu.cpu_counters(8)["discarded_fetches"], 2);
+        assert_eq!(cpu.cpu_counters(8)["fetch_stall_ticks"], 1);
+    }
+
+    #[test]
+    fn stopped_source_counts_same_generation_fetch_discard() {
+        let experiment = crate::experiment::Experiment::new(crate::experiment::Config {
+            tick_femtoseconds: 1000,
+            instruction_budget: 1,
+        })
+        .unwrap();
+        let mut cpu = FiveStageCore::new(BlockingCore::new(0, 256, 1).with_experiment(experiment));
+        cpu.on_event(0, SourceEvent::Wake);
+        cpu.on_event(
+            1,
+            SourceEvent::Response(Response {
+                source: 0,
+                id: 0,
+                result: ResponseResult::ReadData(0x13u32.to_le_bytes().to_vec()),
+            }),
+        );
+        for at in 1..=5 {
+            cpu.on_event(at, SourceEvent::Wake);
+        }
+        let before = cpu.cpu_counters(5)["discarded_fetches"];
+        cpu.on_event(
+            6,
+            SourceEvent::Response(Response {
+                source: 0,
+                id: 1,
+                result: ResponseResult::Fault(TargetFault::Unmapped),
+            }),
+        );
+        assert_eq!(cpu.cpu_counters(6)["discarded_fetches"], before + 1);
+        assert_eq!(cpu.arch.committed, 1);
+        assert!(cpu.arch.fault().is_none());
     }
 
     #[test]

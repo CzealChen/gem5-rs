@@ -281,25 +281,26 @@ def run_guest(
     machine_mode: bool = False,
 ) -> RunResult:
     board = Board()
-    core = board.add(
-        (FiveStageCore if five_stage else BlockingCore)(
-            elf=elf,
-            stack_pointer=platform.stack_top,
-            cycle=platform.cpu_period,
-            stack_bytes=platform.stack_bytes,
-            difftest=difftest,
-            machine_mode=machine_mode,
-            experiment=ExperimentConfig(
-                platform.tick_femtoseconds,
-                platform.instruction_budget
-                if platform.instruction_budget is not None
-                else NATIVE_MAX,
-            )
-            if platform.m5_enabled
-            else None,
-        ),
-        name="cpu",
+    config = (FiveStageCore if five_stage else BlockingCore)(
+        elf=elf,
+        stack_pointer=platform.stack_top,
+        cycle=platform.cpu_period,
+        stack_bytes=platform.stack_bytes,
+        difftest=difftest,
+        experiment=ExperimentConfig(
+            platform.tick_femtoseconds,
+            platform.instruction_budget
+            if platform.instruction_budget is not None
+            else NATIVE_MAX,
+        )
+        if platform.m5_enabled
+        else None,
     )
+    if machine_mode:
+        if not isinstance(config, BlockingCore):
+            raise ValueError("machine mode requires BlockingCore")
+        config = replace(config, machine_mode=True)
+    core = board.add(config, name="cpu")
     ram = board.add(FixedRam(platform.ram.size_bytes, ram_latency, 1), name="ram")
     uart = board.add(
         SimpleUart(
@@ -788,7 +789,13 @@ def run_case(
                 "end_tick": result.final_tick,
                 "outstanding": result.outstanding,
                 "complete": result.drain_complete,
+                "error": None if result.failure is None else asdict(result.failure),
             },
+            "unfinished_transactions": [
+                {**asdict(tx), "data": None if tx.data is None else list(tx.data)}
+                for tx in result.transactions
+                if tx.delivered_at is None and tx.withdrawn_at is None
+            ],
             "layers": asdict(result.layers),
             "transport_totals": {
                 "caches": {k: asdict(v) for k, v in result.caches.items()},
@@ -816,6 +823,8 @@ def run_case(
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
+        if result.failure is not None:
+            raise ValueError(result.failure.message)
         report["items"] = validate(result, workload)
         if not result.drain_complete:
             raise ValueError("simulation did not drain")

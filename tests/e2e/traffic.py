@@ -28,7 +28,7 @@ from valid import experiment
 
 LIMIT = RunLimit(events=100)
 
-type TraceRow = tuple[str, AccessKind, Address, Tick, Tick, bytes | None]
+type TraceRow = tuple[str, AccessKind, Address, Tick | None, Tick | None, bytes | None]
 
 
 def trace(result: RunResult) -> tuple[TraceRow, ...]:
@@ -281,7 +281,10 @@ def check_path_specific_returns() -> None:
         machine = board.build()
         early = machine.run(RunLimit(events=100, ticks=Tick(4)))
         assert early.stats.accepted == 2
-        assert [(tx.id, tx.data) for tx in early.transactions] == [(1, bytes(2))]
+        assert [(tx.id, tx.data, tx.delivered_at) for tx in early.transactions] == [
+            (1, bytes(2), 4),
+            (0, None, None),
+        ]
         run = machine.run(LIMIT)
         assert [(tx.id, tx.data) for tx in run.transactions] == [
             (1, bytes(2)),
@@ -470,9 +473,105 @@ def check_out_of_order_returns() -> None:
         ]
         assert run.final_tick == 9 + delay
         before = machine.run(RunLimit(events=100, ticks=Tick(2 + delay)))
-        assert before.stats.accepted == 2 and not before.transactions
+        assert before.stats.accepted == 2
+        assert len(before.transactions) == 2
+        assert all(tx.delivered_at is None for tx in before.transactions)
         first = machine.run(RunLimit(events=100, ticks=Tick(3 + delay)))
-        assert [tx.id for tx in first.transactions] == [1]
+        assert [tx.id for tx in first.transactions if tx.delivered_at is not None] == [
+            1
+        ]
+        assert len(first.transactions) == 2
+
+
+def check_two_return_links() -> None:
+    results: list[RunResult] = []
+    for delay in (Tick(0), Tick(2)):
+        board = Board()
+        source = board.add(Traffic([Read(Tick(0), Address(0), 1)]))
+        window = [AddressRange(Address(0), 64)]
+        first = board.add(Interconnect(1, window, capacity=1, response_latency=delay))
+        second = board.add(Interconnect(1, window, capacity=1, response_latency=delay))
+        ram = board.add(FixedRam(64, Tick(3), 1))
+        board.connect(source.requests, first.inputs[0])
+        board.connect(first.outputs[0], second.inputs[0])
+        board.connect(second.outputs[0], ram.input)
+        results.append(board.build().run(LIMIT))
+    assert [run.transactions[0].completed_at for run in results] == [3, 3]
+    assert [run.transactions[0].delivered_at for run in results] == [3, 7]
+    assert results[1].final_tick - results[0].final_tick == 4
+
+
+def check_store_hit_and_observation() -> None:
+    operations: list[Read | Write] = [
+        Write(Tick(0), Address(0), b"A"),
+        Write(Tick(0), Address(0), b"B"),
+        Read(Tick(0), Address(0), 1),
+        Read(Tick(0), Address(32), 1),
+    ]
+    runs: list[RunResult] = []
+    for observe in ((), (Address(0), Address(32))):
+        board = Board()
+        source = board.add(Traffic(operations))
+        cache = board.add(
+            L1Cache(
+                AddressRange(Address(0), 64),
+                sets=1,
+                lookup_latency=Tick(2),
+                observe=observe,
+            ),
+            name="data",
+        )
+        ram = board.add(FixedRam(64, Tick(5), 1))
+        board.connect(source.requests, cache.input)
+        board.connect(cache.requests, ram.input)
+        runs.append(board.build().run(LIMIT))
+    plain, observed = runs
+    assert plain.final_tick == observed.final_tick == 23
+    assert plain.stats == observed.stats and plain.layers == observed.layers
+    assert (
+        plain.transactions == observed.transactions and plain.caches == observed.caches
+    )
+    assert observed.caches["data"].hits == 2
+    assert observed.caches["data"].writebacks == 1
+    assert [(tx.accepted_at, tx.completed_at) for tx in observed.transactions] == [
+        (0, 7),
+        (7, 9),
+        (9, 11),
+        (11, 23),
+    ]
+    assert observed.transactions[2].data == b"B"
+    assert [(v.backing, v.coherent) for v in observed.observations["data"]] == [
+        (66, 66),
+        (0, 0),
+    ]
+
+
+def check_mmio_read_bypass() -> None:
+    board = Board()
+    source = board.add(
+        Traffic([Read(Tick(0), Address(4101), 1), Read(Tick(0), Address(4101), 1)])
+    )
+    cache = board.add(
+        L1Cache(AddressRange(Address(0), 64), bypass_latency=Tick(4)), name="l1"
+    )
+    bus = board.add(
+        Interconnect(1, [AddressRange(Address(0), 64), AddressRange(Address(4096), 32)])
+    )
+    ram = board.add(FixedRam(64, Tick(2), 1))
+    uart = board.add(SimpleUart(Address(4096), 32, Tick(3)))
+    board.connect(source.requests, cache.input)
+    board.connect(cache.requests, bus.inputs[0])
+    board.connect(bus.outputs[0], ram.input)
+    board.connect(bus.outputs[1], uart.input)
+    run = board.build().run(LIMIT)
+    assert [tx.fault for tx in run.transactions] == [
+        "InvalidMmioAccess",
+        "InvalidMmioAccess",
+    ]
+    assert [tx.delivered_at for tx in run.transactions] == [6, 12]
+    stats = run.caches["l1"]
+    assert (stats.bypasses, stats.hits, stats.misses, stats.fill_bytes) == (2, 0, 0, 0)
+    assert not run.console
 
 
 def check_traffic() -> None:
@@ -535,6 +634,9 @@ def check_traffic() -> None:
 
 
 if __name__ == "__main__":
+    check_two_return_links()
+    check_store_hit_and_observation()
+    check_mmio_read_bypass()
     check_cache_windows_and_bypass()
     dcache_reuse()
     dcache_conflict()

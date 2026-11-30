@@ -4,6 +4,7 @@ use std::collections::BinaryHeap;
 /// Pending events ordered by tick, then ascending phase, then insertion order.
 pub struct Queue<E> {
     now: u64,
+    phase: usize,
     next_sequence: u64,
     pending: BinaryHeap<Entry<E>>,
 }
@@ -50,6 +51,7 @@ impl<E> Queue<E> {
     pub fn new() -> Self {
         Self {
             now: 0,
+            phase: 0,
             next_sequence: 0,
             pending: BinaryHeap::new(),
         }
@@ -68,6 +70,12 @@ impl<E> Queue<E> {
             return Err(format!(
                 "event tick {at} precedes current tick {}",
                 self.now
+            ));
+        }
+        if at == self.now && phase < self.phase {
+            return Err(format!(
+                "event phase {phase} precedes current phase {} at tick {at}",
+                self.phase
             ));
         }
         let sequence = self.next_sequence;
@@ -90,6 +98,7 @@ impl<E> Queue<E> {
     pub fn pop(&mut self) -> Option<(u64, E)> {
         let entry = self.pending.pop()?;
         self.now = entry.key.0;
+        self.phase = entry.key.1;
         Some((self.now, entry.event))
     }
 
@@ -125,6 +134,16 @@ impl<E> Queue<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finished_phases_cannot_be_reentered() {
+        let mut queue = Queue::new();
+        queue.schedule(3, 2, ()).unwrap();
+        queue.pop().unwrap();
+        assert!(queue.schedule(3, 1, ()).is_err());
+        queue.schedule(3, 2, ()).unwrap();
+        queue.schedule(4, 0, ()).unwrap();
+    }
 
     #[test]
     fn queue_replays_ticks_phases_and_fifo_ties() {

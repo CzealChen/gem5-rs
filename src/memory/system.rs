@@ -80,7 +80,7 @@ enum Event {
     },
     Private(usize),
     Wake(SourceId),
-    Arrival(Request),
+    Arrival(usize),
     Arbitrate(Slot),
     Complete {
         tx: usize,
@@ -123,11 +123,14 @@ pub struct System<'a> {
     region_layers: Vec<Layers>,
     trace: bool,
     next_tx: usize,
+    deliveries: u64,
     stats: TransactionStats,
-    live: BTreeSet<(SourceId, u64)>,
+    live: BTreeMap<SourceId, BTreeMap<u64, usize>>,
+    request_windows: BTreeMap<SourceId, std::num::NonZeroUsize>,
     in_flight: usize,
     exit_latched: bool,
     stopping: Option<StopReason>,
+    failure: Option<RunFailure>,
 }
 
 impl<'a> System<'a> {
@@ -165,11 +168,14 @@ impl<'a> System<'a> {
             region_layers: Vec::new(),
             trace: true,
             next_tx: 0,
+            deliveries: 0,
             stats: TransactionStats::default(),
-            live: BTreeSet::new(),
+            live: BTreeMap::new(),
+            request_windows: BTreeMap::new(),
             in_flight: 0,
             exit_latched: false,
             stopping: None,
+            failure: None,
         })
     }
 
@@ -303,7 +309,6 @@ impl<'a> System<'a> {
         }
     }
 
-    /// Disable historical transaction storage; statistics still include live work.
     pub fn with_drain_budget(mut self, events: u64) -> Self {
         self.drain_budget = events;
         self
@@ -329,6 +334,18 @@ impl<'a> System<'a> {
         Ok(())
     }
 
+    pub fn set_request_window(
+        &mut self,
+        port: SourceId,
+        capacity: std::num::NonZeroUsize,
+    ) -> Result<(), String> {
+        if !self.ranks.contains_key(&port) {
+            return Err(format!("unknown request port {port}"));
+        }
+        self.request_windows.insert(port, capacity);
+        Ok(())
+    }
+
     pub fn add_source(
         &mut self,
         id: SourceId,
@@ -342,6 +359,9 @@ impl<'a> System<'a> {
             return Err(format!("source {id} is already registered"));
         }
         self.source_starts.insert(self.ranks[&id], (first_at, id));
+        self.request_windows
+            .entry(id)
+            .or_insert(source.request_window());
         self.sources.insert(id, Box::new(source));
         Ok(())
     }
@@ -363,6 +383,8 @@ impl<'a> System<'a> {
         }
         self.additional_outputs.insert((owner, index), port);
         self.owners.insert(port, owner);
+        let capacity = self.request_windows[&owner];
+        self.request_windows.entry(port).or_insert(capacity);
         Ok(())
     }
 
@@ -521,6 +543,21 @@ impl<'a> System<'a> {
                 measurement_end = Some(tick);
                 drain_start = events;
                 measured_layers = Some(self.snapshot(tick));
+                let waiting: Vec<_> = self
+                    .live
+                    .iter()
+                    .flat_map(|(port, requests)| {
+                        requests.iter().map(move |(id, tx)| ((*port, *id), tx))
+                    })
+                    .filter(|(_, tx)| self.transactions[tx].accepted_at.is_none())
+                    .map(|(key, _)| key)
+                    .collect();
+                for (port, id) in waiting {
+                    self.withdraw(port, id)?;
+                }
+            }
+            if self.failure.is_some() {
+                break self.stopping.take().unwrap_or(StopReason::SimulationError);
             }
             if self.in_flight == 0
                 && let Some(stop) = self.stopping.take()
@@ -531,7 +568,7 @@ impl<'a> System<'a> {
                 break self.stopping.take().unwrap();
             }
             if self.queue.is_empty() {
-                debug_assert!(self.live.is_empty());
+                debug_assert!(self.live.values().all(BTreeMap::is_empty));
                 break StopReason::Idle;
             }
             if events == limits.events {
@@ -610,11 +647,9 @@ impl<'a> System<'a> {
             if let Some(since) = cache.busy_since {
                 cache.model.stats.occupied_ticks += tick - since;
             }
-            if let Some((child, _)) = cache.transfer {
-                self.transactions.remove(&child);
-            }
         }
         Ok(RunResult {
+            failure: self.failure,
             layers,
             region_layers: self.region_layers,
             measurement_end: measurement_end.unwrap_or(tick),
@@ -623,7 +658,7 @@ impl<'a> System<'a> {
             outstanding: if measurement_end.is_some() {
                 self.in_flight
             } else {
-                self.live.len()
+                self.live.values().map(BTreeMap::len).sum()
             },
             observations,
             caches: self
@@ -643,11 +678,7 @@ impl<'a> System<'a> {
             tick,
             events,
             stats: self.stats,
-            transactions: if self.trace {
-                self.transactions.into_values().collect()
-            } else {
-                Vec::new()
-            },
+            transactions: self.transactions.into_values().collect(),
         })
     }
 
@@ -759,18 +790,37 @@ impl<'a> System<'a> {
                             .get(&(id, index))
                             .ok_or_else(|| format!("unbound output {id}.{index}"))?
                     };
-                    self.queue.schedule(
-                        at,
-                        SOURCE,
-                        Event::Arrival(Request {
+                    let tx = self.reserve(
+                        Request {
                             source: port,
                             id: tx,
                             address,
                             operation,
-                        }),
+                        },
+                        at,
                     )?;
+                    self.queue.schedule(at, SOURCE, Event::Arrival(tx))?;
                 }
-                SourceAction::WakeAt(at) => self.queue.schedule(at, SOURCE, Event::Wake(id))?,
+                SourceAction::Withdraw {
+                    id: request,
+                    output,
+                } => {
+                    let port = if output == 0 {
+                        id
+                    } else {
+                        *self
+                            .additional_outputs
+                            .get(&(id, output))
+                            .ok_or("unbound withdrawal output")?
+                    };
+                    self.withdraw(port, request)?;
+                }
+                SourceAction::WakeAt(at) => {
+                    if at <= self.queue.now() {
+                        return Err("source wake must advance time".into());
+                    }
+                    self.queue.schedule(at, SOURCE, Event::Wake(id))?;
+                }
                 SourceAction::Stop(reason) => {
                     self.stopping = Some(StopReason::SourceStopped { source: id, reason });
                     break;
@@ -784,32 +834,90 @@ impl<'a> System<'a> {
         Ok(())
     }
 
-    fn arrive(&mut self, request: Request) -> Result<(), String> {
-        if !self.live.insert((request.source, request.id)) {
+    fn reserve(&mut self, request: Request, at: u64) -> Result<usize, String> {
+        let live = self.live.entry(request.source).or_default();
+        if live.contains_key(&request.id) {
             return Err(format!(
                 "source {} reused in-flight transaction ID {}",
                 request.source, request.id
             ));
         }
         let port = request.source;
+        let capacity = self
+            .request_windows
+            .get(&port)
+            .copied()
+            .unwrap_or(std::num::NonZeroUsize::MIN)
+            .get();
+        if live.len() >= capacity {
+            return Err(format!(
+                "source {port} exceeded its request window of {capacity}"
+            ));
+        }
         let tx = self.next_tx;
+        live.insert(request.id, tx);
         self.next_tx = tx.checked_add(1).ok_or("transaction sequence exhausted")?;
         self.transactions.insert(
             tx,
             Transaction {
+                parent_id: None,
                 request,
-                arrived_at: self.queue.now(),
+                arrived_at: at,
                 attempts: Vec::new(),
                 retries: Vec::new(),
                 accepted_at: None,
                 completed_at: None,
+                withdrawn_at: None,
+                delivered_at: None,
+                delivery_order: None,
                 result: None,
             },
         );
+        Ok(tx)
+    }
+
+    fn arrive(&mut self, tx: usize) -> Result<(), String> {
+        let Some(record) = self.transactions.get(&tx) else {
+            return Ok(());
+        };
+        if record.withdrawn_at.is_some() {
+            return Ok(());
+        }
+        let port = record.request.source;
         if self.caches.contains_key(&port) {
             return self.start_cache(tx);
         }
         self.issue(tx)
+    }
+
+    fn withdraw(&mut self, port: SourceId, id: u64) -> Result<(), String> {
+        let tx = *self
+            .live
+            .get(&port)
+            .and_then(|requests| requests.get(&id))
+            .ok_or("withdrawal requires a live request")?;
+        let record = self.transactions.get_mut(&tx).unwrap();
+        if record.accepted_at.is_some() {
+            return Err("cannot withdraw an accepted request".into());
+        }
+        record.withdrawn_at = Some(self.queue.now());
+        self.live.get_mut(&port).unwrap().remove(&id);
+        self.ram_waiters.remove(&tx);
+        for route in self.routes.values_mut() {
+            for lane in &mut route.lanes {
+                lane.pending.retain(|pending| *pending != tx);
+            }
+        }
+        for arbiter in &mut self.arbiters {
+            arbiter.withdraw(tx);
+        }
+        for cache in self.caches.values_mut() {
+            cache.withdraw(tx);
+        }
+        if !self.trace {
+            self.transactions.remove(&tx);
+        }
+        Ok(())
     }
 
     fn issue(&mut self, tx: usize) -> Result<(), String> {
@@ -1071,7 +1179,10 @@ impl<'a> System<'a> {
     }
 
     fn respond(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let record = &self.transactions[&tx];
+        let record = self.transactions.get_mut(&tx).unwrap();
+        record.delivered_at = Some(self.queue.now());
+        record.delivery_order = Some(self.deliveries);
+        self.deliveries += 1;
         let response = Response {
             source: record.request.source,
             id: record.request.id,
@@ -1086,7 +1197,10 @@ impl<'a> System<'a> {
             .get(&response.source)
             .copied()
             .unwrap_or(response.source);
-        self.live.remove(&(response.source, response.id));
+        self.live
+            .get_mut(&response.source)
+            .unwrap()
+            .remove(&response.id);
         self.in_flight -= 1;
         if !self.trace {
             self.transactions.remove(&tx);
@@ -1133,6 +1247,82 @@ mod tests {
             self.remaining -= 1;
             Ok((self.remaining > 0).then(|| NonZeroU64::new(3).unwrap()))
         }
+    }
+
+    #[test]
+    fn buffered_request_survives_two_target_rejections() {
+        struct Burst(usize);
+        impl Source for Burst {
+            fn request_window(&self) -> std::num::NonZeroUsize {
+                std::num::NonZeroUsize::new(self.0).unwrap()
+            }
+            fn on_event(&mut self, _: u64, event: SourceEvent) -> Vec<SourceAction> {
+                if !matches!(event, SourceEvent::Wake) {
+                    return vec![];
+                }
+                (0..self.0)
+                    .map(|id| SourceAction::Send {
+                        at: 0,
+                        id: id as u64,
+                        address: 0,
+                        operation: Operation::Read { size: 1 },
+                    })
+                    .collect()
+            }
+        }
+        let mut network = fabric::Network::default();
+        network.hops.push(fabric::Hop {
+            name: "buffer".into(),
+            depth: 0,
+            capacity: 1,
+            forward: 1,
+            response: 0,
+            offer_limits: vec![1],
+            links: vec![fabric::Link {
+                range: 0..16,
+                next: None,
+            }],
+        });
+        network
+            .entries
+            .insert(1, fabric::Ingress { hop: 0, rank: 0 });
+        let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
+        system
+            .add_route(Route {
+                base: 0,
+                target: Target::FixedRam {
+                    size_bytes: 16,
+                    latency: 10,
+                    capacity: 1,
+                },
+            })
+            .unwrap();
+        system.add_source(0, 0, Burst(2)).unwrap();
+        system.add_source(1, 0, Burst(1)).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 100,
+                ticks: 100,
+            })
+            .unwrap();
+        let relayed = run
+            .transactions
+            .iter()
+            .find(|tx| tx.request.source == 1)
+            .unwrap();
+        assert_eq!(
+            (
+                relayed.accepted_at,
+                relayed.completed_at,
+                relayed.delivered_at
+            ),
+            (Some(0), Some(30), Some(30))
+        );
+        assert_eq!(relayed.attempts, [0, 1, 10]);
+        assert_eq!(relayed.retries, [10, 20]);
+        assert_eq!(run.interconnects["buffer"].accepted, 1);
+        assert_eq!(run.interconnects["buffer"].responses, 1);
+        assert_eq!(run.transactions.len(), 3);
     }
 
     #[test]

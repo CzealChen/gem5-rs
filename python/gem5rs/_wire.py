@@ -16,12 +16,14 @@ from ._types import (
     ObservedByte,
     Region,
     RegisterWrite,
+    RunFailure,
     RunResult,
     Statistics,
     StopReason,
     TargetStatistics,
     Tick,
     Transaction,
+    TransactionState,
 )
 
 
@@ -93,18 +95,44 @@ def _fault(value: object) -> Fault | None:
     )
 
 
+def _failure(value: object) -> RunFailure | None:
+    if value is None:
+        return None
+    error = _record(value)
+    return RunFailure(
+        component=_text(error["component"]),
+        source=_uint(error["source"]),
+        id=_uint(error["id"]),
+        address=Address(_uint(error["address"])),
+        writeback_address=_address(error["writeback_address"]),
+        message=_text(error["message"]),
+    )
+
+
 def _transaction(value: object) -> Transaction:
     tx = _record(value)
     data = tx["data"]
     fault = tx["fault"]
     return Transaction(
+        parent_id=None if tx["parent_id"] is None else _uint(tx["parent_id"]),
+        withdrawn_at=None
+        if tx["withdrawn_at"] is None
+        else Tick(_uint(tx["withdrawn_at"])),
         id=_uint(tx["id"]),
         source=_text(tx["source"]),
         addr=Address(_uint(tx["addr"])),
         kind=AccessKind(_text(tx["kind"])),
         size_bytes=_uint(tx["size_bytes"]),
-        accepted_at=Tick(_uint(tx["accepted_at"])),
-        completed_at=Tick(_uint(tx["completed_at"])),
+        state=TransactionState(_text(tx["state"])),
+        accepted_at=None
+        if tx["accepted_at"] is None
+        else Tick(_uint(tx["accepted_at"])),
+        completed_at=None
+        if tx["completed_at"] is None
+        else Tick(_uint(tx["completed_at"])),
+        delivered_at=None
+        if tx["delivered_at"] is None
+        else Tick(_uint(tx["delivered_at"])),
         data=None if data is None else bytes(_uint(byte, 255) for byte in _items(data)),
         fault=None if fault is None else _text(fault),
     )
@@ -205,6 +233,7 @@ def decode_result(payload: str) -> RunResult:
     return RunResult(
         stop_reason=StopReason(_text(result["stop_reason"])),
         drain_complete=drain_complete,
+        failure=_failure(result["failure"]),
         layers=_layers(result["layers"]),
         region_layers=tuple(_layers(v) for v in _items(result["region_layers"])),
         measurement_end=Tick(_uint(result["measurement_end"])),

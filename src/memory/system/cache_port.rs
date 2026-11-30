@@ -11,6 +11,12 @@ pub(super) struct PortCache {
     waiting: VecDeque<usize>,
 }
 
+impl PortCache {
+    pub(super) fn withdraw(&mut self, tx: usize) {
+        self.waiting.retain(|pending| *pending != tx);
+    }
+}
+
 enum CacheEvent {
     Lookup(usize),
     Issue(usize),
@@ -148,6 +154,7 @@ impl System<'_> {
                 self.transactions.insert(
                     child,
                     Transaction {
+                        parent_id: Some(self.transactions[&tx].request.id),
                         request: Request {
                             source: port,
                             id: child as u64,
@@ -157,6 +164,9 @@ impl System<'_> {
                         arrived_at: now,
                         accepted_at: Some(now),
                         completed_at: None,
+                        withdrawn_at: None,
+                        delivered_at: None,
+                        delivery_order: None,
                         result: None,
                         attempts: vec![],
                         retries: vec![],
@@ -214,13 +224,23 @@ impl System<'_> {
         let cache = self.caches.get_mut(&child.request.source).unwrap();
         cache.transfer = None;
         let demand = &self.transactions[&parent].request;
-        let action = cache.model.complete(child.result.unwrap()).map_err(|e| {
-            let context = format!("{} demand {}:{}: {e}", cache.name, demand.source, demand.id);
-            match &self.stopping {
-                Some(stop) => format!("draining after {stop:?}: {context}"),
-                None => context,
+        let action = match cache.model.complete(child.result.unwrap()) {
+            Ok(action) => action,
+            Err(error) => {
+                self.failure = Some(RunFailure {
+                    component: cache.name.clone(),
+                    source: demand.source,
+                    id: demand.id,
+                    address: demand.address,
+                    writeback_address: error.writeback_address,
+                    message: error.message,
+                });
+                if self.stopping.is_none() {
+                    self.stopping = Some(StopReason::SimulationError);
+                }
+                return Ok(());
             }
-        })?;
+        };
         self.cache_action(parent, action, 0, exit)
     }
 

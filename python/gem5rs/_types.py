@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import NewType
+from typing import Literal, NewType
 
 Address = NewType("Address", int)
 Tick = NewType("Tick", int)
@@ -106,6 +106,8 @@ class BlockingCore(_CoreConfig):
 @dataclass(frozen=True, slots=True)
 class FiveStageCore(_CoreConfig):
     """In-order RV64I pipeline with separate instruction and data ports."""
+
+    machine_mode: Literal[False] = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +240,7 @@ class RunLimit:
 
 
 class StopReason(StrEnum):
+    SIMULATION_ERROR = "simulation_error"
     IDLE = "idle"
     EVENT_LIMIT = "event_limit"
     TICK_LIMIT = "tick_limit"
@@ -260,15 +263,27 @@ class Fault:
     addr: Address | None
 
 
+class TransactionState(StrEnum):
+    WITHDRAWN = "withdrawn"
+    WAITING = "waiting"
+    ACCEPTED = "accepted"
+    COMPLETED = "completed"
+    DELIVERED = "delivered"
+
+
 @dataclass(frozen=True, slots=True)
 class Transaction:
+    parent_id: int | None
+    withdrawn_at: Tick | None
     id: int
     source: str
     addr: Address
     kind: AccessKind
     size_bytes: int
-    accepted_at: Tick
-    completed_at: Tick
+    state: TransactionState
+    accepted_at: Tick | None
+    completed_at: Tick | None
+    delivered_at: Tick | None
     data: bytes | None
     fault: str | None
 
@@ -349,6 +364,16 @@ class LayerStatistics:
 
 
 @dataclass(frozen=True, slots=True)
+class RunFailure:
+    component: str
+    source: int
+    id: int
+    address: Address
+    writeback_address: Address | None
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class RunResult:
     stop_reason: StopReason
     final_tick: Tick
@@ -368,6 +393,7 @@ class RunResult:
     measurement_end: Tick = Tick(0)
     outstanding: int = 0
     drain_complete: bool = True
+    failure: RunFailure | None = None
 
 
 @dataclass(frozen=True, slots=True)

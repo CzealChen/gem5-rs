@@ -81,6 +81,15 @@ impl Arbiter {
         }
     }
 
+    pub fn withdraw(&mut self, tx: usize) {
+        for sender in &mut self.senders {
+            if sender.offers.front() == Some(&tx) {
+                sender.rejected = false;
+            }
+            sender.offers.retain(|pending| *pending != tx);
+        }
+    }
+
     pub fn offer(&mut self, rank: usize, tx: usize) -> Result<(), String> {
         let sender = &mut self.senders[rank];
         if sender.offers.len() >= sender.limit {

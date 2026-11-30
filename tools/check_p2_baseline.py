@@ -36,6 +36,29 @@ def load_report(path: Path) -> dict[str, object]:
     return {key: value[key] for key in FIELDS}
 
 
+def check_matrix_counts(
+    label: str, report: dict[str, object], frozen: dict[str, object]
+) -> None:
+    expected: object = frozen[label]
+    stats: object = report["statistics"]
+    diff: object = report["difftest"]
+    if (
+        not isinstance(expected, dict)
+        or not isinstance(stats, dict)
+        or not isinstance(diff, dict)
+    ):
+        raise TypeError("expected matrix statistics records")
+    actual = {
+        "final_tick": report["final_tick"],
+        "committed": stats["committed"],
+        **{key: diff[key] for key in ("compared", "synced_m5", "synced_console")},
+    }
+    if actual != expected:
+        raise ValueError(
+            f"{label}: frozen matrix mismatch: expected {expected}, got {actual}"
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)

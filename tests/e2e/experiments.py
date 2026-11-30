@@ -8,6 +8,7 @@ from pathlib import Path
 
 from am import main as check_compiled_guests
 from am_benchmark import ROOT, ModelConfig, cases, interval
+from check_p2_baseline import check_matrix_counts
 from frozen_am import check as check_frozen_guest
 from gem5rs import Tick
 
@@ -52,6 +53,7 @@ def execute(destination: Path, options: list[str]) -> dict[str, Path]:
 def check_matrix(destination: Path) -> None:
     fixture = ROOT / "tests/baselines/p2/microbench-test.elf"
     baseline = read(fixture.with_suffix(".json"))
+    frozen_counts = read(fixture.with_name("matrix.json"))
     budgets = {
         "event_budget": 16_000_000,
         "tick_budget": 5_000_000_000,
@@ -79,6 +81,7 @@ def check_matrix(destination: Path) -> None:
     }
     for label, path in paths.items():
         run = read(path)
+        check_matrix_counts(label, run, frozen_counts)
         assert (
             run["elf_sha256"] == baseline["elf_sha256"]
             and run["items"] == baseline["items"]

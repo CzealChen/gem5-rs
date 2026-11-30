@@ -16,6 +16,9 @@ struct Probe {
 }
 
 impl Source for Probe {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(self.actions.len().max(1)).unwrap()
+    }
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         match event {
             SourceEvent::Wake => std::mem::take(&mut self.actions),
@@ -504,4 +507,158 @@ fn simultaneous_source_stops_follow_port_order_across_registrations() {
         );
         assert_eq!((run.events, run.tick), (1, 7));
     }
+}
+
+#[test]
+fn request_window_rejects_unbounded_source_bursts() {
+    let mut source = Probe {
+        actions: vec![read(0, 0, 0, 1), read(0, 1, 0, 1)],
+        ..Probe::default()
+    };
+    let mut system = System::new(vec![0]).unwrap();
+    system
+        .add_route(Route {
+            base: 0,
+            target: fixed(16, 10, 1),
+        })
+        .unwrap();
+    system
+        .set_request_window(0, std::num::NonZeroUsize::new(1).unwrap())
+        .unwrap();
+    system.add_source(0, 0, &mut source).unwrap();
+    assert!(system.run(LIMITS).unwrap_err().contains("request window"));
+}
+
+#[test]
+fn withdrawn_waiter_cannot_receive_a_late_retry_after_id_reuse() {
+    struct Withdraw;
+    impl Source for Withdraw {
+        fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+            match event {
+                SourceEvent::Wake if at == 0 => vec![write(0, 7, 0, b"X"), SourceAction::WakeAt(5)],
+                SourceEvent::Wake => vec![
+                    SourceAction::Withdraw { id: 7, output: 0 },
+                    write(5, 7, 0, b"Y"),
+                ],
+                _ => vec![],
+            }
+        }
+    }
+    let mut blocker = Probe {
+        actions: vec![read(0, 0, 0, 1)],
+        ..Probe::default()
+    };
+    let mut system = System::new(vec![0, 1]).unwrap();
+    system
+        .add_route(Route {
+            base: 0,
+            target: fixed(16, 10, 1),
+        })
+        .unwrap();
+    system.add_source(0, 0, &mut blocker).unwrap();
+    system.add_source(1, 0, Withdraw).unwrap();
+    let run = system.run(LIMITS).unwrap();
+    let requests: Vec<_> = run
+        .transactions
+        .iter()
+        .filter(|tx| tx.request.source == 1)
+        .collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].state(),
+        gem5rs::memory::TransactionState::Withdrawn
+    );
+    assert_eq!(requests[0].completed_at, None);
+    assert_eq!(requests[1].delivered_at, Some(20));
+    assert_eq!(run.stats.writes, 1);
+}
+
+#[test]
+fn external_source_cannot_renew_at_the_current_tick() {
+    struct Loop;
+    impl Source for Loop {
+        fn on_event(&mut self, at: u64, _: SourceEvent) -> Vec<SourceAction> {
+            vec![SourceAction::WakeAt(at)]
+        }
+    }
+    let mut system = System::new(vec![0]).unwrap();
+    system.add_source(0, 0, Loop).unwrap();
+    assert!(system.run(LIMITS).unwrap_err().contains("advance time"));
+}
+
+#[test]
+fn withdrawn_future_arrival_cannot_become_the_reused_request() {
+    struct Replace;
+    impl Source for Replace {
+        fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+            match event {
+                SourceEvent::Wake if at == 0 => {
+                    vec![write(10, 0, 0, b"X"), SourceAction::WakeAt(5)]
+                }
+                SourceEvent::Wake => vec![
+                    SourceAction::Withdraw { id: 0, output: 0 },
+                    write(5, 0, 0, b"Y"),
+                ],
+                _ => vec![],
+            }
+        }
+    }
+    for trace in [false, true] {
+        let mut system = System::new(vec![0]).unwrap().with_trace(trace);
+        system
+            .add_route(Route {
+                base: 0,
+                target: fixed(8, 10, 1),
+            })
+            .unwrap();
+        system.add_source(0, 0, Replace).unwrap();
+        let run = system.run(LIMITS).unwrap();
+        assert_eq!(run.stop, StopReason::Idle);
+        assert_eq!(run.stats.writes, 1);
+        assert_eq!(run.tick, 15);
+        assert_eq!(run.outstanding, 0);
+        if trace {
+            assert_eq!(run.transactions[0].withdrawn_at, Some(5));
+            assert_eq!(run.transactions[1].accepted_at, Some(5));
+            assert_eq!(
+                run.transactions[1].request.operation,
+                Operation::Write {
+                    data: b"Y".to_vec()
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn split_output_inherits_the_declared_request_window() {
+    struct Split;
+    impl Source for Split {
+        fn request_window(&self) -> std::num::NonZeroUsize {
+            std::num::NonZeroUsize::new(2).unwrap()
+        }
+        fn output(&self, _: &Operation) -> usize {
+            1
+        }
+        fn on_event(&mut self, _: u64, event: SourceEvent) -> Vec<SourceAction> {
+            match event {
+                SourceEvent::Wake => vec![read(0, 0, 0, 1), read(0, 1, 0, 1)],
+                _ => vec![],
+            }
+        }
+    }
+    let mut system = System::new(vec![0, 1]).unwrap();
+    system.add_source(0, 0, Split).unwrap();
+    system.bind_output(0, 1, 1).unwrap();
+    system
+        .add_route(Route {
+            base: 0,
+            target: fixed(8, 10, 1),
+        })
+        .unwrap();
+    let run = system.run(LIMITS).unwrap();
+    assert_eq!(run.stats.reads, 2);
+    assert_eq!(run.stats.rejected, 1);
+    assert_eq!(run.outstanding, 0);
+    assert!(run.transactions.iter().all(|tx| tx.request.source == 1));
 }

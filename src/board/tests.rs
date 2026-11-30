@@ -53,10 +53,10 @@ fn ingress_priority_controls_read_visibility_and_backpressure() {
     assert_eq!(
         result["transactions"],
         json!([
-            {"id": 0, "source": "writer", "addr": 0, "kind": "write", "size_bytes": 1,
-             "accepted_at": 0, "completed_at": 10, "data": null, "fault": null},
-            {"id": 0, "source": "reader", "addr": 0, "kind": "read", "size_bytes": 1,
-             "accepted_at": 10, "completed_at": 20, "data": [65], "fault": null},
+            {"parent_id": null, "withdrawn_at": null, "id": 0, "source": "writer", "addr": 0, "kind": "write", "size_bytes": 1,
+             "state": "delivered", "delivered_at": 10, "accepted_at": 0, "completed_at": 10, "data": null, "fault": null},
+            {"parent_id": null, "withdrawn_at": null, "id": 0, "source": "reader", "addr": 0, "kind": "read", "size_bytes": 1,
+             "state": "delivered", "delivered_at": 20, "accepted_at": 10, "completed_at": 20, "data": [65], "fault": null},
         ])
     );
     assert_eq!(
@@ -230,10 +230,34 @@ fn event_budget_counts_acceptance_before_response_delivery() {
     assert_eq!(before["stop_reason"], "event_limit");
     assert_eq!(before["final_tick"], 10);
     assert_eq!(before["stats"]["reads"], 1);
-    assert_eq!(before["transactions"], json!([]));
+    assert_eq!(before["transactions"][0]["id"], 0);
+    assert_eq!(before["transactions"][0]["state"], "completed");
+    assert_eq!(before["transactions"][0]["delivered_at"], json!(null));
     let delivered = run_board(&board, 5);
     assert_eq!(delivered["stop_reason"], "idle");
     assert_eq!(delivered["transactions"][0]["data"], json!([0]));
+}
+
+#[test]
+fn budgets_retain_waiting_and_accepted_requests_without_trace() {
+    let board = graph(
+        vec![
+            traffic("probe", vec![read(0, 0), read(0, 8)]),
+            fix_ram("memory"),
+        ],
+        vec![edge(0, 0, 1, 0)],
+    );
+    let config = super::Configuration::build(&board.to_string()).unwrap();
+    for trace in [false, true] {
+        let run: Value =
+            serde_json::from_str(&config.run_with_options(100, 5, trace).unwrap()).unwrap();
+        assert_eq!(run["outstanding"], 2);
+        assert_eq!(run["transactions"][0]["state"], "accepted");
+        assert_eq!(run["transactions"][0]["accepted_at"], 0);
+        assert_eq!(run["transactions"][0]["completed_at"], Value::Null);
+        assert_eq!(run["transactions"][1]["state"], "waiting");
+        assert_eq!(run["transactions"][1]["addr"], 8);
+    }
 }
 
 fn rv64_elf(instructions: &[u32]) -> Vec<u8> {
@@ -325,4 +349,119 @@ fn core_reports_faulting_pc_and_address() {
     assert_eq!(result["fault"]["pc"], 0x100);
     assert_eq!(result["fault"]["addr"], 0);
     assert_eq!(result["transactions"][1]["fault"], "Unmapped");
+}
+
+#[test]
+fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() {
+    use crate::memory::{Operation, Route, RunLimits, System, Target};
+    let words = [
+        0x13c00193, 0x00700213, 0x00418023, 0x0001c283, 0x20000193, 0x0001b023,
+    ];
+    for latency in [1, 3, 7] {
+        let mut board = cpu_board(&words);
+        board["nodes"][0]["cycle"] = json!(1);
+        board["nodes"][2]["latency"] = json!(latency);
+        let public = run_board(&board, 1000);
+        let mut cpu = crate::cpu::BlockingCore::new(0x100, 0x140, 1);
+        let mut system = System::new(vec![0]).unwrap();
+        system
+            .add_route(Route {
+                base: 0x100,
+                target: Target::FixedRam {
+                    size_bytes: 64,
+                    latency,
+                    capacity: 1,
+                },
+            })
+            .unwrap();
+        system
+            .add_route(Route {
+                base: 0x200,
+                target: Target::ExitMmio {
+                    width: 8,
+                    latency: 1,
+                },
+            })
+            .unwrap();
+        system
+            .load_ram(
+                0x100,
+                &words
+                    .iter()
+                    .flat_map(|w| w.to_le_bytes())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        system.add_source(0, 0, &mut cpu).unwrap();
+        let direct = system
+            .run(RunLimits {
+                events: 1000,
+                ticks: 1000,
+            })
+            .unwrap();
+        assert_eq!(public["final_tick"], direct.tick);
+        assert_eq!(
+            public["commits"],
+            serde_json::to_value(cpu.commits()).unwrap()
+        );
+        let transactions = public["transactions"].as_array().unwrap();
+        assert_eq!(transactions.len(), direct.transactions.len());
+        for (actual, expected) in transactions.iter().zip(&direct.transactions) {
+            assert_eq!(actual["id"], expected.request.id);
+            assert_eq!(actual["addr"], expected.request.address);
+            assert_eq!(actual["accepted_at"], json!(expected.accepted_at));
+            assert_eq!(actual["completed_at"], json!(expected.completed_at));
+            assert_eq!(actual["delivered_at"], json!(expected.delivered_at));
+            let kind = match expected.request.operation {
+                Operation::Fetch { .. } => "fetch",
+                Operation::Read { .. } => "read",
+                Operation::Write { .. } => "write",
+            };
+            assert_eq!(actual["kind"], kind);
+            match &expected.result {
+                Some(crate::memory::ResponseResult::ReadData(data)) => {
+                    assert_eq!(actual["data"], json!(data))
+                }
+                Some(crate::memory::ResponseResult::WriteAck) => assert!(actual["data"].is_null()),
+                other => panic!("unexpected response {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn five_stage_accepts_instruction_and_data_in_the_same_tick() {
+    let mut board = cpu_board(&[0x00100093, 0x13813183, 0]);
+    board["nodes"][0]["five_stage"] = json!(true);
+    board["nodes"][0]["cycle"] = json!(1);
+    board["nodes"][2]["capacity"] = json!(2);
+    board["nodes"][2]["latency"] = json!(1);
+    board["nodes"][0]["elf"] = json!(rv64_elf(&[0x00100093, 0xff813183, 0]));
+    let run = run_board(&board, 100);
+    let txs = run["transactions"].as_array().unwrap();
+    let data = txs.iter().find(|tx| tx["kind"] == "read").unwrap();
+    assert_eq!(data["accepted_at"], 4);
+    assert!(
+        txs.iter()
+            .any(|tx| tx["kind"] == "fetch" && tx["accepted_at"] == data["accepted_at"])
+    );
+}
+
+#[test]
+fn five_stage_reports_current_fetch_faults_and_rejects_mmio_fetch() {
+    for (word, target, reason) in [
+        (0x1000006f, 0x200, "InvalidMmioAccess"),
+        (0x2000006f, 0x300, "Unmapped"),
+    ] {
+        let mut board = cpu_board(&[word]);
+        board["nodes"][0]["five_stage"] = json!(true);
+        board["nodes"][0]["cycle"] = json!(1);
+        board["nodes"][2]["latency"] = json!(1);
+        let run = run_board(&board, 100);
+        assert_eq!(run["stop_reason"], "fault");
+        assert_eq!(run["fault"]["pc"], target);
+        assert!(run["fault"]["reason"].as_str().unwrap().contains(reason));
+        assert_eq!(run["commits"].as_array().unwrap().len(), 1);
+        assert_eq!(run["commits"][0]["pc"], 0x100);
+    }
 }

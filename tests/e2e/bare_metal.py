@@ -330,6 +330,11 @@ def check_pipeline(directory: Path) -> None:
                 assert all(c.pc != b for c in run.commits)
                 visits = [tx for tx in run.transactions if tx.addr == a]
                 wrong = next(tx for tx in run.transactions if tx.addr == b)
+                assert wrong.accepted_at is not None and wrong.completed_at is not None
+                assert (
+                    visits[1].accepted_at is not None
+                    and visits[1].completed_at is not None
+                )
                 assert wrong.accepted_at < jump.at <= wrong.completed_at
                 assert len(visits) == 2
                 assert visits[1].accepted_at >= wrong.completed_at
@@ -342,6 +347,7 @@ def check_pipeline(directory: Path) -> None:
                 for tx in run.transactions:
                     if tx.kind != AccessKind.FETCH:
                         continue
+                    assert tx.completed_at is not None and tx.accepted_at is not None
                     line = tx.addr // 32
                     if line != previous_line:
                         misses += 1
@@ -359,6 +365,7 @@ def check_pipeline(directory: Path) -> None:
                     if c.pc % 32 == 28 and c.instruction & 127 == 0x6F
                 )
                 wrong = next(tx for tx in run.transactions if tx.addr == jump.pc + 4)
+                assert wrong.accepted_at is not None
                 delayed = build(
                     path.read_bytes(),
                     Tick(7),
@@ -370,6 +377,7 @@ def check_pipeline(directory: Path) -> None:
                     tx for tx in delayed.transactions if tx.addr == jump.pc + 4
                 )
                 resolved = next(c for c in delayed.commits if c.pc == jump.pc)
+                assert retried.accepted_at is not None
                 assert retried.accepted_at > resolved.at
                 assert delayed.stats.retries > run.stats.retries
                 assert compare_trace(reference, architectural_trace(delayed)) is None

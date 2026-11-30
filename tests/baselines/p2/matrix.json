@@ -1,0 +1,30 @@
+{
+  "blocking-none": {
+    "final_tick": 2371203000,
+    "committed": 1131242,
+    "compared": 1130465,
+    "synced_m5": 43,
+    "synced_console": 734
+  },
+  "blocking-l1": {
+    "final_tick": 2390940000,
+    "committed": 1131258,
+    "compared": 1130481,
+    "synced_m5": 43,
+    "synced_console": 734
+  },
+  "five-stage-none": {
+    "final_tick": 1536943000,
+    "committed": 1131239,
+    "compared": 1130462,
+    "synced_m5": 43,
+    "synced_console": 734
+  },
+  "five-stage-l1": {
+    "final_tick": 1479626000,
+    "committed": 1131203,
+    "compared": 1130426,
+    "synced_m5": 43,
+    "synced_console": 734
+  }
+}

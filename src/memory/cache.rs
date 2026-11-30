@@ -56,6 +56,22 @@ pub struct CacheStats {
     pub writeback_bytes: u64,
 }
 
+#[derive(Debug, snafu::Snafu)]
+#[snafu(display("{message}"))]
+pub struct TransferError {
+    pub writeback_address: Option<u64>,
+    pub message: String,
+}
+
+impl From<&str> for TransferError {
+    fn from(message: &str) -> Self {
+        Self {
+            writeback_address: None,
+            message: message.into(),
+        }
+    }
+}
+
 pub struct L1 {
     lines: Vec<Option<Line>>,
     bytes: usize,
@@ -165,7 +181,7 @@ impl L1 {
         Action::Send(base, Operation::Read { size: self.bytes })
     }
 
-    pub fn complete(&mut self, response: ResponseResult) -> Result<Action, String> {
+    pub fn complete(&mut self, response: ResponseResult) -> Result<Action, TransferError> {
         match self
             .pending
             .take()
@@ -176,10 +192,13 @@ impl L1 {
                 let (set, _, _) = self.locate(demand.address);
                 let line = self.lines[set].as_mut().expect("writeback victim");
                 if response != ResponseResult::WriteAck {
-                    return Err(format!(
-                        "L1 writeback at {:#x} for demand at {:#x} failed: {response:?}",
-                        line.address, demand.address
-                    ));
+                    return Err(TransferError {
+                        writeback_address: Some(line.address),
+                        message: format!(
+                            "writeback for demand at {:#x} failed: {response:?}",
+                            demand.address
+                        ),
+                    });
                 }
                 line.dirty = false;
                 self.stats.writebacks += 1;
@@ -207,6 +226,30 @@ impl L1 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observation_preserves_statistics_and_the_next_victim() {
+        let mut observed = L1::new(4, 1, false).unwrap();
+        let mut control = L1::new(4, 1, false).unwrap();
+        for cache in [&mut observed, &mut control] {
+            cache
+                .lookup(0, Operation::Write { data: vec![9] }, true)
+                .unwrap();
+            cache
+                .complete(ResponseResult::ReadData(vec![0; 4]))
+                .unwrap();
+        }
+        let stats = observed.stats.clone();
+        assert_eq!(observed.observe(0), Some(9));
+        assert_eq!(observed.observe(4), None);
+        assert_eq!(observed.stats, stats);
+        let next = Operation::Read { size: 1 };
+        assert_eq!(
+            observed.lookup(4, next.clone(), true).unwrap(),
+            control.lookup(4, next, true).unwrap()
+        );
+        assert_eq!(observed.stats, control.stats);
+    }
 
     #[test]
     fn dirty_victim_survives_writeback_fault_and_failed_fill() {
@@ -240,7 +283,8 @@ mod tests {
                     cache
                         .complete(ResponseResult::Fault(Fault::Unmapped))
                         .unwrap_err()
-                        .contains("writeback at 0x0 for demand at 0x4")
+                        .writeback_address
+                        == Some(0)
                 );
             } else {
                 assert_eq!(
@@ -275,6 +319,9 @@ mod transport_tests {
 
     struct Burst(Vec<(u64, Operation)>);
     impl Source for Burst {
+        fn request_window(&self) -> std::num::NonZeroUsize {
+            std::num::NonZeroUsize::new(self.0.len().max(1)).unwrap()
+        }
         fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
             match event {
                 SourceEvent::Wake => self
@@ -434,6 +481,11 @@ mod transport_tests {
             assert_eq!(run.outstanding, usize::from(budget == 0));
             assert_eq!(run.tick, if budget == 0 { 2 } else { 4 });
             assert_eq!(run.layers["cache/L1"]["occupied_ticks"], 2);
+            if budget == 0 {
+                assert_eq!(run.transactions.len(), 2);
+                assert_eq!(run.transactions[1].parent_id, Some(0));
+                assert_eq!(run.transactions[1].request.address, 0);
+            }
         }
     }
 
@@ -495,7 +547,55 @@ mod transport_tests {
     }
 
     #[test]
-    fn writeback_fault_while_draining_overrides_exit() {
+    fn mmio_reads_bypass_cache_and_sample_each_completion() {
+        let mut system = system(
+            Burst(vec![
+                (16, Operation::Read { size: 8 }),
+                (16, Operation::Read { size: 8 }),
+            ]),
+            FaultRam {
+                fail_fill: false,
+                fail_write: false,
+            },
+            100,
+            Burst(vec![]),
+        );
+        system
+            .add_target(
+                16,
+                16,
+                &[1],
+                crate::timer::Mmio {
+                    timer: std::rc::Rc::new(std::cell::RefCell::new(crate::timer::Timer::new(
+                        NonZeroU64::new(1).unwrap(),
+                    ))),
+                    latency: NonZeroU64::new(3).unwrap(),
+                },
+            )
+            .unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 100,
+                ticks: 100,
+            })
+            .unwrap();
+        assert_eq!(
+            run.transactions[0].result,
+            Some(ResponseResult::ReadData(4u64.to_le_bytes().to_vec()))
+        );
+        assert_eq!(
+            run.transactions[1].result,
+            Some(ResponseResult::ReadData(8u64.to_le_bytes().to_vec()))
+        );
+        let cache = &run.caches["L1"];
+        assert_eq!(
+            (cache.bypasses, cache.hits, cache.misses, cache.fill_bytes),
+            (2, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn writeback_fault_while_draining_preserves_exit_and_measurement() {
         let requests = Burst(vec![
             (0, Operation::Write { data: vec![1] }),
             (4, Operation::Read { size: 1 }),
@@ -509,16 +609,21 @@ mod transport_tests {
             6,
             Stop,
         );
-        let error = system
+        let run = system
             .run(RunLimits {
                 events: 100,
                 ticks: 100,
             })
-            .unwrap_err();
-        assert!(
-            error.contains("draining after Exit(0)")
-                && error.contains("L1 demand 0:1")
-                && error.contains("writeback at 0x0 for demand at 0x4")
+            .unwrap();
+        assert_eq!(run.stop, StopReason::Exit(0));
+        assert_eq!(run.measurement_end, 6);
+        assert!(!run.drain_complete);
+        let error = run.failure.unwrap();
+        assert_eq!(
+            (error.component.as_str(), error.source, error.id),
+            ("L1", 0, 1)
         );
+        assert_eq!((error.address, error.writeback_address), (4, Some(0)));
+        assert!(!run.transactions.is_empty());
     }
 }

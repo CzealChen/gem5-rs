@@ -5,31 +5,34 @@ def assemble() -> None:
     board = Board()
     one = board.add(Traffic([]))
     two = board.add(Traffic([]))
-    ram = board.add(FixedRam(size_bytes=64, latency=Address(10), capacity=1))  # error: Argument "latency" to "FixedRam" has incompatible type "Address"; expected "Tick"
+    ram = board.add(FixedRam(size_bytes=64, latency=Address(10), capacity=1))  # error: Argument "latency" to "FixedRam" has incompatible type "Address"; expected "Tick"  [arg-type]
     banks = board.add(DualBankRam(size_bytes=64, latency=Tick(10), bank_bytes=8))
     router = board.add(Interconnect(1, [AddressRange(Address(0), 64)]))
-    board.connect(one.requests, two.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
-    board.connect(router.inputs[0], banks.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"
+    board.connect(one.requests, two.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
+    board.connect(router.inputs[0], banks.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"  [arg-type]
     console = board.add(SimpleUart(Address(4096), 4096, Tick(3)))
-    board.connect(one.requests, console)  # error: Argument 2 to "connect" of "Board" has incompatible type "TargetHandle"; expected "TargetIn"
+    board.connect(one.requests, console)  # error: Argument 2 to "connect" of "Board" has incompatible type "TargetHandle"; expected "TargetIn"  [arg-type]
 
-    BlockingCore(elf=b"", stack_pointer=Address(64), machine_mode="yes")  # error: Argument "machine_mode" to "BlockingCore" has incompatible type "str"; expected "bool"
+    BlockingCore(elf=b"", stack_pointer=Address(64), machine_mode="yes")  # error: Argument "machine_mode" to "BlockingCore" has incompatible type "str"; expected "bool"  [arg-type]
     core = board.add(BlockingCore(elf=b"", stack_pointer=Address(64), machine_mode=True))
     timer = board.add(MachineTimer(Address(4096), WallTimerClock(1_000_000), Tick(1)))
-    board.connect_interrupt(core.ifetch, core.timer_interrupt)  # error: Argument 1 to "connect_interrupt" of "Board" has incompatible type "RequestOut"; expected "InterruptOut"
-    board.connect(timer.interrupt, timer.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "InterruptOut"; expected "RequestOut"
+    board.connect_interrupt(core.ifetch, core.timer_interrupt)  # error: Argument 1 to "connect_interrupt" of "Board" has incompatible type "RequestOut"; expected "InterruptOut"  [arg-type]
+    board.connect(timer.interrupt, timer.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "InterruptOut"; expected "RequestOut"  [arg-type]
 
     split = board.add(BlockingCore(elf=b"", stack_pointer=Address(64)))
-    board.connect(split.ifetch, split.daccess)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
-    board.connect(split.daccess, split.ifetch)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
+    board.connect(split.ifetch, split.daccess)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
+    board.connect(split.daccess, split.ifetch)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
 
     up = board.add(Interconnect(1, [AddressRange(Address(0), 64)], capacity=2))
     down = board.add(Interconnect(1, [AddressRange(Address(0), 64)], capacity=1))
-    board.connect(up.outputs[0], down.outputs[0])  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
+    board.connect(up.outputs[0], down.outputs[0])  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
 
     cache = board.add(L1Cache(AddressRange(Address(0), 64)))
-    board.connect(cache.input, ram.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"
-    board.connect(split.daccess, cache.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
+    board.connect(cache.input, ram.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"  [arg-type]
+    board.connect(split.daccess, cache.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
 
     pipeline = board.add(FiveStageCore(b"", Address(4096)))
-    board.connect(pipeline.ifetch, pipeline.daccess)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"
+    board.connect(pipeline.ifetch, pipeline.daccess)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
+    board.connect(pipeline.daccess, cache.input)
+    pipeline_mode = board.add(FiveStageCore(b"", Address(4096), machine_mode=True))  # error: Argument "machine_mode" to "FiveStageCore" has incompatible type "Literal[True]"; expected "Literal[False]"  [arg-type]
+    board.connect_interrupt(timer.interrupt, pipeline.timer_interrupt)  # error: "FiveStageCoreHandle" has no attribute "timer_interrupt"  [attr-defined]

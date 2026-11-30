@@ -105,20 +105,18 @@ interval can print zero microseconds. Host seconds are reported separately.
 
 ## Current limits
 
-This delivers all ten algorithm self-checks on the existing blocking CPU, as
-requested before P2, with A3 streaming Spike comparison. A5 pipeline/cache
-combinations and train/ref/huge acceptance remain outside this entry. ROI currently reports
-ticks and commits; transaction counters are end-to-end, not ROI snapshots.
-`trace=False` disables CPU commit storage and large public trace results. The
-difftest driver consumes each retirement immediately and keeps only 16 diagnostic
-instruction identities. The current Machine still retains internal transaction
-records until the run ends, so whole-simulator bounded memory remains follow-up
-work; large inputs therefore require host-memory planning.
+The CLI supports BlockingCore and FiveStageCore, with optional I/D L1 caches,
+and accepts test/train/ref/huge input sizes. Frozen acceptance covers the test
+matrix; larger input sizes are supported inputs rather than frozen acceptance
+claims. See [the P2 contracts](../../docs/p2_contracts.md) for the acceptance index
+and [the CLI](../../tools/am_benchmark.py) for report fields and configuration.
+`trace=False` omits completed history while preserving unfinished responsibility.
+Large inputs still require host-memory planning for their configured working sets.
 
 ## Differential execution
 
 `--difftest` builds the pinned independent Spike adapter and attaches the Rust
-observer to the same blocking CPU. Every ordinary instruction compares PC, word,
+observer to the selected CPU. Every ordinary instruction compares PC, word,
 next PC, all GPRs and memory effects; machine mode also compares privilege and
 mstatus/mie/mip/mtvec/mscratch/mepc/mcause/mtval. Completed m5/console/Exit/timer operations synchronize
 all GPRs and PC; the reference never executes those platform operations.

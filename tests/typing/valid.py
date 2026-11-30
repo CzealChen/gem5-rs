@@ -16,6 +16,7 @@ from gem5rs import (
     FixedRam,
     Interconnect,
     InterconnectHandle,
+    L1Cache,
     LayerStatistics,
     MachineTimer,
     Read,
@@ -42,7 +43,11 @@ def experiment() -> tuple[int, ...]:
     ram = board.add(FixedRam(size_bytes=64, latency=Tick(10), capacity=1))
     board.connect(src.requests, ram.input)
     result = board.build().run(RunLimit(events=100))
-    return tuple(int(tx.completed_at) for tx in result.transactions)
+    return tuple(
+        int(tx.completed_at)
+        for tx in result.transactions
+        if tx.completed_at is not None
+    )
 
 
 def console_assembly() -> None:
@@ -130,3 +135,14 @@ def pipeline_ports(board: Board, elf: bytes) -> None:
     core = board.add(FiveStageCore(elf, Address(4096)))
     board.connect(core.ifetch, board.add(FixedRam(4096, Tick(1), 1)).input)
     board.connect(core.daccess, board.add(FixedRam(4096, Tick(1), 1)).input)
+
+
+def pipeline_cache_ports(board: Board, elf: bytes) -> None:
+    core = board.add(FiveStageCore(elf, Address(4096)))
+    instruction = board.add(L1Cache(AddressRange(Address(0), 4096), read_only=True))
+    data = board.add(L1Cache(AddressRange(Address(0), 4096)))
+    memory = board.add(FixedRam(4096, Tick(1), 1))
+    board.connect(core.ifetch, instruction.input)
+    board.connect(core.daccess, data.input)
+    board.connect(instruction.requests, memory.input)
+    board.connect(data.requests, memory.input)

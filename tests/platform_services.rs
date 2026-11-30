@@ -92,6 +92,9 @@ fn disabled_unknown_wrong_path_and_older_fault_keep_their_semantics() {
 
 struct Writes;
 impl Source for Writes {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(3).unwrap()
+    }
     fn on_event(&mut self, _: u64, event: SourceEvent) -> Vec<SourceAction> {
         if !matches!(event, SourceEvent::Wake) {
             return vec![];

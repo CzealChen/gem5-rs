@@ -71,13 +71,20 @@ pub enum SourceAction {
         operation: Operation,
     },
     WakeAt(u64),
+    Withdraw {
+        id: u64,
+        output: usize,
+    },
     Stop(String),
     Exit(u64),
 }
 
 /// A request producer driven by its timers and transaction responses.
-/// The machine holds each sent request until it is accepted and completed.
 pub trait Source {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::MIN
+    }
+
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         None
     }
@@ -99,6 +106,10 @@ pub trait Source {
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        (**self).request_window()
+    }
+
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         (**self).take_roi_boundary()
     }
@@ -143,7 +154,6 @@ pub struct Route {
     pub target: Target,
 }
 
-/// Target behavior mounted into a single address range by [`Machine::add_target`].
 /// Offsets are relative to the route's base. The machine checks that the complete
 /// access fits inside the route before calling the target.
 pub trait MemoryTarget {
@@ -189,10 +199,12 @@ pub enum StopReason {
     SourceStopped { source: SourceId, reason: String },
     EventLimit,
     TickLimit,
+    SimulationError,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transaction {
+    pub parent_id: Option<u64>,
     pub request: Request,
     pub arrived_at: u64,
     /// Ticks at which this transaction competed for acceptance.
@@ -201,7 +213,36 @@ pub struct Transaction {
     pub retries: Vec<u64>,
     pub accepted_at: Option<u64>,
     pub completed_at: Option<u64>,
+    pub withdrawn_at: Option<u64>,
+    pub delivered_at: Option<u64>,
+    pub delivery_order: Option<u64>,
     pub result: Option<ResponseResult>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransactionState {
+    Withdrawn,
+    Waiting,
+    Accepted,
+    Completed,
+    Delivered,
+}
+
+impl Transaction {
+    pub fn state(&self) -> TransactionState {
+        if self.withdrawn_at.is_some() {
+            TransactionState::Withdrawn
+        } else if self.delivered_at.is_some() {
+            TransactionState::Delivered
+        } else if self.completed_at.is_some() {
+            TransactionState::Completed
+        } else if self.accepted_at.is_some() {
+            TransactionState::Accepted
+        } else {
+            TransactionState::Waiting
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -236,6 +277,7 @@ pub type Observations = std::collections::BTreeMap<String, Vec<(u64, u8, u8)>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
+    pub failure: Option<RunFailure>,
     pub layers: Layers,
     pub region_layers: Vec<Layers>,
     pub measurement_end: u64,
@@ -250,6 +292,16 @@ pub struct RunResult {
     pub tick: u64,
     pub events: u64,
     pub transactions: Vec<Transaction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RunFailure {
+    pub component: String,
+    pub source: SourceId,
+    pub id: u64,
+    pub address: u64,
+    pub writeback_address: Option<u64>,
+    pub message: String,
 }
 
 struct Ram {
