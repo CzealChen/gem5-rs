@@ -45,25 +45,16 @@ pub trait PrivateComponent {
     fn on_wake(&mut self, at: crate::clock::Tick) -> Result<Option<NonZeroU64>, String>;
 }
 
-struct PortCache {
-    model: cache::L1,
-    config: cache::Config,
-    name: String,
-    busy_since: Option<u64>,
-    transfer: Option<(usize, usize)>,
-    offer_limit: usize,
-    waiting: VecDeque<usize>,
+mod cache_port;
+use cache_port::PortCache;
+
+/// Private messages carry their own dispatch; the transport only schedules them.
+trait ModelEvent {
+    fn deliver(self: Box<Self>, system: &mut System<'_>) -> Result<(), String>;
 }
 
 enum Event {
-    CacheLookup(usize),
-    CacheIssue(usize),
-    CacheInstall {
-        child: usize,
-        parent: usize,
-        exit: Option<u64>,
-    },
-    CacheResponse(usize, Option<u64>),
+    Model(Box<dyn ModelEvent>),
     HopGrant(usize),
     Forward {
         hop: usize,
@@ -174,165 +165,6 @@ impl<'a> System<'a> {
         self.target_phase = usize::from(ARBITRATE) + network.hops.len() * 2;
         self.network = network;
         self
-    }
-
-    pub(crate) fn add_cache(
-        &mut self,
-        port: SourceId,
-        name: String,
-        config: cache::Config,
-        offer_limit: usize,
-    ) -> Result<(), String> {
-        let model = cache::L1::new(config.line_bytes, config.sets, config.read_only)?;
-        self.caches.insert(
-            port,
-            PortCache {
-                model,
-                config,
-                name,
-                busy_since: None,
-                transfer: None,
-                offer_limit,
-                waiting: VecDeque::new(),
-            },
-        );
-        Ok(())
-    }
-
-    fn start_cache(&mut self, tx: usize) -> Result<(), String> {
-        let now = self.queue.now();
-        let record = self.transactions.get_mut(&tx).unwrap();
-        let cache = self.caches.get_mut(&record.request.source).unwrap();
-        if self.trace {
-            record.attempts.push(now);
-        }
-        if cache.busy_since.is_some() {
-            if cache.waiting.len().saturating_add(1) >= cache.offer_limit {
-                return Err(format!("{} exceeded sender offer limit", cache.name));
-            }
-            cache.waiting.push_back(tx);
-            cache.model.stats.rejected += 1;
-            self.stats.rejected += 1;
-            return Ok(());
-        }
-        cache.busy_since = Some(now);
-        cache.model.stats.accepted += 1;
-        self.stats.accept(&record.request.operation);
-        record.accepted_at = Some(now);
-        self.in_flight += 1;
-        self.queue.schedule_after(
-            cache.config.lookup_latency,
-            COMPLETE,
-            Event::CacheLookup(tx),
-        )
-    }
-
-    fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
-        let req = &self.transactions[&tx].request;
-        let cache = self.caches.get_mut(&req.source).unwrap();
-        let cfg = &cache.config;
-        let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&req.address);
-        let coverage = cfg.start..cfg.start + cfg.size_bytes;
-        let crosses = |end: u64| {
-            req.address < coverage.end
-                && end >= coverage.start
-                && !(cached && coverage.contains(&end))
-        };
-        let action = if let Err(fault) = range_end(req.address, req.operation.size()) {
-            cache::Action::Respond(ResponseResult::Fault(fault))
-        } else if crosses(req.address + (req.operation.size() - 1) as u64) {
-            cache::Action::Respond(ResponseResult::Fault(Fault::CrossesRoute))
-        } else if cached
-            && req.operation.size() > 0
-            && !req.address.is_multiple_of(req.operation.size() as u64)
-        {
-            cache::Action::Respond(ResponseResult::Fault(Fault::Misaligned))
-        } else {
-            cache
-                .model
-                .lookup(req.address, req.operation.clone(), cached)?
-        };
-        let delay = if cached { 0 } else { cfg.bypass_latency };
-        self.cache_action(tx, action, delay, None)
-    }
-
-    fn cache_action(
-        &mut self,
-        tx: usize,
-        action: cache::Action,
-        delay: u64,
-        exit: Option<u64>,
-    ) -> Result<(), String> {
-        let port = self.transactions[&tx].request.source;
-        match action {
-            cache::Action::Send(address, operation) => {
-                let child = self.next_tx;
-                self.next_tx = child
-                    .checked_add(1)
-                    .ok_or("transaction sequence exhausted")?;
-                let cache = self.caches.get_mut(&port).unwrap();
-                if cache.transfer.replace((child, tx)).is_some() {
-                    return Err(format!(
-                        "{} issued overlapping downstream transfers",
-                        cache.name
-                    ));
-                }
-                let now = self.queue.now();
-                self.transactions.insert(
-                    child,
-                    Transaction {
-                        request: Request {
-                            source: port,
-                            id: child as u64,
-                            address,
-                            operation,
-                        },
-                        arrived_at: now,
-                        accepted_at: Some(now),
-                        completed_at: None,
-                        result: None,
-                        attempts: vec![],
-                        retries: vec![],
-                    },
-                );
-                self.queue
-                    .schedule_after(delay, SOURCE, Event::CacheIssue(child))
-            }
-            cache::Action::Respond(result) => {
-                self.transactions.get_mut(&tx).unwrap().result = Some(result);
-                let latency = self.caches[&port]
-                    .config
-                    .response_latency
-                    .checked_add(delay)
-                    .ok_or("L1 response time overflow")?;
-                self.queue
-                    .schedule_after(latency, RESPOND, Event::CacheResponse(tx, exit))
-            }
-        }
-    }
-
-    fn cache_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let now = self.queue.now();
-        let record = self.transactions.get_mut(&tx).unwrap();
-        record.completed_at = Some(now);
-        self.schedule_delivery(now, tx, exit)
-    }
-
-    fn release_cache(&mut self, port: SourceId, accepted_at: u64) -> Result<(), String> {
-        let now = self.queue.now();
-        let cache = self.caches.get_mut(&port).unwrap();
-        cache.model.stats.occupied_ticks += now - accepted_at;
-        cache.busy_since = None;
-        if self.stopping.is_none()
-            && let Some(next) = cache.waiting.pop_front()
-        {
-            self.stats.retries += 1;
-            if self.trace {
-                self.transactions.get_mut(&next).unwrap().retries.push(now);
-            }
-            self.start_cache(next)?;
-        }
-        Ok(())
     }
 
     fn schedule_hop(&mut self, hop: usize) -> Result<(), String> {
@@ -662,14 +494,7 @@ impl<'a> System<'a> {
             tick = at;
             events += 1;
             match event {
-                Event::CacheLookup(tx) => self.cache_lookup(tx)?,
-                Event::CacheInstall {
-                    child,
-                    parent,
-                    exit,
-                } => self.finish_transfer(child, parent, exit)?,
-                Event::CacheIssue(tx) => self.issue(tx)?,
-                Event::CacheResponse(tx, exit) => self.cache_response(tx, exit)?,
+                Event::Model(event) => event.deliver(&mut self)?,
                 Event::HopGrant(hop) => self.grant_hop(hop)?,
                 Event::Forward { hop, tx } => self.forward(hop, tx)?,
                 Event::Return { hop, tx, exit } => {
@@ -1052,30 +877,9 @@ impl<'a> System<'a> {
 
     fn schedule_delivery(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
         let port = self.transactions[&tx].request.source;
-        if let Some(cache) = self.caches.get_mut(&port)
-            && let Some((child_id, parent)) = cache.transfer
-            && tx == child_id
-        {
-            if cache.model.waiting_for_fill()
-                && cache.config.install_latency > 0
-                && matches!(
-                    self.transactions[&tx].result,
-                    Some(ResponseResult::ReadData(_))
-                )
-            {
-                return self.queue.schedule_after(
-                    cache.config.install_latency,
-                    COMPLETE,
-                    Event::CacheInstall {
-                        child: tx,
-                        parent,
-                        exit,
-                    },
-                );
-            }
-            return self.finish_transfer(tx, parent, exit);
+        if self.receive_transfer(port, tx, exit)? {
+            return Ok(());
         }
-        let port = self.transactions[&tx].request.source;
         let owner = self.owners.get(&port).copied().unwrap_or(port);
         let delivery = if let Some(clock) = self.clocks.get(&owner) {
             clock
@@ -1087,26 +891,6 @@ impl<'a> System<'a> {
         };
         self.queue
             .schedule(delivery, RESPOND, Event::Respond { tx, exit })
-    }
-
-    fn finish_transfer(
-        &mut self,
-        child: usize,
-        parent: usize,
-        exit: Option<u64>,
-    ) -> Result<(), String> {
-        let child = self.transactions.remove(&child).unwrap();
-        let cache = self.caches.get_mut(&child.request.source).unwrap();
-        cache.transfer = None;
-        let demand = &self.transactions[&parent].request;
-        let action = cache.model.complete(child.result.unwrap()).map_err(|e| {
-            let context = format!("{} demand {}:{}: {e}", cache.name, demand.source, demand.id);
-            match &self.stopping {
-                Some(stop) => format!("draining after {stop:?}: {context}"),
-                None => context,
-            }
-        })?;
-        self.cache_action(parent, action, 0, exit)
     }
 
     fn respond(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
