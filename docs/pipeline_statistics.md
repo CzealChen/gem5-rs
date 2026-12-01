@@ -1,0 +1,53 @@
+# FiveStage 观测口径
+
+公开入口是 `result.layers.cpus[name].pipeline`；ROI 对应 `result.region_layers`。类型定义见 [PipelineStatistics](../python/gem5rs/_types.py)，采集见 [pipeline.rs](../src/cpu/pipeline.rs)，计数与分桶见 [metrics.rs](../src/cpu/pipeline/metrics.rs)。Blocking 的 `pipeline` 为 `None`。AM 报告的 `statistics_version` 为 2；原生绑定仍使用既有 JSON 返回签名。
+
+## 阶段边沿采样
+
+每个尚未停止的 CPU Wake 采样一次，包含启动与终止边沿；`edges` 是样本数，不等于 elapsed ticks / period，完整执行通常多出启动样本。非边沿响应和排空不补样本。利用率分母统一使用 `edges`。
+
+| 字段 | 含义 |
+| --- | --- |
+| valid | 边沿推进前该级有指令或在途工作 |
+| idle | 推进前无工作，即使该边沿后来接入新工作仍记 idle |
+| advanced | 边沿开始时的工作成功交给下一级；WB 为成功提交 |
+| waiting | IF 等待取指响应，或 MEM 等待数据响应；仅当工作未推进/冲刷时计入 |
+| blocked | 有工作但既未推进/冲刷，也非本级响应等待；包括下游占用、服务序列化与预算边界阻塞 |
+| flushed | 缓冲中的指令被重定向丢弃，或终止边沿未推进的工作被结束 |
+
+每级满足 `valid + idle = edges`、`valid = advanced + blocked + waiting + flushed`。互斥归类优先级是 advanced → flushed → waiting → blocked；不同阶段可以同时有效或阻塞，不能跨阶段累加为执行时间。IF 包含取指请求与返回缓冲，ID/EX/MEM/WB 对应当前模型的状态槽；这些是模型状态采样，不是 RTL 单元占空比。
+
+重定向后尚未返回的旧代取指继续计等待，其响应被消耗时更新旧的 `discarded_fetches`；不虚构一次边沿级 flushed。终止后的统计保持不再采样，但迟到响应仍可增加 discarded_fetches。
+
+ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的 EX 活动。阶段采样在边沿末完成，因此 ROI 阶段样本包含 begin 边沿、排除 end 边沿；事件计数则精确以标记提交为边界。
+
+## 提交间隔与前递
+
+`commit_gap` 记录相邻普通提交的周期间隔，包含全程序填充后的首对提交，但没有第一条指令之前或最后一条之后的间隔。WorkBegin/WorkEnd 不产生间隔样本，并重置前一提交时刻，避免跨 ROI 的间隔污染；单个 ROI 有 N 条提交时共有 N−1 个间隔。
+
+所有直方图使用固定区间 1、2、3、4、5–8、9–16、17–32、33–64、≥65 周期，另保留精确 `total_cycles`。分桶有界，不能从桶推导精确 p99；平均值使用 total_cycles / 样本数。稳态吞吐探针排除填充/排空，使用中间连续提交的间隔验证 IPC=1；全程序直方图本身不代表纯稳态 ALU 吞吐。
+
+`bypass` 按源路径和消费者操作数累计，每使用一个寄存器操作数计一次。一个指令可能计两次，不能把总和当作指令数。
+
+| 来源 | 含义 |
+| --- | --- |
+| mem_alu / mem_load | 本边沿离开 MEM、尚未写回寄存器文件的 ALU/load 结果，由显式前递送到 EX |
+| wb_alu / wb_load | 本边沿 WB 已更新寄存器文件、随后 EX 读到该结果；是同边沿寄存器文件路径，不代表额外实现的 mux |
+
+消费者区分 ALU rs1/rs2、load 地址、store 地址/数据、条件分支 rs1/rs2 和 JALR 目标。MEM 结果优先于 WB 的同名目的寄存器；x0 不产生前递，在 EX 判为故障的指令不记录成功的操作数消费；稍后收到访存故障的请求仍保留已经发生的消费计数。
+
+`load_dependency_wait` 是边沿开始时 load 响应未完成且 EX 依赖该 load 的样本数。`load_ready_blocked` 是 load 已在 MEM 就绪、相关 EX 仍未推进的非终止边沿数，用于识别数据就绪后的额外阻塞。它不涵盖将来所有可能的气泡原因，也不与旧的 `load_use_stall_ticks` 等同：后者累计边沿之间的时间，响应在下一边沿前到达时，两种口径不同。固定数据延迟 7 周期的探针可以有 7 周期旧等待时间、6 次未就绪样本、0 次就绪后阻塞。
+
+## 控制流与恢复
+
+`conditional_branches`、`jal`、`jalr` 在 EX 成功执行时分开计数。`conditional_redirects` 只计实际 next PC 不等于 PC+4 的条件分支；taken 到 PC+4 也没有重定向，因此它不是所有 taken 分支的计数。现有 `branches` 是上述三种指令的总和。
+
+每次重定向创建一个恢复样本，起点为 EX 解决时刻，终点为第一条正确路径指令的成功提交。按退休序号关联，支持嵌套的连续跳转和重复 PC；正确路径首条指令故障时保留 started、不增加 completed 或直方图。正常测量区间结束前仍未完成的恢复同样不补零。
+
+直方图按完成时刻归属 ROI，起点可能在 ROI 之外；因此 ROI 内 started 与 completed 的差不是该区间末的在途数量。全程序可用两者之差表示尚未完成的恢复。恢复时间包含正确路径直到 WB 的流水深度与访存等待，可能互相重叠，不能把累计恢复周期当作独占停顿时间或预期优化收益。
+
+## 验证入口
+
+- [Rust 定向探针](../src/cpu/pipeline/performance_tests.rs)：独立/相关 ALU、连续同 rd、x0、load→store 地址/数据、MEM/WB 来源、分支操作数、全跳/全不跳/交替、JAL/JALR、迟到取指和 ROI 边界。
+- [安装后公开统计测试](../tests/e2e/pipeline.py)：真实 MicroBench 的阶段分区恒等式、ROI 提交间隔样本数、类型可见性；接入 [check-mvp.sh](../tools/check-mvp.sh)。
+- [整套性能数据](five_stage_performance.md)：不按 MicroBench 子项分别展示。
