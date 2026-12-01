@@ -10,9 +10,9 @@
 
 ### CPU 公共职责
 
-当前 FiveStage 持有 BlockingCore，见 `src/cpu/pipeline.rs::FiveStageCore`。共享的寄存器、PC、架构提交、观察及实验服务应归入独立的架构状态与提交模块，两个时序核分别持有它。取指等待、流水寄存器、前递、停顿和重定向仍属于各自时序核。共享模块不强迫两种核支持相同特权能力，也不借此扩展 FiveStage 的机器态支持。
+公共状态、退休、实验服务与架构报告见 [ArchState](../src/cpu/arch.rs)。两个核的组装入口见 [instantiate_core](../src/board/run.rs)。[BlockingCore](../src/cpu.rs) 管理阻塞阶段、机器态与定时器；[FiveStageCore](../src/cpu/pipeline.rs) 管理流水阶段、前递、停顿和重定向。
 
-验收保持两种核既有提交结果及各自时序；迁移不能把 Blocking 的等待状态带入 FiveStage，也不能把 ISA 语义与预测策略耦合。
+P4.1 的逐周期验收入口为 [Blocking 提交与访存轨迹](../src/cpu.rs) 和 [FiveStage 阶段推进及副作用优先级测试](../src/cpu/pipeline.rs)。两种核的真实 ELF 架构轨迹由 [bare_metal](../tests/e2e/bare_metal.py) 对照 Spike。
 
 ### 分支预测模块
 
@@ -57,7 +57,7 @@ CPU store buffer 属于 P4；缓存 writeback buffer 属于 P3。两者容量、
 ## 4. 实施顺序与验收
 
 - [x] P4 性能观测：阶段推进/阻塞、稳态提交间隔、hazard/bypass 和控制恢复明细已有 [计数口径](pipeline_statistics.md)、定向探针与 [整套实测](five_stage_performance.md)。同频参考的原有时序与计数保持不变；队列占用、访存延迟分布及优化开关对照仍见观测缺口。
-- [ ] P4.1：提取公共架构状态与提交模块，明确阶段推进、异常和副作用规则；保持既有架构结果和迁移前时序。
+- [x] P4.1：提取公共架构状态与提交模块，明确阶段推进、异常和副作用规则；保持既有架构结果和迁移前时序。
 - [ ] P4.2：解码、冒险检测和显式 bypass。覆盖连续写同一寄存器、x0、ALU 依赖、load-use、load→store 数据/地址、分支依赖及冲刷。
 - [ ] P4.3：预测器、取指恢复与有界前端。两种预测策略得到一致的架构结果；短程序的预测、恢复和迟到响应时序可手算。
 - [ ] P4.4：LSU 与 CPU store buffer。覆盖队列满、端口重试、字节前递、重叠读写、MMIO、屏障、写故障和退出排空。

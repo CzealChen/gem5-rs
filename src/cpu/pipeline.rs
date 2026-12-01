@@ -37,7 +37,11 @@ impl Stall {
 }
 
 pub(crate) struct FiveStageCore {
-    arch: BlockingCore,
+    arch: ArchState,
+    cycle: u64,
+    requests: Requests,
+    timing: Timing,
+    last_event: u64,
     fetch_pc: u64,
     generation: u64,
     outstanding: Option<(u64, u64, u64)>,
@@ -55,10 +59,14 @@ pub(crate) struct FiveStageCore {
 }
 
 impl FiveStageCore {
-    pub(crate) fn new(arch: BlockingCore) -> Self {
+    pub(crate) fn new(arch: ArchState, cycle: u64) -> Self {
         Self {
             fetch_pc: arch.pc,
             arch,
+            cycle,
+            requests: Requests::default(),
+            timing: Timing::default(),
+            last_event: 0,
             generation: 0,
             outstanding: None,
             fetched: None,
@@ -81,8 +89,8 @@ impl FiveStageCore {
         self.metrics.flushed[0] = self.fetched.is_some();
         self.metrics.flushed[1] = self.decode.is_some();
         self.recovering = true;
-        self.arch.timing.redirects += 1;
-        self.arch.timing.discarded_fetches +=
+        self.timing.redirects += 1;
+        self.timing.discarded_fetches +=
             u64::from(self.decode.is_some()) + u64::from(self.fetched.is_some());
         self.generation = self.generation.wrapping_add(1);
         self.fetch_pc = pc;
@@ -95,60 +103,32 @@ impl FiveStageCore {
             ResultSlot::Plain(commit, effect) => (commit, effect, None, None),
             ResultSlot::Exit(commit, effect, code) => (commit, effect, None, Some(code)),
             ResultSlot::Fault(fault) => return Err(fault),
-            ResultSlot::Service(pc, op) => {
-                let arch = &mut self.arch;
-                let experiment = arch.experiment.as_mut().expect("decoded enabled service");
-                let value = experiment
-                    .execute(
-                        op,
-                        [
-                            arch.registers[crate::m5::ARG0],
-                            arch.registers[crate::m5::ARG1],
-                        ],
-                        at,
-                        arch.committed,
-                    )
-                    .map_err(|reason| Fault {
-                        pc,
-                        reason,
-                        addr: None,
-                        architectural: None,
-                    })?;
-                (
-                    riscv::Commit {
-                        pc,
-                        instruction: op.instruction(),
-                        next_pc: pc.wrapping_add(4),
-                        register_write: Some((crate::m5::RESULT, value)),
-                    },
-                    None,
-                    Some(op),
-                    None,
-                )
-            }
+            ResultSlot::Service(pc, op) => (self.arch.service(at, pc, op)?, None, Some(op), None),
         };
         self.metrics.wb_write = commit
             .register_write
             .map(|(rd, _)| (rd, commit.instruction & 127 == 0x03));
-        self.arch.retire(at, commit, effect, service)?;
+        self.arch
+            .retire(at, commit, effect, &self.timing, None, service)?;
         self.metrics.advanced[4] = true;
         self.metrics.retire(
             at,
             self.arch.committed,
-            self.arch.cycle,
+            self.cycle,
             matches!(
                 service,
                 Some(crate::m5::Operation::WorkBegin | crate::m5::Operation::WorkEnd)
             ),
         );
-        if let Some((begin, mut counters)) = self.arch.take_roi_boundary() {
+        if let Some((begin, mut counters)) = self.arch.roi_boundary.take() {
             counters.extend(self.metrics.counters());
             self.roi_boundary = Some((begin, counters));
         }
         Ok(exit
             .or_else(|| {
                 self.arch
-                    .experiment()
+                    .experiment
+                    .as_ref()
                     .and_then(|e| e.exit())
                     .map(|e| e.code)
             })
@@ -193,8 +173,7 @@ impl FiveStageCore {
         }
         match result {
             Ok(Step::Commit(commit)) => {
-                self.arch.timing.branches +=
-                    u64::from(matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f));
+                self.timing.branches += u64::from(matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f));
                 match instruction & 127 {
                     0x63 => {
                         self.metrics.add(metrics::Counter::ConditionalBranches, 1);
@@ -213,8 +192,8 @@ impl FiveStageCore {
                 Mem::Ready(ResultSlot::Plain(commit, None))
             }
             Ok(Step::Memory(pending)) => {
-                let id = self.arch.next_id;
-                actions.push(self.arch.send_data(at, &pending));
+                let id = self.requests.next_id;
+                actions.push(self.requests.send_data(at, &pending));
                 Mem::Waiting(id, pending)
             }
             Err(fault) => Mem::Ready(ResultSlot::Fault(isa_fault(fault, None))),
@@ -222,9 +201,8 @@ impl FiveStageCore {
     }
 
     fn edge(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<(), Fault> {
-        self.stall
-            .charge(&mut self.arch.timing, at - self.arch.last_event);
-        self.arch.last_event = at;
+        self.stall.charge(&mut self.timing, at - self.last_event);
+        self.last_event = at;
         if let Some(slot) = self.wb.take() {
             if let Some(stop) = self.writeback(at, slot)? {
                 actions.push(stop);
@@ -233,7 +211,8 @@ impl FiveStageCore {
             }
             if self
                 .arch
-                .experiment()
+                .experiment
+                .as_ref()
                 .is_some_and(|e| self.arch.committed >= e.budget())
             {
                 self.arch.instruction_limit = true;
@@ -257,7 +236,8 @@ impl FiveStageCore {
             let budget_boundary = self.wb.is_some()
                 && self
                     .arch
-                    .experiment()
+                    .experiment
+                    .as_ref()
                     .is_some_and(|e| self.arch.committed + 1 >= e.budget());
             if !serialized
                 && !budget_boundary
@@ -278,8 +258,8 @@ impl FiveStageCore {
             self.fetch_pc = pc.wrapping_add(4);
             match riscv::fetch_address(pc) {
                 Ok(addr) => {
-                    self.outstanding = Some((self.arch.next_id, pc, self.generation));
-                    actions.push(self.arch.send(at, addr, Operation::Fetch { size: 4 }));
+                    self.outstanding = Some((self.requests.next_id, pc, self.generation));
+                    actions.push(self.requests.send(at, addr, Operation::Fetch { size: 4 }));
                 }
                 Err(f) => self.fetched = Some((pc, Err(isa_fault(f, None)))),
             }
@@ -302,7 +282,7 @@ impl FiveStageCore {
         } else {
             Stall::None
         };
-        match at.checked_add(self.arch.cycle) {
+        match at.checked_add(self.cycle) {
             Some(next) => actions.push(SourceAction::WakeAt(next)),
             None => actions.push(SourceAction::Stop("execution tick overflow".into())),
         }
@@ -316,7 +296,7 @@ impl FiveStageCore {
         {
             self.outstanding = None;
             if self.stopped || generation != self.generation {
-                self.arch.timing.discarded_fetches += 1;
+                self.timing.discarded_fetches += 1;
             }
             if !self.stopped && self.generation == generation {
                 self.fetched = Some((
@@ -344,7 +324,7 @@ impl FiveStageCore {
 }
 impl CoreModel for FiveStageCore {
     fn report(&self) -> CoreReport<'_> {
-        self.arch.report()
+        self.arch.report(0)
     }
 }
 impl Source for FiveStageCore {
@@ -352,8 +332,8 @@ impl Source for FiveStageCore {
         self.roi_boundary.take()
     }
     fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
-        let mut timing = self.arch.timing;
-        self.stall.charge(&mut timing, at - self.arch.last_event);
+        let mut timing = self.timing;
+        self.stall.charge(&mut timing, at - self.last_event);
         let mut counters = crate::memory::counters(&timing);
         counters.extend(self.metrics.counters());
         counters
@@ -405,14 +385,7 @@ impl Source for FiveStageCore {
                     self.metrics.add(metrics::Counter::LoadDependencyWait, 1);
                 }
                 if let Err(fault) = self.edge(at, &mut actions) {
-                    if let (Some(observer), Some(architectural)) =
-                        (&mut self.arch.observer, &fault.architectural)
-                        && let Err(error) = observer.faulted(architectural)
-                    {
-                        self.arch.observation_error = Some(error);
-                    }
-                    actions.push(SourceAction::Stop(fault.reason.clone()));
-                    self.arch.fault = Some(fault);
+                    actions.push(self.arch.stop_on_fault(fault));
                     self.stopped = true;
                 }
                 if ready_dependency && !self.metrics.advanced[2] && !self.stopped {
@@ -463,7 +436,7 @@ mod tests {
             instruction_budget: budget,
         })
         .unwrap();
-        let mut cpu = FiveStageCore::new(BlockingCore::new(0, 256, 1).with_experiment(experiment));
+        let mut cpu = FiveStageCore::new(ArchState::new(0, 256).with_experiment(experiment), 1);
         let mut deliveries = BTreeMap::<u64, Vec<Response>>::new();
         let mut requests = Vec::new();
         for at in 0..4096 {
@@ -523,8 +496,16 @@ mod tests {
             .0;
         assert_eq!(data_at, 4);
         assert_eq!(
-            cpu.arch.commits().iter().map(|c| c.at).collect::<Vec<_>>(),
-            [5, 12, 13]
+            cpu.arch
+                .commits
+                .iter()
+                .map(|c| (c.at, c.pc, c.writeback.map(|w| (w.register, w.value))))
+                .collect::<Vec<_>>(),
+            [
+                (5, 0, Some((1, 1))),
+                (12, 4, Some((3, 41))),
+                (13, 8, Some((4, 42)))
+            ]
         );
         assert_eq!(cpu.arch.registers[4], 42);
         assert!(
@@ -537,7 +518,7 @@ mod tests {
                 .iter()
                 .any(|(_, _, op)| matches!(op, Operation::Write { .. }))
         );
-        assert_eq!(cpu.arch.fault().unwrap().pc, 12);
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
     }
 
     #[test]
@@ -554,7 +535,7 @@ mod tests {
                     data: 41u64.to_le_bytes().to_vec()
                 }));
         assert_eq!(
-            cpu.arch.commits().iter().map(|c| c.at).collect::<Vec<_>>(),
+            cpu.arch.commits.iter().map(|c| c.at).collect::<Vec<_>>(),
             [11, 18]
         );
         assert_eq!(cpu.cpu_counters(19)["load_use_stall_ticks"], 7);
@@ -574,7 +555,7 @@ mod tests {
             .map(|(at, addr, _)| (*at, *addr))
             .collect();
         assert_eq!(&fetches[..4], &[(0, 0), (1, 4), (2, 8), (3, 8)]);
-        assert_eq!(cpu.arch.commits()[0].at, 5);
+        assert_eq!(cpu.arch.commits[0].at, 5);
         assert_eq!(cpu.cpu_counters(8)["branches"], 1);
         assert_eq!(cpu.cpu_counters(8)["redirects"], 1);
         assert_eq!(cpu.cpu_counters(8)["discarded_fetches"], 2);
@@ -588,7 +569,7 @@ mod tests {
             instruction_budget: 1,
         })
         .unwrap();
-        let mut cpu = FiveStageCore::new(BlockingCore::new(0, 256, 1).with_experiment(experiment));
+        let mut cpu = FiveStageCore::new(ArchState::new(0, 256).with_experiment(experiment), 1);
         cpu.on_event(0, SourceEvent::Wake);
         cpu.on_event(
             1,
@@ -612,13 +593,13 @@ mod tests {
         );
         assert_eq!(cpu.cpu_counters(6)["discarded_fetches"], before + 1);
         assert_eq!(cpu.arch.committed, 1);
-        assert!(cpu.arch.fault().is_none());
+        assert!(cpu.arch.fault.as_ref().is_none());
     }
 
     #[test]
     fn stale_fetch_fault_after_redirect_is_consumed_before_refetch() {
         // jal x0,0 keeps returning to the only mapped instruction.
-        let mut cpu = FiveStageCore::new(BlockingCore::new(0, 256, 1));
+        let mut cpu = FiveStageCore::new(ArchState::new(0, 256), 1);
         let wake = |cpu: &mut FiveStageCore, at| cpu.on_event(at, SourceEvent::Wake);
         let respond = |cpu: &mut FiveStageCore, at, id, result| {
             cpu.on_event(
@@ -655,7 +636,7 @@ mod tests {
                 ..
             }
         )));
-        assert!(cpu.arch.fault().is_none());
+        assert!(cpu.arch.fault.as_ref().is_none());
     }
 
     #[test]
@@ -666,7 +647,10 @@ mod tests {
             u64::MAX,
             ResponseResult::WriteAck,
         );
-        assert_eq!(exit.arch.experiment().unwrap().exit().unwrap().code, 0);
+        assert_eq!(
+            exit.arch.experiment.as_ref().unwrap().exit().unwrap().code,
+            0
+        );
         assert_eq!(exit.arch.committed, 1);
         assert!(
             requests
@@ -691,7 +675,7 @@ mod tests {
             u64::MAX,
             ResponseResult::Fault(TargetFault::Unmapped),
         );
-        assert_eq!(cpu.arch.fault().unwrap().pc, 0);
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 0);
         assert_eq!(cpu.arch.committed, 0);
         assert!(
             !requests

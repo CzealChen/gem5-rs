@@ -25,6 +25,8 @@ pub struct Fault {
     architectural: Option<riscv::Fault>,
 }
 
+mod arch;
+pub(crate) use arch::ArchState;
 mod pipeline;
 pub(crate) use pipeline::FiveStageCore;
 
@@ -47,26 +49,41 @@ struct Timing {
     discarded_fetches: u64,
 }
 
+#[derive(Default)]
+struct Requests {
+    next_id: u64,
+}
+impl Requests {
+    fn send(&mut self, at: u64, address: u64, operation: Operation) -> SourceAction {
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        SourceAction::Send {
+            at,
+            id,
+            address,
+            operation,
+        }
+    }
+
+    fn send_data(&mut self, at: u64, pending: &Pending) -> SourceAction {
+        let (address, operation) = match pending.access() {
+            Access::Read { address, size } => (*address, Operation::Read { size: *size }),
+            Access::Write { address, data } => (*address, Operation::Write { data: data.clone() }),
+        };
+        self.send(at, address, operation)
+    }
+}
+
 pub struct BlockingCore {
+    arch: ArchState,
+    cycle: u64,
+    requests: Requests,
     timing: Timing,
     last_event: u64,
-    roi_boundary: Option<(bool, crate::memory::Counters)>,
-    pc: u64,
     machine: Option<crate::machine::Machine>,
     timer: Option<crate::timer::Line>,
     timer_interrupts: u64,
-    registers: [u64; 32],
-    cycle: u64,
     phase: Phase,
-    next_id: u64,
-    commits: Vec<Commit>,
-    committed: u64,
-    retain_trace: bool,
-    fault: Option<Fault>,
-    experiment: Option<crate::experiment::Experiment>,
-    instruction_limit: bool,
-    observer: Option<Box<dyn crate::observation::Observer>>,
-    observation_error: Option<String>,
 }
 
 /// Architectural observations collected after component execution.
@@ -88,47 +105,26 @@ pub(crate) trait CoreModel: Source {
 
 impl CoreModel for BlockingCore {
     fn report(&self) -> CoreReport<'_> {
-        CoreReport {
-            commits: self.commits(),
-            committed: self.committed(),
-            timer_interrupts: self.timer_interrupts(),
-            fault: self.fault(),
-            observation_error: self.observation_error(),
-            instruction_limit: self.instruction_limit(),
-            exit: self
-                .experiment()
-                .and_then(crate::experiment::Experiment::exit),
-            regions: self
-                .experiment()
-                .map_or(&[], crate::experiment::Experiment::regions),
-        }
+        self.arch.report(self.timer_interrupts)
     }
 }
 
 impl BlockingCore {
     pub fn new(entry: u64, stack_pointer: u64, cycle: u64) -> Self {
-        let mut registers = [0; 32];
-        registers[2] = stack_pointer;
+        Self::from_arch(ArchState::new(entry, stack_pointer), cycle)
+    }
+
+    pub(crate) fn from_arch(arch: ArchState, cycle: u64) -> Self {
         Self {
+            arch,
+            cycle,
+            requests: Requests::default(),
             timing: Timing::default(),
             last_event: 0,
-            roi_boundary: None,
-            pc: entry,
             machine: None,
             timer: None,
             timer_interrupts: 0,
-            registers,
-            cycle,
             phase: Phase::Start,
-            next_id: 0,
-            commits: Vec::new(),
-            committed: 0,
-            retain_trace: true,
-            fault: None,
-            experiment: None,
-            instruction_limit: false,
-            observer: None,
-            observation_error: None,
         }
     }
 
@@ -147,109 +143,67 @@ impl BlockingCore {
     }
 
     pub fn pc(&self) -> u64 {
-        self.pc
+        self.arch.pc
     }
 
     pub fn with_experiment(mut self, experiment: crate::experiment::Experiment) -> Self {
-        self.experiment = Some(experiment);
+        self.arch = self.arch.with_experiment(experiment);
         self
     }
 
     pub fn experiment(&self) -> Option<&crate::experiment::Experiment> {
-        self.experiment.as_ref()
+        self.arch.experiment.as_ref()
     }
 
     pub fn instruction_limit(&self) -> bool {
-        self.instruction_limit
+        self.arch.instruction_limit
     }
 
     pub fn with_observer(mut self, observer: impl crate::observation::Observer + 'static) -> Self {
-        self.observer = Some(Box::new(observer));
+        self.arch = self.arch.with_observer(observer);
         self
     }
 
     pub fn observation_error(&self) -> Option<&str> {
-        self.observation_error.as_deref()
+        self.arch.observation_error.as_deref()
     }
 
     pub fn registers(&self) -> &[u64; 32] {
-        &self.registers
+        &self.arch.registers
     }
 
     pub fn commits(&self) -> &[Commit] {
-        &self.commits
+        &self.arch.commits
     }
 
     pub fn with_trace(mut self, retain: bool) -> Self {
-        self.retain_trace = retain;
+        self.arch = self.arch.with_trace(retain);
         self
     }
     pub fn committed(&self) -> u64 {
-        self.committed
+        self.arch.committed
     }
 
     pub fn fault(&self) -> Option<&Fault> {
-        self.fault.as_ref()
-    }
-
-    fn send(&mut self, at: u64, address: u64, operation: Operation) -> SourceAction {
-        let id = self.next_id;
-        // One request is outstanding at a time, so IDs can wrap.
-        self.next_id = id.wrapping_add(1);
-        SourceAction::Send {
-            at,
-            id,
-            address,
-            operation,
-        }
-    }
-
-    fn memory_effect(
-        &self,
-        pending: &Pending,
-        result: &ResponseResult,
-    ) -> Option<crate::observation::MemoryEffect> {
-        self.observer.as_ref()?;
-        match (pending.access(), result) {
-            (Access::Read { address, .. }, ResponseResult::ReadData(data)) => {
-                Some(crate::observation::MemoryEffect {
-                    address: *address,
-                    write: false,
-                    data: data.clone(),
-                })
-            }
-            (Access::Write { address, data }, ResponseResult::WriteAck) => {
-                Some(crate::observation::MemoryEffect {
-                    address: *address,
-                    write: true,
-                    data: data.clone(),
-                })
-            }
-            _ => None,
-        }
-    }
-
-    fn send_data(&mut self, at: u64, pending: &Pending) -> SourceAction {
-        let (address, operation) = match pending.access() {
-            Access::Read { address, size } => (*address, Operation::Read { size: *size }),
-            Access::Write { address, data } => (*address, Operation::Write { data: data.clone() }),
-        };
-        self.send(at, address, operation)
+        self.arch.fault.as_ref()
     }
 
     fn fetch(&mut self, at: u64) -> Result<SourceAction, Fault> {
-        let address = riscv::fetch_address(self.pc).map_err(|fault| isa_fault(fault, None))?;
-        self.phase = Phase::Fetch(self.next_id);
-        Ok(self.send(at, address, Operation::Fetch { size: 4 }))
+        let address = riscv::fetch_address(self.arch.pc).map_err(|fault| isa_fault(fault, None))?;
+        self.phase = Phase::Fetch(self.requests.next_id);
+        Ok(self
+            .requests
+            .send(at, address, Operation::Fetch { size: 4 }))
     }
 
     fn execute(&mut self, at: u64, instruction: u32) -> Result<SourceAction, Fault> {
         if self
+            .arch
             .experiment
             .as_ref()
-            .is_some_and(|experiment| self.committed >= experiment.budget())
+            .is_some_and(|experiment| self.arch.committed >= experiment.budget())
         {
-            self.instruction_limit = true;
+            self.arch.instruction_limit = true;
             return Ok(SourceAction::Stop("instruction budget exhausted".into()));
         }
         if let Some(machine) = &mut self.machine {
@@ -257,51 +211,37 @@ impl BlockingCore {
                 .timer
                 .as_ref()
                 .is_some_and(|timer| timer.borrow().pending(at));
-            if let Some(observer) = &mut self.observer
+            if let Some(observer) = &mut self.arch.observer
                 && let Err(error) = observer.timer_pending(pending)
             {
-                self.observation_error = Some(error.clone());
+                self.arch.observation_error = Some(error.clone());
                 return Err(Fault {
                     reason: error,
-                    pc: self.pc,
+                    pc: self.arch.pc,
                     addr: None,
                     architectural: None,
                 });
             }
-            if let Some(vector) = machine.timer_interrupt(self.pc, pending) {
+            if let Some(vector) = machine.timer_interrupt(self.arch.pc, pending) {
                 self.observe_trap(vector)?;
                 self.timer_interrupts += 1;
-                self.pc = vector;
+                self.arch.pc = vector;
                 return self.fetch(at);
             }
         }
-        if let Some(experiment) = &mut self.experiment
+        if self.arch.experiment.is_some()
             && let Some(op) = crate::m5::Operation::decode(instruction)
         {
-            let value = experiment
-                .execute(
-                    op,
-                    [
-                        self.registers[crate::m5::ARG0],
-                        self.registers[crate::m5::ARG1],
-                    ],
-                    at,
-                    self.committed,
-                )
-                .map_err(|reason| Fault {
-                    reason,
-                    pc: self.pc,
-                    addr: None,
-                    architectural: None,
-                })?;
-            let exit = experiment.exit();
-            let commit = riscv::Commit {
-                pc: self.pc,
-                instruction,
-                next_pc: self.pc.wrapping_add(4),
-                register_write: Some((crate::m5::RESULT, value)),
-            };
-            self.retire(at, commit, None, Some(op))?;
+            let commit = self.arch.service(at, self.arch.pc, op)?;
+            self.arch.retire(
+                at,
+                commit,
+                None,
+                &self.timing,
+                self.machine.as_ref(),
+                Some(op),
+            )?;
+            let exit = self.arch.experiment.as_ref().and_then(|e| e.exit());
             if let Some(exit) = exit {
                 self.phase = Phase::Stopped;
                 return Ok(SourceAction::Exit(exit.code));
@@ -309,23 +249,24 @@ impl BlockingCore {
             return self.fetch(at);
         }
         if let Some(machine) = &mut self.machine
-            && let Some(result) = machine.execute(self.pc, instruction, &self.registers)
+            && let Some(result) = machine.execute(self.arch.pc, instruction, &self.arch.registers)
         {
             return self.commit(at, result.map_err(|fault| isa_fault(fault, None))?, None);
         }
-        match riscv::execute(self.pc, instruction, &self.registers)
+        match riscv::execute(self.arch.pc, instruction, &self.arch.registers)
             .map_err(|fault| isa_fault(fault, None))?
         {
             Step::Commit(commit) => {
                 if matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f) {
                     self.timing.branches += 1;
-                    self.timing.redirects += u64::from(commit.next_pc != self.pc.wrapping_add(4));
+                    self.timing.redirects +=
+                        u64::from(commit.next_pc != self.arch.pc.wrapping_add(4));
                 }
                 self.commit(at, commit, None)
             }
             Step::Memory(pending) => {
-                let id = self.next_id;
-                let action = self.send_data(at, &pending);
+                let id = self.requests.next_id;
+                let action = self.requests.send_data(at, &pending);
                 self.phase = Phase::Data(id, pending);
                 Ok(action)
             }
@@ -338,16 +279,23 @@ impl BlockingCore {
         commit: riscv::Commit,
         memory: Option<crate::observation::MemoryEffect>,
     ) -> Result<SourceAction, Fault> {
-        self.retire(at, commit, memory, None)?;
+        self.arch.retire(
+            at,
+            commit,
+            memory,
+            &self.timing,
+            self.machine.as_ref(),
+            None,
+        )?;
         self.fetch(at)
     }
 
     fn observe_trap(&mut self, vector: u64) -> Result<(), Fault> {
-        if let Some(observer) = &mut self.observer {
+        if let Some(observer) = &mut self.arch.observer {
             let trap = crate::observation::Trap {
-                pc: self.pc,
+                pc: self.arch.pc,
                 next_pc: vector,
-                registers: self.registers,
+                registers: self.arch.registers,
                 machine: self
                     .machine
                     .as_ref()
@@ -355,69 +303,10 @@ impl BlockingCore {
                     .snapshot(),
             };
             if let Err(error) = observer.trapped(&trap) {
-                self.observation_error = Some(error.clone());
+                self.arch.observation_error = Some(error.clone());
                 return Err(Fault {
                     reason: error,
-                    pc: self.pc,
-                    addr: None,
-                    architectural: None,
-                });
-            }
-        }
-        Ok(())
-    }
-
-    fn retire(
-        &mut self,
-        at: u64,
-        commit: riscv::Commit,
-        memory: Option<crate::observation::MemoryEffect>,
-        service: Option<crate::m5::Operation>,
-    ) -> Result<(), Fault> {
-        match service {
-            Some(crate::m5::Operation::WorkBegin) => {
-                self.roi_boundary = Some((true, crate::memory::counters(&self.timing)))
-            }
-            Some(crate::m5::Operation::WorkEnd) => {
-                self.roi_boundary = Some((false, crate::memory::counters(&self.timing)))
-            }
-            _ => (),
-        }
-        self.committed = self.committed.checked_add(1).ok_or_else(|| Fault {
-            reason: "commit count overflow".into(),
-            pc: commit.pc,
-            addr: None,
-            architectural: None,
-        })?;
-        commit.apply(&mut self.pc, &mut self.registers);
-        if self.retain_trace {
-            self.commits.push(Commit {
-                at,
-                pc: commit.pc,
-                instruction: commit.instruction,
-                writeback: commit
-                    .register_write
-                    .map(|(register, value)| RegisterWrite {
-                        register: register as u64,
-                        value,
-                    }),
-            });
-        }
-        if let Some(observer) = &mut self.observer {
-            let retirement = crate::observation::Retirement {
-                pc: commit.pc,
-                instruction: commit.instruction,
-                next_pc: self.pc,
-                registers: self.registers,
-                memory,
-                service,
-                machine: self.machine.as_ref().map(crate::machine::Machine::snapshot),
-            };
-            if let Err(error) = observer.retired(&retirement) {
-                self.observation_error = Some(error.clone());
-                return Err(Fault {
-                    reason: error,
-                    pc: commit.pc,
+                    pc: self.arch.pc,
                     addr: None,
                     architectural: None,
                 });
@@ -429,7 +318,7 @@ impl BlockingCore {
 
 impl Source for BlockingCore {
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
-        self.roi_boundary.take()
+        self.arch.roi_boundary.take()
     }
     fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
         let mut timing = self.timing;
@@ -455,7 +344,7 @@ impl Source for BlockingCore {
             (Phase::Execute(instruction), SourceEvent::Wake) => self.execute(at, instruction),
             (Phase::Fetch(id), SourceEvent::Response(response)) if id == response.id => {
                 let (response, target_fault) = isa_response(&response.result);
-                riscv::finish_fetch(self.pc, response)
+                riscv::finish_fetch(self.arch.pc, response)
                     .map_err(|fault| isa_fault(fault, target_fault))
                     .map(|instruction| {
                         let Some(next_at) = at.checked_add(self.cycle) else {
@@ -469,7 +358,7 @@ impl Source for BlockingCore {
                     })
             }
             (Phase::Data(id, pending), SourceEvent::Response(response)) if id == response.id => {
-                let memory = self.memory_effect(&pending, &response.result);
+                let memory = self.arch.memory_effect(&pending, &response.result);
                 let (response, target_fault) = isa_response(&response.result);
                 pending
                     .complete(response)
@@ -490,21 +379,13 @@ impl Source for BlockingCore {
                 {
                     if let Err(error) = self.observe_trap(vector) {
                         let reason = error.reason.clone();
-                        self.fault = Some(error);
+                        self.arch.fault = Some(error);
                         return vec![SourceAction::Stop(reason)];
                     }
-                    self.pc = vector;
+                    self.arch.pc = vector;
                     return vec![self.fetch(at).expect("aligned direct trap vector")];
                 }
-                if let (Some(observer), Some(architectural)) =
-                    (&mut self.observer, &fault.architectural)
-                    && let Err(error) = observer.faulted(architectural)
-                {
-                    self.observation_error = Some(error);
-                }
-                let reason = fault.reason.clone();
-                self.fault = Some(fault);
-                SourceAction::Stop(reason)
+                self.arch.stop_on_fault(fault)
             }
         }]
     }

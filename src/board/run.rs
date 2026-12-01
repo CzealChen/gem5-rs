@@ -108,23 +108,22 @@ fn instantiate_core(
     else {
         return None;
     };
-    let mut core = BlockingCore::new(image.entry, *stack_pointer, *cycle)
-        .with_trace(trace)
-        .with_machine_mode(*machine_mode);
-    if let Some(timer) = timer {
-        core = core.with_timer(timer.clone());
-    }
+    let mut arch = crate::cpu::ArchState::new(image.entry, *stack_pointer).with_trace(trace);
     if let Some(config) = experiment {
-        core = core.with_experiment(
+        arch = arch.with_experiment(
             crate::experiment::Experiment::new(*config).expect("validated config"),
         );
     }
     if let Some(reference) = reference {
-        core = core.with_observer(crate::observation::Shared(reference.clone()));
+        arch = arch.with_observer(crate::observation::Shared(reference.clone()));
     }
     if *five_stage {
-        Some(Box::new(crate::cpu::FiveStageCore::new(core)))
+        Some(Box::new(crate::cpu::FiveStageCore::new(arch, *cycle)))
     } else {
+        let mut core = BlockingCore::from_arch(arch, *cycle).with_machine_mode(*machine_mode);
+        if let Some(timer) = timer {
+            core = core.with_timer(timer.clone());
+        }
         Some(Box::new(core))
     }
 }
