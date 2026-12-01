@@ -19,5 +19,5 @@ mypy --strict --python-executable "$py" -p gem5rs
 mypy --strict --python-executable "$py" am_benchmark.py am.py frozen_am.py experiments.py check_p2_baseline.py
 export GEM5RS_REPO_ROOT="$root"
 "$py" -E -s experiments.py
-"$py" -E -s am_benchmark.py --elf "$root/tests/baselines/p2/microbench-test.elf" --cache none --difftest --output "$root/target/am-results/acceptance.json"
+"$py" -E -s am_benchmark.py --elf "$root/tests/baselines/p2/microbench-test.elf" --cpu blocking --cpu-period 1000 --ram-latency 1000 --cache none --difftest --output "$root/target/am-results/acceptance.json"
 "$py" -E -s check_p2_baseline.py "$root/tests/baselines/p2/microbench-test.json" "$root/target/am-results/acceptance.json"

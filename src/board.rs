@@ -56,11 +56,20 @@ impl From<String> for RunError {
     }
 }
 
-pub struct Configuration(Plan);
+pub struct Configuration {
+    plan: Plan,
+    snapshot: String,
+}
 
 impl Configuration {
     pub fn build(json: &str) -> Result<Self, ConfigError> {
-        Ok(Self(Graph::parse(json)?.plan()?))
+        let graph = Graph::parse(json)?;
+        let plan = graph.plan()?;
+        let snapshot = graph.snapshot(&plan)?;
+        Ok(Self { plan, snapshot })
+    }
+    pub fn snapshot(&self) -> &str {
+        &self.snapshot
     }
     pub fn run(&self, events: u64) -> Result<String, RunError> {
         self.run_with_options(events, u64::MAX, true)
@@ -80,7 +89,7 @@ impl Configuration {
         trace: bool,
         drain_events: u64,
     ) -> Result<String, RunError> {
-        run::run(&self.0, events, ticks, trace, drain_events)
+        run::run(&self.plan, events, ticks, trace, drain_events)
     }
 }
 

@@ -27,7 +27,7 @@ struct Node {
     model: Model,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Model {
     L1 {
@@ -39,6 +39,7 @@ enum Model {
     Core {
         #[serde(default)]
         five_stage: bool,
+        #[serde(skip_serializing)]
         elf: Vec<u8>,
         stack_pointer: u64,
         cycle: u64,
@@ -88,7 +89,7 @@ enum Model {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Window {
     start: u64,
@@ -268,6 +269,70 @@ impl Graph {
             ));
         }
         Ok((id, endpoint.port))
+    }
+
+    pub fn snapshot(&self, plan: &Plan) -> Result<String, ConfigError> {
+        let mut instances = BTreeMap::new();
+        for node in &self.nodes {
+            let mut model = serde_json::to_value(&node.model).context(DecodeSnafu {
+                location: "configuration snapshot",
+            })?;
+            if let Model::L1 { config } = &node.model {
+                model["capacity_bytes"] = config
+                    .line_bytes
+                    .checked_mul(config.sets)
+                    .ok_or("L1 capacity exceeds addressable size")?
+                    .into();
+            }
+            if instances.insert(&node.name, model).is_some() {
+                return Err(format!("duplicate instance name {}", node.name).into());
+            }
+        }
+        let connections = |edges: &[Connection]| {
+            let mut pairs = edges
+                .iter()
+                .map(|edge| {
+                    let endpoint = |e: &Endpoint| (&self.nodes[e.node as usize].name, e.port);
+                    (endpoint(&edge.source), endpoint(&edge.target))
+                })
+                .collect::<Vec<_>>();
+            pairs.sort_unstable();
+            pairs
+                .into_iter()
+                .map(|(source, target)| {
+                    serde_json::json!({
+                        "source": {"instance": source.0, "port": source.1},
+                        "target": {"instance": target.0, "port": target.1}
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let address_windows: BTreeMap<_, _> = plan.routes.iter().map(|route| {
+            (&route.label, serde_json::json!({
+                "start": route.range.start, "size_bytes": route.range.end - route.range.start
+            }))
+        }).collect();
+        let mut port_names = BTreeMap::new();
+        for source in &plan.sources {
+            port_names.insert(source.id, source.label.clone());
+            if let Some(port) = source.data_port {
+                port_names.insert(port, self.nodes[source.id].port(Side::Output, 1));
+            }
+        }
+        let port_order: Vec<_> = plan
+            .port_order
+            .iter()
+            .map(|port| &port_names[port])
+            .collect();
+        Ok(serde_json::json!({
+            "version": 1,
+            "address_windows": address_windows,
+            "port_order": port_order,
+            "instances": instances,
+            "connections": connections(&self.connections),
+            "interrupt_connections": connections(&self.interrupt_connections)
+        })
+        .to_string())
     }
 
     pub fn plan(&self) -> Result<Plan, ConfigError> {

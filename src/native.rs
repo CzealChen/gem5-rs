@@ -21,6 +21,9 @@ struct Configuration(board::Configuration);
 
 #[pymethods]
 impl Configuration {
+    fn snapshot(&self) -> &str {
+        self.0.snapshot()
+    }
     #[pyo3(signature = (events, ticks = u64::MAX, trace = true, drain_events = 1_000_000))]
     fn run(
         &self,

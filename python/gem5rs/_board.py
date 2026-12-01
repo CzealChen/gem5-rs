@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from itertools import count
 from typing import Protocol, overload
 
@@ -146,35 +146,16 @@ def _node(model: _Model) -> dict[str, object]:
                 "elf": list(elf),
                 "stack_pointer": stack_pointer,
                 "cycle": cycle,
-                "experiment": None
-                if experiment is None
-                else {
-                    "tick_femtoseconds": experiment.tick_femtoseconds,
-                    "instruction_budget": experiment.instruction_budget,
-                },
+                "experiment": asdict(experiment) if experiment is not None else None,
                 "stack_bytes": stack_bytes,
-                "difftest": None
-                if difftest is None
-                else {
-                    "adapter": difftest.adapter,
-                    "timeout_ms": difftest.timeout_ms,
-                    "expected_exit_code": difftest.expected_exit_code,
-                    "expected_failure": difftest.expected_failure,
-                    "allow_instruction_limit": difftest.allow_instruction_limit,
-                },
+                "difftest": asdict(difftest) if difftest is not None else None,
             }
         case Interconnect(inputs, ranges, priority, response_latency):
             return {
                 "kind": "interconnect",
                 "response_latency": response_latency,
-                **(
-                    {
-                        "capacity": model.capacity,
-                        "forward_latency": model.forward_latency,
-                    }
-                    if model.capacity is not None or model.forward_latency
-                    else {}
-                ),
+                "capacity": model.capacity,
+                "forward_latency": model.forward_latency,
                 "inputs": inputs,
                 "ranges": [
                     {"start": window.start, "size_bytes": window.size_bytes}
@@ -300,6 +281,8 @@ class Board:
 class Machine(Protocol):
     """A validated topology; each run begins from its initial state."""
 
+    def snapshot(self) -> dict[str, object]: ...
+
     def run(self, limit: RunLimit) -> RunResult:
         """Run until a model stops, events run out, or the budget is reached."""
         ...
@@ -308,6 +291,12 @@ class Machine(Protocol):
 @dataclass(frozen=True, slots=True)
 class _Machine:
     _configuration: _native.Configuration
+
+    def snapshot(self) -> dict[str, object]:
+        value: object = json.loads(self._configuration.snapshot())
+        if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
+            raise _native.ConfigurationError("invalid configuration snapshot")
+        return dict(value)
 
     def run(self, limit: RunLimit) -> RunResult:
         if not 0 <= limit.events <= (1 << 64) - 1:

@@ -26,10 +26,28 @@ FIELDS = (
 )
 
 
+def record(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
+        raise TypeError("expected a named report record")
+    return dict(value)
+
+
 def load_report(path: Path) -> dict[str, object]:
-    value: object = json.loads(path.read_text())
-    if not isinstance(value, dict):
-        raise TypeError(f"{path}: expected a report object")
+    value = record(json.loads(path.read_text()))
+    if "platform" in value:
+        snapshot = record(value["configuration"])
+        if snapshot["version"] != 1:
+            raise ValueError(f"{path}: unsupported configuration snapshot version")
+        instances = record(snapshot["instances"])
+        cpu = record(instances["cpu"])
+        ram = record(instances["ram"])
+        caches = {name: v for name, v in instances.items() if record(v)["kind"] == "l1"}
+        value.update(
+            configuration=value["platform"],
+            ram_latency=ram["latency"],
+            cpu="five-stage" if cpu["five_stage"] else "blocking",
+            cache=caches or None,
+        )
     missing = [key for key in FIELDS if key not in value]
     if missing:
         raise ValueError(f"{path}: missing fields {missing}")

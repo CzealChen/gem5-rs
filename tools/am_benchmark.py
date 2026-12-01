@@ -12,9 +12,10 @@ import subprocess
 import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict, Unpack
 
 from gem5rs import (
+    DEFAULT_LINE_BYTES,
     Address,
     AddressRange,
     BareMetalPlatform,
@@ -27,6 +28,7 @@ from gem5rs import (
     FixedRam,
     Interconnect,
     L1Cache,
+    Machine,
     MachineTimer,
     RunLimit,
     RunResult,
@@ -266,7 +268,7 @@ def build_guest(
     return GuestBuild(elf, key, compiler, elf_hash)
 
 
-def run_guest(
+def prepare_guest(
     elf: bytes,
     platform: BareMetalPlatform,
     *,
@@ -274,12 +276,13 @@ def run_guest(
     interconnect_capacity: int | None = None,
     cache_latency: Tick = DEFAULT_CACHE_LATENCY,
     cache_sets: int = 32,
+    cache_line_bytes: int = DEFAULT_LINE_BYTES,
     l1: bool = False,
     five_stage: bool = False,
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
-) -> RunResult:
+) -> tuple[Machine, RunLimit]:
     board = Board()
     config = (FiveStageCore if five_stage else BlockingCore)(
         elf=elf,
@@ -335,6 +338,7 @@ def run_guest(
                     read_only=read_only,
                     lookup_latency=cache_latency,
                     sets=cache_sets,
+                    line_bytes=cache_line_bytes,
                 ),
                 name=name,
             )
@@ -356,15 +360,31 @@ def run_guest(
         if not isinstance(core, BlockingCoreHandle):
             raise ValueError("FiveStageCore does not support timer interrupts")
         board.connect_interrupt(timer.interrupt, core.timer_interrupt)
-    return board.build().run(
-        RunLimit(
-            platform.event_budget if platform.event_budget is not None else NATIVE_MAX,
-            platform.tick_budget
-            if platform.tick_budget is not None
-            else Tick(NATIVE_MAX),
-            trace,
-        )
+    return board.build(), RunLimit(
+        platform.event_budget if platform.event_budget is not None else NATIVE_MAX,
+        platform.tick_budget if platform.tick_budget is not None else Tick(NATIVE_MAX),
+        trace,
     )
+
+
+class GuestOptions(TypedDict, total=False):
+    ram_latency: Tick
+    interconnect_capacity: int | None
+    cache_latency: Tick
+    cache_sets: int
+    cache_line_bytes: int
+    l1: bool
+    five_stage: bool
+    trace: bool
+    difftest: DifftestConfig | None
+    machine_mode: bool
+
+
+def run_guest(
+    elf: bytes, platform: BareMetalPlatform, **options: Unpack[GuestOptions]
+) -> RunResult:
+    machine, limit = prepare_guest(elf, platform, **options)
+    return machine.run(limit)
 
 
 def validate(result: RunResult, workload: Workload) -> list[dict[str, str]]:
@@ -439,6 +459,7 @@ class ModelConfig:
     ram_latency: Tick
     cache_latency: Tick
     cache_sets: int
+    cache_line_bytes: int = DEFAULT_LINE_BYTES
 
 
 def cases(base: ModelConfig, matrix: bool, sweep: bool) -> dict[str, ModelConfig]:
@@ -531,13 +552,19 @@ def main() -> None:
     )
     parser.add_argument("--cpu", choices=("blocking", "five-stage"), default="blocking")
     parser.add_argument(
-        "--cache", choices=("none", "l1"), default="l1", help="cache model (default: l1)"
+        "--cache",
+        choices=("none", "l1"),
+        default="l1",
+        help="cache model (default: l1)",
     )
     parser.add_argument(
         "--cpu-period", type=positive_int, default=am_test_platform().cpu_period
     )
     parser.add_argument("--ram-latency", type=positive_int, default=DEFAULT_RAM_LATENCY)
     parser.add_argument("--cache-latency", type=positive_int, default=1)
+    parser.add_argument(
+        "--cache-line-bytes", type=positive_int, default=DEFAULT_LINE_BYTES
+    )
     parser.add_argument("--cache-sets", type=positive_int, default=32)
     parser.add_argument(
         "--elf", type=Path, help="run existing guest bytes with the selected platform"
@@ -616,6 +643,7 @@ def main() -> None:
         Tick(positive_option(args.ram_latency)),
         Tick(positive_option(args.cache_latency)),
         positive_option(args.cache_sets),
+        positive_option(args.cache_line_bytes),
     )
     variants = cases(model, args.matrix, args.sweep)
     if workload in ("yield-os", "thread-os") and any(
@@ -712,34 +740,13 @@ def run_case(
         "build_key": build.key,
         "elf_sha256": build.elf_sha256,
         "compiler": build.compiler,
-        "configuration": asdict(platform),
+        "platform": asdict(platform),
         "elf": str(
             build.elf.relative_to(ROOT) if build.elf.is_relative_to(ROOT) else build.elf
         ),
         "model_version": "p2.1",
         "statistics_version": 1,
-        "drain_event_budget": 1_000_000,
         "initial_state": "cold at ELF entry; suite runs in guest order",
-        "ram_latency": model.ram_latency,
-        "cpu": "five-stage" if model.five_stage else "blocking",
-        "cache": {
-            "lookup_latency": model.cache_latency,
-            "sets": model.cache_sets,
-            "line_bytes": 32,
-            "bytes_per_cache": 32 * model.cache_sets,
-            "install_latency": 0,
-            "response_latency": 0,
-            "bypass_latency": 0,
-        }
-        if model.l1
-        else None,
-        "interconnect": {
-            "name": "bus",
-            "capacity": None,
-            "forward_latency": 0,
-            "response_latency": 0,
-        },
-        "reference_configuration": asdict(difftest) if difftest else None,
         "git_revision": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
         ).strip(),
@@ -753,17 +760,21 @@ def run_case(
     destination.parent.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
     try:
-        result = run_guest(
+        machine, limit = prepare_guest(
             build.elf.read_bytes(),
             platform,
             five_stage=model.five_stage,
             l1=model.l1,
             cache_latency=model.cache_latency,
             cache_sets=model.cache_sets,
+            cache_line_bytes=model.cache_line_bytes,
             ram_latency=model.ram_latency,
             difftest=difftest,
             machine_mode=workload in ("yield-os", "thread-os"),
         )
+        report["configuration"] = machine.snapshot()
+        report["run_limit"] = asdict(limit)
+        result = machine.run(limit)
     except (SimulationError, ValueError) as error:
         report.update(
             passed=False,

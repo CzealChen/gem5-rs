@@ -146,3 +146,7 @@ def pipeline_cache_ports(board: Board, elf: bytes) -> None:
     board.connect(core.daccess, data.input)
     board.connect(instruction.requests, memory.input)
     board.connect(data.requests, memory.input)
+
+
+def configuration_snapshot(board: Board) -> dict[str, object]:
+    return board.build().snapshot()

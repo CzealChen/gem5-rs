@@ -4,6 +4,7 @@ from ._board import Board, Machine
 from ._native import ConfigurationError, SimulationError
 from ._platform import BareMetalPlatform, am_test_platform
 from ._types import (
+    DEFAULT_LINE_BYTES,
     AccessKind,
     Address,
     AddressRange,
@@ -58,6 +59,7 @@ from ._types import (
 )
 
 __all__ = [
+    "DEFAULT_LINE_BYTES",
     "AccessKind",
     "Address",
     "AddressRange",

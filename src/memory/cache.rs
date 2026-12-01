@@ -2,7 +2,7 @@
 //! transports each returned downstream request before calling complete.
 use super::{Fault, Operation, ResponseResult};
 
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub read_only: bool,

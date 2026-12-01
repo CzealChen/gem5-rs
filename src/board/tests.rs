@@ -465,3 +465,38 @@ fn five_stage_reports_current_fetch_faults_and_rejects_mmio_fetch() {
         assert_eq!(run["commits"][0]["pc"], 0x100);
     }
 }
+
+#[test]
+fn configuration_snapshot_expands_defaults_and_normalizes_connections() {
+    let mut board = two_sources();
+    let snapshot = |input: &Value| -> Value {
+        let built = super::Configuration::build(&input.to_string()).unwrap();
+        serde_json::from_str(built.snapshot()).unwrap()
+    };
+    let expected = snapshot(&board);
+    assert_eq!(expected["instances"]["bus"]["priority"], json!([1, 0]));
+    assert_eq!(expected["instances"]["bus"]["forward_latency"], 0);
+    assert_eq!(
+        expected["port_order"],
+        json!(["writer.requests", "reader.requests"])
+    );
+    assert_eq!(
+        expected["address_windows"]["memory.input"]["size_bytes"],
+        64
+    );
+    board["nodes"][2]["forward_latency"] = json!(0);
+    board["connections"].as_array_mut().unwrap().reverse();
+    assert_eq!(snapshot(&board), expected);
+}
+
+#[test]
+fn configuration_snapshot_rejects_invalid_latency_and_ambiguous_names() {
+    let mut board = two_sources();
+    for invalid in [json!("10 ns"), json!(-1), json!(0)] {
+        board["nodes"][3]["latency"] = invalid;
+        assert!(super::Configuration::build(&board.to_string()).is_err());
+    }
+    board = two_sources();
+    board["nodes"][3]["name"] = json!("reader");
+    assert!(super::Configuration::build(&board.to_string()).is_err());
+}

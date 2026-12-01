@@ -64,6 +64,16 @@ def check_matrix(destination: Path) -> None:
         [
             "--elf",
             str(fixture),
+            "--cpu-period",
+            "1000",
+            "--ram-latency",
+            "1000",
+            "--cache-latency",
+            "1",
+            "--cache-sets",
+            "32",
+            "--cache-line-bytes",
+            "32",
             "--matrix",
             "--difftest",
             *[
@@ -99,7 +109,7 @@ def check_matrix(destination: Path) -> None:
             sum(integer(diff[k]) for k in ("compared", "synced_m5", "synced_console"))
             == stats["committed"]
         )
-        config = record(run["configuration"])
+        config = record(run["platform"])
         assert all(config[k] == n for k, n in budgets.items())
         roi = run["roi"]
         assert isinstance(roi, list) and len(roi) == 10
@@ -137,6 +147,8 @@ def check_sweep(destination: Path) -> None:
             "five-stage",
             "--cache",
             "l1",
+            "--cache-line-bytes",
+            "64",
             "--sweep",
             "--instruction-budget",
             "200000",
@@ -153,15 +165,20 @@ def check_sweep(destination: Path) -> None:
     baseline = read(paths["baseline"])
     for name, model in variants.items():
         report = read(paths[name])
-        cache = record(report["cache"])
+        instances = record(record(report["configuration"])["instances"])
+        cache = record(record(instances["dcache"])["config"])
+        assert cache["line_bytes"] == 64
+        assert record(instances["dcache"])["capacity_bytes"] == 64 * model.cache_sets
         assert (
             report["elf_sha256"] == baseline["elf_sha256"]
             and report["items"] == baseline["items"]
         )
-        assert report["passed"] is True and report["cpu"] == "five-stage"
         assert (
-            record(report["configuration"])["cpu_period"],
-            report["ram_latency"],
+            report["passed"] is True and record(instances["cpu"])["five_stage"] is True
+        )
+        assert (
+            record(instances["cpu"])["cycle"],
+            record(instances["ram"])["latency"],
             cache["lookup_latency"],
             cache["sets"],
         ) == (model.period, model.ram_latency, model.cache_latency, model.cache_sets)

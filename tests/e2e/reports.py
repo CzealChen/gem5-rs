@@ -28,7 +28,8 @@ def check_failure_report() -> None:
     source = board.add(Traffic([Read(Tick(0), Address(0), 1)]))
     ram = board.add(FixedRam(64, Tick(10), 1))
     board.connect(source.requests, ram.input)
-    partial = board.build().run(RunLimit(events=100, ticks=Tick(2), trace=False))
+    machine = board.build()
+    partial = machine.run(RunLimit(events=100, ticks=Tick(2), trace=False))
     assert partial.transactions[0].accepted_at == 0
     result = replace(
         partial,
@@ -45,7 +46,7 @@ def check_failure_report() -> None:
     )
     with TemporaryDirectory() as directory:
         destination = Path(directory) / "failure.json"
-        with patch("am_benchmark.run_guest", return_value=result):
+        with patch.object(type(machine), "run", return_value=result):
             try:
                 run_case(
                     build,

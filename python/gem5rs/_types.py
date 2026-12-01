@@ -116,11 +116,14 @@ class AddressRange:
     size_bytes: int
 
 
+DEFAULT_LINE_BYTES = 32
+
+
 @dataclass(frozen=True, slots=True)
 class L1Cache:
     coverage: AddressRange
     read_only: bool = False
-    line_bytes: int = 32
+    line_bytes: int = DEFAULT_LINE_BYTES
     sets: int = 32
     lookup_latency: Tick = Tick(1)
     response_latency: Tick = Tick(0)

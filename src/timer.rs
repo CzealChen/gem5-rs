@@ -11,7 +11,7 @@ use std::{
 
 pub type Line = Rc<RefCell<Timer>>;
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClockConfig {
     Simulated { tick_period: u64 },
