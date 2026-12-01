@@ -20,11 +20,13 @@ from gem5rs import (
     L1Cache,
     LayerStatistics,
     MachineTimer,
+    PipelineStatistics,
     Read,
     RequestorHandle,
     RunLimit,
     SimpleUart,
     SimulatedTimerClock,
+    StageStatistics,
     Statistics,
     StopReason,
     TargetHandle,
@@ -95,6 +97,12 @@ def assemble(elf: bytes) -> None:
     assert_type(result.commits[0].pc, Address)
     assert_type(result.region_layers, tuple[LayerStatistics, ...])
     assert_type(result.layers.cpus["cpu"], CpuStatistics)
+    pipeline = result.layers.cpus["cpu"].pipeline
+    assert_type(pipeline, PipelineStatistics | None)
+    if pipeline is not None:
+        assert_type(pipeline.stages["ex"], StageStatistics)
+        assert_type(pipeline.bypass["mem_load"].store_data, int)
+        assert_type(pipeline.recovery.buckets, dict[str, int])
     assert_type(result.layers.targets["ram.input"], TargetStatistics)
     assert_type(result.stats, Statistics)
     assert_type(result.difftest, DifftestStatistics | None)

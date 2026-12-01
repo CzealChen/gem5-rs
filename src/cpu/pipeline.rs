@@ -2,6 +2,8 @@
 use super::*;
 use crate::observation::MemoryEffect;
 
+mod metrics;
+
 type Fetched = (u64, Result<u32, Fault>);
 enum ResultSlot {
     Plain(riscv::Commit, Option<MemoryEffect>),
@@ -48,6 +50,8 @@ pub(crate) struct FiveStageCore {
     stopped: bool,
     stall: Stall,
     recovering: bool,
+    metrics: metrics::Metrics,
+    roi_boundary: Option<(bool, crate::memory::Counters)>,
 }
 
 impl FiveStageCore {
@@ -66,10 +70,16 @@ impl FiveStageCore {
             stopped: false,
             stall: Stall::None,
             recovering: false,
+            metrics: metrics::Metrics::default(),
+            roi_boundary: None,
         }
     }
 
-    fn redirect(&mut self, pc: u64) {
+    fn redirect(&mut self, at: u64, pc: u64) {
+        self.metrics
+            .redirect(at, self.arch.committed + u64::from(self.wb.is_some()) + 2);
+        self.metrics.flushed[0] = self.fetched.is_some();
+        self.metrics.flushed[1] = self.decode.is_some();
         self.recovering = true;
         self.arch.timing.redirects += 1;
         self.arch.timing.discarded_fetches +=
@@ -117,7 +127,24 @@ impl FiveStageCore {
                 )
             }
         };
+        self.metrics.wb_write = commit
+            .register_write
+            .map(|(rd, _)| (rd, commit.instruction & 127 == 0x03));
         self.arch.retire(at, commit, effect, service)?;
+        self.metrics.advanced[4] = true;
+        self.metrics.retire(
+            at,
+            self.arch.committed,
+            self.arch.cycle,
+            matches!(
+                service,
+                Some(crate::m5::Operation::WorkBegin | crate::m5::Operation::WorkEnd)
+            ),
+        );
+        if let Some((begin, mut counters)) = self.arch.take_roi_boundary() {
+            counters.extend(self.metrics.counters());
+            self.roi_boundary = Some((begin, counters));
+        }
         Ok(exit
             .or_else(|| {
                 self.arch
@@ -147,6 +174,12 @@ impl FiveStageCore {
         }
         // WB has already updated the register file. Bypass the result leaving MEM
         // on this edge as well, including the source register of a store.
+        let mem_write = match &self.wb {
+            Some(ResultSlot::Plain(commit, _)) => commit
+                .register_write
+                .map(|(rd, _)| (rd, commit.instruction & 127 == 0x03)),
+            _ => None,
+        };
         let mut registers = self.arch.registers;
         if let Some(ResultSlot::Plain(commit, _)) = &self.wb
             && let Some((rd, value)) = commit.register_write
@@ -154,12 +187,28 @@ impl FiveStageCore {
         {
             registers[rd] = value;
         }
-        match riscv::execute(pc, instruction, &registers) {
+        let result = riscv::execute(pc, instruction, &registers);
+        if result.is_ok() {
+            self.metrics.bypass(instruction, mem_write);
+        }
+        match result {
             Ok(Step::Commit(commit)) => {
                 self.arch.timing.branches +=
                     u64::from(matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f));
+                match instruction & 127 {
+                    0x63 => {
+                        self.metrics.add(metrics::Counter::ConditionalBranches, 1);
+                        self.metrics.add(
+                            metrics::Counter::ConditionalRedirects,
+                            u64::from(commit.next_pc != pc.wrapping_add(4)),
+                        );
+                    }
+                    0x6f => self.metrics.add(metrics::Counter::Jal, 1),
+                    0x67 => self.metrics.add(metrics::Counter::Jalr, 1),
+                    _ => (),
+                }
                 if commit.next_pc != pc.wrapping_add(4) {
-                    self.redirect(commit.next_pc);
+                    self.redirect(at, commit.next_pc);
                 }
                 Mem::Ready(ResultSlot::Plain(commit, None))
             }
@@ -196,6 +245,7 @@ impl FiveStageCore {
         if matches!(self.memory, Some(Mem::Ready(_)))
             && let Some(Mem::Ready(result)) = self.memory.take()
         {
+            self.metrics.advanced[3] = true;
             self.wb = Some(result);
         }
         if self.memory.is_none() {
@@ -213,9 +263,12 @@ impl FiveStageCore {
                 && !budget_boundary
                 && let Some((pc, word)) = self.execute.take()
             {
+                self.metrics.advanced[2] = true;
                 self.memory = Some(self.execute_stage(at, pc, word, actions));
             }
             if self.execute.is_none() {
+                self.metrics.advanced[1] = self.decode.is_some();
+                self.metrics.advanced[0] = self.fetched.is_some();
                 self.execute = self.decode.take();
                 self.decode = self.fetched.take();
             }
@@ -296,12 +349,14 @@ impl CoreModel for FiveStageCore {
 }
 impl Source for FiveStageCore {
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
-        self.arch.take_roi_boundary()
+        self.roi_boundary.take()
     }
     fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
         let mut timing = self.arch.timing;
         self.stall.charge(&mut timing, at - self.arch.last_event);
-        crate::memory::counters(&timing)
+        let mut counters = crate::memory::counters(&timing);
+        counters.extend(self.metrics.counters());
+        counters
     }
 
     fn defer_exit(&mut self, code: u64) -> bool {
@@ -313,6 +368,42 @@ impl Source for FiveStageCore {
         match event {
             SourceEvent::Response(response) => self.response(response),
             SourceEvent::Wake if !self.stopped => {
+                self.metrics.advanced = [false; 5];
+                self.metrics.flushed = [false; 5];
+                self.metrics.wb_write = None;
+                let valid = [
+                    self.fetched.is_some() || self.outstanding.is_some(),
+                    self.decode.is_some(),
+                    self.execute.is_some(),
+                    self.memory.is_some(),
+                    self.wb.is_some(),
+                ];
+                let waiting = [
+                    self.outstanding.is_some(),
+                    false,
+                    false,
+                    matches!(self.memory, Some(Mem::Waiting(..))),
+                    false,
+                ];
+                let ready_dependency = match (&self.memory, &self.execute) {
+                    (Some(Mem::Ready(ResultSlot::Plain(commit, _))), Some((_, Ok(word))))
+                        if commit.instruction & 127 == 0x03 =>
+                    {
+                        commit.register_write.is_some_and(|(rd, _)| {
+                            rd != 0 && riscv::source_registers(*word).contains(&Some(rd))
+                        })
+                    }
+                    _ => false,
+                };
+                if let Some(Mem::Waiting(_, pending)) = &self.memory
+                    && self
+                        .execute
+                        .as_ref()
+                        .and_then(|(_, word)| word.as_ref().ok())
+                        .is_some_and(|word| pending.feeds(*word))
+                {
+                    self.metrics.add(metrics::Counter::LoadDependencyWait, 1);
+                }
                 if let Err(fault) = self.edge(at, &mut actions) {
                     if let (Some(observer), Some(architectural)) =
                         (&mut self.arch.observer, &fault.architectural)
@@ -324,6 +415,10 @@ impl Source for FiveStageCore {
                     self.arch.fault = Some(fault);
                     self.stopped = true;
                 }
+                if ready_dependency && !self.metrics.advanced[2] && !self.stopped {
+                    self.metrics.add(metrics::Counter::LoadReadyBlocked, 1);
+                }
+                self.metrics.sample(valid, waiting, self.stopped);
             }
             SourceEvent::Wake => (),
         }
@@ -339,10 +434,29 @@ mod tests {
 
     // Instruction responses arrive one cycle later.
     // D has independent latency, so expectations can be derived edge by edge.
-    fn drive(
+    pub(super) fn drive(
         words: &[u32],
         budget: u64,
         data: ResponseResult,
+    ) -> (FiveStageCore, Vec<(u64, u64, Operation)>) {
+        drive_with_fetch_latency(words, budget, data, |_| 1)
+    }
+
+    pub(super) fn drive_with_fetch_latency(
+        words: &[u32],
+        budget: u64,
+        data: ResponseResult,
+        latency: impl Fn(u64) -> u64,
+    ) -> (FiveStageCore, Vec<(u64, u64, Operation)>) {
+        drive_observed(words, budget, data, latency, |_| {})
+    }
+
+    pub(super) fn drive_observed(
+        words: &[u32],
+        budget: u64,
+        data: ResponseResult,
+        latency: impl Fn(u64) -> u64,
+        mut observe: impl FnMut(&mut FiveStageCore),
     ) -> (FiveStageCore, Vec<(u64, u64, Operation)>) {
         let experiment = crate::experiment::Experiment::new(crate::experiment::Config {
             tick_femtoseconds: 1000,
@@ -352,11 +466,13 @@ mod tests {
         let mut cpu = FiveStageCore::new(BlockingCore::new(0, 256, 1).with_experiment(experiment));
         let mut deliveries = BTreeMap::<u64, Vec<Response>>::new();
         let mut requests = Vec::new();
-        for at in 0..64 {
+        for at in 0..4096 {
             for r in deliveries.remove(&at).unwrap_or_default() {
                 cpu.on_event(at, SourceEvent::Response(r));
             }
-            for action in cpu.on_event(at, SourceEvent::Wake) {
+            let actions = cpu.on_event(at, SourceEvent::Wake);
+            observe(&mut cpu);
+            for action in actions {
                 match action {
                     SourceAction::Send {
                         id,
@@ -366,7 +482,7 @@ mod tests {
                     } => {
                         let (delay, result) = match operation {
                             Operation::Fetch { .. } => (
-                                1,
+                                latency(address),
                                 words
                                     .get((address / 4) as usize)
                                     .map_or(ResponseResult::Fault(TargetFault::Unmapped), |word| {
@@ -584,3 +700,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "pipeline/performance_tests.rs"]
+mod performance_tests;

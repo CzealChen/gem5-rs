@@ -354,6 +354,51 @@ class InterconnectStatistics(InterconnectCounters):
 
 
 @dataclass(frozen=True, slots=True)
+class StageStatistics:
+    valid: int
+    idle: int
+    advanced: int
+    blocked: int
+    waiting: int
+    flushed: int
+
+
+@dataclass(frozen=True, slots=True)
+class CycleHistogram:
+    buckets: dict[str, int]
+    total_cycles: int
+
+
+@dataclass(frozen=True, slots=True)
+class OperandStatistics:
+    alu_rs1: int
+    alu_rs2: int
+    load_address: int
+    store_address: int
+    store_data: int
+    branch_rs1: int
+    branch_rs2: int
+    jalr_target: int
+
+
+@dataclass(frozen=True, slots=True)
+class PipelineStatistics:
+    edges: int
+    stages: dict[Literal["if", "id", "ex", "mem", "wb"], StageStatistics]
+    bypass: dict[Literal["mem_alu", "mem_load", "wb_alu", "wb_load"], OperandStatistics]
+    commit_gap: CycleHistogram
+    recovery: CycleHistogram
+    load_ready_blocked: int
+    load_dependency_wait: int
+    conditional_branches: int
+    conditional_redirects: int
+    jal: int
+    jalr: int
+    recovery_started: int
+    recovery_completed: int
+
+
+@dataclass(frozen=True, slots=True)
 class CpuStatistics:
     fetch_stall_ticks: Tick
     data_stall_ticks: Tick
@@ -362,6 +407,7 @@ class CpuStatistics:
     branches: int
     redirects: int
     discarded_fetches: int
+    pipeline: PipelineStatistics | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,5 +1,6 @@
 import json
 from collections.abc import Mapping, Sequence
+from typing import Literal
 
 from ._types import (
     AccessKind,
@@ -8,16 +9,20 @@ from ._types import (
     Commit,
     ConsoleByte,
     CpuStatistics,
+    CycleHistogram,
     DifftestStatistics,
     Fault,
     InterconnectCounters,
     InterconnectStatistics,
     LayerStatistics,
     ObservedByte,
+    OperandStatistics,
+    PipelineStatistics,
     Region,
     RegisterWrite,
     RunFailure,
     RunResult,
+    StageStatistics,
     Statistics,
     StopReason,
     TargetStatistics,
@@ -202,6 +207,85 @@ def _interconnect(value: object) -> InterconnectStatistics:
     )
 
 
+def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
+    if "pipeline.edges" not in stats:
+        return None
+    stages: dict[Literal["if", "id", "ex", "mem", "wb"], StageStatistics] = {}
+    for stage in ("if", "id", "ex", "mem", "wb"):
+        stages[stage] = StageStatistics(
+            **{
+                field: stats[f"pipeline.stage.{stage}.{field}"]
+                for field in (
+                    "valid",
+                    "idle",
+                    "advanced",
+                    "blocked",
+                    "waiting",
+                    "flushed",
+                )
+            }
+        )
+    bypass: dict[
+        Literal["mem_alu", "mem_load", "wb_alu", "wb_load"], OperandStatistics
+    ] = {}
+    for origin in ("mem_alu", "mem_load", "wb_alu", "wb_load"):
+        bypass[origin] = OperandStatistics(
+            **{
+                field: stats[f"pipeline.bypass.{origin}.{field}"]
+                for field in (
+                    "alu_rs1",
+                    "alu_rs2",
+                    "load_address",
+                    "store_address",
+                    "store_data",
+                    "branch_rs1",
+                    "branch_rs2",
+                    "jalr_target",
+                )
+            }
+        )
+    histograms = {
+        name: CycleHistogram(
+            {
+                bucket: stats[f"pipeline.{name}.{bucket}"]
+                for bucket in (
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5_8",
+                    "9_16",
+                    "17_32",
+                    "33_64",
+                    "65_plus",
+                )
+            },
+            stats[f"pipeline.{name}_cycles"],
+        )
+        for name in ("commit_gap", "recovery")
+    }
+    return PipelineStatistics(
+        edges=stats["pipeline.edges"],
+        stages=stages,
+        bypass=bypass,
+        commit_gap=histograms["commit_gap"],
+        recovery=histograms["recovery"],
+        **{
+            field: stats[f"pipeline.{field}"]
+            for field in (
+                "load_ready_blocked",
+                "load_dependency_wait",
+                "conditional_branches",
+                "conditional_redirects",
+                "jal",
+                "jalr",
+                "recovery_started",
+                "recovery_completed",
+            )
+        },
+    )
+
+
 def _layers(value: object) -> LayerStatistics:
     layers = LayerStatistics()
     for raw_name, raw_stats in _record(value).items():
@@ -216,6 +300,7 @@ def _layers(value: object) -> LayerStatistics:
                 stats["branches"],
                 stats["redirects"],
                 stats["discarded_fetches"],
+                _pipeline(stats),
             )
         elif kind == "cache":
             layers.caches[name] = _cache(raw_stats)
