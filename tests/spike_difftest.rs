@@ -549,6 +549,7 @@ fn machine_run(
     bus.add_route(memory::Route {
         base: BASE,
         target: memory::Target::FixedRam {
+            bandwidth: None,
             issue_interval: gem5rs::clock::Tick(0),
             size_bytes: 4096,
             latency: 1,

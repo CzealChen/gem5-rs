@@ -5,11 +5,23 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from am_benchmark import ROOT, GuestBuild, ModelConfig, run_case
+from am_benchmark import (
+    P2_MEMORY,
+    ROOT,
+    GuestBuild,
+    ModelConfig,
+    cases,
+    prepare_guest,
+    run_case,
+    validate,
+)
 from check_p2_baseline import check_matrix_counts
 from gem5rs import (
     Address,
+    ArrayPorts,
+    Bandwidth,
     Board,
+    Cache,
     FixedRam,
     LayerStatistics,
     Read,
@@ -152,7 +164,77 @@ def check_matrix_regressions_are_rejected() -> None:
                 raise AssertionError(f"missed {label}/{field} regression")
 
 
+def check_am_shared_l2() -> None:
+    platform = am_test_platform()
+    elf = (ROOT / "tests/baselines/p2/microbench-test.elf").read_bytes()
+    for five_stage, capacity in [(False, None), (True, 2)]:
+        machine, limit = prepare_guest(
+            elf,
+            platform,
+            l1=True,
+            five_stage=five_stage,
+            interconnect_capacity=capacity,
+            bus_bandwidth=Bandwidth(16, Tick(2)),
+            memory_bus_bandwidth=Bandwidth(8, Tick(3)) if capacity else None,
+            resources=replace(
+                P2_MEMORY,
+                ram_capacity=4,
+                ram_bandwidth=Bandwidth(8, Tick(3)),
+                tag_ports=ArrayPorts(1, Tick(2)),
+                data_ports=ArrayPorts(1, Tick(2)),
+                data_latency=Tick(1),
+            ),
+            l2=Cache(
+                platform.ram,
+                sets=128,
+                ways=2,
+                lookup_latency=Tick(3),
+                tag_ports=ArrayPorts(1, Tick(3)),
+                data_ports=ArrayPorts(1, Tick(3)),
+                data_latency=Tick(2),
+                demand_slots=4,
+                mshrs=2,
+                targets_per_mshr=2,
+                writeback_slots=2,
+            ),
+        )
+        instances = machine.snapshot()["instances"]
+        assert isinstance(instances, dict)
+        shared = instances["l2"]
+        assert isinstance(shared, dict) and shared["capacity_bytes"] == 8192
+        run = machine.run(replace(limit, trace=False))
+        assert len(validate(run, "microbench")) == 10
+        assert run.drain_complete and run.difftest is None
+        assert run.caches["l2"].misses > 0 and run.caches["l2"].hits > 0
+        assert run.caches["l2"].bypasses == 0
+        assert run.caches["l2"].data_accesses > 0
+        config = shared["config"]
+        assert isinstance(config, dict)
+        assert config["data_latency"] == 2
+        assert config["tag_ports"] == {"ports": 1, "issue_interval": 3}
+        assert run.caches["dcache"].bypasses > 0
+
+
+def check_cpu_frequency_selection() -> None:
+    base = ModelConfig(False, True, Tick(2000), Tick(50000), Tick(1000), 512)
+    for override in (None, Tick(1000)):
+        variants = cases(base, True, False, period_override=override)
+        for variant in variants.values():
+            assert variant.period == (
+                override
+                if override is not None
+                else Tick(1000 if variant.five_stage else 2000)
+            )
+            assert variant.ram_latency == base.ram_latency
+            assert variant.cache_latency == base.cache_latency
+            assert variant.resources == base.resources
+    assert cases(base, False, False)["baseline"].period == Tick(2000)
+
+
 if __name__ == "__main__":
     check_failure_report()
     check_budget_report()
     check_matrix_regressions_are_rejected()
+    check_am_shared_l2()
+
+    check_cpu_frequency_selection()

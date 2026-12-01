@@ -368,6 +368,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
             .add_route(Route {
                 base: 0x100,
                 target: Target::FixedRam {
+                    bandwidth: None,
                     issue_interval: crate::clock::Tick(0),
                     size_bytes: 64,
                     latency,
@@ -875,3 +876,6 @@ fn sender_offer_budget_is_independent_of_occupied_receiver_slots() {
     assert_eq!(result["caches"]["cache"]["rejected"], 1);
     assert_eq!(result["caches"]["cache"]["responses"], 2);
 }
+
+mod arrays;
+mod bandwidth;

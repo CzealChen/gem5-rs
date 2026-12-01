@@ -1,3 +1,5 @@
+pub mod arrays;
+
 use super::{Fault, Operation, ResponseResult};
 use std::collections::BTreeMap;
 
@@ -20,6 +22,12 @@ pub struct Config {
     #[serde(default = "one")]
     pub writeback_slots: usize,
 
+    #[serde(default)]
+    pub tag_ports: Option<arrays::ArrayPorts>,
+    #[serde(default)]
+    pub data_ports: Option<arrays::ArrayPorts>,
+    #[serde(default)]
+    pub data_latency: u64,
     pub lookup_latency: u64,
     pub response_latency: u64,
     pub bypass_latency: u64,
@@ -84,6 +92,7 @@ struct Miss {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Access,
     Blocked,
     Merged(usize),
     Send(u64, Operation),
@@ -92,6 +101,10 @@ pub enum Action {
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CacheStats {
+    pub tag_accesses: u64,
+    pub data_accesses: u64,
+    pub tag_wait_ticks: u64,
+    pub data_wait_ticks: u64,
     pub responses: u64,
     pub retries: u64,
     pub accepted: u64,
@@ -137,6 +150,7 @@ pub struct Cache {
     mshr_limit: usize,
     target_limit: usize,
     writeback_limit: usize,
+    accesses: BTreeMap<usize, (usize, Demand)>,
     misses: BTreeMap<usize, Miss>,
     writebacks: BTreeMap<usize, Line>,
     bypass: Option<usize>,
@@ -167,6 +181,7 @@ impl Cache {
             mshr_limit: 1,
             target_limit: 1,
             writeback_limit: 1,
+            accesses: BTreeMap::new(),
             misses: BTreeMap::new(),
             writebacks: BTreeMap::new(),
             bypass: None,
@@ -213,7 +228,12 @@ impl Cache {
         if !self.misses.is_empty() || self.bypass.is_some() {
             return Err("serial lookup has an outstanding transfer".into());
         }
-        Ok(self.lookup_for(0, address, operation, cacheable))
+        let action = self.lookup_for(0, address, operation, cacheable);
+        Ok(if action == Action::Access {
+            self.complete_access(0)
+        } else {
+            action
+        })
     }
 
     pub(super) fn lookup_for(
@@ -230,7 +250,7 @@ impl Cache {
             return Action::Blocked;
         }
         if !cacheable {
-            if !self.misses.is_empty() {
+            if !self.misses.is_empty() || !self.accesses.is_empty() {
                 return Action::Blocked;
             }
             self.stats.bypasses += 1;
@@ -270,17 +290,19 @@ impl Cache {
                 return Action::Blocked;
             }
             self.stats.hits += 1;
-            self.sequence += 1;
-            let line = self.lines[way].as_mut().unwrap();
-            line.last_used = self.sequence;
-            return Self::access(line, offset, operation);
+            self.accesses
+                .insert(tx, (way, Demand { address, operation }));
+            return Action::Access;
         }
         if self.misses.len() == self.mshr_limit {
             self.stats.mshr_full += 1;
             return Action::Blocked;
         }
         let Some(way) = set
-            .filter(|&w| !self.misses.values().any(|m| m.way == w))
+            .filter(|&w| {
+                !self.misses.values().any(|m| m.way == w)
+                    && !self.accesses.values().any(|(way, _)| *way == w)
+            })
             .min_by_key(|&w| self.lines[w].as_ref().map(|l| l.last_used))
         else {
             self.stats.reserved_way_stalls += 1;
@@ -316,6 +338,19 @@ impl Cache {
         }
     }
 
+    pub(super) fn complete_access(&mut self, tx: usize) -> Action {
+        let (way, demand) = self.accesses.remove(&tx).expect("pending data access");
+        self.sequence += 1;
+        let line = self.lines[way].as_mut().expect("reserved data line");
+        line.last_used = self.sequence;
+        let offset = (demand.address - line.address) as usize;
+        Self::access(line, offset, demand.operation)
+    }
+
+    pub(super) fn writing_back(&self, tx: usize) -> bool {
+        self.writebacks.contains_key(&tx)
+    }
+
     fn access(line: &mut Line, offset: usize, operation: Operation) -> Action {
         let bytes = &mut line.data[offset..offset + operation.size()];
         Action::Respond(match operation {
@@ -335,10 +370,15 @@ impl Cache {
     }
 
     pub fn complete(&mut self, response: ResponseResult) -> Result<Action, TransferError> {
-        self.complete_for(0, response)?
+        let (_, action) = self
+            .complete_for(0, response)?
             .pop()
-            .map(|(_, action)| action)
-            .ok_or_else(|| "missing serial response".into())
+            .ok_or("missing serial response")?;
+        Ok(if action == Action::Access {
+            self.complete_access(0)
+        } else {
+            action
+        })
     }
 
     pub(super) fn complete_for(
@@ -387,7 +427,7 @@ impl Cache {
                 .collect()),
             ResponseResult::ReadData(data) if data.len() == self.bytes => {
                 self.sequence += 1;
-                let line = self.lines[miss.way].insert(Line {
+                self.lines[miss.way] = Some(Line {
                     address: miss.base,
                     data,
                     dirty: false,
@@ -398,14 +438,8 @@ impl Cache {
                     .demands
                     .into_iter()
                     .map(|(id, demand)| {
-                        (
-                            id,
-                            Self::access(
-                                line,
-                                (demand.address - miss.base) as usize,
-                                demand.operation,
-                            ),
-                        )
+                        self.accesses.insert(id, (miss.way, demand));
+                        (id, Action::Access)
                     })
                     .collect())
             }
@@ -561,6 +595,48 @@ mod transport_tests {
         }
     }
 
+    #[test]
+    fn failed_fill_does_not_reserve_data_array() {
+        let mut network = super::super::fabric::Network::default();
+        network
+            .entries
+            .insert(0, super::super::fabric::Receiver::Cache(1));
+        let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
+        system
+            .add_source(0, 0, Burst(vec![(0, Operation::Read { size: 1 })]))
+            .unwrap();
+        system
+            .add_target(
+                0,
+                8,
+                &[1],
+                FaultRam {
+                    fail_fill: true,
+                    fail_write: false,
+                },
+            )
+            .unwrap();
+        let config:Config = serde_json::from_value(serde_json::json!({
+            "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":1,
+            "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[],
+            "data_latency":100,"data_ports":{"ports":1,"issue_interval":100}
+        })).unwrap();
+        system.add_cache(1, "cache".into(), config, 1).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 100,
+                ticks: 1000,
+            })
+            .unwrap();
+        assert_eq!(run.tick, 4);
+        assert_eq!(run.caches["cache"].data_accesses, 0);
+        assert!(
+            run.transactions
+                .iter()
+                .any(|tx| tx.result == Some(ResponseResult::Fault(Fault::Unmapped)))
+        );
+    }
+
     fn system(
         levels: usize,
         slots: usize,
@@ -602,6 +678,9 @@ mod transport_tests {
                         targets_per_mshr: slots,
                         writeback_slots: 1,
 
+                        tag_ports: None,
+                        data_ports: None,
+                        data_latency: 0,
                         lookup_latency: 1,
                         response_latency: 0,
                         bypass_latency: 0,

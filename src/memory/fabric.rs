@@ -23,11 +23,24 @@ pub(crate) struct Link {
     pub receiver: Receiver,
 }
 
+pub(crate) struct ReturnPath {
+    pub hop: usize,
+    pub entered_at: u64,
+    pub input_rank: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct TransferLayers {
+    pub requests: BTreeMap<usize, super::bandwidth::TransferLayer>,
+    pub responses: BTreeMap<usize, super::bandwidth::TransferLayer>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Hop {
     pub name: String,
     pub depth: usize,
     pub capacity: usize,
+    pub bandwidth: Option<super::bandwidth::Bandwidth>,
     pub forward: u64,
     pub response: u64,
     pub offer_limits: Vec<usize>,
@@ -120,7 +133,7 @@ impl Arbiter {
         &mut self,
         wake: bool,
         mut attempt: impl FnMut(usize, bool, bool),
-    ) -> Vec<usize> {
+    ) -> Vec<(usize, usize)> {
         self.scheduled = false;
         let mut grants = Vec::new();
         let count = self.senders.len();
@@ -140,7 +153,7 @@ impl Arbiter {
                     sender.rejected = false;
                     self.occupied += 1;
                     self.stats.peak_occupied = self.stats.peak_occupied.max(self.occupied);
-                    grants.push(tx);
+                    grants.push((tx, rank));
                     self.next = (rank + 1) % count;
                     idle = 0;
                 } else {
@@ -174,12 +187,18 @@ mod tests {
         let mut attempts = Vec::new();
         assert_eq!(
             bus.arbitrate(false, |i, r, a| attempts.push((i, r, a))),
-            [0]
+            [(0, 0)]
         );
         assert!(bus.release());
-        assert_eq!(bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))), [1]);
+        assert_eq!(
+            bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))),
+            [(1, 1)]
+        );
         assert!(bus.release());
-        assert_eq!(bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))), [2]);
+        assert_eq!(
+            bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))),
+            [(2, 2)]
+        );
         assert!(!bus.release());
         assert!(attempts.contains(&(2, true, false)));
         assert!(attempts.contains(&(2, true, true)));

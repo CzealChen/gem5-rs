@@ -94,6 +94,13 @@ def _node(model: _Model) -> dict[str, object]:
                     "mshrs": model.mshrs,
                     "targets_per_mshr": model.targets_per_mshr,
                     "writeback_slots": model.writeback_slots,
+                    "tag_ports": asdict(model.tag_ports)
+                    if model.tag_ports is not None
+                    else None,
+                    "data_ports": asdict(model.data_ports)
+                    if model.data_ports is not None
+                    else None,
+                    "data_latency": model.data_latency,
                     "lookup_latency": model.lookup_latency,
                     "response_latency": model.response_latency,
                     "bypass_latency": model.bypass_latency,
@@ -110,6 +117,9 @@ def _node(model: _Model) -> dict[str, object]:
             return {
                 "kind": "fixed_ram",
                 "issue_interval": model.issue_interval,
+                "bandwidth": asdict(model.bandwidth)
+                if model.bandwidth is not None
+                else None,
                 "size_bytes": size_bytes,
                 "latency": latency,
                 "capacity": capacity,
@@ -162,6 +172,9 @@ def _node(model: _Model) -> dict[str, object]:
                 "response_latency": response_latency,
                 "capacity": model.capacity,
                 "forward_latency": model.forward_latency,
+                "bandwidth": asdict(model.bandwidth)
+                if model.bandwidth is not None
+                else None,
                 "inputs": inputs,
                 "ranges": [
                     {"start": window.start, "size_bytes": window.size_bytes}

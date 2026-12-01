@@ -29,11 +29,18 @@ class Traffic:
 
 
 @dataclass(frozen=True, slots=True)
+class Bandwidth:
+    bytes_per_cycle: int
+    period: Tick
+
+
+@dataclass(frozen=True, slots=True)
 class FixedRam:
     size_bytes: int
     latency: Tick
     capacity: int
     issue_interval: Tick = field(default=Tick(0), kw_only=True)
+    bandwidth: Bandwidth | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +128,12 @@ DEFAULT_LINE_BYTES = 32
 
 
 @dataclass(frozen=True, slots=True)
+class ArrayPorts:
+    ports: int
+    issue_interval: Tick
+
+
+@dataclass(frozen=True, slots=True)
 class Cache:
     coverage: AddressRange
     read_only: bool = False
@@ -136,6 +149,9 @@ class Cache:
     mshrs: int = field(default=1, kw_only=True)
     targets_per_mshr: int = field(default=1, kw_only=True)
     writeback_slots: int = field(default=1, kw_only=True)
+    tag_ports: ArrayPorts | None = field(default=None, kw_only=True)
+    data_ports: ArrayPorts | None = field(default=None, kw_only=True)
+    data_latency: Tick = field(default=Tick(0), kw_only=True)
 
 
 L1Cache = Cache
@@ -167,6 +183,10 @@ class CacheStatistics:
     reserved_way_stalls: int = 0
     writeback_full: int = 0
     writeback_conflicts: int = 0
+    tag_accesses: int = 0
+    data_accesses: int = 0
+    tag_wait_ticks: int = 0
+    data_wait_ticks: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +204,7 @@ class Interconnect:
     response_latency: Tick = Tick(0)
     capacity: int | None = field(default=None, kw_only=True)
     forward_latency: Tick = field(default=Tick(0), kw_only=True)
+    bandwidth: Bandwidth | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

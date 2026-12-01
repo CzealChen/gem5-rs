@@ -1,4 +1,4 @@
-from gem5rs import Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import ArrayPorts, Bandwidth, Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -39,3 +39,7 @@ def assemble() -> None:
 
     shared = board.add(Cache(AddressRange(Address(0), 64)))
     board.connect(up.outputs[0], shared.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
+
+    Bandwidth(bytes_per_cycle=16, period=Address(1000))  # error: Argument "period" to "Bandwidth" has incompatible type "Address"; expected "Tick"  [arg-type]
+
+    ArrayPorts(ports=1, issue_interval=Address(1000))  # error: Argument "issue_interval" to "ArrayPorts" has incompatible type "Address"; expected "Tick"  [arg-type]

@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal, TypedDict, Unpack
 
@@ -18,10 +18,13 @@ from gem5rs import (
     DEFAULT_LINE_BYTES,
     Address,
     AddressRange,
+    ArrayPorts,
+    Bandwidth,
     BareMetalPlatform,
     BlockingCore,
     BlockingCoreHandle,
     Board,
+    Cache,
     DifftestConfig,
     ExperimentConfig,
     FiveStageCore,
@@ -44,6 +47,8 @@ from gem5rs import (
 ROOT = Path(
     os.environ.get("GEM5RS_REPO_ROOT", str(Path(__file__).resolve().parents[1]))
 )
+CPU_PERIODS = {"blocking": Tick(2000), "five-stage": Tick(1000)}
+
 EXPECTED = (
     "qsort",
     "queen",
@@ -88,6 +93,12 @@ def timer_clock(value: object) -> Literal["simulated", "wall"]:
     if value == "wall":
         return "wall"
     raise ValueError("timer clock must be simulated or wall")
+
+
+def nonnegative_option(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError("expected a nonnegative integer")
+    return value
 
 
 def positive_option(value: object) -> int:
@@ -277,6 +288,10 @@ class MemoryResources:
     writeback_slots: int
     ram_capacity: int
     ram_issue_interval: Tick
+    ram_bandwidth: Bandwidth | None = None
+    tag_ports: ArrayPorts | None = None
+    data_ports: ArrayPorts | None = None
+    data_latency: Tick = field(default_factory=lambda: Tick(0))
 
 
 P2_MEMORY = MemoryResources(
@@ -297,15 +312,22 @@ def prepare_guest(
     resources: MemoryResources = P2_MEMORY,
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
     interconnect_capacity: int | None = None,
+    bus_bandwidth: Bandwidth | None = None,
+    memory_bus_bandwidth: Bandwidth | None = None,
     cache_latency: Tick = DEFAULT_CACHE_LATENCY,
     cache_sets: int = 32,
     cache_line_bytes: int = DEFAULT_LINE_BYTES,
     l1: bool = False,
+    l2: Cache | None = None,
     five_stage: bool = False,
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
 ) -> tuple[Machine, RunLimit]:
+    if l2 is not None and not l1:
+        raise ValueError("L2 requires private I/D L1 caches")
+    if memory_bus_bandwidth is not None and interconnect_capacity is None:
+        raise ValueError("memory bus bandwidth requires interconnect_capacity")
     board = Board()
     config = (FiveStageCore if five_stage else BlockingCore)(
         elf=elf,
@@ -333,6 +355,7 @@ def prepare_guest(
             ram_latency,
             capacity=resources.ram_capacity,
             issue_interval=resources.ram_issue_interval,
+            bandwidth=resources.ram_bandwidth,
         ),
         name="ram",
     )
@@ -345,19 +368,30 @@ def prepare_guest(
     ranges = [platform.ram, platform.console]
     if platform.timer is not None:
         ranges.append(platform.timer)
-    if interconnect_capacity is None:
-        router = board.add(Interconnect(2, ranges), name="bus")
-        board.connect(router.outputs[0], ram.input)
-    else:
-        router = board.add(
-            Interconnect(2, ranges, capacity=interconnect_capacity), name="bus"
-        )
+    router = board.add(
+        Interconnect(
+            2, ranges, capacity=interconnect_capacity, bandwidth=bus_bandwidth
+        ),
+        name="bus",
+    )
+    memory_output = router.outputs[0]
+    if l2 is not None:
+        shared = board.add(l2, name="l2")
+        board.connect(memory_output, shared.input)
+        memory_output = shared.requests
+    if interconnect_capacity is not None:
         memory_bus = board.add(
-            Interconnect(1, [platform.ram], capacity=interconnect_capacity),
+            Interconnect(
+                1,
+                [platform.ram],
+                capacity=interconnect_capacity,
+                bandwidth=memory_bus_bandwidth,
+            ),
             name="memory_bus",
         )
-        board.connect(router.outputs[0], memory_bus.inputs[0])
-        board.connect(memory_bus.outputs[0], ram.input)
+        board.connect(memory_output, memory_bus.inputs[0])
+        memory_output = memory_bus.outputs[0]
+    board.connect(memory_output, ram.input)
     for port, output, name, read_only in (
         (0, core.ifetch, "icache", True),
         (1, core.daccess, "dcache", False),
@@ -368,6 +402,9 @@ def prepare_guest(
                     platform.ram,
                     read_only=read_only,
                     lookup_latency=cache_latency,
+                    tag_ports=resources.tag_ports,
+                    data_ports=resources.data_ports,
+                    data_latency=resources.data_latency,
                     sets=cache_sets,
                     line_bytes=cache_line_bytes,
                     ways=resources.ways,
@@ -404,9 +441,12 @@ def prepare_guest(
 
 
 class GuestOptions(TypedDict, total=False):
+    l2: Cache | None
     resources: MemoryResources
     ram_latency: Tick
     interconnect_capacity: int | None
+    bus_bandwidth: Bandwidth | None
+    memory_bus_bandwidth: Bandwidth | None
     cache_latency: Tick
     cache_sets: int
     cache_line_bytes: int
@@ -498,16 +538,30 @@ class ModelConfig:
     cache_sets: int
     cache_line_bytes: int = DEFAULT_LINE_BYTES
     resources: MemoryResources = P2_MEMORY
+    l2: Cache | None = None
+    interconnect_capacity: int | None = None
+    bus_bandwidth: Bandwidth | None = None
+    memory_bus_bandwidth: Bandwidth | None = None
 
 
-def cases(base: ModelConfig, matrix: bool, sweep: bool) -> dict[str, ModelConfig]:
+def cases(
+    base: ModelConfig, matrix: bool, sweep: bool, *, period_override: Tick | None = None
+) -> dict[str, ModelConfig]:
     if matrix:
         return {
             f"{cpu}-{cache}": replace(
-                base, five_stage=cpu == "five-stage", l1=cache == "l1"
+                base,
+                five_stage=cpu == "five-stage",
+                period=period_override
+                if period_override is not None
+                else CPU_PERIODS[cpu],
+                l1=cache != "none",
+                l2=base.l2 if cache == "l1-l2" else None,
             )
             for cpu in ("blocking", "five-stage")
-            for cache in ("none", "l1")
+            for cache in (
+                ("none", "l1", "l1-l2") if base.l2 is not None else ("none", "l1")
+            )
         }
     if sweep:
         if not base.l1:
@@ -591,12 +645,14 @@ def main() -> None:
     parser.add_argument("--cpu", choices=("blocking", "five-stage"), default="blocking")
     parser.add_argument(
         "--cache",
-        choices=("none", "l1"),
+        choices=("none", "l1", "l1-l2"),
         default="l1",
         help="cache model (default: l1)",
     )
     parser.add_argument(
-        "--cpu-period", type=positive_int, default=am_test_platform().cpu_period
+        "--cpu-period",
+        type=positive_int,
+        help="CPU period in ticks; overrides per-core defaults, including every matrix case",
     )
     parser.add_argument("--ram-latency", type=positive_int, default=DEFAULT_RAM_LATENCY)
     parser.add_argument("--cache-latency", type=positive_int, default=1)
@@ -625,13 +681,54 @@ def main() -> None:
         default=P2_MEMORY.ram_issue_interval,
         help="minimum ticks between RAM grants",
     )
+    parser.add_argument("--interconnect-capacity", type=positive_int)
+    for name in ("bus", "memory-bus", "ram"):
+        parser.add_argument(
+            f"--{name}-width",
+            type=positive_int,
+            help="bytes per cycle; omitted means unlimited bandwidth",
+        )
+        parser.add_argument(
+            f"--{name}-period",
+            type=positive_int,
+            default=1000,
+            help="bandwidth clock period in ticks",
+        )
     parser.add_argument("--cache-sets", type=positive_int, default=32)
+    for level in ("cache", "l2"):
+        parser.add_argument(
+            f"--{level}-data-latency",
+            type=int,
+            default=0,
+            help="data array latency in ticks",
+        )
+        for array in ("tag", "data"):
+            parser.add_argument(
+                f"--{level}-{array}-ports",
+                type=positive_int,
+                help="array ports; omitted means unlimited initiation rate",
+            )
+            parser.add_argument(
+                f"--{level}-{array}-interval",
+                type=positive_int,
+                default=1000,
+                help="minimum ticks between initiations on each array port",
+            )
+    parser.add_argument("--l2-sets", type=positive_int, default=1024)
+    parser.add_argument("--l2-ways", type=positive_int, default=4)
+    parser.add_argument("--l2-latency", type=positive_int, default=10000)
+    parser.add_argument("--l2-demand-slots", type=positive_int, default=8)
+    parser.add_argument("--l2-mshrs", type=positive_int, default=4)
+    parser.add_argument("--l2-targets-per-mshr", type=positive_int, default=4)
+    parser.add_argument("--l2-writeback-slots", type=positive_int, default=4)
     parser.add_argument(
         "--elf", type=Path, help="run existing guest bytes with the selected platform"
     )
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
-        "--matrix", action="store_true", help="run both CPU models with and without L1"
+        "--matrix",
+        action="store_true",
+        help="run both CPUs with none/L1, plus L1-L2 when selected",
     )
     group.add_argument(
         "--sweep",
@@ -694,15 +791,20 @@ def main() -> None:
     )
     cpu: object = args.cpu
     cache: object = args.cache
-    if cpu not in ("blocking", "five-stage") or cache not in ("none", "l1"):
+    if cpu not in ("blocking", "five-stage") or cache not in ("none", "l1", "l1-l2"):
         raise ValueError("unsupported CPU or cache")
     issue_interval: object = args.ram_issue_interval
     if type(issue_interval) is not int or issue_interval < 0:
         parser.error("--ram-issue-interval must be a nonnegative tick count")
+    period_override = (
+        Tick(positive_option(args.cpu_period)) if args.cpu_period is not None else None
+    )
     model = ModelConfig(
         cpu == "five-stage",
-        cache == "l1",
-        Tick(positive_option(args.cpu_period)),
+        cache != "none",
+        period_override
+        if period_override is not None
+        else CPU_PERIODS["five-stage" if cpu == "five-stage" else "blocking"],
         Tick(positive_option(args.ram_latency)),
         Tick(positive_option(args.cache_latency)),
         positive_option(args.cache_sets),
@@ -715,9 +817,69 @@ def main() -> None:
             writeback_slots=positive_option(args.cache_writeback_slots),
             ram_capacity=positive_option(args.ram_capacity),
             ram_issue_interval=Tick(issue_interval),
+            tag_ports=ArrayPorts(
+                positive_option(args.cache_tag_ports),
+                Tick(positive_option(args.cache_tag_interval)),
+            )
+            if args.cache_tag_ports is not None
+            else None,
+            data_ports=ArrayPorts(
+                positive_option(args.cache_data_ports),
+                Tick(positive_option(args.cache_data_interval)),
+            )
+            if args.cache_data_ports is not None
+            else None,
+            data_latency=Tick(nonnegative_option(args.cache_data_latency)),
+            ram_bandwidth=Bandwidth(
+                positive_option(args.ram_width), Tick(positive_option(args.ram_period))
+            )
+            if args.ram_width is not None
+            else None,
         ),
+        Cache(
+            platform.ram,
+            line_bytes=positive_option(args.cache_line_bytes),
+            sets=positive_option(args.l2_sets),
+            ways=positive_option(args.l2_ways),
+            lookup_latency=Tick(positive_option(args.l2_latency)),
+            tag_ports=ArrayPorts(
+                positive_option(args.l2_tag_ports),
+                Tick(positive_option(args.l2_tag_interval)),
+            )
+            if args.l2_tag_ports is not None
+            else None,
+            data_ports=ArrayPorts(
+                positive_option(args.l2_data_ports),
+                Tick(positive_option(args.l2_data_interval)),
+            )
+            if args.l2_data_ports is not None
+            else None,
+            data_latency=Tick(nonnegative_option(args.l2_data_latency)),
+            demand_slots=positive_option(args.l2_demand_slots),
+            mshrs=positive_option(args.l2_mshrs),
+            targets_per_mshr=positive_option(args.l2_targets_per_mshr),
+            writeback_slots=positive_option(args.l2_writeback_slots),
+        )
+        if cache == "l1-l2"
+        else None,
+        interconnect_capacity=positive_option(args.interconnect_capacity)
+        if args.interconnect_capacity is not None
+        else None,
+        bus_bandwidth=Bandwidth(
+            positive_option(args.bus_width), Tick(positive_option(args.bus_period))
+        )
+        if args.bus_width is not None
+        else None,
+        memory_bus_bandwidth=Bandwidth(
+            positive_option(args.memory_bus_width),
+            Tick(positive_option(args.memory_bus_period)),
+        )
+        if args.memory_bus_width is not None
+        else None,
     )
-    variants = cases(model, args.matrix, args.sweep)
+    if model.memory_bus_bandwidth is not None and model.interconnect_capacity is None:
+        parser.error("--memory-bus-width requires --interconnect-capacity")
+    variants = cases(model, args.matrix, args.sweep, period_override=period_override)
     if workload in ("yield-os", "thread-os") and any(
         c.five_stage for c in variants.values()
     ):
@@ -837,6 +999,10 @@ def run_case(
             platform,
             five_stage=model.five_stage,
             l1=model.l1,
+            l2=model.l2,
+            interconnect_capacity=model.interconnect_capacity,
+            bus_bandwidth=model.bus_bandwidth,
+            memory_bus_bandwidth=model.memory_bus_bandwidth,
             cache_latency=model.cache_latency,
             resources=model.resources,
             cache_sets=model.cache_sets,

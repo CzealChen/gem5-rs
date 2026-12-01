@@ -6,7 +6,8 @@ struct Lane {
     capacity: usize,
     occupied: usize,
     next_port: usize,
-    last_issue: Option<u64>,
+    next_issue: Option<u64>,
+    bandwidth: Option<bandwidth::Bandwidth>,
     issue_interval: u64,
     pending: Vec<usize>,
     scheduled: bool,
@@ -18,7 +19,8 @@ impl Lane {
             capacity,
             occupied: 0,
             next_port: 0,
-            last_issue: None,
+            next_issue: Some(0),
+            bandwidth: None,
             issue_interval,
             pending: Vec::new(),
             scheduled: false,
@@ -83,6 +85,14 @@ enum Event {
         entered: u64,
         exit: Option<u64>,
     },
+    Receive {
+        receiver: Receiver,
+        tx: usize,
+    },
+    Deliver {
+        tx: usize,
+        exit: Option<u64>,
+    },
     Private(usize),
     Wake(SourceId),
     Arrival(usize),
@@ -112,7 +122,9 @@ pub struct System<'a> {
     network: fabric::Network,
     arbiters: Vec<fabric::Arbiter>,
     awakened: BTreeSet<usize>,
-    paths: BTreeMap<usize, Vec<(usize, u64)>>,
+    paths: BTreeMap<usize, Vec<fabric::ReturnPath>>,
+    transfer_layers: Vec<fabric::TransferLayers>,
+    payloads: BTreeMap<usize, u64>,
     direct_stats: InterconnectStats,
     ram_waiters: BTreeSet<usize>,
     target_phase: usize,
@@ -160,6 +172,8 @@ impl<'a> System<'a> {
             arbiters: Vec::new(),
             awakened: BTreeSet::new(),
             paths: BTreeMap::new(),
+            transfer_layers: Vec::new(),
+            payloads: BTreeMap::new(),
             direct_stats: InterconnectStats::default(),
             ram_waiters: BTreeSet::new(),
             target_phase: usize::from(ARBITRATE),
@@ -201,6 +215,11 @@ impl<'a> System<'a> {
             .map(|h| fabric::Arbiter::new(&h.offer_limits, h.capacity))
             .collect();
         self.target_phase = usize::from(ARBITRATE) + network.hops.len() * 2;
+        self.transfer_layers = network
+            .hops
+            .iter()
+            .map(|_| fabric::TransferLayers::default())
+            .collect();
         self.network = network;
         self
     }
@@ -236,7 +255,7 @@ impl<'a> System<'a> {
                     record.attempts.push(at);
                 }
             });
-        for tx in grants {
+        for (tx, rank) in grants {
             let record = &self.transactions[&tx];
             if self.stopping.is_some() && record.accepted_at.is_none() && record.parent_id.is_none()
             {
@@ -250,9 +269,31 @@ impl<'a> System<'a> {
             if let Operation::Write { data } = &record.request.operation {
                 stats.request_bytes += data.len() as u64;
             }
-            self.paths.entry(tx).or_default().push((hop, at));
+            self.paths.entry(tx).or_default().push(fabric::ReturnPath {
+                hop,
+                entered_at: at,
+                input_rank: rank,
+            });
             let stage = &self.network.hops[hop];
-            let send_at = at
+            let mut start = at;
+            if let Some(rate) = stage.bandwidth {
+                let output = stage
+                    .links
+                    .iter()
+                    .position(|link| link.range.contains(&record.request.address))
+                    .unwrap_or(stage.links.len());
+                let bytes = match &record.request.operation {
+                    Operation::Write { data } => data.len() as u64,
+                    _ => 0,
+                };
+                let payload = self.payloads.entry(tx).or_default();
+                (start, *payload) = self.transfer_layers[hop]
+                    .requests
+                    .entry(output)
+                    .or_default()
+                    .reserve(rate, at, bytes, *payload)?;
+            }
+            let send_at = start
                 .checked_add(stage.forward)
                 .ok_or("interconnect forwarding tick overflow")?;
             self.queue.schedule_phase(
@@ -298,9 +339,31 @@ impl<'a> System<'a> {
     }
 
     fn return_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        if let Some((hop, entered)) = self.paths.get_mut(&tx).and_then(Vec::pop) {
-            self.queue.schedule_after(
-                self.network.hops[hop].response,
+        if let Some(fabric::ReturnPath {
+            hop,
+            entered_at: entered,
+            input_rank: rank,
+        }) = self.paths.get_mut(&tx).and_then(Vec::pop)
+        {
+            let stage = &self.network.hops[hop];
+            let mut start = self.queue.now();
+            if let Some(rate) = stage.bandwidth {
+                let bytes = match &self.transactions[&tx].result {
+                    Some(ResponseResult::ReadData(data)) => data.len() as u64,
+                    _ => 0,
+                };
+                let payload = self.payloads.entry(tx).or_default();
+                (start, *payload) = self.transfer_layers[hop]
+                    .responses
+                    .entry(rank)
+                    .or_default()
+                    .reserve(rate, start, bytes, *payload)?;
+            }
+            let at = start
+                .checked_add(stage.response)
+                .ok_or("response header overflow")?;
+            self.queue.schedule(
+                at,
                 RESPOND,
                 Event::Return {
                     hop,
@@ -407,12 +470,17 @@ impl<'a> System<'a> {
     }
 
     pub fn add_route(&mut self, Route { base, target }: Route) -> Result<(), String> {
+        let bandwidth = match target {
+            Target::FixedRam { bandwidth, .. } => bandwidth,
+            _ => None,
+        };
         let (size, latency, capacities, bank_bytes, issue_interval) = match target {
             Target::FixedRam {
                 size_bytes,
                 latency,
                 capacity,
                 issue_interval,
+                ..
             } if capacity > 0 => (size_bytes, latency, vec![capacity], None, issue_interval.0),
             Target::BankedRam {
                 size_bytes,
@@ -456,6 +524,9 @@ impl<'a> System<'a> {
             }
         };
         self.mount(base, end, &capacities, issue_interval, target);
+        for lane in &mut self.routes.get_mut(&base).unwrap().lanes {
+            lane.bandwidth = bandwidth;
+        }
         Ok(())
     }
 
@@ -594,6 +665,8 @@ impl<'a> System<'a> {
             tick = at;
             events += 1;
             match event {
+                Event::Receive { receiver, tx } => self.dispatch(receiver, tx)?,
+                Event::Deliver { tx, exit } => self.schedule_delivery(at, tx, exit)?,
                 Event::Model(event) => event.deliver(&mut self)?,
                 Event::HopGrant(hop) => self.grant_hop(hop)?,
                 Event::Forward { hop, tx } => self.forward(hop, tx)?,
@@ -951,6 +1024,13 @@ impl<'a> System<'a> {
     }
 
     fn dispatch(&mut self, receiver: Receiver, tx: usize) -> Result<(), String> {
+        if !matches!(receiver, Receiver::Router(_))
+            && let Some(delay) = self.payloads.remove(&tx).filter(|d| *d > 0)
+        {
+            return self
+                .queue
+                .schedule_after(delay, ARBITRATE, Event::Receive { receiver, tx });
+        }
         let request = &self.transactions[&tx].request;
         match receiver {
             Receiver::Router(input) => self.offer(input, tx),
@@ -1008,13 +1088,7 @@ impl<'a> System<'a> {
         let lane = self.lane_mut(slot);
         if !lane.scheduled && !lane.pending.is_empty() {
             lane.scheduled = true;
-            let at = match lane.last_issue {
-                Some(last) => now.max(
-                    last.checked_add(lane.issue_interval)
-                        .ok_or("RAM issue tick overflow")?,
-                ),
-                None => now,
-            };
+            let at = now.max(lane.next_issue.ok_or("RAM issue tick overflow")?);
             self.queue
                 .schedule_phase(at, self.target_phase, Event::Arbitrate(slot))?;
         }
@@ -1027,7 +1101,7 @@ impl<'a> System<'a> {
         let lane = &mut route.lanes[slot.lane];
         lane.scheduled = false;
         let (mut available, mut cursor) = (lane.capacity - lane.occupied, lane.next_port);
-        if lane.issue_interval > 0 {
+        if lane.issue_interval > 0 || lane.bandwidth.is_some() {
             available = available.min(1);
         }
         let retry_waiters = available > 0;
@@ -1098,9 +1172,16 @@ impl<'a> System<'a> {
         lane.pending = blocked;
         lane.next_port = cursor;
         lane.occupied += accepted.len();
-        let paced = !accepted.is_empty() && lane.issue_interval > 0;
+        let paced = !accepted.is_empty() && (lane.issue_interval > 0 || lane.bandwidth.is_some());
         if paced {
-            lane.last_issue = Some(at);
+            let bytes = self.transactions[&accepted[0]].request.operation.size() as u64;
+            let duration = lane
+                .bandwidth
+                .map(|rate| rate.duration(bytes))
+                .transpose()?
+                .unwrap_or(0)
+                .max(lane.issue_interval);
+            lane.next_issue = at.checked_add(duration);
         }
         if paced && lane.occupied < lane.capacity {
             self.schedule_arbitration(slot)?;
@@ -1136,6 +1217,7 @@ impl<'a> System<'a> {
     }
 
     fn accept(&mut self, tx: usize, slot: Result<Slot, Fault>, latency: u64) -> Result<(), String> {
+        self.payloads.remove(&tx);
         let at = self.queue.now();
         let complete_at = at
             .checked_add(latency)
@@ -1242,6 +1324,11 @@ impl<'a> System<'a> {
     }
 
     fn schedule_delivery(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
+        if let Some(delay) = self.payloads.remove(&tx).filter(|d| *d > 0) {
+            return self
+                .queue
+                .schedule_after(delay, RESPOND, Event::Deliver { tx, exit });
+        }
         let port = self.transactions[&tx].request.source;
         if self.receive_transfer(port, tx, exit)? {
             return Ok(());
@@ -1349,6 +1436,7 @@ mod tests {
         }
         let mut network = fabric::Network::default();
         network.hops.push(fabric::Hop {
+            bandwidth: None,
             name: "buffer".into(),
             depth: 0,
             capacity: 1,
@@ -1368,6 +1456,7 @@ mod tests {
             .add_route(Route {
                 base: 0,
                 target: Target::FixedRam {
+                    bandwidth: None,
                     issue_interval: Tick(0),
                     size_bytes: 16,
                     latency: 10,

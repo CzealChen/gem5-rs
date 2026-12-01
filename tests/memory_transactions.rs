@@ -33,6 +33,7 @@ impl Source for Probe {
 
 fn fixed(size_bytes: usize, latency: u64, capacity: usize) -> Target {
     Target::FixedRam {
+        bandwidth: None,
         issue_interval: gem5rs::clock::Tick(0),
         size_bytes,
         latency,
@@ -686,6 +687,7 @@ fn dependent_ram_reads_follow_response_data_and_service_latency() {
         .add_route(Route {
             base: 0,
             target: Target::FixedRam {
+                bandwidth: None,
                 size_bytes: 8,
                 latency: 10,
                 capacity: 2,

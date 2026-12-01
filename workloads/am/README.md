@@ -22,7 +22,7 @@ For interactive runs inside `devenv shell`:
 ```sh
 maturin develop --release
 python -m tools.am_benchmark --workload hello --display
-python -m tools.am_benchmark --workload microbench --difftest --display --output target/am-results/test.json
+python -m tools.am_benchmark --workload microbench --display --output target/am-results/test.json
 python -m tools.am_benchmark --workload microbench --build-only
 python -m tools.am_benchmark --workload yield-os --instruction-budget 3000000 --display --output target/am-results/yield-os.json
 ```
@@ -72,6 +72,88 @@ layout changes generate a different artifact. Reports are saved separately.
 
 ## Experiment
 
+The named P3 reference and one-factor experiments reuse this AM runner:
+
+```sh
+devenv shell -- just check-p3
+devenv shell -- just p3-sweep
+```
+
+Both commands build/install the wheel, run strict typing and configuration checks,
+and execute the frozen test ELF without Spike. `check-p3` checks three reference
+cases (both default CPU frequencies and Blocking at the FiveStage frequency);
+`p3-sweep` additionally varies one hardware parameter at a time for each CPU.
+Every selected case is replayed and its deterministic fields compared. Reference
+configuration and per-ROI counts are checked against
+[the P3 baseline](../../tests/baselines/p3/reference.json); CI never regenerates it.
+Parameter definitions live in
+[`reference_models` and `sweep_models`](../../tools/p3_experiments.py).
+The generated `target/am-results/p3/summary.md` and `summary.json` report physical
+elapsed time, frequency, speedups, and per-ROI counters. Whole-program commit
+counts may vary with formatted guest time; ROI committed work must stay identical
+across timing-only variants. The low-level CLI below remains available for other
+experiments. P3 assumptions are not calibrated hardware timing.
+
+CLI CPU periods use the per-core assumptions in `tools/am_benchmark.py::CPU_PERIODS`
+for individual runs and matrices. `--cpu-period` explicitly overrides them for
+every selected CPU, enabling same-frequency comparisons. These assumptions do not
+predict RTL timing. CPU-period changes leave cache/RAM latencies and bus/RAM
+bandwidth clocks unchanged.
+
+Interactive performance runs default to I/D L1 and disable Spike unless
+`--difftest` is explicitly supplied. The frozen P2 configuration and P3
+performance configuration have separate acceptance requirements. Source-level
+alignment of interconnect and memory timing with gem5 is
+recorded in [the P3 alignment](../../docs/p3_gem5_alignment.md).
+That comparison does not run gem5 or claim identical platform behavior.
+
+`--cache l1-l2` adds unified L2 behind the RAM output of `bus`; console and
+timer bypass it. `--interconnect-capacity` adds a bounded `memory_bus` between
+L2 and RAM (or between `bus` and RAM when L2 is absent). `--matrix` includes
+six CPU/cache combinations when L2 is selected; otherwise it retains four.
+
+For an explicit L2/bandwidth experiment, inside `devenv shell`:
+
+```sh
+python -m tools.am_benchmark --workload microbench --cache l1-l2 --cpu five-stage \
+  --cache-sets 512 --cache-latency 1000 --cache-demand-slots 4 --cache-mshrs 2 \
+  --cache-targets-per-mshr 4 --cache-writeback-slots 2 \
+  --ram-latency 50000 --ram-capacity 4 --interconnect-capacity 16 \
+  --bus-width 16 --bus-period 1000 --memory-bus-width 8 --memory-bus-period 1000 \
+  --ram-width 8 --ram-period 1000 --output target/am-results/l2-bandwidth.json
+```
+
+Widths are bytes per cycle and periods are ticks; omitted widths leave bandwidth
+unconstrained. `--memory-bus-width` requires `--interconnect-capacity`.
+L2 size, associativity, lookup latency and resource knobs use `--l2-*`; see
+`--help` for their defaults. RAM latency, capacity, minimum issue interval and
+byte rate are independent. Effective values and connections appear in each report's
+`configuration`. These are model assumptions, not hardware-calibrated parameters.
+
+Tag/data arrays use sequential access: `--cache-latency` / `--l2-latency`
+configure tag latency, and `--cache-data-latency` / `--l2-data-latency` configure
+data latency. For each level, `--{cache,l2}-{tag,data}-ports` enables finite
+initiation throughput; the matching `--{cache,l2}-{tag,data}-interval` is ticks
+between starts on each port. Omitting ports preserves unconstrained initiation.
+For example, append these options to the L2/bandwidth command:
+
+```sh
+--cache-latency 500 --cache-data-latency 500 \
+--cache-tag-ports 1 --cache-tag-interval 1000 \
+--cache-data-ports 1 --cache-data-interval 1000 \
+--l2-latency 4000 --l2-data-latency 6000 \
+--l2-tag-ports 1 --l2-tag-interval 1000 \
+--l2-data-ports 1 --l2-data-interval 1000
+```
+
+`tag_accesses` counts issued probes, including resource retries; `data_accesses`
+counts demand accesses, fill writes and dirty-victim reads. `tag_wait_ticks` and
+`data_wait_ticks` accumulate the queue delays reserved at issue, including future
+waits; they are not elapsed busy-time or additive CPU stall cycles. ROI differences
+attribute those reservations to the interval where issued. MMIO bypasses array
+ports. Data latency and response/install overhead are distinct. See the
+[array acceptance tests](../../src/board/tests/arrays.rs) for timing and ordering.
+
 The explicit profile has 16 MiB RAM at `0x80000000`, a 64 KiB reserved stack,
 console at `0x10000000`, 1 ps ticks and a 1 ns CPU period. RAM and PIO latency
 are each 1000 ticks. The profile enforces 12 million events, 2 million instructions and 10 billion
@@ -105,10 +187,10 @@ interval can print zero microseconds. Host seconds are reported separately.
 
 ## Current limits
 
-The CLI supports BlockingCore and FiveStageCore, with optional I/D L1 caches,
+The CLI supports BlockingCore and FiveStageCore, with optional I/D L1 caches and unified L2,
 and accepts test/train/ref/huge input sizes. Frozen acceptance covers the test
 matrix; larger input sizes are supported inputs rather than frozen acceptance
-claims. See [the P2 contracts](../../docs/p2_contracts.md) for the acceptance index
+claims. See [the executable acceptance matrix](../../tests/e2e/experiments.py)
 and [the CLI](../../tools/am_benchmark.py) for report fields and configuration.
 `trace=False` omits completed history while preserving unfinished responsibility.
 Large inputs still require host-memory planning for their configured working sets.

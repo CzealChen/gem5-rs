@@ -15,3 +15,9 @@ check-p2-baseline actual:
 check-p3-memory:
     maturin develop --release --locked
     PYTHONPATH=tools python tests/e2e/p3_memory.py
+
+check-p3:
+    bash tools/check-p3.sh
+
+p3-sweep:
+    bash tools/check-p3.sh --sweep

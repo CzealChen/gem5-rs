@@ -50,6 +50,7 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
     bus.add_route(Route {
         base: 0,
         target: Target::FixedRam {
+            bandwidth: None,
             issue_interval: gem5rs::clock::Tick(0),
             size_bytes: 4096,
             latency: 1,
@@ -60,6 +61,7 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
     bus.add_route(Route {
         base: 8192,
         target: Target::FixedRam {
+            bandwidth: None,
             issue_interval: gem5rs::clock::Tick(0),
             size_bytes: 8,
             latency: 100,

@@ -5,14 +5,38 @@ pub(super) struct PortCache {
     pub(super) config: cache::Config,
     pub(super) name: String,
     pub(super) busy_since: Option<u64>,
+    tags: cache::arrays::Array,
+    data: cache::arrays::Array,
     active: usize,
     transfers: BTreeMap<usize, usize>,
     stalled: VecDeque<usize>,
+    lookup_order: VecDeque<usize>,
     offer_limit: usize,
     waiting: VecDeque<usize>,
 }
 
 impl PortCache {
+    fn tag_ready(&mut self, now: u64, retry: bool) -> Result<u64, String> {
+        let at = self.tags.reserve(
+            now,
+            if retry && self.config.tag_ports.is_none() {
+                0
+            } else {
+                self.config.lookup_latency
+            },
+        )?;
+        self.model.stats.tag_accesses = self.tags.accesses;
+        self.model.stats.tag_wait_ticks = self.tags.wait_ticks;
+        Ok(at)
+    }
+
+    fn data_ready(&mut self, now: u64) -> Result<u64, String> {
+        let at = self.data.reserve(now, self.config.data_latency)?;
+        self.model.stats.data_accesses = self.data.accesses;
+        self.model.stats.data_wait_ticks = self.data.wait_ticks;
+        Ok(at)
+    }
+
     pub(super) fn withdraw(&mut self, tx: usize) {
         self.waiting.retain(|pending| *pending != tx);
     }
@@ -20,6 +44,7 @@ impl PortCache {
 
 enum CacheEvent {
     Lookup(usize),
+    Access(usize),
     Issue(usize),
     Install {
         child: usize,
@@ -38,6 +63,7 @@ impl ModelEvent for CacheEvent {
     fn deliver(self: Box<Self>, system: &mut System<'_>) -> Result<(), String> {
         match *self {
             Self::Lookup(tx) => system.cache_lookup(tx),
+            Self::Access(tx) => system.cache_access(tx),
             Self::Install {
                 child,
                 parent,
@@ -61,6 +87,8 @@ impl System<'_> {
         self.caches.insert(
             port,
             PortCache {
+                tags: cache::arrays::Array::new(config.tag_ports)?,
+                data: cache::arrays::Array::new(config.data_ports)?,
                 model,
                 config,
                 name,
@@ -68,6 +96,7 @@ impl System<'_> {
                 active: 0,
                 transfers: BTreeMap::new(),
                 stalled: VecDeque::new(),
+                lookup_order: VecDeque::new(),
                 offer_limit,
                 waiting: VecDeque::new(),
             },
@@ -94,11 +123,19 @@ impl System<'_> {
         self.cache_receivers.insert(tx, receiver);
         cache.busy_since.get_or_insert(now);
         cache.active += 1;
+        cache.lookup_order.push_back(tx);
         cache.model.stats.accepted += 1;
-        let latency = cache.config.lookup_latency;
+        let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
+            .contains(&record.request.address)
+        {
+            cache.tag_ready(now, false)?
+        } else {
+            now.checked_add(cache.config.lookup_latency)
+                .ok_or("cache lookup time overflow")?
+        };
         self.record_acceptance(tx, now);
         self.queue
-            .schedule_after(latency, COMPLETE, CacheEvent::Lookup(tx).into())
+            .schedule(at, COMPLETE, CacheEvent::Lookup(tx).into())
     }
 
     fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
@@ -112,12 +149,16 @@ impl System<'_> {
                 && end >= coverage.start
                 && !(cached && coverage.contains(&end))
         };
-        let blocked_by_older = cache.stalled.iter().any(|older| {
-            let previous = self.transactions[older].request.address;
-            !coverage.contains(&previous)
-                || !cached
-                || previous / cfg.line_bytes as u64 == req.address / cfg.line_bytes as u64
-        });
+        let blocked_by_older = cache
+            .lookup_order
+            .iter()
+            .take_while(|&&older| older != tx)
+            .any(|older| {
+                let previous = self.transactions[older].request.address;
+                !coverage.contains(&previous)
+                    || !cached
+                    || previous / cfg.line_bytes as u64 == req.address / cfg.line_bytes as u64
+            });
         let action = if blocked_by_older {
             cache::Action::Blocked
         } else if let Err(fault) = range_end(req.address, req.operation.size()) {
@@ -135,7 +176,17 @@ impl System<'_> {
                 .lookup_for(tx, req.address, req.operation.clone(), cached)
         };
         let delay = if cached { 0 } else { cfg.bypass_latency };
-        self.cache_action(tx, action, delay, None)
+        let progress = action != cache::Action::Blocked;
+        if progress {
+            cache.lookup_order.retain(|pending| *pending != tx);
+        }
+        let port = self.cache_receivers[&tx];
+        self.cache_action(tx, action, delay, None)?;
+        if progress {
+            self.retry_cache(port)
+        } else {
+            Ok(())
+        }
     }
 
     fn cache_action(
@@ -147,6 +198,21 @@ impl System<'_> {
     ) -> Result<(), String> {
         let port = self.cache_receivers[&tx];
         match action {
+            cache::Action::Access => {
+                let now = self.queue.now();
+                let at = self.caches.get_mut(&port).unwrap().data_ready(now)?;
+                if at == now {
+                    let action = self
+                        .caches
+                        .get_mut(&port)
+                        .unwrap()
+                        .model
+                        .complete_access(tx);
+                    return self.cache_action(tx, action, 0, exit);
+                }
+                self.queue
+                    .schedule(at, COMPLETE, CacheEvent::Access(tx).into())
+            }
             cache::Action::Merged(leader) => {
                 let primary = &self.transactions[&leader].request;
                 let key = (primary.source, primary.id);
@@ -165,6 +231,14 @@ impl System<'_> {
                 let cache = self.caches.get_mut(&port).unwrap();
                 cache.transfers.insert(child, tx);
                 let now = self.queue.now();
+                let ready = if cache.model.writing_back(tx) {
+                    cache.data_ready(now)?
+                } else {
+                    now
+                };
+                let issue_at = ready
+                    .checked_add(delay)
+                    .ok_or("cache issue tick overflow")?;
                 self.transactions.insert(
                     child,
                     Transaction {
@@ -189,7 +263,7 @@ impl System<'_> {
                     },
                 );
                 self.queue
-                    .schedule_after(delay, SOURCE, CacheEvent::Issue(child).into())
+                    .schedule(issue_at, SOURCE, CacheEvent::Issue(child).into())
             }
             cache::Action::Respond(result) => {
                 self.transactions.get_mut(&tx).unwrap().result = Some(result);
@@ -281,9 +355,40 @@ impl System<'_> {
         for (tx, action) in action {
             self.cache_action(tx, action, 0, exit)?;
         }
+        self.retry_cache(port)
+    }
+
+    fn cache_access(&mut self, tx: usize) -> Result<(), String> {
+        let port = self.cache_receivers[&tx];
+        let action = self
+            .caches
+            .get_mut(&port)
+            .unwrap()
+            .model
+            .complete_access(tx);
+        self.cache_action(tx, action, 0, None)?;
+        self.retry_cache(port)
+    }
+
+    fn retry_cache(&mut self, port: SourceId) -> Result<(), String> {
         let stalled = std::mem::take(&mut self.caches.get_mut(&port).unwrap().stalled);
         for tx in stalled {
-            self.cache_lookup(tx)?;
+            let cache = self.caches.get_mut(&port).unwrap();
+            let now = self.queue.now();
+            let address = self.transactions[&tx].request.address;
+            let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
+                .contains(&address)
+            {
+                cache.tag_ready(now, true)?
+            } else {
+                now
+            };
+            if at > now {
+                self.queue
+                    .schedule(at, COMPLETE, CacheEvent::Lookup(tx).into())?;
+            } else {
+                self.cache_lookup(tx)?;
+            }
         }
         Ok(())
     }
@@ -294,7 +399,7 @@ impl System<'_> {
         tx: usize,
         exit: Option<u64>,
     ) -> Result<bool, String> {
-        let Some(cache) = self.caches.get(&port) else {
+        let Some(cache) = self.caches.get_mut(&port) else {
             return Ok(false);
         };
         let parent = *cache
@@ -302,19 +407,25 @@ impl System<'_> {
             .get(&tx)
             .ok_or_else(|| format!("{} received an unexpected response for {tx}", cache.name))?;
         let install = cache.model.waiting_for_fill(parent)
-            && cache.config.install_latency > 0
             && matches!(
                 self.transactions[&tx].result,
                 Some(ResponseResult::ReadData(_))
             );
-        let latency = cache.config.install_latency;
+        let ready = if install {
+            cache
+                .data_ready(self.queue.now())?
+                .checked_add(cache.config.install_latency)
+                .ok_or("cache install tick overflow")?
+        } else {
+            self.queue.now()
+        };
         self.transactions.get_mut(&tx).unwrap().delivered_at = Some(self.queue.now());
         if let Some(receiver) = self.cache_receivers.remove(&tx) {
             self.release_cache(receiver)?;
         }
-        if install {
-            self.queue.schedule_after(
-                latency,
+        if ready > self.queue.now() {
+            self.queue.schedule(
+                ready,
                 COMPLETE,
                 CacheEvent::Install {
                     child: tx,

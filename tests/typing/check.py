@@ -71,6 +71,10 @@ def main() -> None:
                 f"Expected diagnostics on lines {list(expected)}:\n{run.stdout}{run.stderr}"
             )
 
+        source = source.replace("period=Address(1000)", "period=Tick(1000)")
+        source = source.replace(
+            "issue_interval=Address(1000)", "issue_interval=Tick(1000)"
+        )
         corrected = source.replace("latency=Address(10)", "latency=Tick(10)")
         corrected = corrected.replace(
             "one.requests, two.requests", "one.requests, ram.input"

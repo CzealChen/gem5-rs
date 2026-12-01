@@ -23,6 +23,7 @@ fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
     bus.add_route(Route {
         base: 0,
         target: Target::FixedRam {
+            bandwidth: None,
             issue_interval: gem5rs::clock::Tick(0),
             size_bytes: 4096,
             latency: 1,

@@ -561,6 +561,7 @@ mod tests {
                     .add_route(Route {
                         base,
                         target: Target::FixedRam {
+                            bandwidth: None,
                             issue_interval: crate::clock::Tick(0),
                             size_bytes: 4096,
                             capacity: 1,
@@ -603,6 +604,7 @@ mod tests {
             .add_route(Route {
                 base: 0,
                 target: Target::FixedRam {
+                    bandwidth: None,
                     issue_interval: crate::clock::Tick(0),
                     size_bytes: 64,
                     latency,

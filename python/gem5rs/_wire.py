@@ -53,6 +53,10 @@ def _cache(value: object) -> CacheStatistics:
         _uint(r["reserved_way_stalls"]),
         _uint(r["writeback_full"]),
         _uint(r["writeback_conflicts"]),
+        _uint(r["tag_accesses"]),
+        _uint(r["data_accesses"]),
+        _uint(r["tag_wait_ticks"]),
+        _uint(r["data_wait_ticks"]),
     )
 
 

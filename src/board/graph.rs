@@ -56,6 +56,8 @@ enum Model {
     },
     FixedRam {
         #[serde(default)]
+        bandwidth: Option<memory::bandwidth::Bandwidth>,
+        #[serde(default)]
         issue_interval: u64,
         size_bytes: u64,
         latency: u64,
@@ -81,6 +83,8 @@ enum Model {
         latency: u64,
     },
     Interconnect {
+        #[serde(default)]
+        bandwidth: Option<memory::bandwidth::Bandwidth>,
         inputs: u64,
         ranges: Vec<Window>,
         priority: Vec<u64>,
@@ -512,6 +516,9 @@ impl Graph {
                 Model::Interconnect {
                     capacity: Some(_),
                     ..
+                } | Model::Interconnect {
+                    bandwidth: Some(_),
+                    ..
                 }
             ) || (0..self.nodes[id].port_count(Side::Output))
                 .any(|p| caches.contains_key(&outgoing[&(id, p)].0))
@@ -785,6 +792,7 @@ impl Graph {
                 priority,
                 capacity,
                 forward_latency,
+                bandwidth,
                 response_latency,
                 ..
             } = &self.nodes[node].model
@@ -846,6 +854,7 @@ impl Graph {
                 depth: depths[indices[&node]],
                 capacity,
                 offer_limits,
+                bandwidth: *bandwidth,
                 forward: *forward_latency,
                 response: *response_latency,
                 links,
@@ -1055,6 +1064,7 @@ impl Node {
         }
         let (base, size, target) = match self.model {
             Model::FixedRam {
+                bandwidth,
                 issue_interval,
                 size_bytes,
                 latency,
@@ -1063,6 +1073,7 @@ impl Node {
                 router_base,
                 size_bytes,
                 Target::FixedRam {
+                    bandwidth,
                     issue_interval: crate::clock::Tick(issue_interval),
                     size_bytes: ram_size(size_bytes)?,
                     latency,

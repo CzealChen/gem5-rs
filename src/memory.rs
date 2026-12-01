@@ -1,5 +1,6 @@
 //! Event-driven transactions shared by request sources and memory targets.
 
+pub mod bandwidth;
 pub mod cache;
 pub(crate) mod fabric;
 pub use fabric::InterconnectStats;
@@ -133,6 +134,7 @@ impl<S: Source + ?Sized> Source for &mut S {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     FixedRam {
+        bandwidth: Option<bandwidth::Bandwidth>,
         issue_interval: crate::clock::Tick,
         size_bytes: usize,
         latency: u64,

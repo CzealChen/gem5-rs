@@ -3,6 +3,8 @@ from typing import assert_type
 from gem5rs import (
     Address,
     AddressRange,
+    ArrayPorts,
+    Bandwidth,
     BlockingCore,
     BlockingCoreHandle,
     Board,
@@ -169,4 +171,20 @@ def shared_cache(board: Board, window: AddressRange) -> None:
     board.connect(bus.outputs[0], shared.input)
     board.connect(
         shared.requests, board.add(FixedRam(window.size_bytes, Tick(1), 1)).input
+    )
+
+
+def bandwidth_configuration() -> None:
+    rate = Bandwidth(bytes_per_cycle=16, period=Tick(1000))
+    FixedRam(4096, Tick(100), 4, bandwidth=rate)
+    Interconnect(1, [AddressRange(Address(0), 4096)], bandwidth=rate)
+
+
+def cache_array_configuration() -> None:
+    ports = ArrayPorts(ports=1, issue_interval=Tick(1000))
+    Cache(
+        AddressRange(Address(0), 4096),
+        tag_ports=ports,
+        data_ports=ports,
+        data_latency=Tick(1000),
     )
