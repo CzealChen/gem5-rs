@@ -11,3 +11,7 @@ check-p2: check-mvp check-spike check-am
 
 check-p2-baseline actual:
     python tools/check_p2_baseline.py tests/baselines/p2/microbench-test.json {{quote(actual)}}
+
+check-p3-memory:
+    maturin develop --release --locked
+    PYTHONPATH=tools python tests/e2e/p3_memory.py
