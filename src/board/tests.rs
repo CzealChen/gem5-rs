@@ -500,3 +500,90 @@ fn configuration_snapshot_rejects_invalid_latency_and_ambiguous_names() {
     board["nodes"][3]["name"] = json!("reader");
     assert!(super::Configuration::build(&board.to_string()).is_err());
 }
+
+fn shared_cache_board() -> Value {
+    let mut board = two_sources();
+    let cache = |name: &str| {
+        json!({"kind":"cache","name":name,"config":{
+        "start":0,"size_bytes":64,"line_bytes":16,"sets":2,"read_only":false,
+        "lookup_latency":2,"install_latency":0,"response_latency":0,"bypass_latency":0,"observe":[]}})
+    };
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    nodes[1] = traffic("peer", vec![read(0, 0)]);
+    nodes.extend([cache("first"), cache("second"), cache("shared")]);
+    board["connections"] = json!([
+        edge(0, 0, 4, 0),
+        edge(1, 0, 5, 0),
+        edge(4, 0, 2, 0),
+        edge(5, 0, 2, 1),
+        edge(2, 0, 6, 0),
+        edge(6, 0, 3, 0)
+    ]);
+    board
+}
+
+#[test]
+fn shared_cache_returns_each_fill_to_its_requester() {
+    let board = shared_cache_board();
+    let run = run_board(&board, 200);
+    assert_eq!(run["final_tick"], 16);
+    assert_eq!(run["caches"]["shared"]["misses"], 1);
+    assert_eq!(run["caches"]["shared"]["hits"], 1);
+    assert_eq!(run["caches"]["shared"]["rejected"], 1);
+    assert_eq!(run["transactions"][0]["source"], "peer");
+    assert_eq!(run["transactions"][1]["source"], "reader");
+}
+
+#[test]
+fn lower_eviction_preserves_dirty_upper_data_and_observation() {
+    let mut board = shared_cache_board();
+    board["nodes"][0]["operations"] = json!([write(0, 0, 77), read(40, 0)]);
+    board["nodes"][1]["operations"] = json!([read(20, 32)]);
+    board["nodes"][5]["config"]["read_only"] = json!(true);
+    board["nodes"][6]["config"]["observe"] = json!([0]);
+    let run = run_board(&board, 200);
+    assert_eq!(run["transactions"][2]["data"], json!([77]));
+    assert_eq!(run["observations"]["shared"], json!([[0, 0, 77]]));
+    assert_eq!(run["caches"]["shared"]["misses"], 2);
+    board["nodes"][0]["operations"] = json!([write(0, 0, 77), read(40, 32)]);
+    let run = run_board(&board, 200);
+    assert_eq!(run["caches"]["first"]["writebacks"], 1);
+    assert_eq!(run["observations"]["shared"], json!([[0, 77, 77]]));
+    let transfers = run["cache_transfers"].as_array().unwrap();
+    assert!(
+        transfers.iter().any(|t| t["source"] == "shared"
+            && t["parent_source"] == "first"
+            && t["kind"] == "write")
+    );
+    board["nodes"][6]["config"]["line_bytes"] = json!(32);
+    assert!(
+        validate(&board.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("line size")
+    );
+}
+
+#[test]
+fn cache_hierarchy_bypasses_device_reads_and_writes() {
+    let mut board = shared_cache_board();
+    board["nodes"][0]["operations"] = json!([write(0, 128, 65), read(20, 133)]);
+    board["nodes"][1]["operations"] = json!([]);
+    board["nodes"].as_array_mut().unwrap().extend([
+        json!({"kind":"interconnect","name":"devices","inputs":1,"priority":[0],"capacity":1,
+            "ranges":[{"start":0,"size_bytes":64},{"start":128,"size_bytes":32}]}),
+        json!({"kind":"simple_uart","name":"uart","addr":128,"size_bytes":32,"latency":3}),
+    ]);
+    board["nodes"][2]["capacity"] = json!(2);
+    board["nodes"][2]["ranges"][0]["size_bytes"] = json!(160);
+    let edges = board["connections"].as_array_mut().unwrap();
+    edges.pop();
+    edges.extend([edge(6, 0, 7, 0), edge(7, 0, 3, 0), edge(7, 1, 8, 0)]);
+    let run = run_board(&board, 200);
+    for name in ["first", "shared"] {
+        assert_eq!(run["caches"][name]["bypasses"], 2);
+        assert_eq!(run["caches"][name]["fill_bytes"], 0);
+    }
+    assert_eq!(run["console"].as_array().unwrap().len(), 1);
+    assert_eq!(run["transactions"][1]["fault"], "InvalidMmioAccess");
+}

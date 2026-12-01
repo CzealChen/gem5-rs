@@ -41,7 +41,11 @@ def load_report(path: Path) -> dict[str, object]:
         instances = record(snapshot["instances"])
         cpu = record(instances["cpu"])
         ram = record(instances["ram"])
-        caches = {name: v for name, v in instances.items() if record(v)["kind"] == "l1"}
+        caches = {
+            name: v
+            for name, v in instances.items()
+            if record(v)["kind"] in ("l1", "cache")
+        }
         value.update(
             configuration=value["platform"],
             ram_latency=ram["latency"],

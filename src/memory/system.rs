@@ -59,6 +59,7 @@ pub trait PrivateComponent {
 
 mod cache_port;
 use cache_port::PortCache;
+use fabric::Receiver;
 
 /// Private messages carry their own dispatch; the transport only schedules them.
 trait ModelEvent {
@@ -118,6 +119,8 @@ pub struct System<'a> {
     routes: BTreeMap<u64, Mounted<'a>>,
     transactions: BTreeMap<usize, Transaction>,
     caches: BTreeMap<SourceId, PortCache>,
+    cache_receivers: BTreeMap<usize, SourceId>,
+    completed_transfers: Vec<Transaction>,
     drain_budget: u64,
     region_start: Option<Layers>,
     region_layers: Vec<Layers>,
@@ -163,6 +166,8 @@ impl<'a> System<'a> {
             routes: BTreeMap::new(),
             transactions: BTreeMap::new(),
             caches: BTreeMap::new(),
+            cache_receivers: BTreeMap::new(),
+            completed_transfers: Vec::new(),
             drain_budget: 1_000_000,
             region_start: None,
             region_layers: Vec::new(),
@@ -228,16 +233,14 @@ impl<'a> System<'a> {
                 }
             });
         for tx in grants {
-            let record = self.transactions.get_mut(&tx).expect("live transaction");
-            if record.accepted_at.is_none() {
-                if self.stopping.is_some() {
-                    self.release_hop(hop)?;
-                    continue;
-                }
-                self.stats.accept(&record.request.operation);
-                record.accepted_at = Some(at);
-                self.in_flight += 1;
+            let record = &self.transactions[&tx];
+            if self.stopping.is_some() && record.accepted_at.is_none() && record.parent_id.is_none()
+            {
+                self.release_hop(hop)?;
+                continue;
             }
+            self.record_acceptance(tx, at);
+            let record = &self.transactions[&tx];
             let stats = &mut self.arbiters[hop].stats;
             stats.accepted += 1;
             if let Operation::Write { data } = &record.request.operation {
@@ -268,7 +271,7 @@ impl<'a> System<'a> {
             if !link.range.contains(&end) {
                 return Err(Fault::CrossesRoute);
             }
-            Ok(link.next)
+            Ok(link.receiver)
         });
         let stats = &mut self.arbiters[hop].stats;
         stats.forward_ticks = stats
@@ -277,8 +280,7 @@ impl<'a> System<'a> {
             .ok_or("interconnect forward tick counter overflow")?;
         self.arbiters[hop].stats.forwarded += u64::from(next.is_ok());
         match next {
-            Ok(Some(input)) => self.offer(input, tx),
-            Ok(None) => self.enqueue_target(tx, self.slot(req)),
+            Ok(receiver) => self.dispatch(receiver, tx),
             Err(fault) => self.accept(tx, Err(fault), 1),
         }
     }
@@ -520,11 +522,11 @@ impl<'a> System<'a> {
     }
 
     pub fn run(mut self, limits: RunLimits) -> Result<RunResult, String> {
-        if let Some(id) = self
-            .ranks
-            .keys()
-            .find(|id| !self.sources.contains_key(id) && !self.owners.contains_key(id))
-        {
+        if let Some(id) = self.ranks.keys().find(|id| {
+            !self.sources.contains_key(id)
+                && !self.owners.contains_key(id)
+                && !self.caches.contains_key(id)
+        }) {
             return Err(format!("request port for source {id} is unbound"));
         }
         for (_, (first, id)) in std::mem::take(&mut self.source_starts) {
@@ -625,7 +627,7 @@ impl<'a> System<'a> {
         };
         let mut observations = BTreeMap::new();
         if matches!(stop, StopReason::Idle | StopReason::Exit(0)) && self.in_flight == 0 {
-            for cache in self.caches.values() {
+            for (id, cache) in &self.caches {
                 let mut bytes = Vec::new();
                 for &address in &cache.config.observe {
                     let base = self.route(address, 1).map_err(|_| "unmapped observation")?;
@@ -636,7 +638,13 @@ impl<'a> System<'a> {
                     bytes.push((
                         address,
                         backing,
-                        cache.model.observe(address).unwrap_or(backing),
+                        self.network
+                            .observation_paths
+                            .get(id)
+                            .into_iter()
+                            .flatten()
+                            .find_map(|id| self.caches[id].model.observe(address))
+                            .unwrap_or(backing),
                     ));
                 }
                 observations.insert(cache.name.clone(), bytes);
@@ -679,6 +687,7 @@ impl<'a> System<'a> {
             events,
             stats: self.stats,
             transactions: self.transactions.into_values().collect(),
+            cache_transfers: self.completed_transfers,
         })
     }
 
@@ -700,6 +709,10 @@ impl<'a> System<'a> {
 
     fn slot(&self, request: &Request) -> Result<Slot, Fault> {
         let base = self.route(request.address, request.operation.size())?;
+        self.target_slot(base, request)
+    }
+
+    fn target_slot(&self, base: u64, request: &Request) -> Result<Slot, Fault> {
         let offset = (request.address - base) as usize;
         let lane = self.routes[&base].target.select_lane(offset, request)?;
         Ok(Slot { base, lane })
@@ -861,6 +874,7 @@ impl<'a> System<'a> {
             tx,
             Transaction {
                 parent_id: None,
+                parent_source: None,
                 request,
                 arrived_at: at,
                 attempts: Vec::new(),
@@ -882,10 +896,6 @@ impl<'a> System<'a> {
         };
         if record.withdrawn_at.is_some() {
             return Ok(());
-        }
-        let port = record.request.source;
-        if self.caches.contains_key(&port) {
-            return self.start_cache(tx);
         }
         self.issue(tx)
     }
@@ -922,10 +932,35 @@ impl<'a> System<'a> {
 
     fn issue(&mut self, tx: usize) -> Result<(), String> {
         let port = self.transactions[&tx].request.source;
-        if let Some(&input) = self.network.entries.get(&port) {
-            return self.offer(input, tx);
+        if let Some(&receiver) = self.network.entries.get(&port) {
+            self.dispatch(receiver, tx)
+        } else {
+            self.enqueue_target(tx, self.slot(&self.transactions[&tx].request))
         }
-        self.enqueue_target(tx, self.slot(&self.transactions[&tx].request))
+    }
+
+    fn dispatch(&mut self, receiver: Receiver, tx: usize) -> Result<(), String> {
+        let request = &self.transactions[&tx].request;
+        match receiver {
+            Receiver::Router(input) => self.offer(input, tx),
+            Receiver::Cache(id) => self.start_cache(tx, id),
+            Receiver::DirectRouter | Receiver::Target(_) => {
+                let slot = self
+                    .route(request.address, request.operation.size())
+                    .and_then(|base| {
+                        let connected = match receiver {
+                            Receiver::Target(target) => target == base,
+                            _ => self.network.direct_targets.contains(&base),
+                        };
+                        if connected {
+                            self.target_slot(base, request)
+                        } else {
+                            Err(Fault::Unmapped)
+                        }
+                    });
+                self.enqueue_target(tx, slot)
+            }
+        }
     }
 
     fn enqueue_target(&mut self, tx: usize, slot: Result<Slot, Fault>) -> Result<(), String> {
@@ -981,14 +1016,15 @@ impl<'a> System<'a> {
         let mut blocked = Vec::new();
         for tx in std::mem::take(&mut lane.pending) {
             let record = self.transactions.get_mut(&tx).expect("live transaction");
-            if self.stopping.is_some() && record.accepted_at.is_none() {
+            if self.stopping.is_some() && record.accepted_at.is_none() && record.parent_id.is_none()
+            {
                 self.ram_waiters.remove(&tx);
                 continue;
             }
             let retry = self.ram_waiters.contains(&tx);
             if !retry || retry_waiters {
                 route.stats.retries += u64::from(retry);
-                if self.network.direct.is_some() {
+                if self.network.enters_direct_router(record.request.source) {
                     self.direct_stats.retries += u64::from(retry);
                 }
                 self.stats.retries += u64::from(retry);
@@ -1030,9 +1066,13 @@ impl<'a> System<'a> {
         }
         for rejected in ready.into_values() {
             route.stats.rejected += rejected.len() as u64;
-            if self.network.direct.is_some() {
-                self.direct_stats.rejected += rejected.len() as u64;
-            }
+            self.direct_stats.rejected += rejected
+                .iter()
+                .filter(|tx| {
+                    self.network
+                        .enters_direct_router(self.transactions[tx].request.source)
+                })
+                .count() as u64;
             self.stats.rejected += rejected.len() as u64;
             blocked.extend(rejected);
         }
@@ -1058,6 +1098,17 @@ impl<'a> System<'a> {
         Ok(())
     }
 
+    fn record_acceptance(&mut self, tx: usize, at: u64) {
+        let record = self.transactions.get_mut(&tx).unwrap();
+        if record.accepted_at.is_none() {
+            record.accepted_at = Some(at);
+            if record.parent_id.is_none() {
+                self.stats.accept(&record.request.operation);
+                self.in_flight += 1;
+            }
+        }
+    }
+
     fn accept(&mut self, tx: usize, slot: Result<Slot, Fault>, latency: u64) -> Result<(), String> {
         let at = self.queue.now();
         let complete_at = at
@@ -1065,15 +1116,11 @@ impl<'a> System<'a> {
             .ok_or_else(|| format!("completion tick overflow at {at}"))?;
         self.queue
             .schedule(complete_at, COMPLETE, Event::Complete { tx, slot })?;
-        if self.transactions[&tx].accepted_at.is_none() {
-            self.stats.accept(&self.transactions[&tx].request.operation);
-            self.transactions
-                .get_mut(&tx)
-                .expect("live transaction")
-                .accepted_at = Some(at);
-            self.in_flight += 1;
-        }
-        if self.network.direct.is_some() {
+        self.record_acceptance(tx, at);
+        if self
+            .network
+            .enters_direct_router(self.transactions[&tx].request.source)
+        {
             self.direct_stats.accepted += 1;
             self.direct_stats.forwarded += 1;
             if let Operation::Write { data } = &self.transactions[&tx].request.operation {
@@ -1129,7 +1176,12 @@ impl<'a> System<'a> {
         record.result = Some(result);
         if self.paths.contains_key(&tx) {
             self.return_response(tx, exit)?;
-        } else if self.response_latency == 0 {
+        } else if self.response_latency == 0
+            || matches!(
+                self.network.entries.get(&record.request.source),
+                Some(Receiver::Target(_))
+            )
+        {
             self.direct_response(at, tx, exit)?;
         } else {
             self.queue.schedule_after(
@@ -1145,7 +1197,10 @@ impl<'a> System<'a> {
     }
 
     fn direct_response(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        if self.network.direct.is_some() {
+        if self
+            .network
+            .enters_direct_router(self.transactions[&tx].request.source)
+        {
             let record = &self.transactions[&tx];
             self.direct_stats.responses += 1;
             self.direct_stats.round_trip_ticks = self
@@ -1188,10 +1243,6 @@ impl<'a> System<'a> {
             id: record.request.id,
             result: record.result.clone().unwrap(),
         };
-        let port = response.source;
-        let accepted_at = record
-            .accepted_at
-            .expect("response to an accepted transaction");
         let owner = self
             .owners
             .get(&response.source)
@@ -1216,8 +1267,8 @@ impl<'a> System<'a> {
         } else {
             self.notify(owner, SourceEvent::Response(response))?;
         }
-        if self.caches.contains_key(&port) {
-            self.release_cache(port, accepted_at)?;
+        if let Some(receiver) = self.cache_receivers.remove(&tx) {
+            self.release_cache(receiver)?;
         }
         Ok(())
     }
@@ -1280,12 +1331,12 @@ mod tests {
             offer_limits: vec![1],
             links: vec![fabric::Link {
                 range: 0..16,
-                next: None,
+                receiver: Receiver::Target(0),
             }],
         });
         network
             .entries
-            .insert(1, fabric::Ingress { hop: 0, rank: 0 });
+            .insert(1, Receiver::Router(fabric::Ingress { hop: 0, rank: 0 }));
         let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
         system
             .add_route(Route {

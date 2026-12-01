@@ -120,7 +120,7 @@ DEFAULT_LINE_BYTES = 32
 
 
 @dataclass(frozen=True, slots=True)
-class L1Cache:
+class Cache:
     coverage: AddressRange
     read_only: bool = False
     line_bytes: int = DEFAULT_LINE_BYTES
@@ -130,6 +130,9 @@ class L1Cache:
     bypass_latency: Tick = Tick(0)
     install_latency: Tick = Tick(0)
     observe: Sequence[Address] = ()
+
+
+L1Cache = Cache
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +292,7 @@ class Transaction:
     delivered_at: Tick | None
     data: bytes | None
     fault: str | None
+    parent_source: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +401,7 @@ class RunResult:
     outstanding: int = 0
     drain_complete: bool = True
     failure: RunFailure | None = None
+    cache_transfers: tuple[Transaction, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

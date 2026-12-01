@@ -9,6 +9,7 @@ from . import _native
 from ._types import (
     BlockingCore,
     BlockingCoreHandle,
+    Cache,
     CacheHandle,
     DualBankRam,
     Exit,
@@ -19,7 +20,6 @@ from ._types import (
     InterconnectHandle,
     InterruptIn,
     InterruptOut,
-    L1Cache,
     MachineTimer,
     Read,
     RequestorHandle,
@@ -39,7 +39,7 @@ from ._wire import decode_result
 
 type _Model = (
     Traffic
-    | L1Cache
+    | Cache
     | FixedRam
     | DualBankRam
     | Exit
@@ -80,9 +80,9 @@ def _operation(operation: Read | Write) -> dict[str, object]:
 
 def _node(model: _Model) -> dict[str, object]:
     match model:
-        case L1Cache():
+        case Cache():
             return {
-                "kind": "l1",
+                "kind": "cache",
                 "config": {
                     "start": model.coverage.start,
                     "size_bytes": model.coverage.size_bytes,
@@ -181,7 +181,7 @@ class Board:
         self._interrupt_connections: list[dict[str, dict[str, int]]] = []
 
     @overload
-    def add(self, model: L1Cache, *, name: str | None = None) -> CacheHandle: ...
+    def add(self, model: Cache, *, name: str | None = None) -> CacheHandle: ...
 
     @overload
     def add(self, model: Traffic, *, name: str | None = None) -> RequestorHandle: ...
@@ -219,7 +219,7 @@ class Board:
         node["name"] = f"{node['kind']}[{index}]" if name is None else name
         graph_id = self._graph_id
         handle: _Handle
-        if isinstance(model, L1Cache):
+        if isinstance(model, Cache):
             handle = CacheHandle(
                 TargetIn(graph_id, index, 0), RequestOut(graph_id, index, 0)
             )

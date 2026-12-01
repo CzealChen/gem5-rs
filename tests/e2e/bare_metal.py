@@ -10,6 +10,7 @@ from gem5rs import (
     AddressRange,
     BlockingCore,
     Board,
+    Cache,
     Exit,
     FiveStageCore,
     FixedRam,
@@ -50,6 +51,7 @@ def build(
     competing_read: Tick | None = None,
     network: bool = False,
     l1: bool = False,
+    l2: bool = False,
 ) -> Machine:
     board = Board()
     stack = Address(RAM_BASE + RAM_SIZE - 16)
@@ -78,7 +80,12 @@ def build(
         if competing_read is not None:
             traffic = board.add(Traffic([Read(competing_read, Address(RAM_BASE), 1)]))
             board.connect(traffic.requests, router.inputs[-1])
-        board.connect(router.outputs[0], ram.input)
+        if l2:
+            shared = board.add(Cache(ram_window, sets=2), name="l2")
+            board.connect(router.outputs[0], shared.input)
+            board.connect(shared.requests, ram.input)
+        else:
+            board.connect(router.outputs[0], ram.input)
     for index, (output, ingress) in enumerate(
         zip(outputs, router.inputs[: len(outputs)], strict=True)
     ):
@@ -388,6 +395,38 @@ def main() -> None:
     parser.add_argument("elf_dir", type=Path)
     directory: object = parser.parse_args().elf_dir
     assert isinstance(directory, Path)
+    for core in (False, True):
+        for workload in ("rv64i", "ifetch_squash"):
+            path = directory / f"{workload}.elf"
+            hierarchy = build(
+                path.read_bytes(),
+                Tick(7),
+                Tick(1),
+                five_stage=core,
+                icache_sets=1,
+                l1=True,
+                l2=True,
+            )
+            run = hierarchy.run(LIMIT)
+            assert run.stop_reason == StopReason.EXIT and run.drain_complete
+            assert compare_trace(run_spike(path), architectural_trace(run)) is None
+            assert run.caches["l2"].misses and run.caches["d"].bypasses
+            assert run == hierarchy.run(LIMIT)
+            if workload == "rv64i":
+                parents = {
+                    tx.parent_source for tx in run.cache_transfers if tx.source == "l2"
+                }
+                assert parents == {"i", "d"}
+            elif core:
+                jump = next(
+                    c
+                    for c in run.commits
+                    if c.pc % 32 == 28 and c.instruction & 127 == 0x6F
+                )
+                wrong = next(tx for tx in run.transactions if tx.addr == jump.pc + 4)
+                assert wrong.accepted_at is not None and wrong.delivered_at is not None
+                assert wrong.accepted_at < jump.at <= wrong.delivered_at
+                assert all(c.pc != wrong.addr for c in run.commits)
     check_pipeline(directory)
     check_cache_probes(directory)
     check_cpu_errors()

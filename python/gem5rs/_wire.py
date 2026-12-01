@@ -114,6 +114,9 @@ def _transaction(value: object) -> Transaction:
     data = tx["data"]
     fault = tx["fault"]
     return Transaction(
+        parent_source=None
+        if tx.get("parent_source") is None
+        else _text(tx["parent_source"]),
         parent_id=None if tx["parent_id"] is None else _uint(tx["parent_id"]),
         withdrawn_at=None
         if tx["withdrawn_at"] is None
@@ -241,6 +244,9 @@ def decode_result(payload: str) -> RunResult:
         final_tick=Tick(_uint(result["final_tick"])),
         exit_code=None if exit_code is None else _uint(exit_code),
         fault=_fault(result["fault"]),
+        cache_transfers=tuple(
+            _transaction(tx) for tx in _items(result["cache_transfers"])
+        ),
         transactions=tuple(_transaction(tx) for tx in _items(result["transactions"])),
         commits=tuple(_commit(step) for step in _items(result["commits"])),
         stats=_statistics(result["stats"]),

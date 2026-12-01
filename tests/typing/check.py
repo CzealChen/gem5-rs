@@ -113,6 +113,9 @@ def main() -> None:
         corrected = corrected.replace(
             "pipeline.timer_interrupt", "core.timer_interrupt"
         )
+        corrected = corrected.replace(
+            "up.outputs[0], shared.requests", "up.outputs[0], shared.input"
+        )
         case.write_text(corrected, encoding="utf-8")
         _check_clean(_mypy(mypy, interpreter, case))
 

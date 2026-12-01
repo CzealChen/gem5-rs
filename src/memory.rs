@@ -205,6 +205,7 @@ pub enum StopReason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transaction {
     pub parent_id: Option<u64>,
+    pub parent_source: Option<SourceId>,
     pub request: Request,
     pub arrived_at: u64,
     /// Ticks at which this transaction competed for acceptance.
@@ -292,6 +293,7 @@ pub struct RunResult {
     pub tick: u64,
     pub events: u64,
     pub transactions: Vec<Transaction>,
+    pub cache_transfers: Vec<Transaction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

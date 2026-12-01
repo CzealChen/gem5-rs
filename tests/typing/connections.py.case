@@ -1,4 +1,4 @@
-from gem5rs import FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -36,3 +36,6 @@ def assemble() -> None:
     board.connect(pipeline.daccess, cache.input)
     pipeline_mode = board.add(FiveStageCore(b"", Address(4096), machine_mode=True))  # error: Argument "machine_mode" to "FiveStageCore" has incompatible type "Literal[True]"; expected "Literal[False]"  [arg-type]
     board.connect_interrupt(timer.interrupt, pipeline.timer_interrupt)  # error: "FiveStageCoreHandle" has no attribute "timer_interrupt"  [attr-defined]
+
+    shared = board.add(Cache(AddressRange(Address(0), 64)))
+    board.connect(up.outputs[0], shared.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]

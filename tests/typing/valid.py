@@ -6,6 +6,7 @@ from gem5rs import (
     BlockingCore,
     BlockingCoreHandle,
     Board,
+    Cache,
     Commit,
     CpuStatistics,
     DifftestStatistics,
@@ -150,3 +151,14 @@ def pipeline_cache_ports(board: Board, elf: bytes) -> None:
 
 def configuration_snapshot(board: Board) -> dict[str, object]:
     return board.build().snapshot()
+
+
+def shared_cache(board: Board, window: AddressRange) -> None:
+    private = board.add(Cache(window))
+    bus = board.add(Interconnect(1, [window]))
+    shared = board.add(Cache(window))
+    board.connect(private.requests, bus.inputs[0])
+    board.connect(bus.outputs[0], shared.input)
+    board.connect(
+        shared.requests, board.add(FixedRam(window.size_bytes, Tick(1), 1)).input
+    )

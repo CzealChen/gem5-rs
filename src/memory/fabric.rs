@@ -1,6 +1,6 @@
 //! Request arbitration for one bounded interconnect. Ingress lists reference
 //! offers owned by the adjacent senders. Only grants reserve a forwarding slot.
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 
 #[derive(Clone, Copy)]
@@ -9,10 +9,18 @@ pub(crate) struct Ingress {
     pub rank: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Receiver {
+    Router(Ingress),
+    DirectRouter,
+    Cache(usize),
+    Target(u64),
+}
+
 #[derive(Clone)]
 pub(crate) struct Link {
     pub range: Range<u64>,
-    pub next: Option<Ingress>,
+    pub receiver: Receiver,
 }
 
 #[derive(Clone)]
@@ -29,8 +37,16 @@ pub(crate) struct Hop {
 #[derive(Clone, Default)]
 pub(crate) struct Network {
     pub direct: Option<String>,
+    pub direct_targets: BTreeSet<u64>,
+    pub observation_paths: BTreeMap<usize, Vec<usize>>,
     pub hops: Vec<Hop>,
-    pub entries: BTreeMap<usize, Ingress>,
+    pub entries: BTreeMap<usize, Receiver>,
+}
+
+impl Network {
+    pub fn enters_direct_router(&self, port: usize) -> bool {
+        matches!(self.entries.get(&port), Some(Receiver::DirectRouter))
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize)]

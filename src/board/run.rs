@@ -72,6 +72,8 @@ struct Stats {
 #[derive(Serialize)]
 struct Transaction<'a> {
     parent_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_source: Option<&'a str>,
     withdrawn_at: Option<u64>,
     id: u64,
     source: &'a str,
@@ -147,15 +149,7 @@ pub(super) fn run(
         .with_drain_budget(drain_events)
         .with_trace(trace);
     for (port, (name, cfg)) in &plan.caches {
-        let owner = plan
-            .sources
-            .iter()
-            .find(|s| s.id == *port || s.data_port == Some(*port))
-            .expect("validated cache owner");
-        let offers = match &owner.source {
-            Source::Traffic(ops) => ops.len(),
-            Source::Core { .. } => 1,
-        };
+        let offers = plan.cache_offer_limits[port];
         machine.add_cache(*port, name.clone(), cfg.clone(), offers)?;
     }
     for mount in &plan.routes {
@@ -201,6 +195,11 @@ pub(super) fn run(
                 .chain(req.data_port)
                 .map(|id| (id, req.name.as_str()))
         })
+        .chain(
+            plan.caches
+                .iter()
+                .map(|(id, (name, _))| (*id, name.as_str())),
+        )
         .collect::<BTreeMap<_, _>>();
     let mut core_source = cpu.as_deref_mut();
     for req in &plan.sources {
@@ -316,36 +315,37 @@ fn encode(
     };
     let mut records: Vec<_> = result.transactions.iter().collect();
     records.sort_by_key(|tx| (tx.delivery_order.is_none(), tx.delivery_order));
-    let transactions = records
-        .into_iter()
-        .map(|tx| {
-            let (kind, size_bytes) = match &tx.request.operation {
-                memory::Operation::Fetch { size } => (AccessKind::Fetch, *size),
-                memory::Operation::Read { size } => (AccessKind::Read, *size),
-                memory::Operation::Write { data } => (AccessKind::Write, data.len()),
-            };
-            let (data, fault) = match &tx.result {
-                Some(memory::ResponseResult::ReadData(bytes)) => (Some(bytes.as_slice()), None),
-                Some(memory::ResponseResult::Fault(fault)) => (None, Some(*fault)),
-                _ => (None, None),
-            };
-            Transaction {
-                parent_id: tx.parent_id,
-                withdrawn_at: tx.withdrawn_at,
-                id: tx.request.id,
-                source: names[&tx.request.source],
-                addr: tx.request.address,
-                kind,
-                size_bytes,
-                state: tx.state(),
-                accepted_at: tx.accepted_at,
-                completed_at: tx.completed_at,
-                delivered_at: tx.delivered_at,
-                data,
-                fault,
-            }
-        })
-        .collect();
+    let encode = |tx| {
+        let tx: &memory::Transaction = tx;
+        let (kind, size_bytes) = match &tx.request.operation {
+            memory::Operation::Fetch { size } => (AccessKind::Fetch, *size),
+            memory::Operation::Read { size } => (AccessKind::Read, *size),
+            memory::Operation::Write { data } => (AccessKind::Write, data.len()),
+        };
+        let (data, fault) = match &tx.result {
+            Some(memory::ResponseResult::ReadData(bytes)) => (Some(bytes.as_slice()), None),
+            Some(memory::ResponseResult::Fault(fault)) => (None, Some(*fault)),
+            _ => (None, None),
+        };
+        Transaction {
+            parent_id: tx.parent_id,
+            parent_source: tx.parent_source.map(|id| names[&id]),
+            withdrawn_at: tx.withdrawn_at,
+            id: tx.request.id,
+            source: names[&tx.request.source],
+            addr: tx.request.address,
+            kind,
+            size_bytes,
+            state: tx.state(),
+            accepted_at: tx.accepted_at,
+            completed_at: tx.completed_at,
+            delivered_at: tx.delivered_at,
+            data,
+            fault,
+        }
+    };
+    let transactions = records.into_iter().map(encode).collect();
+    let cache_transfers = result.cache_transfers.iter().map(encode).collect();
     let (stop_reason, exit_code, fault) = match &result.stop {
         memory::StopReason::SimulationError => (Stop::SimulationError, None, None),
         memory::StopReason::Idle => (Stop::Idle, None, None),
@@ -392,6 +392,7 @@ fn encode(
         exit_code,
         fault,
         transactions,
+        cache_transfers,
         commits: if trace { commits } else { &[] },
         stats,
         console,
@@ -442,6 +443,7 @@ struct Report<'a> {
     exit_code: Option<u64>,
     fault: Option<Fault<'a>>,
     transactions: Vec<Transaction<'a>>,
+    cache_transfers: Vec<Transaction<'a>>,
     commits: &'a [crate::cpu::Commit],
     stats: Stats,
     console: Vec<crate::console::Byte>,

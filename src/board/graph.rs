@@ -1,5 +1,6 @@
 use super::{ConfigError, ContextSnafu, DecodeSnafu, ImageSnafu};
 use crate::{elf, memory};
+use memory::fabric::Receiver;
 use serde::Deserialize;
 use serde_json::value::Value;
 use snafu::ResultExt;
@@ -30,7 +31,8 @@ struct Node {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Model {
-    L1 {
+    #[serde(alias = "l1")]
+    Cache {
         config: memory::cache::Config,
     },
     Traffic {
@@ -130,6 +132,7 @@ pub(super) struct Plan {
     pub caches: BTreeMap<usize, (String, memory::cache::Config)>,
     pub sources: Vec<Requestor>,
     pub port_order: Vec<usize>,
+    pub cache_offer_limits: BTreeMap<usize, usize>,
     pub response_latency: u64,
     pub network: memory::fabric::Network,
     pub routes: Vec<Mount>,
@@ -277,7 +280,7 @@ impl Graph {
             let mut model = serde_json::to_value(&node.model).context(DecodeSnafu {
                 location: "configuration snapshot",
             })?;
-            if let Model::L1 { config } = &node.model {
+            if let Model::Cache { config } = &node.model {
                 model["capacity_bytes"] = config
                     .line_bytes
                     .checked_mul(config.sets)
@@ -318,6 +321,9 @@ impl Graph {
             if let Some(port) = source.data_port {
                 port_names.insert(port, self.nodes[source.id].port(Side::Output, 1));
             }
+        }
+        for (id, (name, _)) in &plan.caches {
+            port_names.insert(*id, format!("{name}.requests"));
         }
         let port_order: Vec<_> = plan
             .port_order
@@ -360,7 +366,6 @@ impl Graph {
             }
         }
 
-        let mut routers = Vec::new();
         let mut requestors = Vec::new();
         for (id, node) in self.nodes.iter().enumerate() {
             if let Model::Interconnect {
@@ -383,7 +388,6 @@ impl Graph {
                         "positive forward latency requires finite interconnect capacity".into(),
                     );
                 }
-                routers.push(id);
             } else if node.is_requestor() {
                 requestors.push(id);
             }
@@ -401,12 +405,8 @@ impl Graph {
 
         let mut caches = BTreeMap::new();
         for (id, node) in self.nodes.iter().enumerate() {
-            if let Model::L1 { config } = &node.model {
+            if let Model::Cache { config } = &node.model {
                 let src = incoming[&(id, 0)];
-                let dst = outgoing[&(id, 0)];
-                if !self.nodes[src.0].is_requestor() || requestors.len() != 1 {
-                    return Err("L1 needs a dedicated source port and a single data owner".into());
-                }
                 if matches!(self.nodes[src.0].model, Model::Core { .. })
                     && (self.nodes[src.0].port_count(Side::Output) != 2
                         || config.read_only != (src.1 == 0))
@@ -423,144 +423,227 @@ impl Graph {
                 {
                     return Err("invalid L1 geometry, line alignment or lookup latency".into());
                 }
-                outgoing.insert(src, dst);
-                incoming.insert(dst, src);
-                let port = if src.1 == 0 {
-                    src.0
-                } else {
-                    self.nodes.len() + src.0
-                };
-                if caches.values().any(|(name, _)| name == &node.name) {
-                    return Err("duplicate L1 name".into());
-                }
-                caches.insert(port, (node.name.clone(), config.clone()));
+                caches.insert(id, (node.name.clone(), config.clone()));
             }
         }
+        let mut indegree = vec![0; self.nodes.len()];
+        for (node, _) in outgoing.values() {
+            indegree[*node] += 1;
+        }
+        let mut ready: Vec<_> = (0..self.nodes.len())
+            .filter(|&id| indegree[id] == 0)
+            .collect();
+        let mut ordered = Vec::new();
+        while let Some(id) = ready.pop() {
+            ordered.push(id);
+            for output in 0..self.nodes[id].port_count(Side::Output) {
+                let next = outgoing[&(id, output)].0;
+                indegree[next] -= 1;
+                if indegree[next] == 0 {
+                    ready.push(next);
+                }
+            }
+        }
+        if ordered.len() != self.nodes.len() {
+            return Err("interconnect or cache request cycle".into());
+        }
+        let routers: Vec<_> = ordered
+            .iter()
+            .copied()
+            .filter(|&id| matches!(self.nodes[id].model, Model::Interconnect { .. }))
+            .collect();
+        let mut sender_limits = vec![0usize; self.nodes.len()];
+        let mut cache_offer_limits = BTreeMap::new();
+        for &id in &ordered {
+            sender_limits[id] = match &self.nodes[id].model {
+                Model::Core { .. } => 1,
+                Model::Traffic { operations } => operations.len(),
+                Model::Cache { .. } => {
+                    cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
+                    1
+                }
+                Model::Interconnect {
+                    capacity, inputs, ..
+                } => capacity.unwrap_or_else(|| {
+                    (0..*inputs)
+                        .map(|p| sender_limits[incoming[&(id, p)].0])
+                        .sum()
+                }),
+                _ => 0,
+            };
+        }
+        if routers.is_empty()
+            && let [first, second, ..] = requestors.as_slice()
+        {
+            return Err(format!(
+                "{} and {}: multiple requestors must connect through a shared router",
+                self.label((*first, 0), Side::Output),
+                self.label((*second, 0), Side::Output)
+            )
+            .into());
+        }
         let mut routes = Vec::new();
+        let mut mounted = BTreeMap::new();
+        for (id, node) in self.nodes.iter().enumerate() {
+            if node.port_count(Side::Output) != 0 {
+                continue;
+            }
+            let mut upstream = incoming[&(id, 0)];
+            while caches.contains_key(&upstream.0) {
+                upstream = incoming[&(upstream.0, 0)];
+            }
+            let label = self.label(upstream, Side::Output);
+            let window = match &self.nodes[upstream.0].model {
+                Model::Interconnect { ranges, .. } => {
+                    Some((&ranges[upstream.1 as usize], label.as_str()))
+                }
+                _ => None,
+            };
+            mounted.insert(id, routes.len());
+            routes.push(node.mount(window)?);
+        }
+        let mut physical: Vec<_> = routes.iter().map(|m| &m.range).collect();
+        physical.sort_by_key(|r| r.start);
+        if physical.windows(2).any(|w| w[0].end > w[1].start) {
+            return Err("overlapping physical target windows".into());
+        }
+        let output_id = |(id, port): Port| if port == 0 { id } else { self.nodes.len() + id };
+        let mut senders = requestors.clone();
+        senders.extend(caches.keys().copied());
+        senders.sort_by_key(|&id| &self.nodes[id].name);
         let mut port_order = Vec::new();
         let mut response_latency = 0;
         let mut network = memory::fabric::Network::default();
-        if routers.iter().any(|&r| {
+        let buffered = routers.iter().any(|&id| {
             matches!(
-                self.nodes[r].model,
+                self.nodes[id].model,
                 Model::Interconnect {
                     capacity: Some(_),
                     ..
                 }
-            )
-        }) {
-            network = self.network(&routers, &outgoing, &incoming, &requestors, &mut routes)?;
-            requestors.sort_by_key(|&id| (&self.nodes[id].name, id));
-            for &id in &requestors {
-                port_order.push(id);
-                if self.nodes[id].port_count(Side::Output) == 2 {
-                    port_order.push(self.nodes.len() + id);
-                }
-            }
+            ) || (0..self.nodes[id].port_count(Side::Output))
+                .any(|p| caches.contains_key(&outgoing[&(id, p)].0))
+        });
+        if buffered {
+            network = self.network(&routers, &outgoing, &incoming, &senders, &sender_limits)?;
         } else if routers.len() > 1 {
             return Err("use finite-capacity Interconnect for multi-hop boards".into());
         } else if let Some(&rid) = routers.first() {
-            let router = &self.nodes[rid];
             let Model::Interconnect {
-                ranges,
                 priority,
                 response_latency: latency,
                 ..
-            } = &router.model
+            } = &self.nodes[rid].model
             else {
                 unreachable!()
             };
-            network.direct = Some(router.name.clone());
+            network.direct = Some(self.nodes[rid].name.clone());
             response_latency = *latency;
-            for &id in &requestors {
-                for port in 0..self.nodes[id].port_count(Side::Output) {
-                    let dst = outgoing[&(id, port)];
-                    if dst.0 != rid {
-                        return Err(ConfigError::from(format!(
-                            "{} connects to {}; all requestors on this board must enter {}",
-                            self.nodes[id].port(Side::Output, port),
-                            self.label(dst, Side::Input),
-                            router.name
-                        )));
-                    }
-                }
+            network.direct_targets.extend(
+                (0..self.nodes[rid].port_count(Side::Output))
+                    .map(|p| routes[mounted[&outgoing[&(rid, p)].0]].range.start),
+            );
+            for input in priority {
+                port_order.push(output_id(incoming[&(rid, *input)]));
             }
-            requestors.clear();
-            for index in priority {
-                let (node, port) = incoming[&(rid, *index)];
-                if port == 0 {
-                    requestors.push(node);
-                    port_order.push(node);
-                } else {
-                    port_order.push(self.nodes.len() + node);
-                }
-            }
-            for (index, window) in ranges.iter().enumerate() {
-                let dst = outgoing[&(rid, index as u64)];
-                let label = router.port(Side::Output, index as u64);
-                let target = &self.nodes[dst.0];
-                if dst.0 == rid {
-                    return Err(ConfigError::from(format!(
-                        "{label} connects to {}; router outputs must connect to targets",
-                        target.port(Side::Input, dst.1)
-                    )));
-                }
-                routes.push(target.mount(Some((window, &label)))?);
-            }
-        } else if let Some(&id) = requestors.first() {
-            if let Some(&other) = requestors.get(1) {
-                return Err(ConfigError::from(format!(
-                    "{} and {}: multiple requestors must connect through a shared router",
-                    self.nodes[id].port(Side::Output, 0),
-                    self.nodes[other].port(Side::Output, 0)
-                )));
-            }
-            if self.nodes[id].port_count(Side::Output) > 1 {
-                return Err("split request ports must enter a shared router".into());
-            }
-            port_order.push(id);
-            routes.push(self.nodes[outgoing[&(id, 0)].0].mount(None)?);
+        } else if requestors
+            .iter()
+            .any(|&id| self.nodes[id].port_count(Side::Output) > 1)
+        {
+            return Err("multiple request ports must enter a shared router".into());
         }
-
-        for (&port, (_, cfg)) in &caches {
-            let range = address_range(cfg.start, cfg.size_bytes)?;
-            if !routes.iter().any(|mount| {
-                matches!(
-                    mount.target,
-                    MountTarget::Memory(memory::Route {
-                        target: memory::Target::FixedRam { .. } | memory::Target::BankedRam { .. },
-                        ..
-                    })
-                ) && mount.range.start.is_multiple_of(cfg.line_bytes as u64)
-                    && mount.range.start <= range.start
-                    && range.end <= mount.range.end
-            }) {
-                return Err("L1 coverage must lie entirely in one RAM target".into());
+        for id in senders {
+            for port in 0..self.nodes[id].port_count(Side::Output) {
+                let sender = output_id((id, port));
+                if !port_order.contains(&sender) {
+                    port_order.push(sender);
+                }
+                let dst = outgoing[&(id, port)].0;
+                if caches.contains_key(&dst) {
+                    network.entries.insert(sender, Receiver::Cache(dst));
+                } else if let Some(index) = mounted.get(&dst) {
+                    network
+                        .entries
+                        .insert(sender, Receiver::Target(routes[*index].range.start));
+                } else if network.direct.is_some() {
+                    network.entries.insert(sender, Receiver::DirectRouter);
+                }
             }
-            let src = if port >= self.nodes.len() {
-                (port - self.nodes.len(), 1)
-            } else {
-                (port, 0)
-            };
-            let mut downstream = outgoing[&src].0;
-            while let Model::Interconnect { ranges, .. } = &self.nodes[downstream].model {
-                let output = ranges
-                    .iter()
-                    .position(|w| {
-                        w.start <= range.start
-                            && w.start
-                                .checked_add(w.size_bytes)
-                                .is_some_and(|end| range.end <= end)
-                    })
-                    .ok_or("L1 line coverage is unreachable along its downstream path")?;
-                downstream = outgoing[&(downstream, output as u64)].0;
+        }
+        let mut paths = BTreeMap::new();
+        for (&id, (_, cfg)) in &caches {
+            let range = address_range(cfg.start, cfg.size_bytes)?;
+            let mut path = vec![id];
+            let mut downstream = outgoing[&(id, 0)].0;
+            loop {
+                match &self.nodes[downstream].model {
+                    Model::Interconnect { ranges, .. } => {
+                        let port = ranges.iter().position(|w| w.start <= range.start && w.start.checked_add(w.size_bytes).is_some_and(|end| range.end <= end))
+                            .ok_or("cache coverage must lie entirely in one RAM target along its downstream path")?;
+                        downstream = outgoing[&(downstream, port as u64)].0;
+                    }
+                    Model::Cache { config } => {
+                        if cfg.line_bytes != config.line_bytes
+                            || (!cfg.read_only && config.read_only)
+                        {
+                            return Err(
+                                "incompatible downstream cache line size or write permission"
+                                    .into(),
+                            );
+                        }
+                        path.push(downstream);
+                        downstream = outgoing[&(downstream, 0)].0;
+                    }
+                    _ => break,
+                }
+            }
+            let mount = &routes[mounted[&downstream]];
+            if !matches!(
+                mount.target,
+                MountTarget::Memory(memory::Route {
+                    target: memory::Target::FixedRam { .. } | memory::Target::BankedRam { .. },
+                    ..
+                })
+            ) || mount.range.start > range.start
+                || mount.range.end < range.end
+                || !mount.range.start.is_multiple_of(cfg.line_bytes as u64)
+            {
+                return Err("cache coverage must lie entirely in one RAM target".into());
             }
             if cfg.read_only && !cfg.observe.is_empty() {
                 return Err("coherent observation requires a data path".into());
             }
             if cfg.observe.iter().any(|a| !range.contains(a)) {
-                return Err("observation outside L1 RAM coverage".into());
+                return Err("observation outside cache RAM coverage".into());
             }
+            paths.insert(id, path);
+        }
+        for (&id, (_, cfg)) in &caches {
+            if cfg.observe.is_empty() {
+                continue;
+            }
+            let ancestors: Vec<_> = ordered
+                .iter()
+                .copied()
+                .filter(|other| {
+                    *other != id
+                        && caches.get(other).is_some_and(|(_, c)| !c.read_only)
+                        && paths[other].contains(&id)
+                })
+                .collect();
+            if ancestors
+                .windows(2)
+                .any(|pair| !paths[&pair[0]].contains(&pair[1]))
+            {
+                return Err("coherent observation requires one writable cache path".into());
+            }
+            network.observation_paths.insert(
+                id,
+                ancestors
+                    .into_iter()
+                    .chain(paths[&id].iter().copied())
+                    .collect(),
+            );
         }
         let mut has_core = false;
         let sources = requestors
@@ -646,6 +729,7 @@ impl Graph {
         }
         Ok(Plan {
             caches,
+            cache_offer_limits,
             network,
             response_latency,
             sources,
@@ -660,7 +744,7 @@ impl Graph {
         outgoing: &BTreeMap<Port, Port>,
         incoming: &BTreeMap<Port, Port>,
         sources: &[usize],
-        mounts: &mut Vec<Mount>,
+        sender_limits: &[usize],
     ) -> Result<memory::fabric::Network, ConfigError> {
         use memory::fabric::{Hop, Ingress, Link, Network};
         let indices: BTreeMap<_, _> = routers
@@ -683,17 +767,20 @@ impl Graph {
         let mut net = Network::default();
         for &node in sources {
             for port in 0..self.nodes[node].port_count(Side::Output) {
+                if !indices.contains_key(&outgoing[&(node, port)].0) {
+                    continue;
+                }
                 net.entries.insert(
                     if port == 0 {
                         node
                     } else {
                         self.nodes.len() + node
                     },
-                    ingress(outgoing[&(node, port)])?,
+                    Receiver::Router(ingress(outgoing[&(node, port)])?),
                 );
             }
         }
-        let mut indegree = vec![0; routers.len()];
+        let mut depths = vec![0; routers.len()];
         let mut names = std::collections::BTreeSet::new();
         for &node in routers {
             if !names.insert(&self.nodes[node].name) {
@@ -712,19 +799,30 @@ impl Graph {
             else {
                 unreachable!()
             };
-            let capacity = capacity
-                .filter(|&c| c > 0)
-                .ok_or("each interconnect in a buffered network needs positive capacity")?;
+            let offer_limits: Vec<_> = priority
+                .iter()
+                .map(|p| sender_limits[incoming[&(node, *p)].0])
+                .collect();
+            let capacity = match capacity {
+                Some(0) => return Err("interconnect needs positive capacity".into()),
+                Some(n) => *n,
+                None if routers.len() == 1 => offer_limits.iter().sum::<usize>().max(1),
+                None => {
+                    return Err(
+                        "each interconnect in a buffered network needs positive capacity".into(),
+                    );
+                }
+            };
             let mut links = Vec::new();
             for (port, window) in ranges.iter().enumerate() {
                 let dest = outgoing[&(node, port as u64)];
                 let range = address_range(window.start, window.size_bytes)?;
-                let next = if let Model::Interconnect {
+                let receiver = if let Model::Interconnect {
                     ranges: downstream, ..
                 } = &self.nodes[dest.0].model
                 {
                     let next = ingress(dest)?;
-                    indegree[next.hop] += 1;
+                    depths[next.hop] = depths[next.hop].max(depths[indices[&node]] + 1);
                     let mut coverage = downstream
                         .iter()
                         .map(|w| address_range(w.start, w.size_bytes))
@@ -743,61 +841,23 @@ impl Graph {
                         )
                         .into());
                     }
-                    Some(next)
+                    Receiver::Router(next)
+                } else if matches!(self.nodes[dest.0].model, Model::Cache { .. }) {
+                    Receiver::Cache(dest.0)
                 } else {
-                    let label = self.nodes[node].port(Side::Output, port as u64);
-                    mounts.push(self.nodes[dest.0].mount(Some((window, &label)))?);
-                    None
+                    Receiver::Target(range.start)
                 };
-                links.push(Link { range, next });
+                links.push(Link { range, receiver });
             }
             net.hops.push(Hop {
                 name: self.nodes[node].name.clone(),
-                depth: 0,
+                depth: depths[indices[&node]],
                 capacity,
-                offer_limits: priority
-                    .iter()
-                    .map(
-                        |input| match &self.nodes[incoming[&(node, *input)].0].model {
-                            Model::Traffic { operations } => operations.len(),
-                            Model::Core { .. } => 1,
-                            Model::Interconnect { capacity, .. } => capacity.unwrap_or(0),
-                            _ => unreachable!("validated sender"),
-                        },
-                    )
-                    .collect(),
+                offer_limits,
                 forward: *forward_latency,
                 response: *response_latency,
                 links,
             });
-        }
-        let mut ready: Vec<_> = indegree
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &d)| (d == 0).then_some(i))
-            .collect();
-        let mut depth = vec![0; routers.len()];
-        let mut visited = 0;
-        while let Some(id) = ready.pop() {
-            visited += 1;
-            net.hops[id].depth = depth[id];
-            for next in net.hops[id].links.iter().filter_map(|link| link.next) {
-                depth[next.hop] = depth[next.hop].max(depth[id] + 1);
-                indegree[next.hop] -= 1;
-                if indegree[next.hop] == 0 {
-                    ready.push(next.hop);
-                }
-            }
-        }
-        if visited != routers.len() {
-            return Err("interconnect request cycle".into());
-        }
-        mounts.sort_by_key(|m| m.range.start);
-        if mounts
-            .windows(2)
-            .any(|pair| pair[0].range.end > pair[1].range.start)
-        {
-            return Err("overlapping physical target windows".into());
         }
         Ok(net)
     }
@@ -858,7 +918,7 @@ impl Node {
 
     fn port_count(&self, side: Side) -> u64 {
         match (&self.model, side) {
-            (Model::L1 { .. }, _) => 1,
+            (Model::Cache { .. }, _) => 1,
             (Model::Interconnect { inputs, .. }, Side::Input) => *inputs,
             (Model::Interconnect { ranges, .. }, Side::Output) => ranges.len() as u64,
             (Model::Core { .. }, Side::Output) => 2,
@@ -875,6 +935,7 @@ impl Node {
             (Model::Core { .. }, Side::Output, 0) => format!("{name}.ifetch"),
             (Model::Core { .. }, Side::Output, 1) => format!("{name}.daccess"),
             (_, Side::Input, 0) if !self.is_requestor() => format!("{name}.input"),
+            (Model::Cache { .. }, Side::Output, 0) => format!("{name}.requests"),
             (_, Side::Output, 0) if self.is_requestor() => format!("{name}.requests"),
             (_, Side::Input, i) => format!("{name}.input[{i}]"),
             (_, Side::Output, i) => format!("{name}.output[{i}]"),

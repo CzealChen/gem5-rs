@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) struct PortCache {
-    pub(super) model: cache::L1,
+    pub(super) model: cache::Cache,
     pub(super) config: cache::Config,
     pub(super) name: String,
     pub(super) busy_since: Option<u64>,
@@ -56,7 +56,7 @@ impl System<'_> {
         config: cache::Config,
         offer_limit: usize,
     ) -> Result<(), String> {
-        let model = cache::L1::new(config.line_bytes, config.sets, config.read_only)?;
+        let model = cache::Cache::new(config.line_bytes, config.sets, config.read_only)?;
         self.caches.insert(
             port,
             PortCache {
@@ -72,10 +72,10 @@ impl System<'_> {
         Ok(())
     }
 
-    pub(super) fn start_cache(&mut self, tx: usize) -> Result<(), String> {
+    pub(super) fn start_cache(&mut self, tx: usize, receiver: SourceId) -> Result<(), String> {
         let now = self.queue.now();
         let record = self.transactions.get_mut(&tx).unwrap();
-        let cache = self.caches.get_mut(&record.request.source).unwrap();
+        let cache = self.caches.get_mut(&receiver).unwrap();
         if self.trace {
             record.attempts.push(now);
         }
@@ -88,21 +88,18 @@ impl System<'_> {
             self.stats.rejected += 1;
             return Ok(());
         }
+        self.cache_receivers.insert(tx, receiver);
         cache.busy_since = Some(now);
         cache.model.stats.accepted += 1;
-        self.stats.accept(&record.request.operation);
-        record.accepted_at = Some(now);
-        self.in_flight += 1;
-        self.queue.schedule_after(
-            cache.config.lookup_latency,
-            COMPLETE,
-            CacheEvent::Lookup(tx).into(),
-        )
+        let latency = cache.config.lookup_latency;
+        self.record_acceptance(tx, now);
+        self.queue
+            .schedule_after(latency, COMPLETE, CacheEvent::Lookup(tx).into())
     }
 
     fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
         let req = &self.transactions[&tx].request;
-        let cache = self.caches.get_mut(&req.source).unwrap();
+        let cache = self.caches.get_mut(&self.cache_receivers[&tx]).unwrap();
         let cfg = &cache.config;
         let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&req.address);
         let coverage = cfg.start..cfg.start + cfg.size_bytes;
@@ -136,7 +133,7 @@ impl System<'_> {
         delay: u64,
         exit: Option<u64>,
     ) -> Result<(), String> {
-        let port = self.transactions[&tx].request.source;
+        let port = self.cache_receivers[&tx];
         match action {
             cache::Action::Send(address, operation) => {
                 let child = self.next_tx;
@@ -155,6 +152,7 @@ impl System<'_> {
                     child,
                     Transaction {
                         parent_id: Some(self.transactions[&tx].request.id),
+                        parent_source: Some(self.transactions[&tx].request.source),
                         request: Request {
                             source: port,
                             id: child as u64,
@@ -162,7 +160,7 @@ impl System<'_> {
                             operation,
                         },
                         arrived_at: now,
-                        accepted_at: Some(now),
+                        accepted_at: None,
                         completed_at: None,
                         withdrawn_at: None,
                         delivered_at: None,
@@ -181,7 +179,7 @@ impl System<'_> {
                     .config
                     .response_latency
                     .checked_add(delay)
-                    .ok_or("L1 response time overflow")?;
+                    .ok_or("cache response time overflow")?;
                 self.queue
                     .schedule_after(latency, RESPOND, CacheEvent::Response(tx, exit).into())
             }
@@ -192,24 +190,35 @@ impl System<'_> {
         let now = self.queue.now();
         let record = self.transactions.get_mut(&tx).unwrap();
         record.completed_at = Some(now);
-        self.schedule_delivery(now, tx, exit)
+        if self.paths.contains_key(&tx) {
+            self.return_response(tx, exit)
+        } else {
+            self.schedule_delivery(now, tx, exit)
+        }
     }
 
-    pub(super) fn release_cache(&mut self, port: SourceId, accepted_at: u64) -> Result<(), String> {
+    pub(super) fn release_cache(&mut self, port: SourceId) -> Result<(), String> {
         let now = self.queue.now();
         let cache = self.caches.get_mut(&port).unwrap();
         cache.model.stats.responses += 1;
-        cache.model.stats.occupied_ticks += now - accepted_at;
+        cache.model.stats.occupied_ticks += now - cache.busy_since.unwrap();
         cache.busy_since = None;
-        if self.stopping.is_none()
-            && let Some(next) = cache.waiting.pop_front()
-        {
+        let next = cache
+            .waiting
+            .iter()
+            .position(|tx| {
+                self.stopping.is_none()
+                    || self.transactions[tx].accepted_at.is_some()
+                    || self.transactions[tx].parent_id.is_some()
+            })
+            .and_then(|i| cache.waiting.remove(i));
+        if let Some(next) = next {
             cache.model.stats.retries += 1;
             self.stats.retries += 1;
             if self.trace {
                 self.transactions.get_mut(&next).unwrap().retries.push(now);
             }
-            self.start_cache(next)?;
+            self.start_cache(next, port)?;
         }
         Ok(())
     }
@@ -220,11 +229,17 @@ impl System<'_> {
         parent: usize,
         exit: Option<u64>,
     ) -> Result<(), String> {
-        let child = self.transactions.remove(&child).unwrap();
+        let mut child = self.transactions.remove(&child).unwrap();
         let cache = self.caches.get_mut(&child.request.source).unwrap();
         cache.transfer = None;
         let demand = &self.transactions[&parent].request;
-        let action = match cache.model.complete(child.result.unwrap()) {
+        let result = child.result.take().unwrap();
+        if self.trace {
+            child.result = Some(result.clone());
+            self.completed_transfers.push(child);
+        }
+        let outcome = cache.model.complete(result);
+        let action = match outcome {
             Ok(action) => action,
             Err(error) => {
                 self.failure = Some(RunFailure {
@@ -250,32 +265,46 @@ impl System<'_> {
         tx: usize,
         exit: Option<u64>,
     ) -> Result<bool, String> {
-        if let Some(cache) = self.caches.get_mut(&port)
-            && let Some((child_id, parent)) = cache.transfer
-            && tx == child_id
-        {
-            if cache.model.waiting_for_fill()
-                && cache.config.install_latency > 0
-                && matches!(
-                    self.transactions[&tx].result,
-                    Some(ResponseResult::ReadData(_))
-                )
-            {
-                self.queue.schedule_after(
-                    cache.config.install_latency,
-                    COMPLETE,
-                    CacheEvent::Install {
-                        child: tx,
-                        parent,
-                        exit,
-                    }
-                    .into(),
-                )?;
-                return Ok(true);
-            }
-            self.finish_transfer(tx, parent, exit)?;
+        let Some(cache) = self.caches.get(&port) else {
+            return Ok(false);
+        };
+        let Some((child, parent)) = cache.transfer else {
+            return Err(format!(
+                "{} received a response with no outstanding transfer",
+                cache.name
+            ));
+        };
+        if child != tx {
+            return Err(format!(
+                "{} received response {tx} while waiting for {child}",
+                cache.name
+            ));
+        }
+        let install = cache.model.waiting_for_fill()
+            && cache.config.install_latency > 0
+            && matches!(
+                self.transactions[&tx].result,
+                Some(ResponseResult::ReadData(_))
+            );
+        let latency = cache.config.install_latency;
+        self.transactions.get_mut(&tx).unwrap().delivered_at = Some(self.queue.now());
+        if let Some(receiver) = self.cache_receivers.remove(&tx) {
+            self.release_cache(receiver)?;
+        }
+        if install {
+            self.queue.schedule_after(
+                latency,
+                COMPLETE,
+                CacheEvent::Install {
+                    child: tx,
+                    parent,
+                    exit,
+                }
+                .into(),
+            )?;
             return Ok(true);
         }
-        Ok(false)
+        self.finish_transfer(tx, parent, exit)?;
+        Ok(true)
     }
 }

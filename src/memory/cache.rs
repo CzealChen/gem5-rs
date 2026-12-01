@@ -1,4 +1,4 @@
-//! Direct-mapped blocking L1. The caller schedules lookup/response delays and
+//! Direct-mapped blocking cache. The caller schedules lookup/response delays and
 //! transports each returned downstream request before calling complete.
 use super::{Fault, Operation, ResponseResult};
 
@@ -72,7 +72,7 @@ impl From<&str> for TransferError {
     }
 }
 
-pub struct L1 {
+pub struct Cache {
     lines: Vec<Option<Line>>,
     bytes: usize,
     read_only: bool,
@@ -80,10 +80,12 @@ pub struct L1 {
     pub stats: CacheStats,
 }
 
-impl L1 {
+pub type L1 = Cache;
+
+impl Cache {
     pub fn new(bytes: usize, sets: usize, read_only: bool) -> Result<Self, String> {
         if !bytes.is_power_of_two() || !sets.is_power_of_two() {
-            return Err("L1 line bytes and sets must be powers of two".into());
+            return Err("cache line bytes and sets must be powers of two".into());
         }
         Ok(Self {
             lines: (0..sets).map(|_| None).collect(),
@@ -115,7 +117,7 @@ impl L1 {
         cacheable: bool,
     ) -> Result<Action, String> {
         if self.pending.is_some() {
-            return Err("L1 lookup while a downstream transfer is outstanding".into());
+            return Err("cache lookup while a downstream transfer is outstanding".into());
         }
         if self.read_only && matches!(operation, Operation::Write { .. }) {
             return Ok(Action::Respond(ResponseResult::Fault(
@@ -185,7 +187,7 @@ impl L1 {
         match self
             .pending
             .take()
-            .ok_or("unexpected L1 downstream response")?
+            .ok_or("unexpected cache downstream response")?
         {
             Pending::Bypass => Ok(Action::Respond(response)),
             Pending::Writeback(demand) => {
@@ -217,7 +219,7 @@ impl L1 {
                     self.stats.fill_bytes += self.bytes as u64;
                     Ok(Self::access(line, offset, demand.operation))
                 }
-                _ => Err("invalid L1 fill response".into()),
+                _ => Err("invalid cache fill response".into()),
             },
         }
     }
@@ -229,8 +231,8 @@ mod tests {
 
     #[test]
     fn observation_preserves_statistics_and_the_next_victim() {
-        let mut observed = L1::new(4, 1, false).unwrap();
-        let mut control = L1::new(4, 1, false).unwrap();
+        let mut observed = Cache::new(4, 1, false).unwrap();
+        let mut control = Cache::new(4, 1, false).unwrap();
         for cache in [&mut observed, &mut control] {
             cache
                 .lookup(0, Operation::Write { data: vec![9] }, true)
@@ -253,7 +255,7 @@ mod tests {
 
     #[test]
     fn dirty_victim_survives_writeback_fault_and_failed_fill() {
-        let mut cache = L1::new(4, 1, false).unwrap();
+        let mut cache = Cache::new(4, 1, false).unwrap();
         let read = Operation::Read { size: 1 };
         assert_eq!(
             cache
@@ -371,35 +373,49 @@ mod transport_tests {
     }
 
     fn system(
+        levels: usize,
         requests: Burst,
         ram: FaultRam,
         other_at: u64,
         other: impl Source + 'static,
     ) -> System<'static> {
         let offers = requests.0.len();
-        let mut system = System::new(vec![0, 1]).unwrap();
+        let mut network = super::super::fabric::Network::default();
+        network
+            .entries
+            .insert(0, super::super::fabric::Receiver::Cache(2));
+        for id in 2..levels + 1 {
+            network
+                .entries
+                .insert(id, super::super::fabric::Receiver::Cache(id + 1));
+        }
+        let mut system = System::new((0..levels + 2).collect())
+            .unwrap()
+            .with_network(network);
         system.add_source(0, 0, requests).unwrap();
         system.add_source(1, other_at, other).unwrap();
         system.add_target(0, 8, &[1], ram).unwrap();
-        system
-            .add_cache(
-                0,
-                "L1".into(),
-                Config {
-                    read_only: false,
-                    start: 0,
-                    size_bytes: 8,
-                    line_bytes: 4,
-                    sets: 1,
-                    lookup_latency: 1,
-                    response_latency: 0,
-                    bypass_latency: 0,
-                    install_latency: 0,
-                    observe: vec![],
-                },
-                offers,
-            )
-            .unwrap();
+        for level in 1..=levels {
+            system
+                .add_cache(
+                    level + 1,
+                    format!("L{level}"),
+                    Config {
+                        read_only: false,
+                        start: 0,
+                        size_bytes: 8,
+                        line_bytes: 4,
+                        sets: 1,
+                        lookup_latency: 1,
+                        response_latency: 0,
+                        bypass_latency: 0,
+                        install_latency: 0,
+                        observe: vec![],
+                    },
+                    if level == 1 { offers } else { 1 },
+                )
+                .unwrap();
+        }
         system
     }
 
@@ -424,6 +440,7 @@ mod transport_tests {
         // Misses occupy the slot over [0,4) and [4,8). Only the second
         // acceptance and first response belong to the [2,6) measurement.
         let run = system(
+            1,
             Burst(vec![
                 (0, Operation::Read { size: 1 }),
                 (4, Operation::Read { size: 1 }),
@@ -461,6 +478,7 @@ mod transport_tests {
     fn drain_limit_preserves_exit_and_reports_accepted_debt() {
         for budget in [0, 100] {
             let run = system(
+                1,
                 Burst(vec![(0, Operation::Read { size: 1 })]),
                 FaultRam {
                     fail_fill: false,
@@ -492,6 +510,7 @@ mod transport_tests {
     #[test]
     fn fill_fault_releases_slot_and_accepted_retry_drains_after_stop() {
         let system = system(
+            1,
             Burst(vec![(0, Operation::Read { size: 1 }); 3]),
             FaultRam {
                 fail_fill: true,
@@ -525,6 +544,7 @@ mod transport_tests {
         let read = Burst(vec![(0, Operation::Read { size: 1 })]);
         let competing = Burst(vec![(4, Operation::Read { size: 1 })]);
         let system = system(
+            1,
             read,
             FaultRam {
                 fail_fill: false,
@@ -549,6 +569,7 @@ mod transport_tests {
     #[test]
     fn mmio_reads_bypass_cache_and_sample_each_completion() {
         let mut system = system(
+            1,
             Burst(vec![
                 (16, Operation::Read { size: 8 }),
                 (16, Operation::Read { size: 8 }),
@@ -601,6 +622,7 @@ mod transport_tests {
             (4, Operation::Read { size: 1 }),
         ]);
         let system = system(
+            1,
             requests,
             FaultRam {
                 fail_fill: false,
@@ -625,5 +647,71 @@ mod transport_tests {
         );
         assert_eq!((error.address, error.writeback_address), (4, Some(0)));
         assert!(!run.transactions.is_empty());
+    }
+    #[test]
+    fn nested_fill_debt_survives_hard_budget_and_drains_on_stop() {
+        for hard in [true, false] {
+            let run = system(
+                2,
+                Burst(vec![(0, Operation::Read { size: 1 })]),
+                FaultRam {
+                    fail_fill: true,
+                    fail_write: false,
+                },
+                3,
+                Stop,
+            )
+            .run(RunLimits {
+                events: 200,
+                ticks: if hard { 2 } else { 100 },
+            })
+            .unwrap();
+            if hard {
+                assert_eq!(run.stop, StopReason::TickLimit);
+                assert_eq!(run.transactions.len(), 3);
+                assert_eq!(run.transactions[2].parent_source, Some(2));
+                assert_eq!(
+                    run.transactions[2].parent_id,
+                    Some(run.transactions[1].request.id)
+                );
+                assert!(!run.drain_complete);
+            } else {
+                assert_eq!(run.stop, StopReason::Exit(0));
+                assert_eq!((run.measurement_end, run.tick), (3, 5));
+                assert!(run.drain_complete);
+                assert_eq!(
+                    run.transactions[0].result,
+                    Some(ResponseResult::Fault(Fault::Unmapped))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_writeback_fault_identifies_shared_cache_after_exit() {
+        let run = system(
+            2,
+            Burst(vec![
+                (0, Operation::Write { data: vec![1] }),
+                (4, Operation::Read { size: 1 }),
+            ]),
+            FaultRam {
+                fail_fill: false,
+                fail_write: true,
+            },
+            8,
+            Stop,
+        )
+        .run(RunLimits {
+            events: 200,
+            ticks: 100,
+        })
+        .unwrap();
+        assert_eq!(run.stop, StopReason::Exit(0));
+        assert!(!run.drain_complete);
+        let failure = run.failure.unwrap();
+        assert_eq!(failure.component, "L2");
+        assert_eq!(failure.writeback_address, Some(0));
+        assert_eq!(run.measurement_end, 8);
     }
 }
