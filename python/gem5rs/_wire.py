@@ -42,6 +42,12 @@ def _cache(value: object) -> CacheStatistics:
         _uint(r["writeback_bytes"]),
         _uint(r["responses"]),
         _uint(r["retries"]),
+        _uint(r["merged"]),
+        _uint(r["mshr_full"]),
+        _uint(r["target_list_full"]),
+        _uint(r["reserved_way_stalls"]),
+        _uint(r["writeback_full"]),
+        _uint(r["writeback_conflicts"]),
     )
 
 
@@ -113,7 +119,12 @@ def _transaction(value: object) -> Transaction:
     tx = _record(value)
     data = tx["data"]
     fault = tx["fault"]
+    merged_into = None
+    if tx.get("merged_into") is not None:
+        source, request_id = _items(tx["merged_into"])
+        merged_into = (_text(source), _uint(request_id))
     return Transaction(
+        merged_into=merged_into,
         parent_source=None
         if tx.get("parent_source") is None
         else _text(tx["parent_source"]),

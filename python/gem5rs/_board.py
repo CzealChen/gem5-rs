@@ -89,6 +89,11 @@ def _node(model: _Model) -> dict[str, object]:
                     "read_only": model.read_only,
                     "line_bytes": model.line_bytes,
                     "sets": model.sets,
+                    "ways": model.ways,
+                    "demand_slots": model.demand_slots,
+                    "mshrs": model.mshrs,
+                    "targets_per_mshr": model.targets_per_mshr,
+                    "writeback_slots": model.writeback_slots,
                     "lookup_latency": model.lookup_latency,
                     "response_latency": model.response_latency,
                     "bypass_latency": model.bypass_latency,
@@ -104,6 +109,7 @@ def _node(model: _Model) -> dict[str, object]:
         case FixedRam(size_bytes, latency, capacity):
             return {
                 "kind": "fixed_ram",
+                "issue_interval": model.issue_interval,
                 "size_bytes": size_bytes,
                 "latency": latency,
                 "capacity": capacity,

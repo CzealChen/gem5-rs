@@ -149,6 +149,20 @@ def check_sweep(destination: Path) -> None:
             "l1",
             "--cache-line-bytes",
             "64",
+            "--cache-ways",
+            "2",
+            "--cache-demand-slots",
+            "3",
+            "--cache-mshrs",
+            "2",
+            "--cache-targets-per-mshr",
+            "2",
+            "--cache-writeback-slots",
+            "2",
+            "--ram-capacity",
+            "2",
+            "--ram-issue-interval",
+            "3",
             "--sweep",
             "--instruction-budget",
             "200000",
@@ -168,7 +182,21 @@ def check_sweep(destination: Path) -> None:
         instances = record(record(report["configuration"])["instances"])
         cache = record(record(instances["dcache"])["config"])
         assert cache["line_bytes"] == 64
-        assert record(instances["dcache"])["capacity_bytes"] == 64 * model.cache_sets
+        assert record(instances["dcache"])["capacity_bytes"] == 128 * model.cache_sets
+        assert [
+            cache[k]
+            for k in (
+                "ways",
+                "demand_slots",
+                "mshrs",
+                "targets_per_mshr",
+                "writeback_slots",
+            )
+        ] == [2, 3, 2, 2, 2]
+        assert (
+            record(instances["ram"])["capacity"] == 2
+            and record(instances["ram"])["issue_interval"] == 3
+        )
         assert (
             report["elf_sha256"] == baseline["elf_sha256"]
             and report["items"] == baseline["items"]

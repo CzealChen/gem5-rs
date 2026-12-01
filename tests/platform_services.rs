@@ -23,6 +23,7 @@ fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
         .add_route(Route {
             base: 0,
             target: Target::FixedRam {
+                issue_interval: gem5rs::clock::Tick(0),
                 size_bytes: 4096,
                 latency: 3,
                 capacity: 1,
@@ -192,6 +193,7 @@ fn speculative_and_faulting_paths_never_reach_console() {
             .add_route(Route {
                 base: 0,
                 target: Target::FixedRam {
+                    issue_interval: gem5rs::clock::Tick(0),
                     size_bytes: 4096,
                     latency: 1,
                     capacity: 1,

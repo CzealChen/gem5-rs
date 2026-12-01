@@ -33,6 +33,7 @@ impl Source for Probe {
 
 fn fixed(size_bytes: usize, latency: u64, capacity: usize) -> Target {
     Target::FixedRam {
+        issue_interval: gem5rs::clock::Tick(0),
         size_bytes,
         latency,
         capacity,
@@ -661,4 +662,44 @@ fn split_output_inherits_the_declared_request_window() {
     assert_eq!(run.stats.rejected, 1);
     assert_eq!(run.outstanding, 0);
     assert!(run.transactions.iter().all(|tx| tx.request.source == 1));
+}
+
+#[test]
+fn dependent_ram_reads_follow_response_data_and_service_latency() {
+    struct Chase;
+    impl Source for Chase {
+        fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+            match event {
+                SourceEvent::Wake => vec![read(at, 0, 0, 1)],
+                SourceEvent::Response(r) if r.id < 2 => {
+                    let ResponseResult::ReadData(bytes) = r.result else {
+                        panic!("RAM read failed")
+                    };
+                    vec![read(at, r.id + 1, bytes[0].into(), 1)]
+                }
+                _ => vec![],
+            }
+        }
+    }
+    let mut machine = System::new(vec![0]).unwrap();
+    machine
+        .add_route(Route {
+            base: 0,
+            target: Target::FixedRam {
+                size_bytes: 8,
+                latency: 10,
+                capacity: 2,
+                issue_interval: gem5rs::clock::Tick(3),
+            },
+        })
+        .unwrap();
+    machine.load_ram(0, &[2, 0, 4, 0, 6]).unwrap();
+    machine.add_source(0, 0, Chase).unwrap();
+    let run = machine.run(LIMITS).unwrap();
+    for (i, tx) in run.transactions.iter().enumerate() {
+        assert_eq!(tx.request.address, 2 * i as u64);
+        assert_eq!(tx.accepted_at, Some(10 * i as u64));
+        assert_eq!(tx.completed_at, Some(10 * (i as u64 + 1)));
+    }
+    assert_eq!(run.tick, 30);
 }

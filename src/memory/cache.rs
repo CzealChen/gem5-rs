@@ -1,6 +1,5 @@
-//! Direct-mapped blocking cache. The caller schedules lookup/response delays and
-//! transports each returned downstream request before calling complete.
 use super::{Fault, Operation, ResponseResult};
+use std::collections::BTreeMap;
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -10,6 +9,17 @@ pub struct Config {
     pub size_bytes: u64,
     pub line_bytes: usize,
     pub sets: usize,
+    #[serde(default = "one")]
+    pub ways: usize,
+    #[serde(default = "one")]
+    pub demand_slots: usize,
+    #[serde(default = "one")]
+    pub mshrs: usize,
+    #[serde(default = "one")]
+    pub targets_per_mshr: usize,
+    #[serde(default = "one")]
+    pub writeback_slots: usize,
+
     pub lookup_latency: u64,
     pub response_latency: u64,
     pub bypass_latency: u64,
@@ -17,10 +27,48 @@ pub struct Config {
     pub observe: Vec<u64>,
 }
 
+impl Config {
+    pub(crate) fn capacity_bytes(&self) -> Result<usize, String> {
+        self.line_bytes
+            .checked_mul(self.sets)
+            .and_then(|n| n.checked_mul(self.ways))
+            .ok_or_else(|| "cache capacity exceeds addressable size".into())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if !self.line_bytes.is_power_of_two()
+            || !self.sets.is_power_of_two()
+            || self.ways == 0
+            || self.lookup_latency == 0
+            || !self.start.is_multiple_of(self.line_bytes as u64)
+            || !self.size_bytes.is_multiple_of(self.line_bytes as u64)
+        {
+            return Err("invalid cache geometry, line alignment or lookup latency".into());
+        }
+        if [
+            self.demand_slots,
+            self.mshrs,
+            self.targets_per_mshr,
+            self.writeback_slots,
+        ]
+        .contains(&0)
+        {
+            return Err("cache resource counts must be positive".into());
+        }
+        self.capacity_bytes()?;
+        Ok(())
+    }
+}
+
+fn one() -> usize {
+    1
+}
+
 struct Line {
     address: u64,
     data: Vec<u8>,
     dirty: bool,
+    last_used: u64,
 }
 
 struct Demand {
@@ -28,14 +76,16 @@ struct Demand {
     operation: Operation,
 }
 
-enum Pending {
-    Bypass,
-    Writeback(Demand),
-    Fill(Demand),
+struct Miss {
+    base: u64,
+    way: usize,
+    demands: Vec<(usize, Demand)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Blocked,
+    Merged(usize),
     Send(u64, Operation),
     Respond(ResponseResult),
 }
@@ -49,6 +99,13 @@ pub struct CacheStats {
     pub occupied_ticks: u64,
     pub hits: u64,
     pub misses: u64,
+    pub merged: u64,
+    pub mshr_full: u64,
+    pub target_list_full: u64,
+    pub reserved_way_stalls: u64,
+    pub writeback_full: u64,
+    pub writeback_conflicts: u64,
+
     pub bypasses: u64,
     pub write_allocations: u64,
     pub writebacks: u64,
@@ -76,7 +133,14 @@ pub struct Cache {
     lines: Vec<Option<Line>>,
     bytes: usize,
     read_only: bool,
-    pending: Option<Pending>,
+    ways: usize,
+    mshr_limit: usize,
+    target_limit: usize,
+    writeback_limit: usize,
+    misses: BTreeMap<usize, Miss>,
+    writebacks: BTreeMap<usize, Line>,
+    bypass: Option<usize>,
+    sequence: u64,
     pub stats: CacheStats,
 }
 
@@ -84,29 +148,59 @@ pub type L1 = Cache;
 
 impl Cache {
     pub fn new(bytes: usize, sets: usize, read_only: bool) -> Result<Self, String> {
-        if !bytes.is_power_of_two() || !sets.is_power_of_two() {
-            return Err("cache line bytes and sets must be powers of two".into());
+        Self::with_ways(bytes, sets, 1, read_only)
+    }
+
+    fn with_ways(bytes: usize, sets: usize, ways: usize, read_only: bool) -> Result<Self, String> {
+        if !bytes.is_power_of_two() || !sets.is_power_of_two() || ways == 0 {
+            return Err("invalid cache geometry".into());
         }
+        let count = sets.checked_mul(ways).ok_or("cache geometry overflow")?;
+        let mut lines = Vec::new();
+        lines.try_reserve_exact(count).map_err(|e| e.to_string())?;
+        lines.resize_with(count, || None);
         Ok(Self {
-            lines: (0..sets).map(|_| None).collect(),
+            lines,
             bytes,
+            ways,
             read_only,
-            pending: None,
+            mshr_limit: 1,
+            target_limit: 1,
+            writeback_limit: 1,
+            misses: BTreeMap::new(),
+            writebacks: BTreeMap::new(),
+            bypass: None,
+            sequence: 0,
             stats: CacheStats::default(),
         })
     }
 
-    fn locate(&self, address: u64) -> (usize, u64, usize) {
-        let offset = address as usize & (self.bytes - 1);
-        let set = (address / self.bytes as u64) as usize & (self.lines.len() - 1);
-        (set, address - offset as u64, offset)
+    pub(super) fn configured(config: &Config) -> Result<Self, String> {
+        config.validate()?;
+        let mut model = Self::with_ways(
+            config.line_bytes,
+            config.sets,
+            config.ways,
+            config.read_only,
+        )?;
+        model.mshr_limit = config.mshrs;
+        model.target_limit = config.targets_per_mshr;
+        model.writeback_limit = config.writeback_slots;
+        Ok(model)
+    }
+
+    fn set(&self, address: u64) -> std::ops::Range<usize> {
+        let set = (address / self.bytes as u64) as usize & (self.lines.len() / self.ways - 1);
+        set * self.ways..(set + 1) * self.ways
     }
 
     pub fn observe(&self, address: u64) -> Option<u8> {
-        let (set, base, offset) = self.locate(address);
-        self.lines[set]
-            .as_ref()
-            .filter(|line| line.address == base)
+        let offset = address as usize & (self.bytes - 1);
+        self.lines[self.set(address)]
+            .iter()
+            .flatten()
+            .chain(self.writebacks.values())
+            .find(|line| line.address == address - offset as u64)
             .map(|line| line.data[offset])
     }
 
@@ -116,47 +210,110 @@ impl Cache {
         operation: Operation,
         cacheable: bool,
     ) -> Result<Action, String> {
-        if self.pending.is_some() {
-            return Err("cache lookup while a downstream transfer is outstanding".into());
+        if !self.misses.is_empty() || self.bypass.is_some() {
+            return Err("serial lookup has an outstanding transfer".into());
         }
+        Ok(self.lookup_for(0, address, operation, cacheable))
+    }
+
+    pub(super) fn lookup_for(
+        &mut self,
+        tx: usize,
+        address: u64,
+        operation: Operation,
+        cacheable: bool,
+    ) -> Action {
         if self.read_only && matches!(operation, Operation::Write { .. }) {
-            return Ok(Action::Respond(ResponseResult::Fault(
-                Fault::InvalidMmioAccess,
-            )));
+            return Action::Respond(ResponseResult::Fault(Fault::InvalidMmioAccess));
+        }
+        if self.bypass.is_some() {
+            return Action::Blocked;
         }
         if !cacheable {
+            if !self.misses.is_empty() {
+                return Action::Blocked;
+            }
             self.stats.bypasses += 1;
-            self.pending = Some(Pending::Bypass);
-            return Ok(Action::Send(address, operation));
+            self.bypass = Some(tx);
+            return Action::Send(address, operation);
         }
-        let (set, base, offset) = self.locate(address);
+        let offset = address as usize & (self.bytes - 1);
+        let base = address - offset as u64;
         if operation.size() == 0 {
-            return Ok(Action::Respond(ResponseResult::Fault(Fault::ZeroSize)));
+            return Action::Respond(ResponseResult::Fault(Fault::ZeroSize));
         }
         if operation.size() > self.bytes - offset {
-            return Ok(Action::Respond(ResponseResult::Fault(Fault::CrossesRoute)));
+            return Action::Respond(ResponseResult::Fault(Fault::CrossesRoute));
         }
-        if let Some(line) = &mut self.lines[set]
-            && line.address == base
-        {
+        if let Some((&leader, miss)) = self.misses.iter_mut().find(|(_, m)| m.base == base) {
+            if miss.demands.len() == self.target_limit {
+                self.stats.target_list_full += 1;
+                return Action::Blocked;
+            }
+            self.stats.misses += 1;
+            self.stats.merged += 1;
+            miss.demands.push((tx, Demand { address, operation }));
+            return Action::Merged(leader);
+        }
+        if self.writebacks.values().any(|line| line.address == base) {
+            self.stats.writeback_conflicts += 1;
+            return Action::Blocked;
+        }
+        let set = self.set(address);
+        if let Some(way) = set.clone().find(|&w| {
+            self.lines[w]
+                .as_ref()
+                .is_some_and(|line| line.address == base)
+        }) {
+            if self.misses.values().any(|m| m.way == way) {
+                self.stats.reserved_way_stalls += 1;
+                return Action::Blocked;
+            }
             self.stats.hits += 1;
-            return Ok(Self::access(line, offset, operation));
+            self.sequence += 1;
+            let line = self.lines[way].as_mut().unwrap();
+            line.last_used = self.sequence;
+            return Self::access(line, offset, operation);
+        }
+        if self.misses.len() == self.mshr_limit {
+            self.stats.mshr_full += 1;
+            return Action::Blocked;
+        }
+        let Some(way) = set
+            .filter(|&w| !self.misses.values().any(|m| m.way == w))
+            .min_by_key(|&w| self.lines[w].as_ref().map(|l| l.last_used))
+        else {
+            self.stats.reserved_way_stalls += 1;
+            return Action::Blocked;
+        };
+        let dirty = self.lines[way].as_ref().is_some_and(|line| line.dirty);
+        if dirty && self.writebacks.len() == self.writeback_limit {
+            self.stats.writeback_full += 1;
+            return Action::Blocked;
         }
         self.stats.misses += 1;
         self.stats.write_allocations += u64::from(matches!(operation, Operation::Write { .. }));
-        let demand = Demand { address, operation };
-        if let Some(line) = &self.lines[set]
-            && line.dirty
-        {
-            self.pending = Some(Pending::Writeback(demand));
-            return Ok(Action::Send(
-                line.address,
+        self.misses.insert(
+            tx,
+            Miss {
+                base,
+                way,
+                demands: vec![(tx, Demand { address, operation })],
+            },
+        );
+        if dirty {
+            let victim = self.lines[way].take().unwrap();
+            let write = Action::Send(
+                victim.address,
                 Operation::Write {
-                    data: line.data.clone(),
+                    data: victim.data.clone(),
                 },
-            ));
+            );
+            self.writebacks.insert(tx, victim);
+            write
+        } else {
+            Action::Send(base, Operation::Read { size: self.bytes })
         }
-        Ok(self.fill(demand))
     }
 
     fn access(line: &mut Line, offset: usize, operation: Operation) -> Action {
@@ -173,54 +330,86 @@ impl Cache {
         })
     }
 
-    pub(super) fn waiting_for_fill(&self) -> bool {
-        matches!(self.pending, Some(Pending::Fill(_)))
-    }
-
-    fn fill(&mut self, demand: Demand) -> Action {
-        let (_, base, _) = self.locate(demand.address);
-        self.pending = Some(Pending::Fill(demand));
-        Action::Send(base, Operation::Read { size: self.bytes })
+    pub(super) fn waiting_for_fill(&self, tx: usize) -> bool {
+        self.misses.contains_key(&tx) && !self.writebacks.contains_key(&tx)
     }
 
     pub fn complete(&mut self, response: ResponseResult) -> Result<Action, TransferError> {
-        match self
-            .pending
-            .take()
-            .ok_or("unexpected cache downstream response")?
-        {
-            Pending::Bypass => Ok(Action::Respond(response)),
-            Pending::Writeback(demand) => {
-                let (set, _, _) = self.locate(demand.address);
-                let line = self.lines[set].as_mut().expect("writeback victim");
-                if response != ResponseResult::WriteAck {
-                    return Err(TransferError {
-                        writeback_address: Some(line.address),
-                        message: format!(
-                            "writeback for demand at {:#x} failed: {response:?}",
-                            demand.address
-                        ),
-                    });
-                }
-                line.dirty = false;
-                self.stats.writebacks += 1;
-                self.stats.writeback_bytes += self.bytes as u64;
-                Ok(self.fill(demand))
+        self.complete_for(0, response)?
+            .pop()
+            .map(|(_, action)| action)
+            .ok_or_else(|| "missing serial response".into())
+    }
+
+    pub(super) fn complete_for(
+        &mut self,
+        tx: usize,
+        response: ResponseResult,
+    ) -> Result<Vec<(usize, Action)>, TransferError> {
+        if self.bypass == Some(tx) {
+            self.bypass = None;
+            return Ok(vec![(tx, Action::Respond(response))]);
+        }
+        if let Some(mut victim) = self.writebacks.remove(&tx) {
+            let miss = &self.misses[&tx];
+            let base = miss.base;
+            let way = miss.way;
+            let address = victim.address;
+            if response != ResponseResult::WriteAck {
+                self.lines[way] = Some(victim);
+                let miss = self.misses.remove(&tx).unwrap();
+                return Err(TransferError {
+                    writeback_address: Some(address),
+                    message: format!(
+                        "writeback for demand at {:#x} failed: {response:?}",
+                        miss.demands[0].1.address
+                    ),
+                });
             }
-            Pending::Fill(demand) => match response {
-                ResponseResult::Fault(_) => Ok(Action::Respond(response)),
-                ResponseResult::ReadData(data) if data.len() == self.bytes => {
-                    let (set, base, offset) = self.locate(demand.address);
-                    let line = self.lines[set].insert(Line {
-                        address: base,
-                        data,
-                        dirty: false,
-                    });
-                    self.stats.fill_bytes += self.bytes as u64;
-                    Ok(Self::access(line, offset, demand.operation))
-                }
-                _ => Err("invalid cache fill response".into()),
-            },
+            self.stats.writebacks += 1;
+            self.stats.writeback_bytes += self.bytes as u64;
+            victim.dirty = false;
+            self.lines[way] = Some(victim);
+            return Ok(vec![(
+                tx,
+                Action::Send(base, Operation::Read { size: self.bytes }),
+            )]);
+        }
+        let miss = self
+            .misses
+            .remove(&tx)
+            .ok_or("unexpected cache downstream response")?;
+        match response {
+            ResponseResult::Fault(fault) => Ok(miss
+                .demands
+                .into_iter()
+                .map(|(id, _)| (id, Action::Respond(ResponseResult::Fault(fault))))
+                .collect()),
+            ResponseResult::ReadData(data) if data.len() == self.bytes => {
+                self.sequence += 1;
+                let line = self.lines[miss.way].insert(Line {
+                    address: miss.base,
+                    data,
+                    dirty: false,
+                    last_used: self.sequence,
+                });
+                self.stats.fill_bytes += self.bytes as u64;
+                Ok(miss
+                    .demands
+                    .into_iter()
+                    .map(|(id, demand)| {
+                        (
+                            id,
+                            Self::access(
+                                line,
+                                (demand.address - miss.base) as usize,
+                                demand.operation,
+                            ),
+                        )
+                    })
+                    .collect())
+            }
+            _ => Err("invalid cache fill response".into()),
         }
     }
 }
@@ -374,6 +563,7 @@ mod transport_tests {
 
     fn system(
         levels: usize,
+        slots: usize,
         requests: Burst,
         ram: FaultRam,
         other_at: u64,
@@ -406,13 +596,19 @@ mod transport_tests {
                         size_bytes: 8,
                         line_bytes: 4,
                         sets: 1,
+                        ways: slots,
+                        demand_slots: slots,
+                        mshrs: slots,
+                        targets_per_mshr: slots,
+                        writeback_slots: 1,
+
                         lookup_latency: 1,
                         response_latency: 0,
                         bypass_latency: 0,
                         install_latency: 0,
                         observe: vec![],
                     },
-                    if level == 1 { offers } else { 1 },
+                    if level == 1 { offers } else { slots },
                 )
                 .unwrap();
         }
@@ -440,6 +636,7 @@ mod transport_tests {
         // Misses occupy the slot over [0,4) and [4,8). Only the second
         // acceptance and first response belong to the [2,6) measurement.
         let run = system(
+            1,
             1,
             Burst(vec![
                 (0, Operation::Read { size: 1 }),
@@ -479,6 +676,7 @@ mod transport_tests {
         for budget in [0, 100] {
             let run = system(
                 1,
+                1,
                 Burst(vec![(0, Operation::Read { size: 1 })]),
                 FaultRam {
                     fail_fill: false,
@@ -510,6 +708,7 @@ mod transport_tests {
     #[test]
     fn fill_fault_releases_slot_and_accepted_retry_drains_after_stop() {
         let system = system(
+            1,
             1,
             Burst(vec![(0, Operation::Read { size: 1 }); 3]),
             FaultRam {
@@ -545,6 +744,7 @@ mod transport_tests {
         let competing = Burst(vec![(4, Operation::Read { size: 1 })]);
         let system = system(
             1,
+            1,
             read,
             FaultRam {
                 fail_fill: false,
@@ -569,6 +769,7 @@ mod transport_tests {
     #[test]
     fn mmio_reads_bypass_cache_and_sample_each_completion() {
         let mut system = system(
+            1,
             1,
             Burst(vec![
                 (16, Operation::Read { size: 8 }),
@@ -623,6 +824,7 @@ mod transport_tests {
         ]);
         let system = system(
             1,
+            1,
             requests,
             FaultRam {
                 fail_fill: false,
@@ -653,6 +855,7 @@ mod transport_tests {
         for hard in [true, false] {
             let run = system(
                 2,
+                1,
                 Burst(vec![(0, Operation::Read { size: 1 })]),
                 FaultRam {
                     fail_fill: true,
@@ -691,6 +894,7 @@ mod transport_tests {
     fn nested_writeback_fault_identifies_shared_cache_after_exit() {
         let run = system(
             2,
+            1,
             Burst(vec![
                 (0, Operation::Write { data: vec![1] }),
                 (4, Operation::Read { size: 1 }),
@@ -713,5 +917,48 @@ mod transport_tests {
         assert_eq!(failure.component, "L2");
         assert_eq!(failure.writeback_address, Some(0));
         assert_eq!(run.measurement_end, 8);
+    }
+    #[test]
+    fn merged_fill_fault_is_delivered_to_every_target_during_drain() {
+        for hard in [false, true] {
+            let run = system(
+                1,
+                3,
+                Burst(vec![
+                    (0, Operation::Read { size: 1 }),
+                    (1, Operation::Write { data: vec![42] }),
+                    (4, Operation::Read { size: 1 }),
+                ]),
+                FaultRam {
+                    fail_fill: true,
+                    fail_write: false,
+                },
+                2,
+                Stop,
+            )
+            .run(RunLimits {
+                events: 100,
+                ticks: if hard { 1 } else { 100 },
+            })
+            .unwrap();
+            assert_eq!(run.transactions[1].merged_into, Some((0, 0)));
+            assert_eq!(run.caches["L1"].merged, 1);
+            if hard {
+                assert_eq!(run.stop, StopReason::TickLimit);
+                assert_eq!(run.outstanding, 3);
+                assert!(!run.drain_complete);
+            } else {
+                assert_eq!(run.stop, StopReason::Exit(0));
+                assert_eq!((run.measurement_end, run.tick), (2, 7));
+                assert!(run.drain_complete);
+                for tx in &run.transactions[..2] {
+                    assert_eq!(tx.result, Some(ResponseResult::Fault(Fault::Unmapped)));
+                }
+                assert_eq!(
+                    run.transactions[2].result,
+                    Some(ResponseResult::ReadData(vec![0]))
+                );
+            }
+        }
     }
 }

@@ -81,7 +81,18 @@ def build(
             traffic = board.add(Traffic([Read(competing_read, Address(RAM_BASE), 1)]))
             board.connect(traffic.requests, router.inputs[-1])
         if l2:
-            shared = board.add(Cache(ram_window, sets=2), name="l2")
+            shared = board.add(
+                Cache(
+                    ram_window,
+                    sets=2,
+                    ways=2,
+                    demand_slots=4,
+                    mshrs=2,
+                    targets_per_mshr=2,
+                    writeback_slots=2,
+                ),
+                name="l2",
+            )
             board.connect(router.outputs[0], shared.input)
             board.connect(shared.requests, ram.input)
         else:

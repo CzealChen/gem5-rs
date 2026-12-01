@@ -368,6 +368,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
             .add_route(Route {
                 base: 0x100,
                 target: Target::FixedRam {
+                    issue_interval: crate::clock::Tick(0),
                     size_bytes: 64,
                     latency,
                     capacity: 1,
@@ -586,4 +587,291 @@ fn cache_hierarchy_bypasses_device_reads_and_writes() {
     }
     assert_eq!(run["console"].as_array().unwrap().len(), 1);
     assert_eq!(run["transactions"][1]["fault"], "InvalidMmioAccess");
+}
+
+fn cache_traffic(ops: Vec<Value>, params: Value) -> Value {
+    let mut cfg = json!({"start":0,"size_bytes":128,"line_bytes":8,"sets":1,"read_only":false,
+        "lookup_latency":1,"response_latency":0,"install_latency":0,"bypass_latency":0,"observe":[]});
+    cfg.as_object_mut()
+        .unwrap()
+        .extend(params.as_object().unwrap().clone());
+    graph(
+        vec![
+            traffic("source", ops),
+            json!({"kind":"cache","name":"cache","config":cfg}),
+            json!({"kind":"fixed_ram","name":"ram","latency":10,"capacity":4,"size_bytes":128}),
+        ],
+        vec![edge(0, 0, 1, 0), edge(1, 0, 2, 0)],
+    )
+}
+
+#[test]
+fn lru_updates_on_hits_and_writes_back_the_dirty_victim() {
+    let board = cache_traffic(
+        vec![
+            read(0, 0),
+            write(0, 8, 65),
+            read(0, 0),
+            read(0, 16),
+            read(0, 8),
+        ],
+        json!({"ways":2}),
+    );
+    let run = run_board(&board, 300);
+    let cache = &run["caches"]["cache"];
+    assert_eq!(cache["hits"], 1);
+    assert_eq!(cache["misses"], 4);
+    assert_eq!(cache["writebacks"], 1);
+    assert_eq!(run["transactions"][4]["data"], json!([65]));
+}
+
+#[test]
+fn service_latency_issue_interval_and_capacity_bound_three_grants() {
+    let board = graph(
+        vec![
+            traffic("probe", vec![read(0, 0); 3]),
+            json!({"kind":"fixed_ram","name":"memory","size_bytes":64,"latency":10,"capacity":2,"issue_interval":3}),
+        ],
+        vec![edge(0, 0, 1, 0)],
+    );
+    let run = run_board(&board, 100);
+    for (i, at) in [0, 3, 10].into_iter().enumerate() {
+        assert_eq!(run["transactions"][i]["accepted_at"], at);
+        assert_eq!(run["transactions"][i]["completed_at"], at + 10);
+    }
+}
+
+#[test]
+fn independent_misses_overlap_and_same_line_requests_merge_in_order() {
+    let board = cache_traffic(
+        vec![read(0, 0), write(0, 0, 71), read(0, 0), read(0, 8)],
+        json!({
+        "ways":2,"demand_slots":4,"mshrs":2,"targets_per_mshr":3,"writeback_slots":1}),
+    );
+    let run = run_board(&board, 200);
+    assert_eq!(run["final_tick"], 11);
+    assert_eq!(run["caches"]["cache"]["fill_bytes"], 16);
+    assert_eq!(run["caches"]["cache"]["merged"], 2);
+    assert_eq!(run["transactions"][0]["data"], json!([0]));
+    assert_eq!(run["transactions"][2]["data"], json!([71]));
+}
+
+#[test]
+fn hit_under_miss_and_finite_merge_and_miss_slots() {
+    let config = json!({"ways":3,"demand_slots":6,"mshrs":1,"targets_per_mshr":2});
+    let board = cache_traffic(
+        vec![
+            read(0, 0),
+            read(12, 8),
+            read(12, 8),
+            write(12, 8, 90),
+            read(12, 8),
+            read(12, 16),
+            read(13, 0),
+        ],
+        config,
+    );
+    let run = run_board(&board, 300);
+    let tx = run["transactions"].as_array().unwrap();
+    let lookup = |id| tx.iter().find(|t| t["id"] == id).unwrap();
+    assert_eq!(lookup(6)["completed_at"], 14);
+    assert_eq!(lookup(1)["completed_at"], 23);
+    assert_eq!(lookup(4)["data"], json!([90]));
+    assert_eq!(lookup(5)["completed_at"], 33);
+    let stats = &run["caches"]["cache"];
+    assert_eq!(stats["merged"], 1);
+    assert!(stats["target_list_full"].as_u64().unwrap() > 0);
+    assert!(stats["mshr_full"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn independent_banks_can_return_fills_out_of_issue_order() {
+    let mut board = cache_traffic(
+        vec![read(0, 0), read(0, 8), read(0, 16)],
+        json!({"ways":3,"mshrs":3,"demand_slots":3}),
+    );
+    board["nodes"][2] =
+        json!({"kind":"dual_bank_ram","name":"ram","latency":10,"size_bytes":128,"bank_bytes":16});
+    let run = run_board(&board, 200);
+    let tx = run["transactions"].as_array().unwrap();
+    assert_eq!(
+        tx.iter()
+            .map(|t| t["id"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![0, 2, 1]
+    );
+    assert_eq!(tx[2]["completed_at"], 21);
+    let mut serial = board;
+    serial["nodes"][1]["config"]["mshrs"] = json!(1);
+    assert_eq!(run_board(&serial, 200)["final_tick"], 31);
+}
+
+#[test]
+fn writeback_capacity_and_reserved_addresses_control_retries() {
+    let mut board = cache_traffic(
+        vec![
+            write(0, 0, 65),
+            write(0, 8, 66),
+            read(12, 16),
+            read(12, 24),
+            read(13, 0),
+            read(13, 8),
+        ],
+        json!({"sets":2,"ways":1,"mshrs":4,"demand_slots":6,"writeback_slots":1}),
+    );
+    let one = run_board(&board, 300);
+    board["nodes"][1]["config"]["writeback_slots"] = json!(2);
+    let two = run_board(&board, 300);
+    assert!(one["caches"]["cache"]["writeback_full"].as_u64().unwrap() > 0);
+    let completion = |run: &Value, id| {
+        run["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tx| tx["id"] == id)
+            .unwrap()["completed_at"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!((completion(&one, 3), completion(&two, 3)), (43, 33));
+    for run in [one, two] {
+        let stats = &run["caches"]["cache"];
+        assert_eq!(stats["writebacks"], 2);
+        assert!(stats["writeback_conflicts"].as_u64().unwrap() > 0);
+        let tx = run["transactions"].as_array().unwrap();
+        for (id, value) in [(4, 65), (5, 66)] {
+            assert_eq!(
+                tx.iter().find(|t| t["id"] == id).unwrap()["data"],
+                json!([value])
+            );
+        }
+    }
+}
+
+#[test]
+fn a_reserved_way_cannot_be_reassigned_before_installation() {
+    let board = cache_traffic(
+        vec![read(0, 0), read(0, 8)],
+        json!({"ways":1,"mshrs":2,"demand_slots":2}),
+    );
+    let run = run_board(&board, 100);
+    assert_eq!(run["final_tick"], 21);
+    assert_eq!(run["caches"]["cache"]["reserved_way_stalls"], 1);
+}
+
+#[test]
+fn shared_l2_merges_independent_private_cache_fills() {
+    let mut board = shared_cache_board();
+    let shared = &mut board["nodes"][6]["config"];
+    shared["demand_slots"] = json!(2);
+    shared["targets_per_mshr"] = json!(2);
+    let run = run_board(&board, 200);
+    assert_eq!(run["final_tick"], 14);
+    assert_eq!(run["caches"]["shared"]["merged"], 1);
+    assert_eq!(run["caches"]["shared"]["fill_bytes"], 16);
+    assert_eq!(run["transactions"][0]["source"], "peer");
+    assert_eq!(run["transactions"][1]["source"], "reader");
+}
+
+#[test]
+fn cache_resource_configuration_rejects_zero_and_overflow() {
+    for key in [
+        "ways",
+        "demand_slots",
+        "mshrs",
+        "targets_per_mshr",
+        "writeback_slots",
+    ] {
+        let board = cache_traffic(vec![], json!({key:0}));
+        assert!(validate(&board.to_string()).is_err(), "{key}");
+    }
+    let board = cache_traffic(vec![], json!({"ways":usize::MAX}));
+    assert!(validate(&board.to_string()).is_err());
+}
+
+#[test]
+fn a_final_ram_grant_does_not_require_a_representable_next_issue() {
+    let board = graph(
+        vec![
+            traffic("probe", vec![read(1, 0)]),
+            json!({"kind":"fixed_ram","name":"ram","size_bytes":8,"latency":1,"capacity":1,"issue_interval":u64::MAX}),
+        ],
+        vec![edge(0, 0, 1, 0)],
+    );
+    assert_eq!(run_board(&board, 50)["final_tick"], 2);
+}
+
+#[test]
+fn increasing_resources_preserves_all_hit_and_serial_access_times() {
+    let ops = vec![
+        read(0, 0),
+        write(15, 1, 99),
+        read(20, 1),
+        read(25, 8),
+        read(40, 8),
+    ];
+    let small = cache_traffic(ops.clone(), json!({"ways":2}));
+    let large = cache_traffic(
+        ops,
+        json!({"ways":2,"demand_slots":4,"mshrs":3,"targets_per_mshr":3,"writeback_slots":2}),
+    );
+    let first = run_board(&small, 200);
+    let second = run_board(&large, 200);
+    assert_eq!(first, second);
+    assert_eq!(first["transactions"][2]["data"], json!([99]));
+    assert_eq!(first["final_tick"], 41);
+}
+
+#[test]
+fn bounded_retries_preserve_per_address_order_in_a_mixed_burst() {
+    let mut expected = [0u8; 128];
+    let mut ops = Vec::new();
+    let mut reads = Vec::new();
+    for id in 0..120 {
+        let addr = ((id * 7 + id / 3) % 9) * 8 + id % 2;
+        if id % 4 < 2 {
+            expected[addr] = id as u8;
+            ops.push(write(0, addr as u64, id as u8));
+        } else {
+            reads.push((id, expected[addr]));
+            ops.push(read(0, addr as u64));
+        }
+    }
+    let board = cache_traffic(
+        ops,
+        json!({"ways":2,"sets":2,"demand_slots":8,"mshrs":3,
+        "targets_per_mshr":2,"writeback_slots":1}),
+    );
+    let run = run_board(&board, 10000);
+    assert_eq!(run["stop_reason"], "idle");
+    assert_eq!(run["outstanding"], 0);
+    let txs = run["transactions"].as_array().unwrap();
+    assert_eq!(txs.len(), 120);
+    for (id, byte) in reads {
+        let tx = txs.iter().find(|tx| tx["id"] == id).unwrap();
+        assert_eq!(tx["data"], json!([byte]), "request {id}");
+    }
+}
+
+#[test]
+fn sender_offer_budget_is_independent_of_occupied_receiver_slots() {
+    let mut board = cache_traffic(vec![read(0, 0), read(0, 8)], json!({"demand_slots":1}));
+    let bus = |name: &str, cap: u64, ret: u64| {
+        json!({"kind":"interconnect","name":name,"capacity":cap,"inputs":1,
+        "ranges":[{"start":0,"size_bytes":128}],"priority":[0],"response_latency":ret})
+    };
+    board["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .extend([bus("up", 2, 5), bus("down", 1, 0)]);
+    board["connections"] = json!([
+        edge(0, 0, 3, 0),
+        edge(3, 0, 4, 0),
+        edge(4, 0, 1, 0),
+        edge(1, 0, 2, 0)
+    ]);
+    let result = run_board(&board, 200);
+    assert_eq!(result["stop_reason"], "idle");
+    assert_eq!(result["caches"]["cache"]["rejected"], 1);
+    assert_eq!(result["caches"]["cache"]["responses"], 2);
 }

@@ -8,6 +8,7 @@ from gem5rs import (
     AddressRange,
     BlockingCore,
     Board,
+    Cache,
     ConfigurationError,
     DualBankRam,
     FixedRam,
@@ -633,7 +634,55 @@ def check_traffic() -> None:
     )
 
 
+def check_nonblocking_cache() -> None:
+    board = Board()
+    source = board.add(
+        Traffic(
+            [
+                Write(Tick(0), Address(0), b"A"),
+                Read(Tick(0), Address(0), 1),
+                Read(Tick(0), Address(8), 1),
+            ]
+        ),
+        name="probe",
+    )
+    cache = board.add(
+        Cache(
+            AddressRange(Address(0), 64),
+            sets=1,
+            ways=2,
+            line_bytes=8,
+            demand_slots=3,
+            mshrs=2,
+            targets_per_mshr=2,
+        ),
+        name="data",
+    )
+    ram = board.add(
+        FixedRam(64, Tick(10), capacity=2, issue_interval=Tick(3)), name="ram"
+    )
+    board.connect(source.requests, cache.input)
+    board.connect(cache.requests, ram.input)
+    machine = board.build()
+    instances = machine.snapshot()["instances"]
+    assert isinstance(instances, dict)
+    assert (
+        instances["data"]["capacity_bytes"] == 16
+        and instances["data"]["replacement"] == "lru"
+    )
+    assert instances["ram"]["issue_interval"] == 3
+    run = machine.run(LIMIT)
+    assert [tx.completed_at for tx in run.transactions] == [11, 11, 14]
+    assert run.transactions[1].merged_into == ("probe", 0)
+    assert run.transactions[1].data == b"A"
+    assert run.caches["data"].merged == 1 and run.caches["data"].fill_bytes == 16
+    summary = machine.run(RunLimit(100, trace=False))
+    assert summary.caches == run.caches and summary.final_tick == run.final_tick
+    assert not summary.cache_transfers and not summary.transactions
+
+
 if __name__ == "__main__":
+    check_nonblocking_cache()
     check_two_return_links()
     check_store_hit_and_observation()
     check_mmio_read_bypass()

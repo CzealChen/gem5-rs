@@ -6,16 +6,20 @@ struct Lane {
     capacity: usize,
     occupied: usize,
     next_port: usize,
+    last_issue: Option<u64>,
+    issue_interval: u64,
     pending: Vec<usize>,
     scheduled: bool,
 }
 
 impl Lane {
-    fn new(capacity: usize) -> Self {
+    fn new(capacity: usize, issue_interval: u64) -> Self {
         Self {
             capacity,
             occupied: 0,
             next_port: 0,
+            last_issue: None,
+            issue_interval,
             pending: Vec::new(),
             scheduled: false,
         }
@@ -403,21 +407,22 @@ impl<'a> System<'a> {
     }
 
     pub fn add_route(&mut self, Route { base, target }: Route) -> Result<(), String> {
-        let (size, latency, capacities, bank_bytes) = match target {
+        let (size, latency, capacities, bank_bytes, issue_interval) = match target {
             Target::FixedRam {
                 size_bytes,
                 latency,
                 capacity,
-            } if capacity > 0 => (size_bytes, latency, vec![capacity], None),
+                issue_interval,
+            } if capacity > 0 => (size_bytes, latency, vec![capacity], None, issue_interval.0),
             Target::BankedRam {
                 size_bytes,
                 latency,
                 bank_bytes,
             } if bank_bytes > 0 && bank_bytes < size_bytes => {
-                (size_bytes, latency, vec![1, 1], Some(bank_bytes))
+                (size_bytes, latency, vec![1, 1], Some(bank_bytes), 0)
             }
             Target::ExitMmio { width, latency } if matches!(width, 1 | 2 | 4 | 8) => {
-                (width, latency, vec![1], None)
+                (width, latency, vec![1], None, 0)
             }
             _ => return Err(format!("invalid target configuration at {base:#x}")),
         };
@@ -450,7 +455,7 @@ impl<'a> System<'a> {
                 })
             }
         };
-        self.mount(base, end, &capacities, target);
+        self.mount(base, end, &capacities, issue_interval, target);
         Ok(())
     }
 
@@ -468,7 +473,7 @@ impl<'a> System<'a> {
                 "target at {base:#x} needs lanes with positive capacities"
             ));
         }
-        self.mount(base, end, lane_capacities, Box::new(target));
+        self.mount(base, end, lane_capacities, 0, Box::new(target));
         Ok(())
     }
 
@@ -490,6 +495,7 @@ impl<'a> System<'a> {
         base: u64,
         end: u64,
         capacities: &[usize],
+        issue_interval: u64,
         target: Box<dyn MemoryTarget + 'a>,
     ) {
         self.routes.insert(
@@ -499,7 +505,11 @@ impl<'a> System<'a> {
                 stats: TargetStats::default(),
                 end,
                 target,
-                lanes: capacities.iter().copied().map(Lane::new).collect(),
+                lanes: capacities
+                    .iter()
+                    .copied()
+                    .map(|cap| Lane::new(cap, issue_interval))
+                    .collect(),
             },
         );
     }
@@ -875,6 +885,7 @@ impl<'a> System<'a> {
             Transaction {
                 parent_id: None,
                 parent_source: None,
+                merged_into: None,
                 request,
                 arrived_at: at,
                 attempts: Vec::new(),
@@ -993,14 +1004,19 @@ impl<'a> System<'a> {
     }
 
     fn schedule_arbitration(&mut self, slot: Slot) -> Result<(), String> {
+        let now = self.queue.now();
         let lane = self.lane_mut(slot);
         if !lane.scheduled && !lane.pending.is_empty() {
             lane.scheduled = true;
-            self.queue.schedule_phase(
-                self.queue.now(),
-                self.target_phase,
-                Event::Arbitrate(slot),
-            )?;
+            let at = match lane.last_issue {
+                Some(last) => now.max(
+                    last.checked_add(lane.issue_interval)
+                        .ok_or("RAM issue tick overflow")?,
+                ),
+                None => now,
+            };
+            self.queue
+                .schedule_phase(at, self.target_phase, Event::Arbitrate(slot))?;
         }
         Ok(())
     }
@@ -1011,6 +1027,9 @@ impl<'a> System<'a> {
         let lane = &mut route.lanes[slot.lane];
         lane.scheduled = false;
         let (mut available, mut cursor) = (lane.capacity - lane.occupied, lane.next_port);
+        if lane.issue_interval > 0 {
+            available = available.min(1);
+        }
         let retry_waiters = available > 0;
         let mut ready = BTreeMap::<usize, VecDeque<usize>>::new();
         let mut blocked = Vec::new();
@@ -1079,6 +1098,13 @@ impl<'a> System<'a> {
         lane.pending = blocked;
         lane.next_port = cursor;
         lane.occupied += accepted.len();
+        let paced = !accepted.is_empty() && lane.issue_interval > 0;
+        if paced {
+            lane.last_issue = Some(at);
+        }
+        if paced && lane.occupied < lane.capacity {
+            self.schedule_arbitration(slot)?;
+        }
         for tx in accepted {
             self.ram_waiters.remove(&tx);
             if self.trace && self.transactions[&tx].accepted_at.is_some() {
@@ -1342,6 +1368,7 @@ mod tests {
             .add_route(Route {
                 base: 0,
                 target: Target::FixedRam {
+                    issue_interval: Tick(0),
                     size_bytes: 16,
                     latency: 10,
                     capacity: 1,

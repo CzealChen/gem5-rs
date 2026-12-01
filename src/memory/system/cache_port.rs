@@ -1,4 +1,3 @@
-//! Single-slot cache ports and their private timed events.
 use super::*;
 
 pub(super) struct PortCache {
@@ -6,7 +5,9 @@ pub(super) struct PortCache {
     pub(super) config: cache::Config,
     pub(super) name: String,
     pub(super) busy_since: Option<u64>,
-    pub(super) transfer: Option<(usize, usize)>,
+    active: usize,
+    transfers: BTreeMap<usize, usize>,
+    stalled: VecDeque<usize>,
     offer_limit: usize,
     waiting: VecDeque<usize>,
 }
@@ -56,7 +57,7 @@ impl System<'_> {
         config: cache::Config,
         offer_limit: usize,
     ) -> Result<(), String> {
-        let model = cache::Cache::new(config.line_bytes, config.sets, config.read_only)?;
+        let model = cache::Cache::configured(&config)?;
         self.caches.insert(
             port,
             PortCache {
@@ -64,7 +65,9 @@ impl System<'_> {
                 config,
                 name,
                 busy_since: None,
-                transfer: None,
+                active: 0,
+                transfers: BTreeMap::new(),
+                stalled: VecDeque::new(),
                 offer_limit,
                 waiting: VecDeque::new(),
             },
@@ -79,8 +82,8 @@ impl System<'_> {
         if self.trace {
             record.attempts.push(now);
         }
-        if cache.busy_since.is_some() {
-            if cache.waiting.len().saturating_add(1) >= cache.offer_limit {
+        if cache.active == cache.config.demand_slots {
+            if cache.waiting.len() >= cache.offer_limit {
                 return Err(format!("{} exceeded sender offer limit", cache.name));
             }
             cache.waiting.push_back(tx);
@@ -89,7 +92,8 @@ impl System<'_> {
             return Ok(());
         }
         self.cache_receivers.insert(tx, receiver);
-        cache.busy_since = Some(now);
+        cache.busy_since.get_or_insert(now);
+        cache.active += 1;
         cache.model.stats.accepted += 1;
         let latency = cache.config.lookup_latency;
         self.record_acceptance(tx, now);
@@ -108,7 +112,15 @@ impl System<'_> {
                 && end >= coverage.start
                 && !(cached && coverage.contains(&end))
         };
-        let action = if let Err(fault) = range_end(req.address, req.operation.size()) {
+        let blocked_by_older = cache.stalled.iter().any(|older| {
+            let previous = self.transactions[older].request.address;
+            !coverage.contains(&previous)
+                || !cached
+                || previous / cfg.line_bytes as u64 == req.address / cfg.line_bytes as u64
+        });
+        let action = if blocked_by_older {
+            cache::Action::Blocked
+        } else if let Err(fault) = range_end(req.address, req.operation.size()) {
             cache::Action::Respond(ResponseResult::Fault(fault))
         } else if crosses(req.address + (req.operation.size() - 1) as u64) {
             cache::Action::Respond(ResponseResult::Fault(Fault::CrossesRoute))
@@ -120,7 +132,7 @@ impl System<'_> {
         } else {
             cache
                 .model
-                .lookup(req.address, req.operation.clone(), cached)?
+                .lookup_for(tx, req.address, req.operation.clone(), cached)
         };
         let delay = if cached { 0 } else { cfg.bypass_latency };
         self.cache_action(tx, action, delay, None)
@@ -135,22 +147,28 @@ impl System<'_> {
     ) -> Result<(), String> {
         let port = self.cache_receivers[&tx];
         match action {
+            cache::Action::Merged(leader) => {
+                let primary = &self.transactions[&leader].request;
+                let key = (primary.source, primary.id);
+                self.transactions.get_mut(&tx).unwrap().merged_into = Some(key);
+                Ok(())
+            }
+            cache::Action::Blocked => {
+                self.caches.get_mut(&port).unwrap().stalled.push_back(tx);
+                Ok(())
+            }
             cache::Action::Send(address, operation) => {
                 let child = self.next_tx;
                 self.next_tx = child
                     .checked_add(1)
                     .ok_or("transaction sequence exhausted")?;
                 let cache = self.caches.get_mut(&port).unwrap();
-                if cache.transfer.replace((child, tx)).is_some() {
-                    return Err(format!(
-                        "{} issued overlapping downstream transfers",
-                        cache.name
-                    ));
-                }
+                cache.transfers.insert(child, tx);
                 let now = self.queue.now();
                 self.transactions.insert(
                     child,
                     Transaction {
+                        merged_into: None,
                         parent_id: Some(self.transactions[&tx].request.id),
                         parent_source: Some(self.transactions[&tx].request.source),
                         request: Request {
@@ -201,8 +219,10 @@ impl System<'_> {
         let now = self.queue.now();
         let cache = self.caches.get_mut(&port).unwrap();
         cache.model.stats.responses += 1;
-        cache.model.stats.occupied_ticks += now - cache.busy_since.unwrap();
-        cache.busy_since = None;
+        cache.active -= 1;
+        if cache.active == 0 {
+            cache.model.stats.occupied_ticks += now - cache.busy_since.take().unwrap();
+        }
         let next = cache
             .waiting
             .iter()
@@ -229,16 +249,18 @@ impl System<'_> {
         parent: usize,
         exit: Option<u64>,
     ) -> Result<(), String> {
-        let mut child = self.transactions.remove(&child).unwrap();
-        let cache = self.caches.get_mut(&child.request.source).unwrap();
-        cache.transfer = None;
+        let child_id = child;
+        let mut child = self.transactions.remove(&child_id).unwrap();
+        let port = child.request.source;
+        let cache = self.caches.get_mut(&port).unwrap();
+        cache.transfers.remove(&child_id);
         let demand = &self.transactions[&parent].request;
         let result = child.result.take().unwrap();
         if self.trace {
             child.result = Some(result.clone());
             self.completed_transfers.push(child);
         }
-        let outcome = cache.model.complete(result);
+        let outcome = cache.model.complete_for(parent, result);
         let action = match outcome {
             Ok(action) => action,
             Err(error) => {
@@ -256,7 +278,14 @@ impl System<'_> {
                 return Ok(());
             }
         };
-        self.cache_action(parent, action, 0, exit)
+        for (tx, action) in action {
+            self.cache_action(tx, action, 0, exit)?;
+        }
+        let stalled = std::mem::take(&mut self.caches.get_mut(&port).unwrap().stalled);
+        for tx in stalled {
+            self.cache_lookup(tx)?;
+        }
+        Ok(())
     }
 
     pub(super) fn receive_transfer(
@@ -268,19 +297,11 @@ impl System<'_> {
         let Some(cache) = self.caches.get(&port) else {
             return Ok(false);
         };
-        let Some((child, parent)) = cache.transfer else {
-            return Err(format!(
-                "{} received a response with no outstanding transfer",
-                cache.name
-            ));
-        };
-        if child != tx {
-            return Err(format!(
-                "{} received response {tx} while waiting for {child}",
-                cache.name
-            ));
-        }
-        let install = cache.model.waiting_for_fill()
+        let parent = *cache
+            .transfers
+            .get(&tx)
+            .ok_or_else(|| format!("{} received an unexpected response for {tx}", cache.name))?;
+        let install = cache.model.waiting_for_fill(parent)
             && cache.config.install_latency > 0
             && matches!(
                 self.transactions[&tx].result,

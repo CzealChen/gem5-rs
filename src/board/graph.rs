@@ -55,6 +55,8 @@ enum Model {
         machine_mode: bool,
     },
     FixedRam {
+        #[serde(default)]
+        issue_interval: u64,
         size_bytes: u64,
         latency: u64,
         capacity: u64,
@@ -281,11 +283,8 @@ impl Graph {
                 location: "configuration snapshot",
             })?;
             if let Model::Cache { config } = &node.model {
-                model["capacity_bytes"] = config
-                    .line_bytes
-                    .checked_mul(config.sets)
-                    .ok_or("L1 capacity exceeds addressable size")?
-                    .into();
+                model["replacement"] = "lru".into();
+                model["capacity_bytes"] = config.capacity_bytes()?.into();
             }
             if instances.insert(&node.name, model).is_some() {
                 return Err(format!("duplicate instance name {}", node.name).into());
@@ -415,14 +414,7 @@ impl Graph {
                         "BlockingCore instruction and data caches must match their ports".into(),
                     );
                 }
-                if !config.line_bytes.is_power_of_two()
-                    || !config.sets.is_power_of_two()
-                    || config.lookup_latency == 0
-                    || !config.start.is_multiple_of(config.line_bytes as u64)
-                    || !config.size_bytes.is_multiple_of(config.line_bytes as u64)
-                {
-                    return Err("invalid L1 geometry, line alignment or lookup latency".into());
-                }
+                config.validate()?;
                 caches.insert(id, (node.name.clone(), config.clone()));
             }
         }
@@ -458,9 +450,9 @@ impl Graph {
             sender_limits[id] = match &self.nodes[id].model {
                 Model::Core { .. } => 1,
                 Model::Traffic { operations } => operations.len(),
-                Model::Cache { .. } => {
+                Model::Cache { config } => {
                     cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
-                    1
+                    config.demand_slots.min(sender_limits[incoming[&(id, 0)].0])
                 }
                 Model::Interconnect {
                     capacity, inputs, ..
@@ -1063,6 +1055,7 @@ impl Node {
         }
         let (base, size, target) = match self.model {
             Model::FixedRam {
+                issue_interval,
                 size_bytes,
                 latency,
                 capacity,
@@ -1070,6 +1063,7 @@ impl Node {
                 router_base,
                 size_bytes,
                 Target::FixedRam {
+                    issue_interval: crate::clock::Tick(issue_interval),
                     size_bytes: ram_size(size_bytes)?,
                     latency,
                     capacity: positive(capacity, "capacity")?,

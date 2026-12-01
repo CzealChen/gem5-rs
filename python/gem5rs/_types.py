@@ -33,6 +33,7 @@ class FixedRam:
     size_bytes: int
     latency: Tick
     capacity: int
+    issue_interval: Tick = field(default=Tick(0), kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +131,11 @@ class Cache:
     bypass_latency: Tick = Tick(0)
     install_latency: Tick = Tick(0)
     observe: Sequence[Address] = ()
+    ways: int = field(default=1, kw_only=True)
+    demand_slots: int = field(default=1, kw_only=True)
+    mshrs: int = field(default=1, kw_only=True)
+    targets_per_mshr: int = field(default=1, kw_only=True)
+    writeback_slots: int = field(default=1, kw_only=True)
 
 
 L1Cache = Cache
@@ -155,6 +161,12 @@ class CacheStatistics:
     writeback_bytes: int
     responses: int = 0
     retries: int = 0
+    merged: int = 0
+    mshr_full: int = 0
+    target_list_full: int = 0
+    reserved_way_stalls: int = 0
+    writeback_full: int = 0
+    writeback_conflicts: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +305,7 @@ class Transaction:
     data: bytes | None
     fault: str | None
     parent_source: str | None = None
+    merged_into: tuple[str, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -268,10 +268,33 @@ def build_guest(
     return GuestBuild(elf, key, compiler, elf_hash)
 
 
+@dataclass(frozen=True, kw_only=True)
+class MemoryResources:
+    ways: int
+    demand_slots: int
+    mshrs: int
+    targets_per_mshr: int
+    writeback_slots: int
+    ram_capacity: int
+    ram_issue_interval: Tick
+
+
+P2_MEMORY = MemoryResources(
+    ways=1,
+    demand_slots=1,
+    mshrs=1,
+    targets_per_mshr=1,
+    writeback_slots=1,
+    ram_capacity=1,
+    ram_issue_interval=Tick(0),
+)
+
+
 def prepare_guest(
     elf: bytes,
     platform: BareMetalPlatform,
     *,
+    resources: MemoryResources = P2_MEMORY,
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
     interconnect_capacity: int | None = None,
     cache_latency: Tick = DEFAULT_CACHE_LATENCY,
@@ -304,7 +327,15 @@ def prepare_guest(
             raise ValueError("machine mode requires BlockingCore")
         config = replace(config, machine_mode=True)
     core = board.add(config, name="cpu")
-    ram = board.add(FixedRam(platform.ram.size_bytes, ram_latency, 1), name="ram")
+    ram = board.add(
+        FixedRam(
+            platform.ram.size_bytes,
+            ram_latency,
+            capacity=resources.ram_capacity,
+            issue_interval=resources.ram_issue_interval,
+        ),
+        name="ram",
+    )
     uart = board.add(
         SimpleUart(
             platform.console.start, platform.console.size_bytes, platform.pio_latency
@@ -339,6 +370,11 @@ def prepare_guest(
                     lookup_latency=cache_latency,
                     sets=cache_sets,
                     line_bytes=cache_line_bytes,
+                    ways=resources.ways,
+                    demand_slots=resources.demand_slots,
+                    mshrs=resources.mshrs,
+                    targets_per_mshr=resources.targets_per_mshr,
+                    writeback_slots=resources.writeback_slots,
                 ),
                 name=name,
             )
@@ -368,6 +404,7 @@ def prepare_guest(
 
 
 class GuestOptions(TypedDict, total=False):
+    resources: MemoryResources
     ram_latency: Tick
     interconnect_capacity: int | None
     cache_latency: Tick
@@ -460,6 +497,7 @@ class ModelConfig:
     cache_latency: Tick
     cache_sets: int
     cache_line_bytes: int = DEFAULT_LINE_BYTES
+    resources: MemoryResources = P2_MEMORY
 
 
 def cases(base: ModelConfig, matrix: bool, sweep: bool) -> dict[str, ModelConfig]:
@@ -565,6 +603,28 @@ def main() -> None:
     parser.add_argument(
         "--cache-line-bytes", type=positive_int, default=DEFAULT_LINE_BYTES
     )
+    parser.add_argument("--cache-ways", type=positive_int, default=P2_MEMORY.ways)
+    parser.add_argument(
+        "--cache-demand-slots", type=positive_int, default=P2_MEMORY.demand_slots
+    )
+    parser.add_argument("--cache-mshrs", type=positive_int, default=P2_MEMORY.mshrs)
+    parser.add_argument(
+        "--cache-targets-per-mshr",
+        type=positive_int,
+        default=P2_MEMORY.targets_per_mshr,
+    )
+    parser.add_argument(
+        "--cache-writeback-slots", type=positive_int, default=P2_MEMORY.writeback_slots
+    )
+    parser.add_argument(
+        "--ram-capacity", type=positive_int, default=P2_MEMORY.ram_capacity
+    )
+    parser.add_argument(
+        "--ram-issue-interval",
+        type=int,
+        default=P2_MEMORY.ram_issue_interval,
+        help="minimum ticks between RAM grants",
+    )
     parser.add_argument("--cache-sets", type=positive_int, default=32)
     parser.add_argument(
         "--elf", type=Path, help="run existing guest bytes with the selected platform"
@@ -636,6 +696,9 @@ def main() -> None:
     cache: object = args.cache
     if cpu not in ("blocking", "five-stage") or cache not in ("none", "l1"):
         raise ValueError("unsupported CPU or cache")
+    issue_interval: object = args.ram_issue_interval
+    if type(issue_interval) is not int or issue_interval < 0:
+        parser.error("--ram-issue-interval must be a nonnegative tick count")
     model = ModelConfig(
         cpu == "five-stage",
         cache == "l1",
@@ -644,6 +707,15 @@ def main() -> None:
         Tick(positive_option(args.cache_latency)),
         positive_option(args.cache_sets),
         positive_option(args.cache_line_bytes),
+        MemoryResources(
+            ways=positive_option(args.cache_ways),
+            demand_slots=positive_option(args.cache_demand_slots),
+            mshrs=positive_option(args.cache_mshrs),
+            targets_per_mshr=positive_option(args.cache_targets_per_mshr),
+            writeback_slots=positive_option(args.cache_writeback_slots),
+            ram_capacity=positive_option(args.ram_capacity),
+            ram_issue_interval=Tick(issue_interval),
+        ),
     )
     variants = cases(model, args.matrix, args.sweep)
     if workload in ("yield-os", "thread-os") and any(
@@ -766,6 +838,7 @@ def run_case(
             five_stage=model.five_stage,
             l1=model.l1,
             cache_latency=model.cache_latency,
+            resources=model.resources,
             cache_sets=model.cache_sets,
             cache_line_bytes=model.cache_line_bytes,
             ram_latency=model.ram_latency,

@@ -73,6 +73,8 @@ struct Stats {
 struct Transaction<'a> {
     parent_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    merged_into: Option<(&'a str, u64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     parent_source: Option<&'a str>,
     withdrawn_at: Option<u64>,
     id: u64,
@@ -329,6 +331,7 @@ fn encode(
         };
         Transaction {
             parent_id: tx.parent_id,
+            merged_into: tx.merged_into.map(|(source, id)| (names[&source], id)),
             parent_source: tx.parent_source.map(|id| names[&id]),
             withdrawn_at: tx.withdrawn_at,
             id: tx.request.id,

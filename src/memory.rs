@@ -133,6 +133,7 @@ impl<S: Source + ?Sized> Source for &mut S {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     FixedRam {
+        issue_interval: crate::clock::Tick,
         size_bytes: usize,
         latency: u64,
         capacity: usize,
@@ -205,6 +206,7 @@ pub enum StopReason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transaction {
     pub parent_id: Option<u64>,
+    pub merged_into: Option<(SourceId, u64)>,
     pub parent_source: Option<SourceId>,
     pub request: Request,
     pub arrived_at: u64,
