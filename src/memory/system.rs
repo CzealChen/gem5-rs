@@ -728,33 +728,42 @@ impl<'a> System<'a> {
                 Event::Arbitrate(slot) => self.arbitrate(slot)?,
             }
         };
+        let buffered = self
+            .sources
+            .values()
+            .map(|s| s.buffered_writes().0)
+            .sum::<usize>();
         let mut observations = BTreeMap::new();
-        for (id, cache) in &self.caches {
-            let mut bytes = Vec::new();
-            for &address in &cache.config.observe {
-                let base = self.route(address, 1).map_err(|_| "unmapped observation")?;
-                let backing = self.routes[&base]
-                    .target
-                    .observe((address - base) as usize)
-                    .ok_or("observation requires RAM")?;
-                bytes.push((
-                    address,
-                    backing,
-                    self.sources
-                        .values()
-                        .find_map(|s| s.buffered_byte(address))
-                        .or_else(|| {
-                            self.network
-                                .observation_paths
-                                .get(id)
-                                .into_iter()
-                                .flatten()
-                                .find_map(|id| self.caches[id].model.observe(address))
-                        })
-                        .unwrap_or(backing),
-                ));
+        if buffered > 0
+            || (matches!(stop, StopReason::Idle | StopReason::Exit(0)) && self.in_flight == 0)
+        {
+            for (id, cache) in &self.caches {
+                let mut bytes = Vec::new();
+                for &address in &cache.config.observe {
+                    let base = self.route(address, 1).map_err(|_| "unmapped observation")?;
+                    let backing = self.routes[&base]
+                        .target
+                        .observe((address - base) as usize)
+                        .ok_or("observation requires RAM")?;
+                    bytes.push((
+                        address,
+                        backing,
+                        self.sources
+                            .values()
+                            .find_map(|s| s.buffered_byte(address))
+                            .or_else(|| {
+                                self.network
+                                    .observation_paths
+                                    .get(id)
+                                    .into_iter()
+                                    .flatten()
+                                    .find_map(|id| self.caches[id].model.observe(address))
+                            })
+                            .unwrap_or(backing),
+                    ));
+                }
+                observations.insert(cache.name.clone(), bytes);
             }
-            observations.insert(cache.name.clone(), bytes);
         }
         let layers = measured_layers.unwrap_or_else(|| self.snapshot(tick));
         for cache in self.caches.values_mut() {
@@ -762,11 +771,6 @@ impl<'a> System<'a> {
                 cache.model.stats.occupied_ticks += tick - since;
             }
         }
-        let buffered = self
-            .sources
-            .values()
-            .map(|s| s.buffered_writes().0)
-            .sum::<usize>();
         let live_other = self
             .live
             .iter()
