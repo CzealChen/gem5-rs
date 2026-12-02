@@ -33,6 +33,7 @@ from gem5rs import (
     L1Cache,
     Machine,
     MachineTimer,
+    PipelineConfig,
     RunLimit,
     RunResult,
     SimpleUart,
@@ -320,6 +321,7 @@ def prepare_guest(
     l1: bool = False,
     l2: Cache | None = None,
     five_stage: bool = False,
+    pipeline: PipelineConfig | None = None,
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
@@ -344,6 +346,10 @@ def prepare_guest(
         if platform.m5_enabled
         else None,
     )
+    if pipeline is not None:
+        if not isinstance(config, FiveStageCore):
+            raise ValueError("pipeline configuration requires FiveStageCore")
+        config = replace(config, pipeline=pipeline)
     if machine_mode:
         if not isinstance(config, BlockingCore):
             raise ValueError("machine mode requires BlockingCore")

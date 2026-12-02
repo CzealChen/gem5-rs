@@ -158,6 +158,11 @@ def _node(model: _Model) -> dict[str, object]:
             return {
                 "kind": "core",
                 "five_stage": isinstance(model, FiveStageCore),
+                **(
+                    {"pipeline_config": asdict(model.pipeline)}
+                    if isinstance(model, FiveStageCore)
+                    else {}
+                ),
                 "machine_mode": machine_mode,
                 "elf": list(elf),
                 "stack_pointer": stack_pointer,

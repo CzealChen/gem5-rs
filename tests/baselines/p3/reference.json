@@ -4191,6 +4191,7 @@
             "fetch_stall_ticks": 29866000,
             "load_use_stall_ticks": 27017000,
             "pipeline": {
+              "btb_hits": 0,
               "bypass": {
                 "mem_alu": {
                   "alu_rs1": 234512,
@@ -4249,11 +4250,13 @@
               },
               "conditional_branches": 170071,
               "conditional_redirects": 142559,
+              "direction_errors": 164312,
               "edges": 1724993,
               "jal": 4320,
               "jalr": 17433,
               "load_dependency_wait": 3608,
               "load_ready_blocked": 0,
+              "predictions": 191824,
               "recovery": {
                 "buckets": {
                   "1": 0,
@@ -4311,7 +4314,13 @@
                   "valid": 1131224,
                   "waiting": 0
                 }
-              }
+              },
+              "store_completed": 0,
+              "store_forwarded": 0,
+              "store_full_cycles": 0,
+              "store_retired": 0,
+              "target_errors": 0,
+              "wrong_path_fetches": 328582
             },
             "redirects": 164312
           }
@@ -4459,6 +4468,7 @@
                 "fetch_stall_ticks": 441000,
                 "load_use_stall_ticks": 708000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 301,
@@ -4517,11 +4527,13 @@
                   },
                   "conditional_branches": 1678,
                   "conditional_redirects": 1245,
+                  "direction_errors": 1415,
                   "edges": 11645,
                   "jal": 35,
                   "jalr": 135,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
+                  "predictions": 1848,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -4579,7 +4591,13 @@
                       "valid": 7631,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 2829
                 },
                 "redirects": 1415
               }
@@ -4728,6 +4746,7 @@
                 "fetch_stall_ticks": 511000,
                 "load_use_stall_ticks": 2000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 8038,
@@ -4786,11 +4805,13 @@
                   },
                   "conditional_branches": 6077,
                   "conditional_redirects": 1471,
+                  "direction_errors": 5587,
                   "edges": 100967,
                   "jal": 0,
                   "jalr": 4116,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
+                  "predictions": 10193,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -4848,7 +4869,13 @@
                       "valid": 88904,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 11174
                 },
                 "redirects": 5587
               }
@@ -4997,6 +5024,7 @@
                 "fetch_stall_ticks": 1103000,
                 "load_use_stall_ticks": 18822000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 21867,
@@ -5055,11 +5083,13 @@
                   },
                   "conditional_branches": 20596,
                   "conditional_redirects": 8257,
+                  "direction_errors": 19481,
                   "edges": 165627,
                   "jal": 3904,
                   "jalr": 7320,
                   "load_dependency_wait": 654,
                   "load_ready_blocked": 0,
+                  "predictions": 31820,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -5117,7 +5147,13 @@
                       "valid": 122515,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 38961
                 },
                 "redirects": 19481
               }
@@ -5266,6 +5302,7 @@
                 "fetch_stall_ticks": 1321000,
                 "load_use_stall_ticks": 63000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 37669,
@@ -5324,11 +5361,13 @@
                   },
                   "conditional_branches": 20373,
                   "conditional_redirects": 18809,
+                  "direction_errors": 19760,
                   "edges": 189140,
                   "jal": 3,
                   "jalr": 948,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
+                  "predictions": 21324,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -5386,7 +5425,13 @@
                       "valid": 147845,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 39518
                 },
                 "redirects": 19760
               }
@@ -5535,6 +5580,7 @@
                 "fetch_stall_ticks": 518000,
                 "load_use_stall_ticks": 210000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 824,
@@ -5593,11 +5639,13 @@
                   },
                   "conditional_branches": 575,
                   "conditional_redirects": 413,
+                  "direction_errors": 437,
                   "edges": 5419,
                   "jal": 2,
                   "jalr": 22,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
+                  "predictions": 599,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -5655,7 +5703,13 @@
                       "valid": 3585,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 871
                 },
                 "redirects": 437
               }
@@ -5804,6 +5858,7 @@
                 "fetch_stall_ticks": 7557000,
                 "load_use_stall_ticks": 622000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 5273,
@@ -5862,11 +5917,13 @@
                   },
                   "conditional_branches": 3780,
                   "conditional_redirects": 2933,
+                  "direction_errors": 3142,
                   "edges": 41056,
                   "jal": 43,
                   "jalr": 166,
                   "load_dependency_wait": 172,
                   "load_ready_blocked": 0,
+                  "predictions": 3989,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -5924,7 +5981,13 @@
                       "valid": 24222,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 6277
                 },
                 "redirects": 3142
               }
@@ -6073,6 +6136,7 @@
                 "fetch_stall_ticks": 2262000,
                 "load_use_stall_ticks": 1388000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 369,
@@ -6131,11 +6195,13 @@
                   },
                   "conditional_branches": 2137,
                   "conditional_redirects": 988,
+                  "direction_errors": 1178,
                   "edges": 19551,
                   "jal": 186,
                   "jalr": 4,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
+                  "predictions": 2327,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -6193,7 +6259,13 @@
                       "valid": 13487,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 2355
                 },
                 "redirects": 1178
               }
@@ -6342,6 +6414,7 @@
                 "fetch_stall_ticks": 1184000,
                 "load_use_stall_ticks": 31000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 839,
@@ -6400,11 +6473,13 @@
                   },
                   "conditional_branches": 962,
                   "conditional_redirects": 771,
+                  "direction_errors": 781,
                   "edges": 13617,
                   "jal": 4,
                   "jalr": 6,
                   "load_dependency_wait": 26,
                   "load_ready_blocked": 0,
+                  "predictions": 972,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -6462,7 +6537,13 @@
                       "valid": 6552,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 1558
                 },
                 "redirects": 781
               }
@@ -6611,6 +6692,7 @@
                 "fetch_stall_ticks": 3367000,
                 "load_use_stall_ticks": 1106000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 65040,
@@ -6669,11 +6751,13 @@
                   },
                   "conditional_branches": 45188,
                   "conditional_redirects": 43230,
+                  "direction_errors": 43939,
                   "edges": 386222,
                   "jal": 16,
                   "jalr": 693,
                   "load_dependency_wait": 26,
                   "load_ready_blocked": 0,
+                  "predictions": 45897,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -6731,7 +6815,13 @@
                       "valid": 292238,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 87873
                 },
                 "redirects": 43939
               }
@@ -6880,6 +6970,7 @@
                 "fetch_stall_ticks": 1467000,
                 "load_use_stall_ticks": 2000,
                 "pipeline": {
+                  "btb_hits": 0,
                   "bypass": {
                     "mem_alu": {
                       "alu_rs1": 567,
@@ -6938,11 +7029,13 @@
                   },
                   "conditional_branches": 490,
                   "conditional_redirects": 231,
+                  "direction_errors": 299,
                   "edges": 8654,
                   "jal": 64,
                   "jalr": 4,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
+                  "predictions": 558,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -7000,7 +7093,13 @@
                       "valid": 4936,
                       "waiting": 0
                     }
-                  }
+                  },
+                  "store_completed": 0,
+                  "store_forwarded": 0,
+                  "store_full_cycles": 0,
+                  "store_retired": 0,
+                  "target_errors": 0,
+                  "wrong_path_fetches": 597
                 },
                 "redirects": 299
               }

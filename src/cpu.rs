@@ -28,7 +28,7 @@ pub struct Fault {
 mod arch;
 pub(crate) use arch::ArchState;
 mod pipeline;
-pub(crate) use pipeline::FiveStageCore;
+pub(crate) use pipeline::{FiveStageCore, PipelineConfig};
 
 enum Phase {
     Start,
@@ -253,11 +253,13 @@ impl BlockingCore {
         {
             return self.commit(at, result.map_err(|fault| isa_fault(fault, None))?, None);
         }
-        match riscv::execute(self.arch.pc, instruction, &self.arch.registers)
+        let decoded = riscv::Decoded::new(instruction);
+        match decoded
+            .execute(self.arch.pc, decoded.read(&self.arch.registers))
             .map_err(|fault| isa_fault(fault, None))?
         {
             Step::Commit(commit) => {
-                if matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f) {
+                if decoded.class.control() {
                     self.timing.branches += 1;
                     self.timing.redirects +=
                         u64::from(commit.next_pc != self.arch.pc.wrapping_add(4));

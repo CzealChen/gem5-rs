@@ -65,6 +65,11 @@ pub enum SourceEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceAction {
+    WriteFailure {
+        id: u64,
+        address: u64,
+        reason: String,
+    },
     Send {
         at: u64,
         id: u64,
@@ -82,6 +87,15 @@ pub enum SourceAction {
 
 /// A request producer driven by its timers and transaction responses.
 pub trait Source {
+    fn buffered_byte(&self, _address: u64) -> Option<u8> {
+        None
+    }
+    fn buffered_writes(&self) -> (usize, Option<u64>) {
+        (0, None)
+    }
+    fn drain_store(&mut self, _at: u64) -> Option<SourceAction> {
+        None
+    }
     fn request_window(&self) -> std::num::NonZeroUsize {
         std::num::NonZeroUsize::MIN
     }
@@ -107,6 +121,15 @@ pub trait Source {
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn buffered_byte(&self, address: u64) -> Option<u8> {
+        (**self).buffered_byte(address)
+    }
+    fn buffered_writes(&self) -> (usize, Option<u64>) {
+        (**self).buffered_writes()
+    }
+    fn drain_store(&mut self, at: u64) -> Option<SourceAction> {
+        (**self).drain_store(at)
+    }
     fn request_window(&self) -> std::num::NonZeroUsize {
         (**self).request_window()
     }

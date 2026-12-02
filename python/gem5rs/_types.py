@@ -112,10 +112,20 @@ class BlockingCore(_CoreConfig):
 
 
 @dataclass(frozen=True, slots=True)
+class PipelineConfig:
+    fetch_depth: int = 1
+    btb_entries: int = 0
+    lookup_cycles: int = 0
+    store_capacity: int = 0
+    suspend_idle: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class FiveStageCore(_CoreConfig):
     """In-order RV64I pipeline with separate instruction and data ports."""
 
     machine_mode: Literal[False] = False
+    pipeline: PipelineConfig = PipelineConfig()
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,6 +414,15 @@ class OperandStatistics:
 
 @dataclass(frozen=True, slots=True)
 class PipelineStatistics:
+    predictions: int
+    btb_hits: int
+    direction_errors: int
+    target_errors: int
+    store_retired: int
+    store_completed: int
+    wrong_path_fetches: int
+    store_full_cycles: int
+    store_forwarded: int
     edges: int
     stages: dict[Literal["if", "id", "ex", "mem", "wb"], StageStatistics]
     bypass: dict[Literal["mem_alu", "mem_load", "wb_alu", "wb_load"], OperandStatistics]

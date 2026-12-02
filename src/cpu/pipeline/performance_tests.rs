@@ -229,3 +229,280 @@ fn changing_indirect_targets_and_sequential_taken_branch() {
     assert_eq!(c["pipeline.conditional_redirects"], 0);
     assert_eq!(c["pipeline.commit_gap.1"], 1);
 }
+
+#[test]
+fn newest_writer_supplies_both_store_operands_after_load_wait() {
+    let (cpu, requests) = drive(
+        &[0x00800193, 0x00013183, 0x0031b023, 0],
+        u64::MAX,
+        ResponseResult::ReadData(64u64.to_le_bytes().to_vec()),
+    );
+    let writes: Vec<_> = requests
+        .iter()
+        .filter_map(|(at, addr, op)| match op {
+            Operation::Write { data } => Some((*at, *addr, data.as_slice())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(writes, [(11, 64, 64u64.to_le_bytes().as_slice())]);
+    let c = cpu.cpu_counters(cpu.last_event);
+    for role in ["store_address", "store_data"] {
+        assert_eq!(c[&format!("pipeline.bypass.mem_load.{role}")], 1);
+    }
+}
+
+#[test]
+fn illegal_load_encoding_does_not_consume_an_address_operand() {
+    let (cpu, _) = drive(
+        &[0x00013183, 0x0001f103],
+        u64::MAX,
+        ResponseResult::ReadData(64u64.to_le_bytes().to_vec()),
+    );
+    assert_eq!(cpu.report().fault.unwrap().pc, 4);
+    assert_eq!(
+        cpu.cpu_counters(cpu.last_event)["pipeline.load_dependency_wait"],
+        0
+    );
+}
+
+#[test]
+fn branch_chooses_mem_over_same_register_wb_and_flushes_younger_writer() {
+    let (cpu, _) = drive(
+        &[
+            0x00000093, 0x00100093, 0x00009463, 0x00700093, 0x00008213, 0,
+        ],
+        u64::MAX,
+        ResponseResult::WriteAck,
+    );
+    assert_eq!(
+        cpu.report()
+            .commits
+            .iter()
+            .map(|c| (c.at, c.pc))
+            .collect::<Vec<_>>(),
+        [(5, 0), (6, 4), (7, 8), (10, 16)]
+    );
+    assert_eq!(cpu.arch.registers[4], 1);
+    let counters = cpu.cpu_counters(cpu.last_event);
+    assert_eq!(counters["pipeline.bypass.mem_alu.branch_rs1"], 1);
+    assert_eq!(counters["pipeline.bypass.wb_alu.branch_rs1"], 0);
+}
+
+#[test]
+fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
+    let config = PipelineConfig {
+        suspend_idle: true,
+        ..Default::default()
+    };
+    let mut cpu = FiveStageCore::configured(ArchState::new(0, 256), 2, config);
+    let actions = cpu.on_event(0, SourceEvent::Wake);
+    assert!(!actions.iter().any(|a| matches!(a, SourceAction::WakeAt(_))));
+    assert_eq!(cpu.cpu_counters(8)["pipeline.edges"], 5);
+    let wake = cpu.on_event(
+        10,
+        SourceEvent::Response(crate::memory::Response {
+            id: 0,
+            source: 0,
+            result: ResponseResult::ReadData(19u32.to_le_bytes().to_vec()),
+        }),
+    );
+    assert_eq!(wake, [SourceAction::WakeAt(10)]);
+    cpu.on_event(10, SourceEvent::Wake);
+    assert_eq!(cpu.cpu_counters(10)["pipeline.edges"], 6);
+    assert_eq!(cpu.cpu_counters(10)["fetch_stall_ticks"], 10);
+}
+
+#[test]
+fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
+    use crate::memory::{
+        Fault as TargetFault, MemoryTarget, Request, Route, RunLimits, StopReason, System, Target,
+        TargetCompletion,
+    };
+    use std::num::{NonZeroU64, NonZeroUsize};
+
+    struct Contender;
+    impl Source for Contender {
+        fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+            if matches!(event, SourceEvent::Wake) {
+                vec![SourceAction::Send {
+                    at,
+                    id: 0,
+                    address: 256,
+                    operation: Operation::Read { size: 8 },
+                }]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    struct RejectCompletion;
+    impl MemoryTarget for RejectCompletion {
+        fn select_lane(&self, _: usize, _: &Request) -> Result<usize, TargetFault> {
+            Ok(0)
+        }
+        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+            NonZeroU64::new(20).unwrap()
+        }
+        fn complete(&mut self, _: u64, _: usize, _: &Request) -> TargetCompletion {
+            TargetCompletion::Respond(ResponseResult::Fault(TargetFault::Unmapped))
+        }
+    }
+
+    for budget in [1, 2] {
+        let experiment = crate::experiment::Experiment::new(crate::experiment::Config {
+            tick_femtoseconds: 1,
+            instruction_budget: budget,
+        })
+        .unwrap();
+        let mut cpu = FiveStageCore::configured(
+            ArchState::new(0, 256).with_experiment(experiment),
+            1,
+            PipelineConfig {
+                store_capacity: 1,
+                ..Default::default()
+            },
+        );
+        cpu.ram.push(256..264);
+        let mut system = System::new(vec![0, 1]).unwrap();
+        system.add_source(1, 0, Contender).unwrap();
+        system
+            .add_route(Route {
+                base: 0,
+                target: Target::FixedRam {
+                    size_bytes: 128,
+                    latency: 1,
+                    capacity: 4,
+                    issue_interval: crate::clock::Tick(0),
+                    bandwidth: None,
+                },
+            })
+            .unwrap();
+        system.add_target(256, 8, &[1], RejectCompletion).unwrap();
+        let program = [0x00213023u32, 0x13, 0];
+        system
+            .load_ram(
+                0,
+                &program
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        system
+            .set_request_window(0, NonZeroUsize::new(4).unwrap())
+            .unwrap();
+        system.add_source(0, 0, &mut cpu).unwrap();
+        let result = system
+            .run(RunLimits {
+                events: 1000,
+                ticks: 1000,
+            })
+            .unwrap();
+        assert!(matches!(result.stop, StopReason::SourceStopped { .. }));
+        assert_eq!(cpu.report().committed, budget);
+        assert!(cpu.report().instruction_limit);
+        assert_eq!(cpu.buffered_byte(257), Some(1));
+        assert_eq!(result.outstanding, 1);
+        assert!(!result.drain_complete);
+        if budget == 2 {
+            let failure = result.failure.unwrap();
+            assert_eq!(
+                (failure.component.as_str(), failure.address),
+                ("cpu_store_buffer", 256)
+            );
+            assert!(result.tick > result.measurement_end);
+            assert!(result.stats.retries > 0);
+            assert!(
+                result
+                    .transactions
+                    .iter()
+                    .any(|tx| tx.request.id == failure.id && tx.request.address == 256)
+            );
+        } else {
+            assert!(result.failure.is_none());
+        }
+    }
+}
+
+#[test]
+fn store_capacity_and_fence_order_retirement_after_full_fifo() {
+    let mut observations = Vec::new();
+    let words = [0x00213023, 0x00013423, 0x0000000f, 0x00013183, 0];
+    let mut cpu = FiveStageCore::configured(
+        ArchState::new(0, 256),
+        1,
+        PipelineConfig {
+            store_capacity: 1,
+            ..Default::default()
+        },
+    );
+    cpu.ram.push(256..272);
+    let (cpu, requests) = super::tests::drive_core(
+        cpu,
+        &words,
+        ResponseResult::ReadData(256u64.to_le_bytes().to_vec()),
+        |_| 1,
+        |cpu| observations.push(cpu.stores.len()),
+    );
+    assert!(cpu.cpu_counters(cpu.last_event)["pipeline.store_full_cycles"] > 0);
+    assert_eq!(observations.into_iter().max(), Some(1));
+    let commits = cpu.report().commits;
+    let writes: Vec<_> = requests
+        .iter()
+        .filter(|(_, _, op)| matches!(op, Operation::Write { .. }))
+        .collect();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(commits[0].at, writes[0].0);
+    assert!(commits[1].at >= writes[0].0 + 7);
+    assert!(commits[2].at >= writes[1].0 + 7);
+    assert_eq!(cpu.arch.registers[3], 256);
+}
+
+#[test]
+fn dynamic_loop_trains_at_commit_and_lookup_delay_controls_issue() {
+    for latency in [0, 2] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            1,
+            PipelineConfig {
+                btb_entries: 8,
+                lookup_cycles: latency,
+                ..Default::default()
+            },
+        );
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[0x00800093, 0xfff08093, 0xfe009ee3, 0],
+            ResponseResult::WriteAck,
+            |_| 1,
+            |_| {},
+        );
+        let counters = cpu.cpu_counters(cpu.last_event);
+        assert_eq!(cpu.arch.registers[1], 0);
+        assert_eq!(cpu.report().committed, 17);
+        assert_eq!(counters["pipeline.predictions"], 8);
+        assert!(counters["pipeline.btb_hits"] > 0);
+        assert!(counters["redirects"] < 7);
+        assert_eq!(requests[1].0 - requests[0].0, 1 + u64::from(latency));
+    }
+}
+
+#[test]
+fn ready_fetch_blocked_by_decode_is_not_waiting_for_a_younger_response() {
+    let mut cpu = FiveStageCore::configured(
+        ArchState::new(0, 256),
+        1,
+        PipelineConfig {
+            fetch_depth: std::num::NonZeroUsize::new(2).unwrap(),
+            ..Default::default()
+        },
+    );
+    for (id, pc) in [(0, 0), (1, 4)] {
+        cpu.frontend.push(id, pc, cpu.predictor.lookup(pc), None);
+    }
+    cpu.frontend.complete(0, false, |_| Ok(0x13));
+    let state = cpu.stage_state();
+    assert!(state.valid[0]);
+    assert!(!state.waiting[0]);
+}

@@ -25,6 +25,8 @@ pub(super) enum Counter {
     ConditionalRedirects,
     Jal,
     Jalr,
+    WrongPathFetches,
+    StoreFull,
     RecoveryStarted,
     RecoveryCompleted,
 }
@@ -34,7 +36,7 @@ enum Histogram {
     Recovery,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Metrics {
     scalars: Scalars,
     stages: [[u64; 6]; 5],
@@ -42,13 +44,21 @@ pub(super) struct Metrics {
     histograms: [[u64; 9]; 2],
     pub advanced: [bool; 5],
     pub flushed: [bool; 5],
-    pub wb_write: Option<(usize, bool)>,
     last_commit: Option<u64>,
     recoveries: VecDeque<(u64, u64)>,
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Default, Clone, serde::Serialize)]
 struct Scalars {
+    wrong_path_fetches: u64,
+    store_full_cycles: u64,
+    store_retired: u64,
+    store_forwarded: u64,
+    store_completed: u64,
+    predictions: u64,
+    btb_hits: u64,
+    direction_errors: u64,
+    target_errors: u64,
     edges: u64,
     load_dependency_wait: u64,
     load_ready_blocked: u64,
@@ -63,6 +73,24 @@ struct Scalars {
 }
 
 impl Metrics {
+    pub fn store_retired(&mut self) {
+        self.scalars.store_retired += 1;
+    }
+    pub fn store_completed(&mut self) {
+        self.scalars.store_completed += 1;
+    }
+    pub fn store_forwarded(&mut self) {
+        self.scalars.store_forwarded += 1;
+    }
+
+    pub fn prediction(&mut self, prediction: super::Prediction, taken: bool, target: u64) {
+        self.scalars.predictions += 1;
+        self.scalars.btb_hits += u64::from(prediction.hit);
+        self.scalars.direction_errors += u64::from(prediction.taken != taken);
+        self.scalars.target_errors +=
+            u64::from(prediction.taken && taken && prediction.next != target);
+    }
+
     pub fn counters(&self) -> Counters {
         let mut counters: Counters = crate::memory::counters(&self.scalars)
             .into_iter()
@@ -91,6 +119,8 @@ impl Metrics {
 
     pub fn add(&mut self, key: Counter, value: u64) {
         let field = match key {
+            Counter::WrongPathFetches => &mut self.scalars.wrong_path_fetches,
+            Counter::StoreFull => &mut self.scalars.store_full_cycles,
             Counter::Edges => &mut self.scalars.edges,
             Counter::LoadReadyBlocked => &mut self.scalars.load_ready_blocked,
             Counter::LoadDependencyWait => &mut self.scalars.load_dependency_wait,
@@ -102,6 +132,17 @@ impl Metrics {
             Counter::RecoveryCompleted => &mut self.scalars.recovery_completed,
         };
         *field += value;
+    }
+
+    pub fn idle(&mut self, span: super::IdleSpan, edges: u64) {
+        self.scalars.load_dependency_wait += u64::from(span.dependency) * edges;
+        self.scalars.edges += edges;
+        for (i, valid) in span.valid.into_iter().enumerate() {
+            self.stages[i][usize::from(!valid)] += edges;
+            if valid {
+                self.stages[i][if span.waiting[i] { 4 } else { 3 }] += edges;
+            }
+        }
     }
 
     pub fn sample(&mut self, valid: [bool; 5], waiting: [bool; 5], terminal: bool) {
@@ -171,31 +212,24 @@ impl Metrics {
         }
     }
 
-    pub fn bypass(&mut self, instruction: u32, mem_write: Option<(usize, bool)>) {
-        let roles = match instruction & 127 {
-            0x03 => [2, 1],
-            0x23 => [3, 4],
-            0x63 => [5, 6],
-            0x67 => [7, 1],
+    pub fn bypass(&mut self, class: super::Class, paths: [Option<super::Bypass>; 2]) {
+        use super::{Bypass, Class, ValueKind};
+        let roles = match class {
+            Class::Load => [2, 1],
+            Class::Store => [3, 4],
+            Class::Branch => [5, 6],
+            Class::Jalr => [7, 1],
             _ => [0, 1],
         };
-        for (source, role) in crate::riscv::source_registers(instruction)
-            .into_iter()
-            .zip(roles)
-        {
-            let Some(source) = source.filter(|r| *r != 0) else {
-                continue;
+        for (path, role) in paths.into_iter().zip(roles) {
+            let origin = match path {
+                Some(Bypass::Mem(ValueKind::Alu)) => 0,
+                Some(Bypass::Mem(ValueKind::Load)) => 1,
+                Some(Bypass::Wb(ValueKind::Alu)) => 2,
+                Some(Bypass::Wb(ValueKind::Load)) => 3,
+                None => continue,
             };
-            let origin = if let Some((_, load)) = mem_write.filter(|(rd, _)| *rd == source) {
-                Some(usize::from(load))
-            } else if let Some((_, load)) = self.wb_write.filter(|(rd, _)| *rd == source) {
-                Some(2 + usize::from(load))
-            } else {
-                None
-            };
-            if let Some(origin) = origin {
-                self.bypasses[origin][role] += 1;
-            }
+            self.bypasses[origin][role] += 1;
         }
     }
 }

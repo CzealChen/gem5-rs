@@ -30,7 +30,7 @@ python -m tools.am_benchmark --workload hello --cpu five-stage --cache l1 --swee
 
 AM 命令默认启用独立 I/D L1；`--cache none` 用于显式无缓存对照。经验参数配置见 [P3 计划](docs/p3_plan.md#5-经验配置实验)。
 
-后续实施分为 [P3：单核内存子系统](docs/p3_plan.md) 与 [P4：完整五级顺序核与性能优化](docs/p4_plan.md)。
+单核内存层次见 [P3 计划](docs/p3_plan.md)。五级核的预测、取指、store buffer 和事件挂起配置见 [P4 装配与复验](docs/p4_plan.md#3-装配与复验)。
 
 报告中 `measurement` 给出运行区间与 IPC/CPI，`roi` 给出各段的起止 tick、提交及按实例分层的统计，`drain` 给出排空结果。时序口径及旧接口迁移见[实验契约](docs/p2_contracts.md#m5-实验报告与接口迁移)。
 

@@ -277,6 +277,15 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
         **{
             field: stats[f"pipeline.{field}"]
             for field in (
+                "predictions",
+                "btb_hits",
+                "direction_errors",
+                "target_errors",
+                "store_retired",
+                "store_completed",
+                "store_forwarded",
+                "store_full_cycles",
+                "wrong_path_fetches",
                 "load_ready_blocked",
                 "load_dependency_wait",
                 "conditional_branches",

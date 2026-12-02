@@ -17,6 +17,7 @@ from gem5rs import (
     Interconnect,
     L1Cache,
     Machine,
+    PipelineConfig,
     Read,
     RequestOut,
     RunLimit,
@@ -39,6 +40,7 @@ from spike_trace import (
 LIMIT = RunLimit(events=10_000)
 CYCLE = Tick(2)
 EXIT_LATENCY = Tick(1)
+REFERENCE_PIPELINE = PipelineConfig()
 
 
 def build(
@@ -47,6 +49,7 @@ def build(
     cycle: Tick = CYCLE,
     *,
     five_stage: bool = False,
+    pipeline: PipelineConfig = REFERENCE_PIPELINE,
     icache_sets: int = 32,
     competing_read: Tick | None = None,
     network: bool = False,
@@ -57,7 +60,10 @@ def build(
     stack = Address(RAM_BASE + RAM_SIZE - 16)
     outputs: tuple[RequestOut, ...]
     core = board.add(
-        (FiveStageCore if five_stage else BlockingCore)(elf, stack, cycle), name="core"
+        FiveStageCore(elf, stack, cycle, pipeline=pipeline)
+        if five_stage
+        else BlockingCore(elf, stack, cycle),
+        name="core",
     )
     outputs = (core.ifetch, core.daccess)
     ram = board.add(FixedRam(RAM_SIZE, latency, capacity=1), name="ram")

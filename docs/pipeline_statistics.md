@@ -4,14 +4,14 @@
 
 ## 阶段边沿采样
 
-每个尚未停止的 CPU Wake 采样一次，包含启动与终止边沿；`edges` 是样本数，不等于 elapsed ticks / period，完整执行通常多出启动样本。非边沿响应和排空不补样本。利用率分母统一使用 `edges`。
+每个尚未停止的 CPU 边沿采样一次，空闲挂起时按跨过的边沿数累计，包含启动与终止边沿；`edges` 是样本数，不等于 elapsed ticks / period，完整执行通常多出启动样本。非边沿响应和排空不补样本。利用率分母统一使用 `edges`。
 
 | 字段 | 含义 |
 | --- | --- |
 | valid | 边沿推进前该级有指令或在途工作 |
 | idle | 推进前无工作，即使该边沿后来接入新工作仍记 idle |
 | advanced | 边沿开始时的工作成功交给下一级；WB 为成功提交 |
-| waiting | IF 等待取指响应，或 MEM 等待数据响应；仅当工作未推进/冲刷时计入 |
+| waiting | IF 队首尚未就绪且有取指请求在途，或 MEM 等待数据响应；仅当工作未推进/冲刷时计入 |
 | blocked | 有工作但既未推进/冲刷，也非本级响应等待；包括下游占用、服务序列化与预算边界阻塞 |
 | flushed | 缓冲中的指令被重定向丢弃，或终止边沿未推进的工作被结束 |
 
@@ -40,7 +40,7 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 
 ## 控制流与恢复
 
-`conditional_branches`、`jal`、`jalr` 在 EX 成功执行时分开计数。`conditional_redirects` 只计实际 next PC 不等于 PC+4 的条件分支；taken 到 PC+4 也没有重定向，因此它不是所有 taken 分支的计数。现有 `branches` 是上述三种指令的总和。
+`conditional_branches`、`jal`、`jalr` 在 EX 成功执行时分开计数。`conditional_redirects` 计条件分支实际 next PC 与预测 next PC 不同的次数。现有 `branches` 是上述三种指令的总和。
 
 每次重定向创建一个恢复样本，起点为 EX 解决时刻，终点为第一条正确路径指令的成功提交。按退休序号关联，支持嵌套的连续跳转和重复 PC；正确路径首条指令故障时保留 started、不增加 completed 或直方图。正常测量区间结束前仍未完成的恢复同样不补零。
 
@@ -51,3 +51,10 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 - [Rust 定向探针](../src/cpu/pipeline/performance_tests.rs)：独立/相关 ALU、连续同 rd、x0、load→store 地址/数据、MEM/WB 来源、分支操作数、全跳/全不跳/交替、JAL/JALR、迟到取指和 ROI 边界。
 - [安装后公开统计测试](../tests/e2e/pipeline.py)：真实 MicroBench 的阶段分区恒等式、ROI 提交间隔样本数、类型可见性；接入 [check-mvp.sh](../tools/check-mvp.sh)。
 - [整套性能数据](five_stage_performance.md)：不按 MicroBench 子项分别展示。
+
+
+## 预测与已提交写
+
+每条在 EX 成功解析的控制流指令给 `predictions` 加一。方向错误率和 BTB 命中率以此为分母。`target_errors` 统计预测与实际都跳转而目标不同的次数；方向与目标错误互斥。冲刷由实际与预测 next PC 的比较决定，跳转到顺序地址时仍可出现方向错误。`wrong_path_fetches` 在重定向时累计失效的年轻取指请求，包含已返回和仍在途的请求。迟到响应的回收口径见阶段边沿采样。
+
+`store_retired` 计进入 CPU FIFO 的已退休写，`store_completed` 计收到写确认的条目，`store_forwarded` 计全部字节由 FIFO 提供的 load。`store_full_cycles` 计 WB 的 store 因 FIFO 已满而等待的边沿。来源见 [FiveStage 统计](../src/cpu/pipeline/metrics.rs)。

@@ -297,16 +297,7 @@ impl System<'_> {
         if cache.active == 0 {
             cache.model.stats.occupied_ticks += now - cache.busy_since.take().unwrap();
         }
-        let next = cache
-            .waiting
-            .iter()
-            .position(|tx| {
-                self.stopping.is_none()
-                    || self.transactions[tx].accepted_at.is_some()
-                    || self.transactions[tx].parent_id.is_some()
-            })
-            .and_then(|i| cache.waiting.remove(i));
-        if let Some(next) = next {
+        if let Some(next) = cache.waiting.pop_front() {
             cache.model.stats.retries += 1;
             self.stats.retries += 1;
             if self.trace {

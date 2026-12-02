@@ -14,6 +14,15 @@ struct SourcePorts<S> {
 }
 
 impl<S: memory::Source> memory::Source for SourcePorts<S> {
+    fn buffered_byte(&self, address: u64) -> Option<u8> {
+        self.source.buffered_byte(address)
+    }
+    fn buffered_writes(&self) -> (usize, Option<u64>) {
+        self.source.buffered_writes()
+    }
+    fn drain_store(&mut self, at: u64) -> Option<memory::SourceAction> {
+        self.source.drain_store(at)
+    }
     fn request_window(&self) -> std::num::NonZeroUsize {
         self.source.request_window()
     }
@@ -92,6 +101,7 @@ struct Transaction<'a> {
 
 fn instantiate_core(
     source: &Source,
+    routes: &[super::graph::Mount],
     trace: bool,
     timer: Option<&crate::timer::Line>,
     reference: Option<&std::rc::Rc<RefCell<crate::difftest::Driver>>>,
@@ -103,6 +113,7 @@ fn instantiate_core(
         experiment,
         machine_mode,
         five_stage,
+        pipeline_config,
         ..
     } = source
     else {
@@ -118,7 +129,18 @@ fn instantiate_core(
         arch = arch.with_observer(crate::observation::Shared(reference.clone()));
     }
     if *five_stage {
-        Some(Box::new(crate::cpu::FiveStageCore::new(arch, *cycle)))
+        let mut core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config);
+        core.ram = routes
+            .iter()
+            .filter_map(|mount| match mount.target {
+                MountTarget::Memory(memory::Route {
+                    target: memory::Target::FixedRam { .. } | memory::Target::BankedRam { .. },
+                    ..
+                }) => Some(mount.range.clone()),
+                _ => None,
+            })
+            .collect();
+        Some(Box::new(core))
     } else {
         let mut core = BlockingCore::from_arch(arch, *cycle).with_machine_mode(*machine_mode);
         if let Some(timer) = timer {
@@ -141,7 +163,13 @@ pub(super) fn run(
         _ => None,
     });
     let mut cpu = plan.sources.iter().find_map(|request| {
-        instantiate_core(&request.source, trace, timer.as_ref(), driver.as_ref())
+        instantiate_core(
+            &request.source,
+            &plan.routes,
+            trace,
+            timer.as_ref(),
+            driver.as_ref(),
+        )
     });
     let console = RefCell::new(Vec::new());
     let mut machine = memory::System::new(plan.port_order.clone())?

@@ -1,19 +1,123 @@
 //! Each wake advances the five latches once, oldest instruction first.
 use super::*;
 use crate::observation::MemoryEffect;
+use riscv::{Class, Decoded};
 
+mod frontend;
 mod metrics;
+mod predictor;
+mod stores;
+use frontend::{Fetch, Frontend};
+use predictor::{Prediction, Predictor};
 
-type Fetched = (u64, Result<u32, Fault>);
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct PipelineConfig {
+    pub fetch_depth: std::num::NonZeroUsize,
+    pub suspend_idle: bool,
+    pub store_capacity: usize,
+    pub btb_entries: usize,
+    pub lookup_cycles: u32,
+}
+impl Default for PipelineConfig {
+    fn default() -> Self {
+        Self {
+            fetch_depth: std::num::NonZeroUsize::MIN,
+            btb_entries: 0,
+            store_capacity: 0,
+            suspend_idle: false,
+            lookup_cycles: 0,
+        }
+    }
+}
+
+impl PipelineConfig {
+    pub fn is_reference(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn request_window(&self) -> std::num::NonZeroUsize {
+        self.fetch_depth
+            .max(std::num::NonZeroUsize::new(if self.store_capacity == 0 { 1 } else { 2 }).unwrap())
+    }
+}
+
+struct Training {
+    taken: bool,
+    conditional: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueKind {
+    Alu,
+    Load,
+}
+
+#[derive(Clone, Copy)]
+enum Bypass {
+    Mem(ValueKind),
+    Wb(ValueKind),
+}
+
+#[derive(Clone, Copy)]
+struct Producer {
+    rd: usize,
+    value: u64,
+    kind: ValueKind,
+}
+
+#[derive(Default)]
+struct Forwarding {
+    mem: Option<Producer>,
+    wb: Option<(usize, ValueKind)>,
+}
+
+impl Forwarding {
+    fn resolve(
+        &self,
+        instruction: &Decoded,
+        registers: &[u64; 32],
+    ) -> ([u64; 2], [Option<Bypass>; 2]) {
+        let operands = instruction.sources.map(|source| {
+            let Some(rd) = source.filter(|rd| *rd != 0) else {
+                return (0, None);
+            };
+            if let Some(p) = self.mem.filter(|p| p.rd == rd) {
+                (p.value, Some(Bypass::Mem(p.kind)))
+            } else {
+                let path = self
+                    .wb
+                    .filter(|(reg, _)| *reg == rd)
+                    .map(|(_, kind)| Bypass::Wb(kind));
+                (registers[rd], path)
+            }
+        });
+        (operands.map(|o| o.0), operands.map(|o| o.1))
+    }
+}
+
 enum ResultSlot {
-    Plain(riscv::Commit, Option<MemoryEffect>),
+    Store(Pending),
+    Plain(
+        riscv::Commit,
+        Option<MemoryEffect>,
+        ValueKind,
+        Option<Training>,
+    ),
     Exit(riscv::Commit, Option<MemoryEffect>, u64),
     Service(u64, crate::m5::Operation),
     Fault(Fault),
 }
 enum Mem {
+    Deferred(Pending),
     Ready(ResultSlot),
     Waiting(u64, Pending),
+}
+
+#[derive(Clone, Copy)]
+struct IdleSpan {
+    valid: [bool; 5],
+    waiting: [bool; 5],
+    dependency: bool,
 }
 
 enum Stall {
@@ -43,11 +147,15 @@ pub(crate) struct FiveStageCore {
     timing: Timing,
     last_event: u64,
     fetch_pc: u64,
-    generation: u64,
-    outstanding: Option<(u64, u64, u64)>,
-    fetched: Option<Fetched>,
-    decode: Option<Fetched>,
-    execute: Option<Fetched>,
+    frontend: Frontend,
+    stores: stores::Stores,
+    pub(crate) ram: Vec<std::ops::Range<u64>>,
+    predictor: Predictor,
+    config: PipelineConfig,
+    next_lookup: u64,
+    sleeping: Option<IdleSpan>,
+    decode: Option<Fetch>,
+    execute: Option<(u64, Prediction, Result<Decoded, Fault>)>,
     memory: Option<Mem>,
     wb: Option<ResultSlot>,
     exit: Option<u64>,
@@ -59,7 +167,11 @@ pub(crate) struct FiveStageCore {
 }
 
 impl FiveStageCore {
+    #[cfg(test)]
     pub(crate) fn new(arch: ArchState, cycle: u64) -> Self {
+        Self::configured(arch, cycle, PipelineConfig::default())
+    }
+    pub(crate) fn configured(arch: ArchState, cycle: u64, config: PipelineConfig) -> Self {
         Self {
             fetch_pc: arch.pc,
             arch,
@@ -67,9 +179,13 @@ impl FiveStageCore {
             requests: Requests::default(),
             timing: Timing::default(),
             last_event: 0,
-            generation: 0,
-            outstanding: None,
-            fetched: None,
+            frontend: Frontend::default(),
+            stores: stores::Stores::default(),
+            ram: Vec::new(),
+            predictor: Predictor::new(config.btb_entries),
+            config,
+            next_lookup: 0,
+            sleeping: None,
             decode: None,
             execute: None,
             memory: None,
@@ -86,30 +202,69 @@ impl FiveStageCore {
     fn redirect(&mut self, at: u64, pc: u64) {
         self.metrics
             .redirect(at, self.arch.committed + u64::from(self.wb.is_some()) + 2);
-        self.metrics.flushed[0] = self.fetched.is_some();
+        self.metrics.add(
+            metrics::Counter::WrongPathFetches,
+            self.frontend.requests_on_path()
+                + u64::from(
+                    self.decode
+                        .as_ref()
+                        .is_some_and(|(pc, _, _)| pc.is_multiple_of(4)),
+                ),
+        );
+        self.metrics.flushed[0] = self.frontend.ready();
         self.metrics.flushed[1] = self.decode.is_some();
         self.recovering = true;
         self.timing.redirects += 1;
         self.timing.discarded_fetches +=
-            u64::from(self.decode.is_some()) + u64::from(self.fetched.is_some());
-        self.generation = self.generation.wrapping_add(1);
+            u64::from(self.decode.is_some()) + self.frontend.redirect() as u64;
+        self.next_lookup = at;
         self.fetch_pc = pc;
         self.decode = None;
-        self.fetched = None;
     }
 
-    fn writeback(&mut self, at: u64, slot: ResultSlot) -> Result<Option<SourceAction>, Fault> {
-        let (commit, effect, service, exit) = match slot {
-            ResultSlot::Plain(commit, effect) => (commit, effect, None, None),
-            ResultSlot::Exit(commit, effect, code) => (commit, effect, None, Some(code)),
+    fn writeback(
+        &mut self,
+        at: u64,
+        slot: ResultSlot,
+        forwarding: &mut Forwarding,
+    ) -> Result<Option<SourceAction>, Fault> {
+        let mut resolved = None;
+        let (commit, effect, service, exit, kind) = match slot {
+            ResultSlot::Plain(commit, effect, kind, training) => {
+                resolved = training.map(|training| (commit.pc, commit.next_pc, training));
+                (commit, effect, None, None, kind)
+            }
+            ResultSlot::Store(pending) => {
+                let Access::Write { address, data } = pending.access() else {
+                    unreachable!()
+                };
+                let effect = self.arch.memory_effect(&pending, &ResponseResult::WriteAck);
+                self.stores.push(*address, data.clone());
+                self.metrics.store_retired();
+                let commit = pending
+                    .complete(riscv::Response::WriteAck)
+                    .expect("validated RAM store");
+                (commit, effect, None, None, ValueKind::Alu)
+            }
+            ResultSlot::Exit(commit, effect, code) => {
+                (commit, effect, None, Some(code), ValueKind::Alu)
+            }
             ResultSlot::Fault(fault) => return Err(fault),
-            ResultSlot::Service(pc, op) => (self.arch.service(at, pc, op)?, None, Some(op), None),
+            ResultSlot::Service(pc, op) => (
+                self.arch.service(at, pc, op)?,
+                None,
+                Some(op),
+                None,
+                ValueKind::Alu,
+            ),
         };
-        self.metrics.wb_write = commit
-            .register_write
-            .map(|(rd, _)| (rd, commit.instruction & 127 == 0x03));
+        forwarding.wb = commit.register_write.map(|(rd, _)| (rd, kind));
         self.arch
             .retire(at, commit, effect, &self.timing, None, service)?;
+        if let Some((pc, target, training)) = resolved {
+            self.predictor
+                .train(pc, training.taken, target, training.conditional);
+        }
         self.metrics.advanced[4] = true;
         self.metrics.retire(
             at,
@@ -139,7 +294,9 @@ impl FiveStageCore {
         &mut self,
         at: u64,
         pc: u64,
-        word: Result<u32, Fault>,
+        prediction: Prediction,
+        word: Result<Decoded, Fault>,
+        forwarding: &Forwarding,
         actions: &mut Vec<SourceAction>,
     ) -> Mem {
         self.recovering = false;
@@ -148,63 +305,140 @@ impl FiveStageCore {
             Err(fault) => return Mem::Ready(ResultSlot::Fault(fault)),
         };
         if self.arch.experiment.is_some()
-            && let Some(service) = crate::m5::Operation::decode(instruction)
+            && let Some(service) = crate::m5::Operation::decode(instruction.word)
         {
             return Mem::Ready(ResultSlot::Service(pc, service));
         }
-        // WB has already updated the register file. Bypass the result leaving MEM
-        // on this edge as well, including the source register of a store.
-        let mem_write = match &self.wb {
-            Some(ResultSlot::Plain(commit, _)) => commit
-                .register_write
-                .map(|(rd, _)| (rd, commit.instruction & 127 == 0x03)),
-            _ => None,
-        };
-        let mut registers = self.arch.registers;
-        if let Some(ResultSlot::Plain(commit, _)) = &self.wb
-            && let Some((rd, value)) = commit.register_write
-            && rd != 0
-        {
-            registers[rd] = value;
-        }
-        let result = riscv::execute(pc, instruction, &registers);
+        let (operands, paths) = forwarding.resolve(&instruction, &self.arch.registers);
+        let result = instruction.execute(pc, operands);
         if result.is_ok() {
-            self.metrics.bypass(instruction, mem_write);
+            self.metrics.bypass(instruction.class, paths);
         }
         match result {
             Ok(Step::Commit(commit)) => {
-                self.timing.branches += u64::from(matches!(instruction & 0x7f, 0x63 | 0x67 | 0x6f));
-                match instruction & 127 {
-                    0x63 => {
+                self.timing.branches += u64::from(instruction.class.control());
+                match instruction.class {
+                    Class::Branch => {
                         self.metrics.add(metrics::Counter::ConditionalBranches, 1);
                         self.metrics.add(
                             metrics::Counter::ConditionalRedirects,
-                            u64::from(commit.next_pc != pc.wrapping_add(4)),
+                            u64::from(commit.next_pc != prediction.next),
                         );
                     }
-                    0x6f => self.metrics.add(metrics::Counter::Jal, 1),
-                    0x67 => self.metrics.add(metrics::Counter::Jalr, 1),
+                    Class::Jal => self.metrics.add(metrics::Counter::Jal, 1),
+                    Class::Jalr => self.metrics.add(metrics::Counter::Jalr, 1),
                     _ => (),
                 }
-                if commit.next_pc != pc.wrapping_add(4) {
+                let training = instruction.class.control().then(|| {
+                    let conditional = instruction.class == Class::Branch;
+                    let taken = instruction.branch_taken(operands).unwrap_or(true);
+                    self.metrics.prediction(prediction, taken, commit.next_pc);
+                    Training { conditional, taken }
+                });
+                if commit.next_pc != prediction.next {
                     self.redirect(at, commit.next_pc);
                 }
-                Mem::Ready(ResultSlot::Plain(commit, None))
+                Mem::Ready(ResultSlot::Plain(commit, None, ValueKind::Alu, training))
             }
-            Ok(Step::Memory(pending)) => {
-                let id = self.requests.next_id;
-                actions.push(self.requests.send_data(at, &pending));
-                Mem::Waiting(id, pending)
-            }
+            Ok(Step::Memory(pending)) => self.issue_memory(at, pending, actions),
             Err(fault) => Mem::Ready(ResultSlot::Fault(isa_fault(fault, None))),
+        }
+    }
+
+    fn issue_memory(&mut self, at: u64, pending: Pending, actions: &mut Vec<SourceAction>) -> Mem {
+        let (address, size) = match pending.access() {
+            Access::Write { address, data } => (*address, data.len()),
+            Access::Read { address, size } => (*address, *size),
+        };
+        let ordinary = self.config.store_capacity != 0
+            && self.ram.iter().any(|r| {
+                r.contains(&address)
+                    && address
+                        .checked_add(size as u64)
+                        .is_some_and(|end| end <= r.end)
+            });
+        if ordinary && matches!(pending.access(), Access::Write { .. }) {
+            return Mem::Ready(ResultSlot::Store(pending));
+        }
+        if self.stores.len() != 0 {
+            if !ordinary {
+                return Mem::Deferred(pending);
+            }
+            match self.stores.load(address, size) {
+                stores::Load::Wait => return Mem::Deferred(pending),
+                stores::Load::Forward(bytes) => {
+                    self.metrics.store_forwarded();
+                    let effect = self
+                        .arch
+                        .memory_effect(&pending, &ResponseResult::ReadData(bytes.clone()));
+                    let c = pending
+                        .complete(riscv::Response::ReadData(&bytes))
+                        .expect("complete forwarded load");
+                    return Mem::Ready(ResultSlot::Plain(c, effect, ValueKind::Load, None));
+                }
+                stores::Load::Read => (),
+            }
+        }
+        let id = self.requests.next_id;
+        actions.push(self.requests.send_data(at, &pending));
+        Mem::Waiting(id, pending)
+    }
+
+    fn depends_on(&self, destination: Option<usize>) -> bool {
+        self.execute
+            .as_ref()
+            .and_then(|(_, _, instruction)| instruction.as_ref().ok())
+            .is_some_and(|instruction| destination.is_some_and(|rd| instruction.reads(rd)))
+    }
+
+    fn stage_state(&self) -> IdleSpan {
+        let valid = [
+            self.frontend.ready() || self.frontend.waiting(),
+            self.decode.is_some(),
+            self.execute.is_some(),
+            self.memory.is_some(),
+            self.wb.is_some(),
+        ];
+        let waiting = [
+            self.frontend.waiting(),
+            false,
+            false,
+            matches!(self.memory, Some(Mem::Waiting(..))),
+            false,
+        ];
+        let dependency = matches!(&self.memory, Some(Mem::Waiting(_,p)) if self.depends_on(p.load_destination()));
+        IdleSpan {
+            valid,
+            waiting,
+            dependency,
         }
     }
 
     fn edge(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<(), Fault> {
         self.stall.charge(&mut self.timing, at - self.last_event);
         self.last_event = at;
-        if let Some(slot) = self.wb.take() {
-            if let Some(stop) = self.writeback(at, slot)? {
+        let mut forwarding = Forwarding::default();
+        if let Some(Mem::Ready(ResultSlot::Plain(commit, _, kind, _))) = &self.memory {
+            forwarding.mem = commit.register_write.map(|(rd, value)| Producer {
+                rd,
+                value,
+                kind: *kind,
+            });
+        }
+        let blocked_wb = match self.wb {
+            Some(ResultSlot::Store(_)) => {
+                let full = self.stores.len() >= self.config.store_capacity;
+                self.metrics
+                    .add(metrics::Counter::StoreFull, u64::from(full));
+                full
+            }
+            Some(ResultSlot::Fault(_) | ResultSlot::Exit(..) | ResultSlot::Service(..)) => {
+                self.stores.len() != 0
+            }
+            _ => false,
+        };
+        if !blocked_wb && let Some(slot) = self.wb.take() {
+            if let Some(stop) = self.writeback(at, slot, &mut forwarding)? {
                 actions.push(stop);
                 self.stopped = true;
                 return Ok(());
@@ -221,7 +455,16 @@ impl FiveStageCore {
                 return Ok(());
             }
         }
-        if matches!(self.memory, Some(Mem::Ready(_)))
+        if let Some(write) = self.drain_store(at) {
+            actions.push(write);
+        }
+        if matches!(self.memory, Some(Mem::Deferred(_)))
+            && let Some(Mem::Deferred(p)) = self.memory.take()
+        {
+            self.memory = Some(self.issue_memory(at, p, actions));
+        }
+        if self.wb.is_none()
+            && matches!(self.memory, Some(Mem::Ready(_)))
             && let Some(Mem::Ready(result)) = self.memory.take()
         {
             self.metrics.advanced[3] = true;
@@ -231,7 +474,12 @@ impl FiveStageCore {
             // m5 produces its value at WB. Hold the dependent stream until then.
             let serialized = matches!(
                 self.wb,
-                Some(ResultSlot::Service(..) | ResultSlot::Fault(_) | ResultSlot::Exit(..))
+                Some(
+                    ResultSlot::Service(..)
+                        | ResultSlot::Fault(_)
+                        | ResultSlot::Exit(..)
+                        | ResultSlot::Store(_)
+                )
             );
             let budget_boundary = self.wb.is_some()
                 && self
@@ -241,47 +489,73 @@ impl FiveStageCore {
                     .is_some_and(|e| self.arch.committed + 1 >= e.budget());
             if !serialized
                 && !budget_boundary
-                && let Some((pc, word)) = self.execute.take()
+                && !(self.stores.len() != 0
+                    && self
+                        .execute
+                        .as_ref()
+                        .is_some_and(|(_, _, d)| d.as_ref().is_ok_and(|d| d.fence())))
+                && let Some((pc, prediction, word)) = self.execute.take()
             {
                 self.metrics.advanced[2] = true;
-                self.memory = Some(self.execute_stage(at, pc, word, actions));
+                self.memory =
+                    Some(self.execute_stage(at, pc, prediction, word, &forwarding, actions));
             }
             if self.execute.is_none() {
                 self.metrics.advanced[1] = self.decode.is_some();
-                self.metrics.advanced[0] = self.fetched.is_some();
-                self.execute = self.decode.take();
-                self.decode = self.fetched.take();
+                self.metrics.advanced[0] = self.frontend.ready();
+                self.execute = self
+                    .decode
+                    .take()
+                    .map(|(pc, prediction, word)| (pc, prediction, word.map(Decoded::new)));
+                self.decode = self.frontend.pop();
             }
         }
-        if self.fetched.is_none() && self.outstanding.is_none() {
+        if at >= self.next_lookup && self.frontend.has_capacity(self.config.fetch_depth.get()) {
             let pc = self.fetch_pc;
-            self.fetch_pc = pc.wrapping_add(4);
-            match riscv::fetch_address(pc) {
-                Ok(addr) => {
-                    self.outstanding = Some((self.requests.next_id, pc, self.generation));
-                    actions.push(self.requests.send(at, addr, Operation::Fetch { size: 4 }));
-                }
-                Err(f) => self.fetched = Some((pc, Err(isa_fault(f, None)))),
+            let prediction = self.predictor.lookup(pc);
+            self.fetch_pc = prediction.next;
+            let interval = self
+                .cycle
+                .saturating_mul(1 + u64::from(self.config.lookup_cycles));
+            self.next_lookup = at.saturating_add(interval);
+            let address = riscv::fetch_address(pc);
+            self.frontend.push(
+                self.requests.next_id,
+                pc,
+                prediction,
+                address.err().map(|f| isa_fault(f, None)),
+            );
+            if let Ok(addr) = address {
+                actions.push(self.requests.send(at, addr, Operation::Fetch { size: 4 }));
             }
         }
         self.stall = if let Some(Mem::Waiting(_, pending)) = &self.memory {
-            if self
-                .execute
-                .as_ref()
-                .and_then(|(_, word)| word.as_ref().ok())
-                .is_some_and(|word| pending.feeds(*word))
-            {
+            if self.depends_on(pending.load_destination()) {
                 Stall::LoadUse
             } else {
                 Stall::Data
             }
         } else if self.recovering {
             Stall::Control
-        } else if self.decode.is_none() && self.outstanding.is_some() {
+        } else if self.decode.is_none() && self.frontend.waiting() {
             Stall::Fetch
         } else {
             Stall::None
         };
+        let waiting_for_response = matches!(self.memory, Some(Mem::Waiting(..)))
+            || (self.memory.is_none()
+                && self.execute.is_none()
+                && self.decode.is_none()
+                && !self.frontend.ready());
+        if self.config.suspend_idle
+            && self.wb.is_none()
+            && self.stores.len() == 0
+            && waiting_for_response
+            && !self.frontend.has_capacity(self.config.fetch_depth.get())
+        {
+            self.sleeping = Some(self.stage_state());
+            return Ok(());
+        }
         match at.checked_add(self.cycle) {
             Some(next) => actions.push(SourceAction::WakeAt(next)),
             None => actions.push(SourceAction::Stop("execution tick overflow".into())),
@@ -291,29 +565,24 @@ impl FiveStageCore {
 
     fn response(&mut self, r: crate::memory::Response) {
         let (response, target) = isa_response(&r.result);
-        if let Some((id, pc, generation)) = self.outstanding
-            && id == r.id
-        {
-            self.outstanding = None;
-            if self.stopped || generation != self.generation {
-                self.timing.discarded_fetches += 1;
-            }
-            if !self.stopped && self.generation == generation {
-                self.fetched = Some((
-                    pc,
-                    riscv::finish_fetch(pc, response).map_err(|f| isa_fault(f, target)),
-                ));
-            }
+        if let Some(stale) = self.frontend.complete(r.id, self.stopped, |pc| {
+            riscv::finish_fetch(pc, response).map_err(|f| isa_fault(f, target))
+        }) {
+            self.timing.discarded_fetches += u64::from(stale);
         } else if let Some(Mem::Waiting(expected, _)) = &self.memory {
             assert_eq!(*expected, r.id, "unexpected data response ID");
             let Some(Mem::Waiting(_, p)) = self.memory.take() else {
                 unreachable!()
             };
+            let kind = match p.access() {
+                Access::Read { .. } => ValueKind::Load,
+                Access::Write { .. } => ValueKind::Alu,
+            };
             let effect = self.arch.memory_effect(&p, &r.result);
             self.memory = Some(Mem::Ready(match p.complete(response) {
                 Ok(c) => match self.exit.take() {
                     Some(code) => ResultSlot::Exit(c, effect, code),
-                    None => ResultSlot::Plain(c, effect),
+                    None => ResultSlot::Plain(c, effect, kind, None),
                 },
                 Err(f) => ResultSlot::Fault(isa_fault(f, target)),
             }));
@@ -328,6 +597,25 @@ impl CoreModel for FiveStageCore {
     }
 }
 impl Source for FiveStageCore {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        self.config.request_window()
+    }
+    fn buffered_byte(&self, address: u64) -> Option<u8> {
+        self.stores.byte(address)
+    }
+    fn buffered_writes(&self) -> (usize, Option<u64>) {
+        (self.stores.len(), self.stores.inflight)
+    }
+
+    fn drain_store(&mut self, at: u64) -> Option<SourceAction> {
+        if self.arch.instruction_limit || self.stores.inflight.is_some() {
+            return None;
+        }
+        let (address, data) = self.stores.front()?.clone();
+        self.stores.inflight = Some(self.requests.next_id);
+        Some(self.requests.send(at, address, Operation::Write { data }))
+    }
+
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         self.roi_boundary.take()
     }
@@ -335,7 +623,13 @@ impl Source for FiveStageCore {
         let mut timing = self.timing;
         self.stall.charge(&mut timing, at - self.last_event);
         let mut counters = crate::memory::counters(&timing);
-        counters.extend(self.metrics.counters());
+        if let Some(span) = self.sleeping {
+            let mut metrics = self.metrics.clone();
+            metrics.idle(span, (at - self.last_event) / self.cycle);
+            counters.extend(metrics.counters());
+        } else {
+            counters.extend(self.metrics.counters());
+        }
         counters
     }
 
@@ -345,43 +639,44 @@ impl Source for FiveStageCore {
     }
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         let mut actions = Vec::new();
+        if matches!(event, SourceEvent::Response(_))
+            && let Some(span) = self.sleeping.take()
+        {
+            let skipped = (at - self.last_event).saturating_sub(1) / self.cycle;
+            self.metrics.idle(span, skipped);
+            actions.push(SourceAction::WakeAt(at));
+        }
         match event {
+            SourceEvent::Response(response) if self.stores.inflight == Some(response.id) => {
+                if response.result == ResponseResult::WriteAck {
+                    self.stores.acknowledge();
+                    self.metrics.store_completed();
+                } else {
+                    let address = self.stores.front().expect("outstanding store").0;
+                    actions.push(SourceAction::WriteFailure {
+                        id: response.id,
+                        address,
+                        reason: format!("{:?}", response.result),
+                    });
+                    self.stopped = true;
+                }
+            }
             SourceEvent::Response(response) => self.response(response),
             SourceEvent::Wake if !self.stopped => {
                 self.metrics.advanced = [false; 5];
                 self.metrics.flushed = [false; 5];
-                self.metrics.wb_write = None;
-                let valid = [
-                    self.fetched.is_some() || self.outstanding.is_some(),
-                    self.decode.is_some(),
-                    self.execute.is_some(),
-                    self.memory.is_some(),
-                    self.wb.is_some(),
-                ];
-                let waiting = [
-                    self.outstanding.is_some(),
-                    false,
-                    false,
-                    matches!(self.memory, Some(Mem::Waiting(..))),
-                    false,
-                ];
-                let ready_dependency = match (&self.memory, &self.execute) {
-                    (Some(Mem::Ready(ResultSlot::Plain(commit, _))), Some((_, Ok(word))))
-                        if commit.instruction & 127 == 0x03 =>
-                    {
-                        commit.register_write.is_some_and(|(rd, _)| {
-                            rd != 0 && riscv::source_registers(*word).contains(&Some(rd))
-                        })
+                let IdleSpan {
+                    valid,
+                    waiting,
+                    dependency,
+                } = self.stage_state();
+                let ready_dependency = match &self.memory {
+                    Some(Mem::Ready(ResultSlot::Plain(commit, _, ValueKind::Load, _))) => {
+                        self.depends_on(commit.register_write.map(|(rd, _)| rd))
                     }
                     _ => false,
                 };
-                if let Some(Mem::Waiting(_, pending)) = &self.memory
-                    && self
-                        .execute
-                        .as_ref()
-                        .and_then(|(_, word)| word.as_ref().ok())
-                        .is_some_and(|word| pending.feeds(*word))
-                {
+                if dependency {
                     self.metrics.add(metrics::Counter::LoadDependencyWait, 1);
                 }
                 if let Err(fault) = self.edge(at, &mut actions) {
@@ -429,14 +724,24 @@ mod tests {
         budget: u64,
         data: ResponseResult,
         latency: impl Fn(u64) -> u64,
-        mut observe: impl FnMut(&mut FiveStageCore),
+        observe: impl FnMut(&mut FiveStageCore),
     ) -> (FiveStageCore, Vec<(u64, u64, Operation)>) {
         let experiment = crate::experiment::Experiment::new(crate::experiment::Config {
             tick_femtoseconds: 1000,
             instruction_budget: budget,
         })
         .unwrap();
-        let mut cpu = FiveStageCore::new(ArchState::new(0, 256).with_experiment(experiment), 1);
+        let cpu = FiveStageCore::new(ArchState::new(0, 256).with_experiment(experiment), 1);
+        drive_core(cpu, words, data, latency, observe)
+    }
+
+    pub(super) fn drive_core(
+        mut cpu: FiveStageCore,
+        words: &[u32],
+        data: ResponseResult,
+        latency: impl Fn(u64) -> u64,
+        mut observe: impl FnMut(&mut FiveStageCore),
+    ) -> (FiveStageCore, Vec<(u64, u64, Operation)>) {
         let mut deliveries = BTreeMap::<u64, Vec<Response>>::new();
         let mut requests = Vec::new();
         for at in 0..4096 {
@@ -474,7 +779,9 @@ mod tests {
                     }
                     SourceAction::Stop(_) | SourceAction::Exit(_) => return (cpu, requests),
                     SourceAction::WakeAt(_) => (),
-                    SourceAction::Withdraw { .. } => panic!("unexpected withdrawal"),
+                    SourceAction::WriteFailure { .. } | SourceAction::Withdraw { .. } => {
+                        panic!("unexpected withdrawal")
+                    }
                 }
             }
         }

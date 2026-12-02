@@ -256,12 +256,6 @@ impl<'a> System<'a> {
                 }
             });
         for (tx, rank) in grants {
-            let record = &self.transactions[&tx];
-            if self.stopping.is_some() && record.accepted_at.is_none() && record.parent_id.is_none()
-            {
-                self.release_hop(hop)?;
-                continue;
-            }
             self.record_acceptance(tx, at);
             let record = &self.transactions[&tx];
             let stats = &mut self.arbiters[hop].stats;
@@ -632,7 +626,10 @@ impl<'a> System<'a> {
                     .flat_map(|(port, requests)| {
                         requests.iter().map(move |(id, tx)| ((*port, *id), tx))
                     })
-                    .filter(|(_, tx)| self.transactions[tx].accepted_at.is_none())
+                    .filter(|((port, id), tx)| {
+                        self.transactions[tx].accepted_at.is_none()
+                            && !self.buffered_request(*port, *id)
+                    })
                     .map(|(key, _)| key)
                     .collect();
                 for (port, id) in waiting {
@@ -642,7 +639,35 @@ impl<'a> System<'a> {
             if self.failure.is_some() {
                 break self.stopping.take().unwrap_or(StopReason::SimulationError);
             }
-            if self.in_flight == 0
+            if self.stopping.is_some() {
+                let mut writes = Vec::new();
+                for (&owner, source) in &mut self.sources {
+                    if let Some(SourceAction::Send {
+                        id,
+                        address,
+                        operation,
+                        ..
+                    }) = source.drain_store(tick)
+                    {
+                        writes.push((owner, id, address, operation));
+                    }
+                }
+                for (owner, id, address, operation) in writes {
+                    self.send_request(
+                        owner,
+                        tick.checked_add(1).ok_or("store drain tick overflow")?,
+                        id,
+                        address,
+                        operation,
+                    )?;
+                }
+            }
+            if self.stopping.is_some()
+                && self.in_flight == 0
+                && self
+                    .live
+                    .iter()
+                    .all(|(port, live)| live.keys().all(|id| !self.buffered_request(*port, *id)))
                 && let Some(stop) = self.stopping.take()
             {
                 break stop;
@@ -688,15 +713,10 @@ impl<'a> System<'a> {
                     self.release_hop(hop)?;
                     self.return_response(tx, exit)?;
                 }
-                Event::Arbitrate(slot)
-                    if !self.network.hops.is_empty() || !self.caches.is_empty() =>
-                {
-                    self.arbitrate(slot)?
-                }
                 Event::Complete { tx, slot } => self.complete(tx, slot)?,
                 Event::RouterResponse { tx, exit } => self.direct_response(at, tx, exit)?,
                 Event::Respond { tx, exit } => self.respond(tx, exit)?,
-                _ if self.stopping.is_some() => {}
+                Event::Private(_) | Event::Wake(_) if self.stopping.is_some() => {}
                 Event::Private(id) => {
                     if let Some(delay) = self.private[id].on_wake(crate::clock::Tick(at))? {
                         self.queue
@@ -709,29 +729,32 @@ impl<'a> System<'a> {
             }
         };
         let mut observations = BTreeMap::new();
-        if matches!(stop, StopReason::Idle | StopReason::Exit(0)) && self.in_flight == 0 {
-            for (id, cache) in &self.caches {
-                let mut bytes = Vec::new();
-                for &address in &cache.config.observe {
-                    let base = self.route(address, 1).map_err(|_| "unmapped observation")?;
-                    let backing = self.routes[&base]
-                        .target
-                        .observe((address - base) as usize)
-                        .ok_or("observation requires RAM")?;
-                    bytes.push((
-                        address,
-                        backing,
-                        self.network
-                            .observation_paths
-                            .get(id)
-                            .into_iter()
-                            .flatten()
-                            .find_map(|id| self.caches[id].model.observe(address))
-                            .unwrap_or(backing),
-                    ));
-                }
-                observations.insert(cache.name.clone(), bytes);
+        for (id, cache) in &self.caches {
+            let mut bytes = Vec::new();
+            for &address in &cache.config.observe {
+                let base = self.route(address, 1).map_err(|_| "unmapped observation")?;
+                let backing = self.routes[&base]
+                    .target
+                    .observe((address - base) as usize)
+                    .ok_or("observation requires RAM")?;
+                bytes.push((
+                    address,
+                    backing,
+                    self.sources
+                        .values()
+                        .find_map(|s| s.buffered_byte(address))
+                        .or_else(|| {
+                            self.network
+                                .observation_paths
+                                .get(id)
+                                .into_iter()
+                                .flatten()
+                                .find_map(|id| self.caches[id].model.observe(address))
+                        })
+                        .unwrap_or(backing),
+                ));
             }
+            observations.insert(cache.name.clone(), bytes);
         }
         let layers = measured_layers.unwrap_or_else(|| self.snapshot(tick));
         for cache in self.caches.values_mut() {
@@ -739,18 +762,30 @@ impl<'a> System<'a> {
                 cache.model.stats.occupied_ticks += tick - since;
             }
         }
+        let buffered = self
+            .sources
+            .values()
+            .map(|s| s.buffered_writes().0)
+            .sum::<usize>();
+        let live_other = self
+            .live
+            .iter()
+            .map(|(port, live)| {
+                live.keys()
+                    .filter(|id| !self.buffered_request(*port, **id))
+                    .count()
+            })
+            .sum::<usize>();
+        let outstanding = buffered + live_other;
         Ok(RunResult {
             failure: self.failure,
             layers,
             region_layers: self.region_layers,
             measurement_end: measurement_end.unwrap_or(tick),
-            drain_complete: self.in_flight == 0
+            drain_complete: outstanding == 0
+                && self.in_flight == 0
                 && !matches!(stop, StopReason::TickLimit | StopReason::EventLimit),
-            outstanding: if measurement_end.is_some() {
-                self.in_flight
-            } else {
-                self.live.values().map(BTreeMap::len).sum()
-            },
+            outstanding,
             observations,
             caches: self
                 .caches
@@ -842,6 +877,7 @@ impl<'a> System<'a> {
     }
 
     fn notify(&mut self, id: SourceId, event: SourceEvent) -> Result<(), String> {
+        let responding = matches!(event, SourceEvent::Response(_));
         let actions = self
             .sources
             .get_mut(&id)
@@ -866,10 +902,10 @@ impl<'a> System<'a> {
                 self.region_layers.push(snapshot);
             }
         }
-        if self.stopping.is_some() {
-            return Ok(());
-        }
         for action in actions {
+            if self.stopping.is_some() && !matches!(action, SourceAction::WriteFailure { .. }) {
+                continue;
+            }
             match action {
                 SourceAction::Send {
                     at,
@@ -877,25 +913,7 @@ impl<'a> System<'a> {
                     address,
                     operation,
                 } => {
-                    let index = self.sources[&id].output(&operation);
-                    let port = if index == 0 {
-                        id
-                    } else {
-                        *self
-                            .additional_outputs
-                            .get(&(id, index))
-                            .ok_or_else(|| format!("unbound output {id}.{index}"))?
-                    };
-                    let tx = self.reserve(
-                        Request {
-                            source: port,
-                            id: tx,
-                            address,
-                            operation,
-                        },
-                        at,
-                    )?;
-                    self.queue.schedule(at, SOURCE, Event::Arrival(tx))?;
+                    self.send_request(id, at, tx, address, operation)?;
                 }
                 SourceAction::Withdraw {
                     id: request,
@@ -912,10 +930,26 @@ impl<'a> System<'a> {
                     self.withdraw(port, request)?;
                 }
                 SourceAction::WakeAt(at) => {
-                    if at <= self.queue.now() {
+                    if at < self.queue.now() || (at == self.queue.now() && !responding) {
                         return Err("source wake must advance time".into());
                     }
                     self.queue.schedule(at, SOURCE, Event::Wake(id))?;
+                }
+                SourceAction::WriteFailure {
+                    id: request,
+                    address,
+                    reason,
+                } => {
+                    self.failure = Some(RunFailure {
+                        component: "cpu_store_buffer".into(),
+                        source: id,
+                        id: request,
+                        address,
+                        writeback_address: None,
+                        message: reason,
+                    });
+                    self.stopping.get_or_insert(StopReason::SimulationError);
+                    break;
                 }
                 SourceAction::Stop(reason) => {
                     self.stopping = Some(StopReason::SourceStopped { source: id, reason });
@@ -928,6 +962,43 @@ impl<'a> System<'a> {
             }
         }
         Ok(())
+    }
+
+    fn send_request(
+        &mut self,
+        id: SourceId,
+        at: u64,
+        tx: u64,
+        address: u64,
+        operation: Operation,
+    ) -> Result<(), String> {
+        let index = self.sources[&id].output(&operation);
+        let port = if index == 0 {
+            id
+        } else {
+            *self
+                .additional_outputs
+                .get(&(id, index))
+                .ok_or_else(|| format!("unbound output {id}.{index}"))?
+        };
+        let tx = self.reserve(
+            Request {
+                source: port,
+                id: tx,
+                address,
+                operation,
+            },
+            at,
+        )?;
+        self.queue.schedule(at, SOURCE, Event::Arrival(tx))?;
+        Ok(())
+    }
+
+    fn buffered_request(&self, port: SourceId, id: u64) -> bool {
+        let owner = self.owners.get(&port).copied().unwrap_or(port);
+        self.sources
+            .get(&owner)
+            .is_some_and(|s| s.buffered_writes().1 == Some(id))
     }
 
     fn reserve(&mut self, request: Request, at: u64) -> Result<usize, String> {
@@ -1109,11 +1180,6 @@ impl<'a> System<'a> {
         let mut blocked = Vec::new();
         for tx in std::mem::take(&mut lane.pending) {
             let record = self.transactions.get_mut(&tx).expect("live transaction");
-            if self.stopping.is_some() && record.accepted_at.is_none() && record.parent_id.is_none()
-            {
-                self.ram_waiters.remove(&tx);
-                continue;
-            }
             let retry = self.ram_waiters.contains(&tx);
             if !retry || retry_waiters {
                 route.stats.retries += u64::from(retry);

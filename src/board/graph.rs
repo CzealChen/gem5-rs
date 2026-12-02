@@ -41,6 +41,11 @@ enum Model {
     Core {
         #[serde(default)]
         five_stage: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::cpu::PipelineConfig::is_reference"
+        )]
+        pipeline_config: crate::cpu::PipelineConfig,
         #[serde(skip_serializing)]
         elf: Vec<u8>,
         stack_pointer: u64,
@@ -156,6 +161,7 @@ pub(super) enum Source {
     Traffic(Vec<Scheduled>),
     Core {
         five_stage: bool,
+        pipeline_config: crate::cpu::PipelineConfig,
         image: elf::Image,
         stack_pointer: u64,
         cycle: u64,
@@ -176,7 +182,7 @@ pub(super) struct Scheduled {
 pub(super) struct Mount {
     pub target: MountTarget,
     pub label: String,
-    range: Range<u64>,
+    pub(super) range: Range<u64>,
 }
 
 pub(super) enum MountTarget {
@@ -452,19 +458,22 @@ impl Graph {
         let mut cache_offer_limits = BTreeMap::new();
         for &id in &ordered {
             sender_limits[id] = match &self.nodes[id].model {
-                Model::Core { .. } => 1,
+                Model::Core {
+                    pipeline_config, ..
+                } => pipeline_config.request_window().get(),
                 Model::Traffic { operations } => operations.len(),
                 Model::Cache { config } => {
                     cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
                     config.demand_slots.min(sender_limits[incoming[&(id, 0)].0])
                 }
                 Model::Interconnect {
-                    capacity, inputs, ..
-                } => capacity.unwrap_or_else(|| {
-                    (0..*inputs)
-                        .map(|p| sender_limits[incoming[&(id, p)].0])
-                        .sum()
-                }),
+                    capacity: Some(capacity),
+                    ..
+                } => *capacity,
+                Model::Interconnect { inputs, .. } => (0..*inputs)
+                    .map(|port| sender_limits[incoming[&(id, port)].0])
+                    .try_fold(0usize, usize::checked_add)
+                    .ok_or("combined request window exceeds addressable capacity")?,
                 _ => 0,
             };
         }
@@ -673,10 +682,16 @@ impl Graph {
                         difftest,
                         machine_mode,
                         five_stage,
+                        pipeline_config,
                     } => {
                         if std::mem::replace(&mut has_core, true) {
                             return Err(ConfigError::from(format!(
                                 "{label}: a board uses one RV64 core"
+                            )));
+                        }
+                        if !*five_stage && !pipeline_config.is_reference() {
+                            return Err(ConfigError::from(format!(
+                                "{label}: pipeline configuration requires FiveStageCore"
                             )));
                         }
                         if *five_stage && *machine_mode {
@@ -691,6 +706,7 @@ impl Graph {
                         }
                         Source::Core {
                             five_stage: *five_stage,
+                            pipeline_config: *pipeline_config,
                             image: image(elf, *stack_pointer, *stack_bytes, &routes)
                                 .map_err(Box::new)
                                 .with_context(|_| ContextSnafu {
@@ -806,7 +822,7 @@ impl Graph {
             let capacity = match capacity {
                 Some(0) => return Err("interconnect needs positive capacity".into()),
                 Some(n) => *n,
-                None if routers.len() == 1 => offer_limits.iter().sum::<usize>().max(1),
+                None if routers.len() == 1 => sender_limits[node].max(1),
                 None => {
                     return Err(
                         "each interconnect in a buffered network needs positive capacity".into(),

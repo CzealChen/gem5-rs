@@ -21,3 +21,6 @@ check-p3:
 
 p3-sweep:
     bash tools/check-p3.sh --sweep
+
+check-p4:
+    bash tools/check-p4.sh
