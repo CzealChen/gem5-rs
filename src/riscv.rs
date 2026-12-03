@@ -70,7 +70,7 @@ pub struct Pending {
 }
 
 mod decode;
-pub(crate) use decode::{Class, Decoded};
+pub(crate) use decode::{Class, Decoded, ReturnStackAction};
 
 impl Pending {
     pub(crate) fn load_destination(&self) -> Option<usize> {

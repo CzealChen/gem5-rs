@@ -307,6 +307,8 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
             for field in (
                 "predictions",
                 "btb_hits",
+                "ras_predictions",
+                "ras_errors",
                 "direction_errors",
                 "target_errors",
                 "store_retired",

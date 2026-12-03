@@ -116,6 +116,9 @@ class PipelineConfig:
     fetch_depth: int = 1
     fetch_buffer_entries: int | None = None
     btb_entries: int = 0
+    direction_entries: int = 0
+    return_stack_entries: int = 0
+    history_bits: int = 0
     lookup_cycles: int = 0
     store_capacity: int = 0
     suspend_idle: bool = False
@@ -429,6 +432,8 @@ CommitSlotName = Literal[
 class PipelineStatistics:
     predictions: int
     btb_hits: int
+    ras_predictions: int
+    ras_errors: int
     direction_errors: int
     target_errors: int
     store_retired: int

@@ -10,6 +10,14 @@ pub(crate) enum Class {
     Jalr,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReturnStackAction {
+    None,
+    Push,
+    Pop,
+    PopPush,
+}
+
 impl Class {
     pub(crate) fn control(self) -> bool {
         matches!(self, Self::Branch | Self::Jal | Self::Jalr)
@@ -24,6 +32,21 @@ pub(crate) struct Decoded {
 }
 
 impl Decoded {
+    pub(crate) fn return_stack_action(&self) -> ReturnStackAction {
+        use Instruction::{JAL, JALR};
+        use ReturnStackAction::*;
+        match self.operation {
+            JAL { rd: 1 | 5, .. } => Push,
+            JALR { rd, rs1, .. } => match (matches!(rd, 1 | 5), matches!(rs1, 1 | 5)) {
+                (true, true) if rd != rs1 => PopPush,
+                (true, _) => Push,
+                (false, true) => Pop,
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(crate) fn new(word: u32) -> Self {
         use Instruction::*;
         let operation = decode_full(
@@ -99,5 +122,29 @@ impl Decoded {
     pub(crate) fn read(&self, registers: &[u64; 32]) -> [u64; 2] {
         self.sources
             .map(|s| s.filter(|r| *r != 0).map_or(0, |r| registers[r]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn return_stack_hints_follow_both_link_registers_and_coroutines() {
+        use ReturnStackAction::*;
+        for (word, action) in [
+            (0x0000006f, None),
+            (0x000000ef, Push),
+            (0x000002ef, Push),
+            (0x00008067, Pop),
+            (0x00028067, Pop),
+            (0x000080e7, Push),
+            (0x000282e7, Push),
+            (0x000082e7, PopPush),
+            (0x000280e7, PopPush),
+            (0x00030067, None),
+        ] {
+            assert_eq!(Decoded::new(word).return_stack_action(), action);
+        }
     }
 }

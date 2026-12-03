@@ -705,6 +705,9 @@ impl Graph {
                                 "{label}: pipeline configuration requires FiveStageCore"
                             )));
                         }
+                        if pipeline_config.history_bits > 32 || (pipeline_config.direction_entries == 0 && pipeline_config.history_bits != 0) {
+                            return Err(ConfigError::from(format!("{label}: history_bits must be at most 32 and requires a direction table")));
+                        }
                         if *five_stage && *machine_mode {
                             return Err(ConfigError::from(format!(
                                 "{label}: machine mode requires BlockingCore"

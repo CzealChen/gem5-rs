@@ -18,6 +18,9 @@ pub(crate) struct PipelineConfig {
     pub suspend_idle: bool,
     pub store_capacity: usize,
     pub btb_entries: usize,
+    pub direction_entries: usize,
+    pub return_stack_entries: usize,
+    pub history_bits: u8,
     pub lookup_cycles: u32,
 }
 impl Default for PipelineConfig {
@@ -26,6 +29,9 @@ impl Default for PipelineConfig {
             fetch_depth: std::num::NonZeroUsize::MIN,
             fetch_buffer_entries: None,
             btb_entries: 0,
+            direction_entries: 0,
+            return_stack_entries: 0,
+            history_bits: 0,
             store_capacity: 0,
             suspend_idle: false,
             lookup_cycles: 0,
@@ -47,6 +53,8 @@ impl PipelineConfig {
 }
 
 struct Training {
+    return_action: riscv::ReturnStackAction,
+    prediction: Prediction,
     taken: bool,
     conditional: bool,
 }
@@ -193,7 +201,12 @@ impl FiveStageCore {
             frontend: Frontend::default(),
             stores: stores::Stores::default(),
             access: Default::default(),
-            predictor: Predictor::new(config.btb_entries),
+            predictor: Predictor::new(
+                config.btb_entries,
+                config.direction_entries,
+                config.history_bits,
+                config.return_stack_entries,
+            ),
             config,
             next_lookup: 0,
             sleeping: None,
@@ -281,8 +294,14 @@ impl FiveStageCore {
         self.arch
             .retire(at, commit, effect, &self.timing, None, service)?;
         if let Some((pc, target, training)) = resolved {
-            self.predictor
-                .train(pc, training.taken, target, training.conditional);
+            self.predictor.train(
+                pc,
+                training.taken,
+                target,
+                training.conditional,
+                training.prediction,
+                training.return_action,
+            );
         }
         self.metrics.advanced[4] = true;
         self.metrics.retire(
@@ -340,7 +359,12 @@ impl FiveStageCore {
                     self.metrics.flushed[1] = self.decode.is_some();
                     self.timing.discarded_fetches +=
                         self.frontend.redirect() as u64 + u64::from(self.decode.take().is_some());
-                    self.predictor = Predictor::new(self.config.btb_entries);
+                    self.predictor = Predictor::new(
+                        self.config.btb_entries,
+                        self.config.direction_entries,
+                        self.config.history_bits,
+                        self.config.return_stack_entries,
+                    );
                     self.fetch_pc = commit.next_pc;
                     self.next_lookup = at;
                     self.timing.instruction_syncs += 1;
@@ -365,7 +389,12 @@ impl FiveStageCore {
                     let conditional = instruction.class == Class::Branch;
                     let taken = instruction.branch_taken(operands).unwrap_or(true);
                     self.metrics.prediction(prediction, taken, commit.next_pc);
-                    Training { conditional, taken }
+                    Training {
+                        conditional,
+                        taken,
+                        prediction,
+                        return_action: instruction.return_stack_action(),
+                    }
                 });
                 if commit.next_pc != prediction.next {
                     self.redirect(at, commit.next_pc);

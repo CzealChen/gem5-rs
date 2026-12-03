@@ -101,6 +101,8 @@ struct Scalars {
     store_completed: u64,
     predictions: u64,
     btb_hits: u64,
+    ras_predictions: u64,
+    ras_errors: u64,
     direction_errors: u64,
     target_errors: u64,
     edges: u64,
@@ -136,6 +138,8 @@ impl Metrics {
 
     pub fn prediction(&mut self, prediction: super::Prediction, taken: bool, target: u64) {
         self.scalars.predictions += 1;
+        self.scalars.ras_predictions += u64::from(prediction.ras);
+        self.scalars.ras_errors += u64::from(prediction.ras && prediction.next != target);
         self.scalars.btb_hits += u64::from(prediction.hit);
         self.scalars.direction_errors += u64::from(prediction.taken != taken);
         self.scalars.target_errors +=

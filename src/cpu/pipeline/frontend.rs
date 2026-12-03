@@ -117,6 +117,8 @@ mod tests {
             next: 4,
             taken: false,
             hit: false,
+            ras: false,
+            direction_index: None,
         };
         f.push(1, 0, p, None);
         assert_eq!(f.redirect(), 0);

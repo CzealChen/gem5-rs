@@ -4380,6 +4380,8 @@
               "load_dependency_wait": 3608,
               "load_ready_blocked": 0,
               "predictions": 191824,
+              "ras_errors": 0,
+              "ras_predictions": 0,
               "recovery": {
                 "buckets": {
                   "1": 0,
@@ -4740,6 +4742,8 @@
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 1848,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -5101,6 +5105,8 @@
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 10193,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -5462,6 +5468,8 @@
                   "load_dependency_wait": 654,
                   "load_ready_blocked": 0,
                   "predictions": 31820,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -5823,6 +5831,8 @@
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 21324,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -6184,6 +6194,8 @@
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 599,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -6545,6 +6557,8 @@
                   "load_dependency_wait": 172,
                   "load_ready_blocked": 0,
                   "predictions": 3989,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -6906,6 +6920,8 @@
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 2327,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -7267,6 +7283,8 @@
                   "load_dependency_wait": 26,
                   "load_ready_blocked": 0,
                   "predictions": 972,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -7628,6 +7646,8 @@
                   "load_dependency_wait": 26,
                   "load_ready_blocked": 0,
                   "predictions": 45897,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
@@ -7989,6 +8009,8 @@
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 558,
+                  "ras_errors": 0,
+                  "ras_predictions": 0,
                   "recovery": {
                     "buckets": {
                       "1": 0,
