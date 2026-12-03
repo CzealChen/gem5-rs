@@ -1,4 +1,3 @@
-//! Static RV64I object audit using the blocking core's actual semantics.
 use gem5rs::{m5, riscv};
 use object::{Object, ObjectSection, ObjectSymbol, SectionKind};
 use serde_json::json;
@@ -36,8 +35,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let data = section.data()?;
             let mut offset = 0;
             while offset < data.len() {
-                // The platform uses uncompressed RV64I. Report short/other
-                // encodings explicitly rather than interpreting them as RV64I.
                 let length = if data.len() - offset >= 2 && data[offset] & 3 != 3 {
                     2
                 } else {
@@ -91,19 +88,19 @@ mod tests {
 
     #[test]
     fn distinguishes_isa_gaps_from_operands_and_platform_traps() {
-        assert_eq!(classification(0x0010_0093), "supported"); // addi
-        assert_eq!(classification(0x0010_3083), "supported"); // ld from misaligned address
-        for word in [
-            0x0220_81b3,
-            0x0010_1173,
-            0x3020_0073,
-            0x0000_100f,
-            0x0000_0001,
+        for (word, expected) in [
+            (0x0010_0093, "supported"),
+            (0x0010_3083, "supported"),
+            (0x0220_81b3, "supported"),
+            (0x0000_100f, "supported"),
+            (0x0010_1173, "unsupported"),
+            (0x3020_0073, "unsupported"),
+            (0x0000_0001, "unsupported"),
+            (0x0000_0073, "terminal_trap"),
+            (0x0010_0073, "terminal_trap"),
+            (0x4200_007b, "m5_requires_enabled_platform"),
         ] {
-            assert_eq!(classification(word), "unsupported"); // mul, CSR, mret, fence.i, C
+            assert_eq!(classification(word), expected, "instruction {word:#010x}");
         }
-        assert_eq!(classification(0x0000_0073), "terminal_trap");
-        assert_eq!(classification(0x0010_0073), "terminal_trap");
-        assert_eq!(classification(0x4200_007b), "m5_requires_enabled_platform");
     }
 }
