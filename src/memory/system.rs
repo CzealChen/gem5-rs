@@ -301,15 +301,17 @@ impl<'a> System<'a> {
 
     fn forward(&mut self, hop: usize, tx: usize) -> Result<(), String> {
         let req = &self.transactions[&tx].request;
-        let next = range_end(req.address, req.operation.size()).and_then(|end| {
+        let next = super::access::AccessSpan::new(
+            super::access::Address(req.address),
+            req.operation.size(),
+        )
+        .and_then(|span| {
             let link = self.network.hops[hop]
                 .links
                 .iter()
                 .find(|l| l.range.contains(&req.address))
                 .ok_or(Fault::Unmapped)?;
-            if !link.range.contains(&end) {
-                return Err(Fault::CrossesRoute);
-            }
+            span.within(&link.range)?;
             Ok(link.receiver)
         });
         let stats = &mut self.arbiters[hop].stats;
@@ -1458,9 +1460,7 @@ impl<'a> System<'a> {
 }
 
 fn range_end(address: u64, size: usize) -> Result<u64, Fault> {
-    let width = size.checked_sub(1).ok_or(Fault::ZeroSize)?;
-    let width = u64::try_from(width).map_err(|_| Fault::AddressOverflow)?;
-    address.checked_add(width).ok_or(Fault::AddressOverflow)
+    super::access::AccessSpan::new(super::access::Address(address), size).map(|span| span.last.0)
 }
 
 #[cfg(test)]

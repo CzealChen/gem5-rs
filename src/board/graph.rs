@@ -155,6 +155,7 @@ pub(super) struct Requestor {
     pub label: String,
     pub source: Source,
     pub data_port: Option<usize>,
+    pub access: std::sync::Arc<memory::access::PortAccess>,
 }
 
 pub(super) enum Source {
@@ -653,6 +654,16 @@ impl Graph {
                     .collect(),
             );
         }
+        let target_access = routes
+            .iter()
+            .map(|mount| {
+                let policy = match mount.target {
+                    MountTarget::Memory(route) => route.target.access_policy(),
+                    _ => memory::access::AccessPolicy::default(),
+                };
+                (mount.range.start, (mount.range.clone(), policy))
+            })
+            .collect();
         let mut has_core = false;
         let sources = requestors
             .into_iter()
@@ -727,6 +738,16 @@ impl Graph {
                     _ => unreachable!(),
                 };
                 Ok(Requestor {
+                    access: std::sync::Arc::new(memory::access::PortAccess::compile(
+                        if node.port_count(Side::Output) == 2 {
+                            self.nodes.len() + id
+                        } else {
+                            id
+                        },
+                        &network,
+                        &caches,
+                        &target_access,
+                    )),
                     id,
                     data_port: (node.port_count(Side::Output) == 2)
                         .then_some(self.nodes.len() + id),

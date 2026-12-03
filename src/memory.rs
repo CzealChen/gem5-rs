@@ -1,5 +1,6 @@
 //! Event-driven transactions shared by request sources and memory targets.
 
+pub(crate) mod access;
 pub mod bandwidth;
 pub mod cache;
 pub(crate) mod fabric;

@@ -101,7 +101,7 @@ struct Transaction<'a> {
 
 fn instantiate_core(
     source: &Source,
-    routes: &[super::graph::Mount],
+    access: &std::sync::Arc<memory::access::PortAccess>,
     trace: bool,
     timer: Option<&crate::timer::Line>,
     reference: Option<&std::rc::Rc<RefCell<crate::difftest::Driver>>>,
@@ -129,17 +129,8 @@ fn instantiate_core(
         arch = arch.with_observer(crate::observation::Shared(reference.clone()));
     }
     if *five_stage {
-        let mut core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config);
-        core.ram = routes
-            .iter()
-            .filter_map(|mount| match mount.target {
-                MountTarget::Memory(memory::Route {
-                    target: memory::Target::FixedRam { .. } | memory::Target::BankedRam { .. },
-                    ..
-                }) => Some(mount.range.clone()),
-                _ => None,
-            })
-            .collect();
+        let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)
+            .with_access(access.clone());
         Some(Box::new(core))
     } else {
         let mut core = BlockingCore::from_arch(arch, *cycle).with_machine_mode(*machine_mode);
@@ -165,7 +156,7 @@ pub(super) fn run(
     let mut cpu = plan.sources.iter().find_map(|request| {
         instantiate_core(
             &request.source,
-            &plan.routes,
+            &request.access,
             trace,
             timer.as_ref(),
             driver.as_ref(),

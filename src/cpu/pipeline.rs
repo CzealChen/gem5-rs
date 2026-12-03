@@ -149,7 +149,7 @@ pub(crate) struct FiveStageCore {
     fetch_pc: u64,
     frontend: Frontend,
     stores: stores::Stores,
-    pub(crate) ram: Vec<std::ops::Range<u64>>,
+    access: std::sync::Arc<crate::memory::access::PortAccess>,
     predictor: Predictor,
     config: PipelineConfig,
     next_lookup: u64,
@@ -181,7 +181,7 @@ impl FiveStageCore {
             last_event: 0,
             frontend: Frontend::default(),
             stores: stores::Stores::default(),
-            ram: Vec::new(),
+            access: Default::default(),
             predictor: Predictor::new(config.btb_entries),
             config,
             next_lookup: 0,
@@ -197,6 +197,14 @@ impl FiveStageCore {
             metrics: metrics::Metrics::default(),
             roi_boundary: None,
         }
+    }
+
+    pub(crate) fn with_access(
+        mut self,
+        access: std::sync::Arc<crate::memory::access::PortAccess>,
+    ) -> Self {
+        self.access = access;
+        self
     }
 
     fn redirect(&mut self, at: u64, pc: u64) {
@@ -350,18 +358,20 @@ impl FiveStageCore {
             Access::Write { address, data } => (*address, data.len()),
             Access::Read { address, size } => (*address, *size),
         };
-        let ordinary = self.config.store_capacity != 0
-            && self.ram.iter().any(|r| {
-                r.contains(&address)
-                    && address
-                        .checked_add(size as u64)
-                        .is_some_and(|end| end <= r.end)
-            });
-        if ordinary && matches!(pending.access(), Access::Write { .. }) {
+        use crate::memory::access::{AccessSpan, Address, ReadPolicy, WritePolicy};
+        let policy = AccessSpan::new(Address(address), size)
+            .map(|span| self.access.policy(span))
+            .unwrap_or_default();
+        if self.config.store_capacity != 0
+            && policy.write == WritePolicy::Buffered
+            && matches!(pending.access(), Access::Write { .. })
+        {
             return Mem::Ready(ResultSlot::Store(pending));
         }
         if self.stores.len() != 0 {
-            if !ordinary {
+            if policy.read != ReadPolicy::Forward
+                || matches!(pending.access(), Access::Write { .. })
+            {
                 return Mem::Deferred(pending);
             }
             match self.stores.load(address, size) {

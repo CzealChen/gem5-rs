@@ -363,7 +363,7 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
                 ..Default::default()
             },
         );
-        cpu.ram.push(256..264);
+        cpu = cpu.with_access(ram_access(256..264));
         let mut system = System::new(vec![0, 1]).unwrap();
         system.add_source(1, 0, Contender).unwrap();
         system
@@ -437,7 +437,7 @@ fn store_capacity_and_fence_order_retirement_after_full_fifo() {
             ..Default::default()
         },
     );
-    cpu.ram.push(256..272);
+    cpu = cpu.with_access(ram_access(256..272));
     let (cpu, requests) = super::tests::drive_core(
         cpu,
         &words,
@@ -505,4 +505,29 @@ fn ready_fetch_blocked_by_decode_is_not_waiting_for_a_younger_response() {
     let state = cpu.stage_state();
     assert!(state.valid[0]);
     assert!(!state.waiting[0]);
+}
+
+fn ram_access(range: std::ops::Range<u64>) -> std::sync::Arc<crate::memory::access::PortAccess> {
+    use crate::memory::{
+        Target,
+        access::PortAccess,
+        fabric::{Network, Receiver},
+    };
+    let mut network = Network::default();
+    network.entries.insert(0, Receiver::Target(range.start));
+    let target = Target::FixedRam {
+        size_bytes: (range.end - range.start) as usize,
+        latency: 1,
+        capacity: 1,
+        issue_interval: crate::clock::Tick(0),
+        bandwidth: None,
+    };
+    std::sync::Arc::new(PortAccess::compile(
+        0,
+        &network,
+        &Default::default(),
+        &[(range.start, (range, target.access_policy()))]
+            .into_iter()
+            .collect(),
+    ))
 }
