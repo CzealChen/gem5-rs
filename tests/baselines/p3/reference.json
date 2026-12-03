@@ -366,6 +366,7 @@
         },
         "cpus": {
           "cpu": {
+            "arithmetic_stall_ticks": 0,
             "branches": 191824,
             "control_stall_ticks": 0,
             "data_stall_ticks": 438646000,
@@ -376,7 +377,10 @@
             "instruction_syncs": 0,
             "load_use_stall_ticks": 0,
             "pipeline": null,
-            "redirects": 164271
+            "redirects": 164271,
+            "translation": null,
+            "wfi_wait_ticks": 0,
+            "wfi_wakeups": 0
           }
         },
         "interconnects": {
@@ -423,10 +427,15 @@
         },
         "transactions": {
           "accepted": 1240018,
+          "atomic_rmw": 0,
           "fetches": 1131299,
+          "load_reserved": 0,
           "reads": 62166,
           "rejected": 0,
+          "reservation_write_invalidations": 0,
           "retries": 0,
+          "store_conditional_failure": 0,
+          "store_conditional_success": 0,
           "writes": 46553
         }
       },
@@ -515,6 +524,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 1848,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 5712000,
@@ -525,7 +535,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 1415
+                "redirects": 1415,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -572,10 +585,15 @@
             },
             "transactions": {
               "accepted": 10302,
+              "atomic_rmw": 0,
               "fetches": 7631,
+              "load_reserved": 0,
               "reads": 1605,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1066
             }
           },
@@ -665,6 +683,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 10193,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 60454000,
@@ -675,7 +694,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 5587
+                "redirects": 5587,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -722,10 +744,15 @@
             },
             "transactions": {
               "accepted": 119020,
+              "atomic_rmw": 0,
               "fetches": 88904,
+              "load_reserved": 0,
               "reads": 16087,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 14029
             }
           },
@@ -815,6 +842,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 31820,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 48348000,
@@ -825,7 +853,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 19481
+                "redirects": 19481,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -872,10 +903,15 @@
             },
             "transactions": {
               "accepted": 145835,
+              "atomic_rmw": 0,
               "fetches": 122515,
+              "load_reserved": 0,
               "reads": 21650,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1670
             }
           },
@@ -965,6 +1001,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 21324,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 8952000,
@@ -975,7 +1012,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 19760
+                "redirects": 19760,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -1022,10 +1062,15 @@
             },
             "transactions": {
               "accepted": 152321,
+              "atomic_rmw": 0,
               "fetches": 147845,
+              "load_reserved": 0,
               "reads": 2323,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 2153
             }
           },
@@ -1115,6 +1160,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 599,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 980000,
@@ -1125,7 +1171,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 437
+                "redirects": 437,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -1172,10 +1221,15 @@
             },
             "transactions": {
               "accepted": 4075,
+              "atomic_rmw": 0,
               "fetches": 3585,
+              "load_reserved": 0,
               "reads": 350,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 140
             }
           },
@@ -1265,6 +1319,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 3989,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 5630000,
@@ -1275,7 +1330,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 3142
+                "redirects": 3142,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -1322,10 +1380,15 @@
             },
             "transactions": {
               "accepted": 26873,
+              "atomic_rmw": 0,
               "fetches": 24222,
+              "load_reserved": 0,
               "reads": 1701,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 950
             }
           },
@@ -1415,6 +1478,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 2327,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 9900000,
@@ -1425,7 +1489,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 1178
+                "redirects": 1178,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -1472,10 +1539,15 @@
             },
             "transactions": {
               "accepted": 18024,
+              "atomic_rmw": 0,
               "fetches": 13487,
+              "load_reserved": 0,
               "reads": 3502,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1035
             }
           },
@@ -1565,6 +1637,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 972,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 6686000,
@@ -1575,7 +1648,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 781
+                "redirects": 781,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -1622,10 +1698,15 @@
             },
             "transactions": {
               "accepted": 8256,
+              "atomic_rmw": 0,
               "fetches": 6552,
+              "load_reserved": 0,
               "reads": 727,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 977
             }
           },
@@ -1715,6 +1796,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 45897,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 15136000,
@@ -1725,7 +1807,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 43939
+                "redirects": 43939,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -1772,10 +1857,15 @@
             },
             "transactions": {
               "accepted": 299083,
+              "atomic_rmw": 0,
               "fetches": 292238,
+              "load_reserved": 0,
               "reads": 4070,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 2775
             }
           },
@@ -1865,6 +1955,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 558,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 2554000,
@@ -1875,7 +1966,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 299
+                "redirects": 299,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -1922,10 +2016,15 @@
             },
             "transactions": {
               "accepted": 5555,
+              "atomic_rmw": 0,
               "fetches": 4936,
+              "load_reserved": 0,
               "reads": 530,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 89
             }
           },
@@ -2308,6 +2407,7 @@
         },
         "cpus": {
           "cpu": {
+            "arithmetic_stall_ticks": 0,
             "branches": 191824,
             "control_stall_ticks": 0,
             "data_stall_ticks": 329927000,
@@ -2318,7 +2418,10 @@
             "instruction_syncs": 0,
             "load_use_stall_ticks": 0,
             "pipeline": null,
-            "redirects": 164293
+            "redirects": 164293,
+            "translation": null,
+            "wfi_wait_ticks": 0,
+            "wfi_wakeups": 0
           }
         },
         "interconnects": {
@@ -2365,10 +2468,15 @@
         },
         "transactions": {
           "accepted": 1239978,
+          "atomic_rmw": 0,
           "fetches": 1131259,
+          "load_reserved": 0,
           "reads": 62166,
           "rejected": 0,
+          "reservation_write_invalidations": 0,
           "retries": 0,
+          "store_conditional_failure": 0,
+          "store_conditional_success": 0,
           "writes": 46553
         }
       },
@@ -2457,6 +2565,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 1848,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 3041000,
@@ -2467,7 +2576,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 1415
+                "redirects": 1415,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -2514,10 +2626,15 @@
             },
             "transactions": {
               "accepted": 10302,
+              "atomic_rmw": 0,
               "fetches": 7631,
+              "load_reserved": 0,
               "reads": 1605,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1066
             }
           },
@@ -2607,6 +2724,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 10193,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 30338000,
@@ -2617,7 +2735,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 5587
+                "redirects": 5587,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -2664,10 +2785,15 @@
             },
             "transactions": {
               "accepted": 119020,
+              "atomic_rmw": 0,
               "fetches": 88904,
+              "load_reserved": 0,
               "reads": 16087,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 14029
             }
           },
@@ -2757,6 +2883,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 31820,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 25028000,
@@ -2767,7 +2894,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 19481
+                "redirects": 19481,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -2814,10 +2944,15 @@
             },
             "transactions": {
               "accepted": 145835,
+              "atomic_rmw": 0,
               "fetches": 122515,
+              "load_reserved": 0,
               "reads": 21650,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1670
             }
           },
@@ -2907,6 +3042,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 21324,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 4476000,
@@ -2917,7 +3053,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 19760
+                "redirects": 19760,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -2964,10 +3103,15 @@
             },
             "transactions": {
               "accepted": 152321,
+              "atomic_rmw": 0,
               "fetches": 147845,
+              "load_reserved": 0,
               "reads": 2323,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 2153
             }
           },
@@ -3057,6 +3201,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 599,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 490000,
@@ -3067,7 +3212,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 437
+                "redirects": 437,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -3114,10 +3262,15 @@
             },
             "transactions": {
               "accepted": 4075,
+              "atomic_rmw": 0,
               "fetches": 3585,
+              "load_reserved": 0,
               "reads": 350,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 140
             }
           },
@@ -3207,6 +3360,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 3989,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 2979000,
@@ -3217,7 +3371,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 3142
+                "redirects": 3142,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -3264,10 +3421,15 @@
             },
             "transactions": {
               "accepted": 26873,
+              "atomic_rmw": 0,
               "fetches": 24222,
+              "load_reserved": 0,
               "reads": 1701,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 950
             }
           },
@@ -3357,6 +3519,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 2327,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 5363000,
@@ -3367,7 +3530,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 1178
+                "redirects": 1178,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -3414,10 +3580,15 @@
             },
             "transactions": {
               "accepted": 18024,
+              "atomic_rmw": 0,
               "fetches": 13487,
+              "load_reserved": 0,
               "reads": 3502,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1035
             }
           },
@@ -3507,6 +3678,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 972,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 4982000,
@@ -3517,7 +3689,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 781
+                "redirects": 781,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -3564,10 +3739,15 @@
             },
             "transactions": {
               "accepted": 8256,
+              "atomic_rmw": 0,
               "fetches": 6552,
+              "load_reserved": 0,
               "reads": 727,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 977
             }
           },
@@ -3657,6 +3837,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 45897,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 8291000,
@@ -3667,7 +3848,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 43939
+                "redirects": 43939,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -3714,10 +3898,15 @@
             },
             "transactions": {
               "accepted": 299083,
+              "atomic_rmw": 0,
               "fetches": 292238,
+              "load_reserved": 0,
               "reads": 4070,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 2775
             }
           },
@@ -3807,6 +3996,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 558,
                 "control_stall_ticks": 0,
                 "data_stall_ticks": 1935000,
@@ -3817,7 +4007,10 @@
                 "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
-                "redirects": 299
+                "redirects": 299,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -3864,10 +4057,15 @@
             },
             "transactions": {
               "accepted": 5555,
+              "atomic_rmw": 0,
               "fetches": 4936,
+              "load_reserved": 0,
               "reads": 530,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 89
             }
           },
@@ -4250,6 +4448,7 @@
         },
         "cpus": {
           "cpu": {
+            "arithmetic_stall_ticks": 0,
             "branches": 191824,
             "control_stall_ticks": 506653000,
             "data_stall_ticks": 302945000,
@@ -4473,7 +4672,10 @@
               "target_errors": 0,
               "wrong_path_fetches": 328582
             },
-            "redirects": 164312
+            "redirects": 164312,
+            "translation": null,
+            "wfi_wait_ticks": 0,
+            "wfi_wakeups": 0
           }
         },
         "interconnects": {
@@ -4520,10 +4722,15 @@
         },
         "transactions": {
           "accepted": 1568528,
+          "atomic_rmw": 0,
           "fetches": 1459809,
+          "load_reserved": 0,
           "reads": 62166,
           "rejected": 0,
+          "reservation_write_invalidations": 0,
           "retries": 0,
+          "store_conditional_failure": 0,
+          "store_conditional_success": 0,
           "writes": 46553
         }
       },
@@ -4612,6 +4819,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 1848,
                 "control_stall_ticks": 4614000,
                 "data_stall_ticks": 2333000,
@@ -4835,7 +5043,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 2829
                 },
-                "redirects": 1415
+                "redirects": 1415,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -4882,10 +5093,15 @@
             },
             "transactions": {
               "accepted": 13131,
+              "atomic_rmw": 0,
               "fetches": 10460,
+              "load_reserved": 0,
               "reads": 1605,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1066
             }
           },
@@ -4975,6 +5191,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 10193,
                 "control_stall_ticks": 16909000,
                 "data_stall_ticks": 30336000,
@@ -5198,7 +5415,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 11174
                 },
-                "redirects": 5587
+                "redirects": 5587,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -5245,10 +5465,15 @@
             },
             "transactions": {
               "accepted": 130194,
+              "atomic_rmw": 0,
               "fetches": 100078,
+              "load_reserved": 0,
               "reads": 16087,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 14029
             }
           },
@@ -5338,6 +5563,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 31820,
                 "control_stall_ticks": 59774000,
                 "data_stall_ticks": 6206000,
@@ -5561,7 +5787,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 38961
                 },
-                "redirects": 19481
+                "redirects": 19481,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -5608,10 +5837,15 @@
             },
             "transactions": {
               "accepted": 184796,
+              "atomic_rmw": 0,
               "fetches": 161476,
+              "load_reserved": 0,
               "reads": 21650,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1670
             }
           },
@@ -5701,6 +5935,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 21324,
                 "control_stall_ticks": 59722000,
                 "data_stall_ticks": 4413000,
@@ -5924,7 +6159,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 39518
                 },
-                "redirects": 19760
+                "redirects": 19760,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -5971,10 +6209,15 @@
             },
             "transactions": {
               "accepted": 191839,
+              "atomic_rmw": 0,
               "fetches": 187363,
+              "load_reserved": 0,
               "reads": 2323,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 2153
             }
           },
@@ -6064,6 +6307,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 599,
                 "control_stall_ticks": 1752000,
                 "data_stall_ticks": 280000,
@@ -6287,7 +6531,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 871
                 },
-                "redirects": 437
+                "redirects": 437,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -6334,10 +6581,15 @@
             },
             "transactions": {
               "accepted": 4946,
+              "atomic_rmw": 0,
               "fetches": 4456,
+              "load_reserved": 0,
               "reads": 350,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 140
             }
           },
@@ -6427,6 +6679,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 3989,
                 "control_stall_ticks": 12037000,
                 "data_stall_ticks": 2358000,
@@ -6650,7 +6903,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 6277
                 },
-                "redirects": 3142
+                "redirects": 3142,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -6697,10 +6953,15 @@
             },
             "transactions": {
               "accepted": 33148,
+              "atomic_rmw": 0,
               "fetches": 30497,
+              "load_reserved": 0,
               "reads": 1701,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 950
             }
           },
@@ -6790,6 +7051,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 2327,
                 "control_stall_ticks": 4125000,
                 "data_stall_ticks": 3975000,
@@ -7013,7 +7275,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 2355
                 },
-                "redirects": 1178
+                "redirects": 1178,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -7060,10 +7325,15 @@
             },
             "transactions": {
               "accepted": 20379,
+              "atomic_rmw": 0,
               "fetches": 15842,
+              "load_reserved": 0,
               "reads": 3502,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 1035
             }
           },
@@ -7153,6 +7423,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 972,
                 "control_stall_ticks": 3375000,
                 "data_stall_ticks": 4953000,
@@ -7376,7 +7647,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 1558
                 },
-                "redirects": 781
+                "redirects": 781,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -7423,10 +7697,15 @@
             },
             "transactions": {
               "accepted": 9814,
+              "atomic_rmw": 0,
               "fetches": 8110,
+              "load_reserved": 0,
               "reads": 727,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 977
             }
           },
@@ -7516,6 +7795,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 45897,
                 "control_stall_ticks": 133084000,
                 "data_stall_ticks": 7185000,
@@ -7739,7 +8019,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 87873
                 },
-                "redirects": 43939
+                "redirects": 43939,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -7786,10 +8069,15 @@
             },
             "transactions": {
               "accepted": 386956,
+              "atomic_rmw": 0,
               "fetches": 380111,
+              "load_reserved": 0,
               "reads": 4070,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 2775
             }
           },
@@ -7879,6 +8167,7 @@
             },
             "cpus": {
               "cpu": {
+                "arithmetic_stall_ticks": 0,
                 "branches": 558,
                 "control_stall_ticks": 1220000,
                 "data_stall_ticks": 1933000,
@@ -8102,7 +8391,10 @@
                   "target_errors": 0,
                   "wrong_path_fetches": 597
                 },
-                "redirects": 299
+                "redirects": 299,
+                "translation": null,
+                "wfi_wait_ticks": 0,
+                "wfi_wakeups": 0
               }
             },
             "interconnects": {
@@ -8149,10 +8441,15 @@
             },
             "transactions": {
               "accepted": 6152,
+              "atomic_rmw": 0,
               "fetches": 5533,
+              "load_reserved": 0,
               "reads": 530,
               "rejected": 0,
+              "reservation_write_invalidations": 0,
               "retries": 0,
+              "store_conditional_failure": 0,
+              "store_conditional_success": 0,
               "writes": 89
             }
           },

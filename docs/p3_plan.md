@@ -75,6 +75,8 @@ FixedRam 的 `latency` 和 `issue_interval` 均以 tick 计。前者从接收计
 
 ## 5. 经验配置实验
 
+运行 `devenv shell -- just check-p3` 可通过[验收脚本](../tools/check-p3.sh)重放参考配置，并与[冻结基线](../tests/baselines/p3/reference.json)逐项核对。
+
 BlockingCore 保持取指等待、一个执行周期、数据等待的串行语义。实验采用 1 ps/tick、50 ns 固定 RAM 延迟、容量 1，以及独立的 16 KiB I/D L1（直接映射、32 B 行、1 ns 查找）；其余缓存和互连参数使用现有默认值。该配置只代表简单顺序核的数量级假设，未校准真实芯片，也不建模 DRAM 带宽、行缓冲或多级缓存。
 
 先以 1 GHz 运行四组合，隔离流水线与缓存的影响；再补充 Blocking 200 MHz 的有缓存/无缓存实验。200 MHz 是频率敏感性实验，不能从流水级数推导出来，也不能把它与 1 GHz FiveStage 的时间比单独解释为流水线收益。
