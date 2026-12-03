@@ -35,6 +35,7 @@ enum Phase {
     Fetch(u64),
     Execute(u32),
     Data(u64, Pending),
+    Synchronizing(u64, riscv::Commit),
     Stopped,
 }
 
@@ -47,6 +48,9 @@ struct Timing {
     branches: u64,
     redirects: u64,
     discarded_fetches: u64,
+    instruction_syncs: u64,
+    instruction_sync_completed: u64,
+    instruction_sync_ticks: u64,
 }
 
 #[derive(Default)]
@@ -54,6 +58,12 @@ struct Requests {
     next_id: u64,
 }
 impl Requests {
+    fn synchronize_instructions(&mut self) -> SourceAction {
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        SourceAction::SynchronizeInstructions { id }
+    }
+
     fn send(&mut self, at: u64, address: u64, operation: Operation) -> SourceAction {
         let id = self.next_id;
         self.next_id = id.wrapping_add(1);
@@ -259,6 +269,11 @@ impl BlockingCore {
             .map_err(|fault| isa_fault(fault, None))?
         {
             Step::Commit(commit) => {
+                if decoded.instruction_fence() {
+                    self.phase = Phase::Synchronizing(self.requests.next_id, commit);
+                    self.timing.instruction_syncs += 1;
+                    return Ok(self.requests.synchronize_instructions());
+                }
                 if decoded.class.control() {
                     self.timing.branches += 1;
                     self.timing.redirects +=
@@ -327,6 +342,7 @@ impl Source for BlockingCore {
         match self.phase {
             Phase::Fetch(_) => timing.fetch_stall_ticks += at - self.last_event,
             Phase::Data(..) => timing.data_stall_ticks += at - self.last_event,
+            Phase::Synchronizing(..) => timing.instruction_sync_ticks += at - self.last_event,
             _ => (),
         }
         crate::memory::counters(&timing)
@@ -338,6 +354,7 @@ impl Source for BlockingCore {
         match self.phase {
             Phase::Fetch(_) => self.timing.fetch_stall_ticks += elapsed,
             Phase::Data(..) => self.timing.data_stall_ticks += elapsed,
+            Phase::Synchronizing(..) => self.timing.instruction_sync_ticks += elapsed,
             _ => (),
         }
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
@@ -366,6 +383,13 @@ impl Source for BlockingCore {
                     .complete(response)
                     .map_err(|fault| isa_fault(fault, target_fault))
                     .and_then(|commit| self.commit(at, commit, memory))
+            }
+            (Phase::Synchronizing(id, commit), SourceEvent::Response(response))
+                if id == response.id =>
+            {
+                assert_eq!(response.result, ResponseResult::WriteAck);
+                self.timing.instruction_sync_completed += 1;
+                self.commit(at, commit, None)
             }
             (phase, _) => {
                 self.phase = phase;

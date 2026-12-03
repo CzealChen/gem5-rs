@@ -313,6 +313,9 @@ def _layers(value: object) -> LayerStatistics:
                 stats["branches"],
                 stats["redirects"],
                 stats["discarded_fetches"],
+                stats["instruction_syncs"],
+                stats["instruction_sync_completed"],
+                Tick(stats["instruction_sync_ticks"]),
                 _pipeline(stats),
             )
         elif kind == "cache":

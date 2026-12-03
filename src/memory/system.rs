@@ -64,8 +64,10 @@ pub trait PrivateComponent {
 }
 
 mod cache_port;
+mod instructions;
 use cache_port::PortCache;
 use fabric::Receiver;
+use instructions::InstructionSync;
 
 /// Private messages carry their own dispatch; the transport only schedules them.
 trait ModelEvent {
@@ -147,6 +149,7 @@ pub struct System<'a> {
     live: BTreeMap<SourceId, BTreeMap<u64, usize>>,
     request_windows: BTreeMap<SourceId, std::num::NonZeroUsize>,
     in_flight: usize,
+    instruction_sync: Option<InstructionSync>,
     exit_latched: bool,
     stopping: Option<StopReason>,
     failure: Option<RunFailure>,
@@ -196,6 +199,7 @@ impl<'a> System<'a> {
             live: BTreeMap::new(),
             request_windows: BTreeMap::new(),
             in_flight: 0,
+            instruction_sync: None,
             exit_latched: false,
             stopping: None,
             failure: None,
@@ -618,6 +622,7 @@ impl<'a> System<'a> {
         let mut drain_start = 0;
         let mut measured_layers = None;
         let stop = loop {
+            self.advance_instruction_sync()?;
             if self.stopping.is_some() && measurement_end.is_none() {
                 measurement_end = Some(tick);
                 drain_start = events;
@@ -782,7 +787,7 @@ impl<'a> System<'a> {
                     .count()
             })
             .sum::<usize>();
-        let outstanding = buffered + live_other;
+        let outstanding = buffered + live_other + usize::from(self.instruction_sync.is_some());
         Ok(RunResult {
             failure: self.failure,
             layers,
@@ -913,6 +918,19 @@ impl<'a> System<'a> {
                 continue;
             }
             match action {
+                SourceAction::SynchronizeInstructions { id: request } => {
+                    if self
+                        .instruction_sync
+                        .replace(InstructionSync::new(
+                            id,
+                            request,
+                            &self.network.ordered_caches(self.caches.keys().copied())?,
+                        ))
+                        .is_some()
+                    {
+                        return Err("overlapping instruction synchronization".into());
+                    }
+                }
                 SourceAction::Send {
                     at,
                     id: tx,
@@ -1402,6 +1420,13 @@ impl<'a> System<'a> {
                 .schedule_after(delay, RESPOND, Event::Deliver { tx, exit });
         }
         let port = self.transactions[&tx].request.source;
+        if self
+            .instruction_sync
+            .as_ref()
+            .is_some_and(|s| s.write == Some(tx))
+        {
+            return self.finish_instruction_write(tx);
+        }
         if self.receive_transfer(port, tx, exit)? {
             return Ok(());
         }

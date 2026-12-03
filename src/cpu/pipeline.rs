@@ -108,6 +108,7 @@ enum ResultSlot {
     Fault(Fault),
 }
 enum Mem {
+    Synchronizing(u64, riscv::Commit),
     Deferred(Pending),
     Ready(ResultSlot),
     Waiting(u64, Pending),
@@ -121,6 +122,7 @@ struct IdleSpan {
 }
 
 enum Stall {
+    Synchronizing,
     None,
     Fetch,
     Data,
@@ -131,6 +133,7 @@ enum Stall {
 impl Stall {
     fn charge(&self, timing: &mut Timing, ticks: u64) {
         match self {
+            Stall::Synchronizing => timing.instruction_sync_ticks += ticks,
             Stall::Fetch => timing.fetch_stall_ticks += ticks,
             Stall::Data => timing.data_stall_ticks += ticks,
             Stall::LoadUse => timing.load_use_stall_ticks += ticks,
@@ -324,6 +327,19 @@ impl FiveStageCore {
         }
         match result {
             Ok(Step::Commit(commit)) => {
+                if instruction.instruction_fence() {
+                    self.metrics.flushed[0] = self.frontend.ready();
+                    self.metrics.flushed[1] = self.decode.is_some();
+                    self.timing.discarded_fetches +=
+                        self.frontend.redirect() as u64 + u64::from(self.decode.take().is_some());
+                    self.predictor = Predictor::new(self.config.btb_entries);
+                    self.fetch_pc = commit.next_pc;
+                    self.next_lookup = at;
+                    self.timing.instruction_syncs += 1;
+                    let id = self.requests.next_id;
+                    actions.push(self.requests.synchronize_instructions());
+                    return Mem::Synchronizing(id, commit);
+                }
                 self.timing.branches += u64::from(instruction.class.control());
                 match instruction.class {
                     Class::Branch => {
@@ -520,7 +536,10 @@ impl FiveStageCore {
                 self.decode = self.frontend.pop();
             }
         }
-        if at >= self.next_lookup && self.frontend.has_capacity(self.config.fetch_depth.get()) {
+        if !matches!(self.memory, Some(Mem::Synchronizing(..)))
+            && at >= self.next_lookup
+            && self.frontend.has_capacity(self.config.fetch_depth.get())
+        {
             let pc = self.fetch_pc;
             let prediction = self.predictor.lookup(pc);
             self.fetch_pc = prediction.next;
@@ -545,6 +564,8 @@ impl FiveStageCore {
             } else {
                 Stall::Data
             }
+        } else if matches!(self.memory, Some(Mem::Synchronizing(..))) {
+            Stall::Synchronizing
         } else if self.recovering {
             Stall::Control
         } else if self.decode.is_none() && self.frontend.waiting() {
@@ -579,6 +600,19 @@ impl FiveStageCore {
             riscv::finish_fetch(pc, response).map_err(|f| isa_fault(f, target))
         }) {
             self.timing.discarded_fetches += u64::from(stale);
+        } else if let Some(Mem::Synchronizing(expected, _)) = &self.memory {
+            assert_eq!(*expected, r.id);
+            assert_eq!(r.result, ResponseResult::WriteAck);
+            self.timing.instruction_sync_completed += 1;
+            let Some(Mem::Synchronizing(_, commit)) = self.memory.take() else {
+                unreachable!()
+            };
+            self.memory = Some(Mem::Ready(ResultSlot::Plain(
+                commit,
+                None,
+                ValueKind::Alu,
+                None,
+            )));
         } else if let Some(Mem::Waiting(expected, _)) = &self.memory {
             assert_eq!(*expected, r.id, "unexpected data response ID");
             let Some(Mem::Waiting(_, p)) = self.memory.take() else {
@@ -789,7 +823,9 @@ mod tests {
                     }
                     SourceAction::Stop(_) | SourceAction::Exit(_) => return (cpu, requests),
                     SourceAction::WakeAt(_) => (),
-                    SourceAction::WriteFailure { .. } | SourceAction::Withdraw { .. } => {
+                    SourceAction::SynchronizeInstructions { .. }
+                    | SourceAction::WriteFailure { .. }
+                    | SourceAction::Withdraw { .. } => {
                         panic!("unexpected withdrawal")
                     }
                 }

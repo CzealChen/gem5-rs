@@ -57,6 +57,47 @@ pub(crate) struct Network {
 }
 
 impl Network {
+    pub fn ordered_caches(
+        &self,
+        caches: impl Iterator<Item = usize>,
+    ) -> Result<Vec<usize>, String> {
+        let mut parents: BTreeMap<usize, BTreeSet<usize>> =
+            caches.map(|id| (id, BTreeSet::new())).collect();
+        let ids: Vec<_> = parents.keys().copied().collect();
+        for id in ids {
+            let mut pending = vec![*self.entries.get(&id).ok_or("cache output is unbound")?];
+            let mut visited = BTreeSet::new();
+            while let Some(receiver) = pending.pop() {
+                match receiver {
+                    Receiver::Cache(next) => {
+                        parents
+                            .get_mut(&next)
+                            .ok_or("cache receiver is unbound")?
+                            .insert(id);
+                    }
+                    Receiver::Router(input) if visited.insert(input.hop) => {
+                        pending.extend(self.hops[input.hop].links.iter().map(|link| link.receiver));
+                    }
+                    _ => (),
+                }
+            }
+        }
+        let mut order = Vec::new();
+        while !parents.is_empty() {
+            let next = parents
+                .iter()
+                .find(|(_, predecessors)| predecessors.is_empty())
+                .map(|(&id, _)| id)
+                .ok_or("cyclic cache hierarchy")?;
+            parents.remove(&next);
+            for predecessors in parents.values_mut() {
+                predecessors.remove(&next);
+            }
+            order.push(next);
+        }
+        Ok(order)
+    }
+
     pub fn enters_direct_router(&self, port: usize) -> bool {
         matches!(self.entries.get(&port), Some(Receiver::DirectRouter))
     }

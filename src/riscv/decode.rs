@@ -30,6 +30,7 @@ impl Decoded {
             word,
             &Target {
                 xlen: Xlen::Rv64,
+                zifencei: true,
                 ..Target::default()
             },
         );

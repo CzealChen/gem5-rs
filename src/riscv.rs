@@ -126,9 +126,15 @@ pub fn execute(pc: u64, instruction: u32, registers: &[u64; 32]) -> Result<Step,
 }
 
 impl Decoded {
+    pub(crate) fn instruction_fence(&self) -> bool {
+        matches!(self.operation, riscv_isa::Instruction::FENCE_I)
+    }
+
     pub(crate) fn fence(&self) -> bool {
-        matches!(self.operation, riscv_isa::Instruction::FENCE { .. })
-            || self.word & 0x707f == 0x000f
+        matches!(
+            self.operation,
+            riscv_isa::Instruction::FENCE { .. } | riscv_isa::Instruction::FENCE_I
+        ) || self.word & 0x707f == 0x000f
     }
 
     pub(crate) fn branch_taken(&self, [lhs, rhs]: [u64; 2]) -> Option<bool> {
@@ -246,7 +252,7 @@ impl Decoded {
             SLLW { rd, .. } => Some((rd, word((lhs as u32) << (rhs & 31)))),
             SRLW { rd, .. } => Some((rd, word((lhs as u32) >> (rhs & 31)))),
             SRAW { rd, .. } => Some((rd, ((lhs as i32) >> (rhs & 31)) as u64)),
-            FENCE { .. } => None,
+            FENCE { .. } | FENCE_I => None,
             // 0.3.1 decodes fm=0. RV64I treats the other FENCE modes (including TSO)
             // as normal fences; all prior transactions have completed here.
             UNIMP if instruction & 0x707f == 0x000f => None,
@@ -644,7 +650,13 @@ mod tests {
     #[test]
     fn fences_produce_sequential_commits_and_system_instructions_report_the_cause() {
         let regs = [0; 32];
-        for instruction in [0x0ff0_000f, 0x8330_000f, 0xf420_808f] {
+        for instruction in [
+            0x0ff0_000f,
+            0x8330_000f,
+            0xf420_808f,
+            0x0000_100f,
+            0x8330_100f,
+        ] {
             let fence = commit(0x100, instruction, &regs);
             assert_eq!((fence.next_pc, fence.register_write), (0x104, None));
         }
@@ -666,12 +678,10 @@ mod tests {
             0x0000_0001,
             0x0220_81b3,
             0x0200_919b,
-            0x0000_100f,
             0x0010_1173,
             0x3020_0073, // MRET and WFI decode even with privileged=false in 0.3.1.
             0x1050_0073,
             0x0400_9193, // SLLI with reserved imm[6].
-            0x8330_100f, // A nonzero fm does not turn FENCE.I into FENCE.
         ] {
             assert_eq!(
                 execute(0x100, instruction, &regs),

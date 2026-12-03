@@ -1,6 +1,6 @@
 # FiveStage 观测口径
 
-公开入口是 `result.layers.cpus[name].pipeline`；ROI 对应 `result.region_layers`。类型定义见 [PipelineStatistics](../python/gem5rs/_types.py)，采集见 [pipeline.rs](../src/cpu/pipeline.rs)，计数与分桶见 [metrics.rs](../src/cpu/pipeline/metrics.rs)。Blocking 的 `pipeline` 为 `None`。AM 报告的 `statistics_version` 为 2；原生绑定仍使用既有 JSON 返回签名。
+公开入口是 `result.layers.cpus[name].pipeline`；ROI 对应 `result.region_layers`。类型定义见 [PipelineStatistics](../python/gem5rs/_types.py)，采集见 [pipeline.rs](../src/cpu/pipeline.rs)，计数与分桶见 [metrics.rs](../src/cpu/pipeline/metrics.rs)。Blocking 的 `pipeline` 为 `None`。AM 报告版本见 [报告入口](../tools/am_benchmark.py)；原生绑定仍使用既有 JSON 返回签名。
 
 ## 阶段边沿采样
 
@@ -58,3 +58,8 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 每条在 EX 成功解析的控制流指令给 `predictions` 加一。方向错误率和 BTB 命中率以此为分母。`target_errors` 统计预测与实际都跳转而目标不同的次数；方向与目标错误互斥。冲刷由实际与预测 next PC 的比较决定，跳转到顺序地址时仍可出现方向错误。`wrong_path_fetches` 在重定向时累计失效的年轻取指请求，包含已返回和仍在途的请求。迟到响应的回收口径见阶段边沿采样。
 
 `store_retired` 计进入 CPU FIFO 的已退休写，`store_completed` 计收到写确认的条目，`store_forwarded` 计全部字节由 FIFO 提供的 load。`store_full_cycles` 计 WB 的 store 因 FIFO 已满而等待的边沿。来源见 [FiveStage 统计](../src/cpu/pipeline/metrics.rs)。
+
+
+## 补充统计契约
+
+两种核的 `CpuStatistics` 均提供 `instruction_syncs`、`instruction_sync_completed` 和 `instruction_sync_ticks`，分别计同步发起、CPU 收到完成确认及等待确认的 tick。FiveStage 的确认先于 FENCE.I 退休，二者不能等同；发起前等待 store buffer 排空由上述顺序等待计数描述。维护写流量见 `cache_transfers` 与缓存 writeback 计数，消耗的资源计入相应层，不额外硬加固定分支或同步罚周期。

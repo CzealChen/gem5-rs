@@ -985,7 +985,7 @@ def run_case(
             build.elf.relative_to(ROOT) if build.elf.is_relative_to(ROOT) else build.elf
         ),
         "model_version": "p2.1",
-        "statistics_version": 2,
+        "statistics_version": 3,
         "initial_state": "cold at ELF entry; suite runs in guest order",
         "git_revision": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True

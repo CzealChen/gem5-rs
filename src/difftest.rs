@@ -101,7 +101,7 @@ impl Reference {
             timeout: Duration::from_millis(config.timeout_ms),
         };
         let hello = reference.exchange("hello".into())?;
-        if hello != format!("hello 2 {SPIKE_COMMIT} rv64i_zicsr pc_gpr_mem_machine") {
+        if hello != format!("hello 2 {SPIKE_COMMIT} rv64i_zicsr_zifencei pc_gpr_mem_machine") {
             return Err(format!("reference handshake mismatch: {hello}"));
         }
         Ok(reference)
@@ -234,9 +234,9 @@ impl Driver {
         }
         let mut reference = Reference::start(&config)?;
         let isa = if platform.machine_mode {
-            "rv64i_zicsr"
+            "rv64i_zicsr_zifencei"
         } else {
-            "rv64i"
+            "rv64i_zifencei"
         };
         let command = format!("init {isa} {} {}", ram.start, ram.end - ram.start);
         reference.ok(state_command(

@@ -1,0 +1,265 @@
+use super::*;
+
+pub(super) struct InstructionSync {
+    pub source: SourceId,
+    pub id: u64,
+    remaining: VecDeque<SourceId>,
+    current: Option<SourceId>,
+    pub write: Option<usize>,
+    pub scheduled: bool,
+}
+
+impl InstructionSync {
+    pub fn new(source: SourceId, id: u64, order: &[SourceId]) -> Self {
+        Self {
+            source,
+            id,
+            remaining: order.iter().copied().collect(),
+            current: None,
+            write: None,
+            scheduled: false,
+        }
+    }
+}
+
+enum InstructionEvent {
+    Step,
+    Complete,
+}
+
+impl From<InstructionEvent> for Event {
+    fn from(event: InstructionEvent) -> Self {
+        Event::Model(Box::new(event))
+    }
+}
+
+impl ModelEvent for InstructionEvent {
+    fn deliver(self: Box<Self>, system: &mut System<'_>) -> Result<(), String> {
+        match *self {
+            Self::Step => {
+                system
+                    .instruction_sync
+                    .as_mut()
+                    .expect("pending sync")
+                    .scheduled = false;
+                Ok(())
+            }
+            Self::Complete => {
+                let InstructionSync { source, id, .. } = system
+                    .instruction_sync
+                    .take()
+                    .expect("pending instruction synchronization");
+                system.notify(
+                    source,
+                    SourceEvent::Response(Response {
+                        source,
+                        id,
+                        result: ResponseResult::WriteAck,
+                    }),
+                )
+            }
+        }
+    }
+}
+
+impl System<'_> {
+    pub(super) fn advance_instruction_sync(&mut self) -> Result<(), String> {
+        if self
+            .instruction_sync
+            .as_ref()
+            .is_none_or(|sync| sync.scheduled)
+            || self.stopping.is_some()
+            || !self.live.values().all(BTreeMap::is_empty)
+        {
+            return Ok(());
+        }
+        let Some(sync) = self.instruction_sync.as_mut().filter(|s| !s.scheduled) else {
+            return Ok(());
+        };
+        let now = self.queue.now();
+        if let Some(port) = sync.current {
+            let cache = self.caches.get_mut(&port).unwrap();
+            if let Some((address, data)) = cache.model.dirty_line() {
+                let at = cache.data_ready(now)?.max(
+                    now.checked_add(1)
+                        .ok_or("instruction writeback tick overflow")?,
+                );
+                let id = self.next_tx as u64;
+                let tx = self.reserve(
+                    Request {
+                        source: port,
+                        id,
+                        address,
+                        operation: Operation::Write { data },
+                    },
+                    at,
+                )?;
+                let sync = self.instruction_sync.as_mut().unwrap();
+                sync.write = Some(tx);
+                sync.scheduled = true;
+                self.queue.schedule(at, SOURCE, Event::Arrival(tx))?;
+                return Ok(());
+            }
+            cache.model.invalidate_clean();
+            sync.current = None;
+        }
+        if let Some(port) = sync.remaining.pop_front() {
+            sync.current = Some(port);
+            sync.scheduled = true;
+            let cache = self.caches.get_mut(&port).unwrap();
+            let mut at = now;
+            for _ in 0..cache.config.sets * cache.config.ways {
+                at = at.max(cache.tag_ready(now, false)?);
+            }
+            self.queue
+                .schedule(at, COMPLETE, InstructionEvent::Step.into())?;
+        } else {
+            sync.scheduled = true;
+            let next = now.checked_add(1).ok_or("instruction sync tick overflow")?;
+            let at = self
+                .clocks
+                .get(&sync.source)
+                .map_or(Some(next), |clock| {
+                    clock
+                        .edge_at_or_after(crate::clock::Tick(next))
+                        .map(|t| t.0)
+                })
+                .ok_or("instruction sync edge overflow")?;
+            self.queue
+                .schedule(at, RESPOND, InstructionEvent::Complete.into())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_instruction_write(&mut self, tx: usize) -> Result<(), String> {
+        let mut record = self
+            .transactions
+            .remove(&tx)
+            .expect("instruction writeback");
+        let port = record.request.source;
+        record.delivered_at = Some(self.queue.now());
+        record.delivery_order = Some(self.deliveries);
+        self.deliveries += 1;
+        self.live.get_mut(&port).unwrap().remove(&record.request.id);
+        self.in_flight -= 1;
+        if record.result == Some(ResponseResult::WriteAck) {
+            self.caches
+                .get_mut(&port)
+                .unwrap()
+                .model
+                .clean_line(record.request.address);
+            let sync = self.instruction_sync.as_mut().unwrap();
+            sync.write = None;
+            sync.scheduled = false;
+        } else {
+            let sync = self.instruction_sync.as_ref().unwrap();
+            self.failure = Some(RunFailure {
+                component: "instruction_sync".into(),
+                source: sync.source,
+                id: sync.id,
+                address: record.request.address,
+                writeback_address: Some(record.request.address),
+                message: format!("{:?}", record.result),
+            });
+            self.stopping.get_or_insert(StopReason::SimulationError);
+        }
+        if self.trace {
+            self.completed_transfers.push(record);
+        }
+        if let Some(receiver) = self.cache_receivers.remove(&tx) {
+            self.release_cache(receiver)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    struct Writer;
+    impl Source for Writer {
+        fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+            match event {
+                SourceEvent::Wake => vec![SourceAction::Send {
+                    at,
+                    id: 0,
+                    address: 0,
+                    operation: Operation::Write { data: vec![42] },
+                }],
+                SourceEvent::Response(Response {
+                    id: 0,
+                    result: ResponseResult::WriteAck,
+                    ..
+                }) => vec![SourceAction::SynchronizeInstructions { id: 1 }],
+                SourceEvent::Response(_) => {
+                    panic!("failed synchronization cannot acknowledge completion")
+                }
+            }
+        }
+    }
+
+    struct FailingRam;
+    impl MemoryTarget for FailingRam {
+        fn select_lane(&self, _: usize, _: &Request) -> Result<usize, Fault> {
+            Ok(0)
+        }
+        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+            NonZeroU64::new(3).unwrap()
+        }
+        fn complete(&mut self, _: u64, _: usize, request: &Request) -> TargetCompletion {
+            TargetCompletion::Respond(match request.operation {
+                Operation::Read { size } => ResponseResult::ReadData(vec![0; size]),
+                _ => ResponseResult::Fault(Fault::Unmapped),
+            })
+        }
+    }
+
+    #[test]
+    fn dirty_instruction_writeback_failure_preserves_sync_responsibility() {
+        for shared in [false, true] {
+            let mut network = fabric::Network::default();
+            network.entries.insert(0, Receiver::Cache(1));
+            network.entries.insert(1, Receiver::Target(0));
+            if shared {
+                network.entries.insert(1, Receiver::Cache(2));
+                network.entries.insert(2, Receiver::Target(0));
+            }
+            let mut system = System::new(if shared { vec![0, 1, 2] } else { vec![0, 1] })
+                .unwrap()
+                .with_network(network);
+            let cfg: cache::Config = serde_json::from_value(serde_json::json!({
+            "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":1,
+            "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[]
+        })).unwrap();
+            if shared {
+                system
+                    .add_cache(2, "shared".into(), cfg.clone(), 1)
+                    .unwrap();
+            }
+            system.add_cache(1, "data".into(), cfg, 1).unwrap();
+            system.add_target(0, 8, &[1], FailingRam).unwrap();
+            system.add_source(0, 0, Writer).unwrap();
+            let result = system
+                .run(RunLimits {
+                    events: 1000,
+                    ticks: 1000,
+                })
+                .unwrap();
+            assert!(matches!(result.stop, StopReason::SimulationError));
+            let failure = result.failure.unwrap();
+            assert_eq!(
+                (
+                    failure.component.as_str(),
+                    failure.source,
+                    failure.id,
+                    failure.writeback_address
+                ),
+                ("instruction_sync", 0, 1, Some(0))
+            );
+            assert!(!result.drain_complete);
+            assert_eq!(result.outstanding, 1);
+        }
+    }
+}

@@ -90,18 +90,18 @@ int main() {
       input >> command;
       if (command == "hello") {
         end(input);
-        std::cout << "hello 2 " << SPIKE_SOURCE_COMMIT << " rv64i_zicsr pc_gpr_mem_machine\n";
+        std::cout << "hello 2 " << SPIKE_SOURCE_COMMIT << " rv64i_zicsr_zifencei pc_gpr_mem_machine\n";
       } else if (command == "init") {
         require(!cpu, "already initialized");
         std::string isa;
         input >> isa;
-        require(isa == "rv64i" || isa == "rv64i_zicsr", "unsupported ISA");
-        machine = isa == "rv64i_zicsr";
+        require(isa == "rv64i_zifencei" || isa == "rv64i_zicsr_zifencei", "unsupported ISA");
+        machine = isa == "rv64i_zicsr_zifencei";
         memory.base = number(input);
         uint64_t size = number(input);
         require(size && size <= 256 * 1024 * 1024 && !(size % 4096) && !(memory.base % 4096) && memory.base <= UINT64_MAX - size, "invalid RAM layout");
         memory.ram.resize(size, 0);
-        memory.cfg.isa = machine ? "RV64I_Zicsr" : "RV64I";
+        memory.cfg.isa = machine ? "RV64I_Zicsr_Zifencei" : "RV64I_Zifencei";
         memory.cfg.priv = "M";
         memory.cfg.mem_layout = {mem_cfg_t(memory.base, size)};
         cpu = std::make_unique<processor_t>(memory.cfg.isa, "M", &memory.cfg, &memory, 0, false, log.get(), std::cerr);

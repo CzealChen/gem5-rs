@@ -32,7 +32,14 @@ def probes(directory: Path) -> None:
             pass
         else:
             raise AssertionError(f"unsupported request window accepted: {depth}")
-    for name in ("rv64i", "loop", "branch_pattern", "ifetch_squash", "load_use"):
+    for name in (
+        "rv64i",
+        "loop",
+        "branch_pattern",
+        "ifetch_squash",
+        "load_use",
+        "fence_i",
+    ):
         path = directory / f"{name}.elf"
         elf = path.read_bytes()
         spike = run_spike(path)
@@ -46,6 +53,13 @@ def probes(directory: Path) -> None:
         for result in results:
             assert result.stop_reason == StopReason.EXIT and result.drain_complete
             assert compare_trace(spike, architectural_trace(result)) is None
+        if name == "fence_i":
+            blocking = build(elf, Tick(17), l1=True, l2=True).run(RunLimit(100_000))
+            assert compare_trace(spike, architectural_trace(blocking)) is None
+            for result in [blocking, *results]:
+                assert result.exit_code == 0
+                assert result.layers.cpus["core"].instruction_syncs == 1
+                assert result.layers.cpus["core"].instruction_sync_ticks > 0
         awake, asleep = results[1:]
         assert awake.commits == asleep.commits and awake.final_tick == asleep.final_tick
         assert awake.layers == asleep.layers

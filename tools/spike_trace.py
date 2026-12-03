@@ -92,7 +92,7 @@ def run_spike(
     result = subprocess.run(
         [
             spike,
-            "--isa=rv64i_zicsr",
+            "--isa=rv64i_zicsr_zifencei",
             "--priv=m",
             "-p1",
             f"-m{RAM_BASE:#x}:{RAM_SIZE:#x},{EXIT_ADDRESS:#x}:{RAM_SIZE:#x}",

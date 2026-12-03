@@ -447,6 +447,9 @@ class CpuStatistics:
     branches: int
     redirects: int
     discarded_fetches: int
+    instruction_syncs: int
+    instruction_sync_completed: int
+    instruction_sync_ticks: Tick
     pipeline: PipelineStatistics | None = None
 
 

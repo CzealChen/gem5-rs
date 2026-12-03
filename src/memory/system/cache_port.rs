@@ -16,7 +16,7 @@ pub(super) struct PortCache {
 }
 
 impl PortCache {
-    fn tag_ready(&mut self, now: u64, retry: bool) -> Result<u64, String> {
+    pub(super) fn tag_ready(&mut self, now: u64, retry: bool) -> Result<u64, String> {
         let at = self.tags.reserve(
             now,
             if retry && self.config.tag_ports.is_none() {
@@ -30,7 +30,7 @@ impl PortCache {
         Ok(at)
     }
 
-    fn data_ready(&mut self, now: u64) -> Result<u64, String> {
+    pub(super) fn data_ready(&mut self, now: u64) -> Result<u64, String> {
         let at = self.data.reserve(now, self.config.data_latency)?;
         self.model.stats.data_accesses = self.data.accesses;
         self.model.stats.data_wait_ticks = self.data.wait_ticks;

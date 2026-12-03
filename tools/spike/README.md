@@ -30,8 +30,8 @@ failures, distinct from DUT faults or a guest failure exit.
 
 | Request | Response | Meaning |
 | --- | --- | --- |
-| `hello` | `hello 2 <commit> rv64i_zicsr pc_gpr_mem_machine` | Exact version, source and state scope |
-| `init <rv64i/rv64i_zicsr> <base> <size> <pc> GPR` | `ok` | Page-aligned RAM, up to 256 MiB, initially zero; explicit PC/GPR |
+| `hello` | `hello 2 <commit> rv64i_zicsr_zifencei pc_gpr_mem_machine` | Exact version, source and state scope |
+| `init <rv64i_zifencei/rv64i_zicsr_zifencei> <base> <size> <pc> GPR` | `ok` | Page-aligned RAM, up to 256 MiB, initially zero; explicit PC/GPR |
 | `load <address> <hex bytes>` | `ok` | Up to 4096 bytes; only before stepping/synchronizing |
 | `inspect` | `instruction <pc> <word>` | Check skipped instruction without executing it |
 | `step` | `state <pc> <word> <next_pc> GPR <count> [<read/write> <address> <width> <value>]` | One independent Spike step, zero or one ordinary memory effect; machine mode appends `machine MSTATE` |

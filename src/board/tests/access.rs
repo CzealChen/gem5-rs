@@ -71,6 +71,112 @@ fn buffered_stores_preserve_ram_and_mmio_results_through_cached_and_uncached_pat
 }
 
 #[test]
+fn instruction_fence_retires_before_fetching_mmio_fault() {
+    for five_stage in [false, true] {
+        let mut board = cpu_board(&[0x0000100f, 0x20000093, 0x00008067]);
+        board["nodes"][0]["five_stage"] = json!(five_stage);
+        let result = run_board(&board, 1000);
+        assert_eq!(result["stop_reason"], "fault");
+        assert_eq!(result["fault"]["pc"], 0x200, "{result}");
+        assert_eq!(result["commits"].as_array().unwrap().len(), 3);
+        assert_eq!(result["exit_code"], Value::Null);
+        assert_eq!(result["failure"], Value::Null);
+    }
+}
+
+fn self_modifying_board(five_stage: bool, buffered: bool, shared: bool) -> Value {
+    let mut words = vec![
+        0x14000093, 0x03c002ef, 0x02a00337, 0x51330313, 0x0060a023, 0x0000100f, 0x028002ef,
+        0x20000093, 0x00a0b023,
+    ];
+    words.resize(16, 0x13);
+    words.extend([0x00100513, 0x00028067]);
+    let mut board = cpu_board(&words);
+    board["nodes"][0]["stack_pointer"] = json!(0x1f0);
+    board["nodes"][0]["five_stage"] = json!(five_stage);
+    board["nodes"][0]["pipeline_config"] = json!({"store_capacity":if buffered {4} else {0}});
+    board["nodes"][1]["ranges"][0]["size_bytes"] = json!(256);
+    board["nodes"][1]["capacity"] = json!(8);
+    board["nodes"][2]["size_bytes"] = json!(256);
+    for (name, read_only) in [("instructions", true), ("data", false)] {
+        board["nodes"].as_array_mut().unwrap().push(json!({"kind":"cache", "name":name, "config":{
+            "read_only":read_only,"start":0x100,"size_bytes":256,"line_bytes":16,"sets":16,
+            "lookup_latency":2,"response_latency":1,"bypass_latency":1,"install_latency":1,"observe":[]}}));
+    }
+    board["connections"][0] = edge(0, 0, 4, 0);
+    board["connections"][1] = edge(0, 1, 5, 0);
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .extend([edge(4, 0, 1, 0), edge(5, 0, 1, 1)]);
+    if shared {
+        let mut l2 = board["nodes"][5].clone();
+        l2["name"] = json!("shared");
+        board["nodes"].as_array_mut().unwrap().push(l2);
+        board["connections"][2] = edge(1, 0, 6, 0);
+        board["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(edge(6, 0, 2, 0));
+    }
+    board
+}
+
+#[test]
+fn instruction_fence_publishes_dirty_code_and_invalidates_hot_fetch_lines() {
+    for (five_stage, buffered) in [(false, false), (true, false), (true, true)] {
+        for shared in [false, true] {
+            let result = run_board(&self_modifying_board(five_stage, buffered, shared), 10000);
+            assert_eq!(result["stop_reason"], "exit", "{result}");
+            assert_eq!(result["exit_code"], 42, "{result}");
+            assert_eq!(result["failure"], Value::Null);
+            assert_eq!(result["drain_complete"], true);
+        }
+    }
+}
+
+#[test]
+fn instruction_sync_remains_outstanding_at_a_hard_budget() {
+    let config =
+        super::super::Configuration::build(&self_modifying_board(true, true, true).to_string())
+            .unwrap();
+    let mut interrupted = 0;
+    let mut in_flight_write = false;
+    let mut lower_write_completed = false;
+    for events in 1..600 {
+        let result: Value =
+            serde_json::from_str(&config.run_with_options(events, u64::MAX, true).unwrap())
+                .unwrap();
+        if result["stop_reason"] == "exit" {
+            break;
+        }
+        let stats = &result["layers"]["cpu/core"];
+        if stats["instruction_syncs"] == 1 && stats["instruction_sync_completed"] == 0 {
+            assert_eq!(result["stop_reason"], "event_limit");
+            assert!(!result["drain_complete"].as_bool().unwrap());
+            assert!(result["outstanding"].as_u64().unwrap() > 0);
+            assert!(
+                !result["commits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["instruction"] == 0x100f)
+            );
+            in_flight_write |= result["transactions"].as_array().unwrap().iter().any(|tx| {
+                tx["kind"] == "write" && tx["source"] != "core" && tx["delivered_at"].is_null()
+            });
+            lower_write_completed |= result["cache_transfers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tx| tx["kind"] == "write" && tx["source"] == "shared");
+            interrupted += 1;
+        }
+    }
+    assert!(interrupted > 3 && in_flight_write && lower_write_completed);
+}
+
+#[test]
 fn wrong_path_mmio_fetch_is_discarded_without_device_effects() {
     let mut board = cpu_board(&[0x0000006f]);
     let mut elf = rv64_elf(&[0x0000006f]);
@@ -147,4 +253,27 @@ fn read_only_cache_and_split_targets_cannot_grant_early_write_retirement() {
         assert_eq!(result["stats"]["committed"], 1);
         assert_eq!(result["layers"]["cpu/core"]["pipeline.store_retired"], 0);
     }
+}
+
+#[test]
+fn instruction_sync_preserves_timing_and_counters_when_idle_suspension_changes() {
+    let mut board = self_modifying_board(true, true, true);
+    let awake = run_board(&board, 10000);
+    board["nodes"][0]["pipeline_config"]["suspend_idle"] = json!(true);
+    let asleep = run_board(&board, 10000);
+    assert_eq!(awake["commits"], asleep["commits"]);
+    assert_eq!(awake["final_tick"], asleep["final_tick"]);
+    assert_eq!(awake["layers"], asleep["layers"]);
+    assert_eq!(awake["cache_transfers"], asleep["cache_transfers"]);
+}
+
+#[test]
+fn wrong_path_instruction_fence_never_starts_synchronization() {
+    let mut board = cpu_board(&[0x00000463, 0x0000100f, 0x20000093, 0x0000b023]);
+    board["nodes"][0]["five_stage"] = json!(true);
+    board["nodes"][0]["pipeline_config"] = json!({"fetch_depth":4});
+    let result = run_board(&board, 1000);
+    assert_eq!(result["stop_reason"], "exit");
+    assert_eq!(result["layers"]["cpu/core"]["instruction_syncs"], 0);
+    assert_eq!(result["stats"]["committed"], 3);
 }

@@ -371,6 +371,9 @@
             "data_stall_ticks": 438646000,
             "discarded_fetches": 0,
             "fetch_stall_ticks": 2306898000,
+            "instruction_sync_completed": 0,
+            "instruction_sync_ticks": 0,
+            "instruction_syncs": 0,
             "load_use_stall_ticks": 0,
             "pipeline": null,
             "redirects": 164271
@@ -517,6 +520,9 @@
                 "data_stall_ticks": 5712000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 16002000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 1415
@@ -664,6 +670,9 @@
                 "data_stall_ticks": 60454000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 178400000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 5587
@@ -811,6 +820,9 @@
                 "data_stall_ticks": 48348000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 247546000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 19481
@@ -958,6 +970,9 @@
                 "data_stall_ticks": 8952000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 297392000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 19760
@@ -1105,6 +1120,9 @@
                 "data_stall_ticks": 980000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 8058000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 437
@@ -1252,6 +1270,9 @@
                 "data_stall_ticks": 5630000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 58402000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 3142
@@ -1399,6 +1420,9 @@
                 "data_stall_ticks": 9900000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 29860000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 1178
@@ -1546,6 +1570,9 @@
                 "data_stall_ticks": 6686000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 15250000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 781
@@ -1693,6 +1720,9 @@
                 "data_stall_ticks": 15136000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 589226000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 43939
@@ -1840,6 +1870,9 @@
                 "data_stall_ticks": 2554000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 11662000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 299
@@ -2280,6 +2313,9 @@
             "data_stall_ticks": 329927000,
             "discarded_fetches": 0,
             "fetch_stall_ticks": 1175559000,
+            "instruction_sync_completed": 0,
+            "instruction_sync_ticks": 0,
+            "instruction_syncs": 0,
             "load_use_stall_ticks": 0,
             "pipeline": null,
             "redirects": 164293
@@ -2426,6 +2462,9 @@
                 "data_stall_ticks": 3041000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 8371000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 1415
@@ -2573,6 +2612,9 @@
                 "data_stall_ticks": 30338000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 89496000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 5587
@@ -2720,6 +2762,9 @@
                 "data_stall_ticks": 25028000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 125031000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 19481
@@ -2867,6 +2912,9 @@
                 "data_stall_ticks": 4476000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 149547000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 19760
@@ -3014,6 +3062,9 @@
                 "data_stall_ticks": 490000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 4473000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 437
@@ -3161,6 +3212,9 @@
                 "data_stall_ticks": 2979000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 34180000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 3142
@@ -3308,6 +3362,9 @@
                 "data_stall_ticks": 5363000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 16373000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 1178
@@ -3455,6 +3512,9 @@
                 "data_stall_ticks": 4982000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 8698000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 781
@@ -3602,6 +3662,9 @@
                 "data_stall_ticks": 8291000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 296988000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 43939
@@ -3749,6 +3812,9 @@
                 "data_stall_ticks": 1935000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 6726000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 0,
                 "pipeline": null,
                 "redirects": 299
@@ -4189,6 +4255,9 @@
             "data_stall_ticks": 302945000,
             "discarded_fetches": 328582,
             "fetch_stall_ticks": 29866000,
+            "instruction_sync_completed": 0,
+            "instruction_sync_ticks": 0,
+            "instruction_syncs": 0,
             "load_use_stall_ticks": 27017000,
             "pipeline": {
               "btb_hits": 0,
@@ -4466,6 +4535,9 @@
                 "data_stall_ticks": 2333000,
                 "discarded_fetches": 2829,
                 "fetch_stall_ticks": 441000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 708000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -4744,6 +4816,9 @@
                 "data_stall_ticks": 30336000,
                 "discarded_fetches": 11174,
                 "fetch_stall_ticks": 511000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 2000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -5022,6 +5097,9 @@
                 "data_stall_ticks": 6206000,
                 "discarded_fetches": 38961,
                 "fetch_stall_ticks": 1103000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 18822000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -5300,6 +5378,9 @@
                 "data_stall_ticks": 4413000,
                 "discarded_fetches": 39518,
                 "fetch_stall_ticks": 1321000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 63000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -5578,6 +5659,9 @@
                 "data_stall_ticks": 280000,
                 "discarded_fetches": 871,
                 "fetch_stall_ticks": 518000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 210000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -5856,6 +5940,9 @@
                 "data_stall_ticks": 2358000,
                 "discarded_fetches": 6277,
                 "fetch_stall_ticks": 7557000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 622000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -6134,6 +6221,9 @@
                 "data_stall_ticks": 3975000,
                 "discarded_fetches": 2355,
                 "fetch_stall_ticks": 2262000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 1388000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -6412,6 +6502,9 @@
                 "data_stall_ticks": 4953000,
                 "discarded_fetches": 1558,
                 "fetch_stall_ticks": 1184000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 31000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -6690,6 +6783,9 @@
                 "data_stall_ticks": 7185000,
                 "discarded_fetches": 87873,
                 "fetch_stall_ticks": 3367000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 1106000,
                 "pipeline": {
                   "btb_hits": 0,
@@ -6968,6 +7064,9 @@
                 "data_stall_ticks": 1933000,
                 "discarded_fetches": 597,
                 "fetch_stall_ticks": 1467000,
+                "instruction_sync_completed": 0,
+                "instruction_sync_ticks": 0,
+                "instruction_syncs": 0,
                 "load_use_stall_ticks": 2000,
                 "pipeline": {
                   "btb_hits": 0,

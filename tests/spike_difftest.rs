@@ -75,6 +75,7 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
         0x00000097,
         0x00700513,
         0x10a0b023,
+        0x0000100f,
         0x1000b603,
         m5::Operation::Rpns.instruction(),
         m5::Operation::Rpns.instruction(),
@@ -116,7 +117,7 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
             .unwrap();
         assert_eq!(
             (stats.compared, stats.synced_m5, stats.passed),
-            (5, 3, true)
+            (6, 3, true)
         );
     }
 }
@@ -367,7 +368,7 @@ fn protocol_rejects_bad_isa_sync_and_reports_repeated_traps() {
     let mut reference = Reference::start(&config()).unwrap();
     assert_eq!(
         reference
-            .exchange(state("init rv64i 2147483648 4096", BASE))
+            .exchange(state("init rv64i_zifencei 2147483648 4096", BASE))
             .unwrap(),
         "ok"
     );
@@ -388,7 +389,10 @@ fn protocol_rejects_bad_isa_sync_and_reports_repeated_traps() {
             .contains("invalid PC/x0")
     );
     let mut reference = Reference::start(&config()).unwrap();
-    let bad = format!("init rv64i {BASE} 4096 {BASE} 1{}", " 0".repeat(31));
+    let bad = format!(
+        "init rv64i_zifencei {BASE} 4096 {BASE} 1{}",
+        " 0".repeat(31)
+    );
     assert!(
         reference
             .exchange(bad)
@@ -459,7 +463,7 @@ mod process_failures {
     #[test]
     fn abnormal_exit_after_bye_is_not_success() {
         let script = Script::new(&format!(
-            "read request\nprintf 'hello 2 {SPIKE_COMMIT} rv64i_zicsr pc_gpr_mem_machine\\n'\nread request\nprintf 'bye\\n'\nexit 42"
+            "read request\nprintf 'hello 2 {SPIKE_COMMIT} rv64i_zicsr_zifencei pc_gpr_mem_machine\\n'\nread request\nprintf 'bye\\n'\nexit 42"
         ));
         let mut reference = Reference::start(&script.config()).unwrap();
         assert!(reference.finish().unwrap_err().contains("abnormal exit"));
@@ -684,7 +688,10 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
 #[ignore = "run devenv shell -- just check-spike"]
 fn skipping_exit_cannot_hide_an_eligible_timer_interrupt() {
     let mut reference = Reference::start(&config()).unwrap();
-    let init = format!("init rv64i_zicsr {BASE} 4096 {BASE}{}", " 0".repeat(32));
+    let init = format!(
+        "init rv64i_zicsr_zifencei {BASE} 4096 {BASE}{}",
+        " 0".repeat(32)
+    );
     assert_eq!(reference.exchange(init).unwrap(), "ok");
     let words = [
         0x08000093,

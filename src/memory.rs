@@ -66,6 +66,9 @@ pub enum SourceEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceAction {
+    SynchronizeInstructions {
+        id: u64,
+    },
     WriteFailure {
         id: u64,
         address: u64,

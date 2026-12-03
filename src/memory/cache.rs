@@ -161,6 +161,38 @@ pub struct Cache {
 pub type L1 = Cache;
 
 impl Cache {
+    pub(crate) fn dirty_line(&self) -> Option<(u64, Vec<u8>)> {
+        self.lines
+            .iter()
+            .flatten()
+            .find(|line| line.dirty)
+            .map(|line| (line.address, line.data.clone()))
+    }
+
+    pub(crate) fn clean_line(&mut self, address: u64) {
+        let line = self
+            .lines
+            .iter_mut()
+            .flatten()
+            .find(|line| line.address == address)
+            .expect("dirty instruction writeback");
+        assert!(line.dirty);
+        line.dirty = false;
+        self.stats.writebacks += 1;
+        self.stats.writeback_bytes += self.bytes as u64;
+    }
+
+    pub(crate) fn invalidate_clean(&mut self) {
+        assert!(
+            self.accesses.is_empty()
+                && self.misses.is_empty()
+                && self.writebacks.is_empty()
+                && self.bypass.is_none()
+        );
+        assert!(self.lines.iter().flatten().all(|line| !line.dirty));
+        self.lines.iter_mut().for_each(|line| *line = None);
+    }
+
     pub fn new(bytes: usize, sets: usize, read_only: bool) -> Result<Self, String> {
         Self::with_ways(bytes, sets, 1, read_only)
     }
