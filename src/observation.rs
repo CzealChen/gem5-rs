@@ -2,6 +2,7 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryEffect {
     pub address: u64,
+    pub physical_address: u64,
     pub write: bool,
     pub data: Vec<u8>,
 }

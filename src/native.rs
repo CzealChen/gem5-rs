@@ -46,6 +46,12 @@ fn build(py: Python<'_>, graph: &str) -> PyResult<Configuration> {
         .map_err(|e| chain(py, &e, ConfigurationError::new_err))
 }
 
+#[pyfunction]
+fn p6_boot(py: Python<'_>, config: &str) -> PyResult<String> {
+    py.detach(|| board::p6::run(config, None))
+        .map_err(|e| chain(py, e.as_ref(), SimulationError::new_err))
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add(
@@ -55,5 +61,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("SimulationError", module.py().get_type::<SimulationError>())?;
     module.add_class::<Configuration>()?;
     module.add_function(wrap_pyfunction!(build, module)?)?;
+    module.add_function(wrap_pyfunction!(p6_boot, module)?)?;
     Ok(())
 }

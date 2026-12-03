@@ -82,6 +82,41 @@ fn simultaneous_read_modify_writes_observe_each_other_at_service_completion() {
 }
 
 #[test]
+fn compare_exchange_rechecks_the_entire_pte_and_only_success_invalidates() {
+    let cas = |at, id, expected, replacement| {
+        send(
+            at,
+            id,
+            0,
+            Operation::CompareExchange {
+                expected,
+                replacement,
+            },
+        )
+    };
+    let result = run(
+        vec![
+            atomic(0, 0, 0, AtomicKind::LoadReserved, 0),
+            atomic(8, 1, 0, AtomicKind::StoreConditional, 0x103),
+            atomic(12, 2, 0, AtomicKind::LoadReserved, 0),
+            atomic(24, 3, 0, AtomicKind::StoreConditional, 77),
+            read(28, 4, 0, 8),
+        ],
+        vec![
+            cas(4, 0, 1, 0xc1),
+            cas(16, 1, 0x103, 0x1c3),
+            cas(20, 2, 0x103, 0xff),
+        ],
+    );
+    assert_eq!(value(&result, 1, 0), 0);
+    assert_eq!(value(&result, 0, 1), 0);
+    assert_eq!(value(&result, 1, 1), 0x103);
+    assert_eq!(value(&result, 1, 2), 0x1c3);
+    assert_eq!(value(&result, 0, 3), 1);
+    assert_eq!(value(&result, 0, 4), 0x1c3);
+}
+
+#[test]
 fn reservations_follow_the_initiator_across_targets_and_watch_overlapping_writes() {
     use AtomicKind::{LoadReserved as Lr, StoreConditional as Sc};
     let result = run(
@@ -118,12 +153,24 @@ fn failed_reservations_still_check_alignment_mapping_and_mmio() {
             atomic(4, 1, 80, AtomicKind::StoreConditional, 4),
             atomic(8, 2, 128, AtomicKind::Swap, 4),
             atomic(12, 3, 128, AtomicKind::LoadReserved, 0),
+            send(16, 4, 128, Operation::PageTableRead),
+            send(
+                20,
+                5,
+                128,
+                Operation::CompareExchange {
+                    expected: 0,
+                    replacement: 1,
+                },
+            ),
         ],
         vec![],
     );
     for (id, expected) in [
         Fault::Misaligned,
         Fault::Unmapped,
+        Fault::InvalidMmioAccess,
+        Fault::InvalidMmioAccess,
         Fault::InvalidMmioAccess,
         Fault::InvalidMmioAccess,
     ]

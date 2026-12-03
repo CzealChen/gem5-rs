@@ -1,8 +1,13 @@
 use crate::riscv::{AccessKind, Commit, Fault, FaultReason};
 
 mod pmp;
+mod sv39;
+pub use sv39::Sv39Config;
+pub(crate) use sv39::{PhysicalAddress, Translation, TranslationRequest, VirtualAddress, Walk};
 #[cfg(test)]
 mod privilege_tests;
+#[cfg(test)]
+mod sv39_tests;
 
 const SIE: u64 = 1 << 1;
 const MIE: u64 = 1 << 3;
@@ -12,6 +17,9 @@ const SPP: u64 = 1 << 8;
 const MPP: u64 = 3 << 11;
 const FS: u64 = 3 << 13;
 const MPRV: u64 = 1 << 17;
+const SUM: u64 = 1 << 18;
+const MXR: u64 = 1 << 19;
+const TVM: u64 = 1 << 20;
 const TW: u64 = 1 << 21;
 const TSR: u64 = 1 << 22;
 const UXL64: u64 = 2 << 32;
@@ -22,7 +30,8 @@ const MSTATUS: u64 = SSTATUS | MIE | MPIE | MPP | MPRV | TW | TSR;
 const S_INTERRUPTS: u64 = (1 << 1) | (1 << 5) | (1 << 9);
 const M_INTERRUPTS: u64 = (1 << 3) | (1 << 7) | (1 << 11);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Privilege {
     User = 0,
@@ -40,7 +49,7 @@ impl Privilege {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Snapshot {
     pub privilege: u64,
     pub mstatus: u64,
@@ -60,6 +69,7 @@ pub struct Snapshot {
     pub stval: u64,
     pub mcounteren: u64,
     pub scounteren: u64,
+    pub satp: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -131,6 +141,7 @@ enum Change {
     None,
     WriteCsr { address: u32, value: u64 },
     Return(Privilege),
+    Fence(Option<VirtualAddress>, Option<u16>),
 }
 
 #[derive(Debug)]
@@ -141,6 +152,7 @@ impl PrivilegedEffect {
         matches!(
             self.0,
             Change::Return(_)
+                | Change::Fence(..)
                 | Change::WriteCsr {
                     address: 0x180 | 0x3a0 | 0x3a2 | 0x3b0..=0x3bf,
                     ..
@@ -178,7 +190,7 @@ pub struct Machine {
     status: u64,
     mie: u64,
     software_pending: u64,
-    timer_pending: bool,
+    device_pending: u64,
     machine: TrapBank,
     supervisor: TrapBank,
     medeleg: u64,
@@ -188,6 +200,7 @@ pub struct Machine {
     cycle: Counter,
     instret: Counter,
     pmp: pmp::Pmp,
+    mmu: Option<sv39::Sv39>,
 }
 
 impl Default for Machine {
@@ -197,7 +210,7 @@ impl Default for Machine {
             status: MPP,
             mie: 0,
             software_pending: 0,
-            timer_pending: false,
+            device_pending: 0,
             machine: TrapBank::default(),
             supervisor: TrapBank::default(),
             medeleg: 0,
@@ -207,17 +220,99 @@ impl Default for Machine {
             cycle: Counter::Running(0),
             instret: Counter::Running(0),
             pmp: pmp::Pmp::default(),
+            mmu: None,
         }
     }
 }
 
 impl Machine {
+    pub fn with_sv39(config: Sv39Config) -> Self {
+        Self {
+            mmu: Some(sv39::Sv39::new(config)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn sv39_config(&self) -> Option<Sv39Config> {
+        self.mmu.as_ref().map(|m| m.config)
+    }
+
+    pub(crate) fn translation_counters(&self) -> crate::memory::Counters {
+        self.mmu
+            .as_ref()
+            .map_or_else(Default::default, |m| crate::memory::counters(&m.stats))
+    }
+
+    fn access_mode(&self, kind: AccessKind) -> Privilege {
+        if kind != AccessKind::Fetch && self.status & MPRV != 0 {
+            Privilege::from_mpp(self.status)
+        } else {
+            self.mode
+        }
+    }
+
+    pub(crate) fn translation_cycles(&self, kind: AccessKind) -> u32 {
+        let Some(mmu) = &self.mmu else {
+            return 0;
+        };
+        if self.access_mode(kind) == Privilege::Machine || mmu.satp == 0 {
+            return 0;
+        }
+        if kind == AccessKind::Fetch {
+            mmu.config.instruction_lookup_cycles
+        } else {
+            mmu.config.data_lookup_cycles
+        }
+    }
+
+    pub(crate) fn translate(&mut self, req: TranslationRequest, at: u64) -> Translation {
+        let mode = self.access_mode(req.kind);
+        match &mut self.mmu {
+            Some(mmu) if mode != Privilege::Machine && mmu.satp != 0 => {
+                mmu.start(req, mode, self.status, &self.pmp, at)
+            }
+            _ => req.physical(req.virtual_address.0, mode, &self.pmp),
+        }
+    }
+
+    pub(crate) fn resume_walk(
+        &mut self,
+        walk: Walk,
+        response: &crate::memory::ResponseResult,
+        at: u64,
+    ) -> Translation {
+        self.mmu
+            .as_mut()
+            .expect("active translation")
+            .resume(walk, response, &self.pmp, at)
+    }
+
+    pub(crate) fn cancel_walk(
+        &mut self,
+        walk: Walk,
+        response: Option<&crate::memory::ResponseResult>,
+        at: u64,
+    ) {
+        self.mmu
+            .as_mut()
+            .expect("active translation")
+            .cancel(walk, response, at);
+    }
+
+    fn supervisor_status_mask(&self) -> u64 {
+        SSTATUS | if self.mmu.is_some() { SUM | MXR } else { 0 }
+    }
+
     fn mstatus(&self) -> u64 {
         self.status | SXL64 | UXL64 | if self.status & FS == FS { SD } else { 0 }
     }
 
     fn mip(&self) -> u64 {
-        self.software_pending | (u64::from(self.timer_pending) << 7)
+        self.software_pending | self.device_pending
+    }
+
+    pub(crate) fn mode(&self) -> Privilege {
+        self.mode
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -240,6 +335,7 @@ impl Machine {
             stval: self.supervisor.tval,
             mcounteren: self.mcounteren,
             scounteren: self.scounteren,
+            satp: self.mmu.as_ref().map_or(0, |m| m.satp),
         }
     }
 
@@ -250,11 +346,7 @@ impl Machine {
         size: usize,
         kind: AccessKind,
     ) -> Result<(), Fault> {
-        let mode = if self.status & MPRV != 0 && kind != AccessKind::Fetch {
-            Privilege::from_mpp(self.status)
-        } else {
-            self.mode
-        };
+        let mode = self.access_mode(kind);
         if self.pmp.permits(mode, kind, address, size) {
             Ok(())
         } else {
@@ -279,17 +371,20 @@ impl Machine {
             }
         }
         Some(match csr {
-            0x100 => self.mstatus() & (SSTATUS | UXL64 | SD),
+            0x100 => self.mstatus() & (self.supervisor_status_mask() | UXL64 | SD),
             0x104 => self.mie & self.mideleg,
             0x105 => self.supervisor.vector,
             0x106 => self.scounteren,
-            0x10a | 0x30a => 0,
+            0x10a => self.mmu.as_ref().map_or(0, |m| m.senvcfg),
+            0x30a => self.mmu.as_ref().map_or(0, |m| m.menvcfg),
             0x140 => self.supervisor.scratch,
             0x141 => self.supervisor.epc,
             0x142 => self.supervisor.cause,
             0x143 => self.supervisor.tval,
             0x144 => self.mip() & self.mideleg,
-            0x180 => 0,
+            0x180 if self.mode == Privilege::Machine || self.status & TVM == 0 => {
+                self.mmu.as_ref().map_or(0, |m| m.satp)
+            }
             0x300 => self.mstatus(),
             0x301 => crate::riscv::isa::misa(),
             0x302 => self.medeleg,
@@ -353,6 +448,18 @@ impl Machine {
                 Change::None
             }
             0x0000_0073 | 0x0010_0073 => return None,
+            _ if instruction & 0xfe00_7fff == 0x1200_0073
+                && self.mmu.is_some()
+                && (self.mode == Privilege::Machine
+                    || (self.mode == Privilege::Supervisor && self.status & TVM == 0)) =>
+            {
+                let va = ((instruction >> 15) & 31) as usize;
+                let asid = ((instruction >> 20) & 31) as usize;
+                Change::Fence(
+                    (va != 0).then(|| VirtualAddress(registers[va])),
+                    (asid != 0).then(|| registers[asid] as u16),
+                )
+            }
             _ => {
                 let op = instruction >> 12 & 7;
                 if !matches!(op, 1 | 2 | 3 | 5 | 6 | 7) {
@@ -376,10 +483,15 @@ impl Machine {
                     } else {
                         registers[rs1]
                     };
+                    let base = if csr == 0x344 {
+                        self.software_pending
+                    } else {
+                        old
+                    };
                     let value = match op & 3 {
                         1 => operand,
-                        2 => old | operand,
-                        _ => old & !operand,
+                        2 => base | operand,
+                        _ => base & !operand,
                     };
                     Change::WriteCsr {
                         address: csr,
@@ -401,6 +513,11 @@ impl Machine {
     pub fn apply(&mut self, effect: PrivilegedEffect, counters: CounterValues) {
         match effect.0 {
             Change::None => (),
+            Change::Fence(va, asid) => self
+                .mmu
+                .as_mut()
+                .expect("virtual memory fence")
+                .fence(va, asid),
             Change::Return(from) => {
                 let (mode, ie, pie, pp) = match from {
                     Privilege::Machine => (Privilege::from_mpp(self.status), MIE, MPIE, MPP),
@@ -423,7 +540,10 @@ impl Machine {
                 }
             }
             Change::WriteCsr { address, value } => match address {
-                0x100 => self.status = (self.status & !SSTATUS) | (value & SSTATUS),
+                0x100 => {
+                    let mask = self.supervisor_status_mask();
+                    self.status = (self.status & !mask) | (value & mask);
+                }
                 0x104 => self.mie = (self.mie & !self.mideleg) | (value & self.mideleg),
                 0x105 => self.supervisor.vector = value & !2,
                 0x106 => self.scounteren = value & 7,
@@ -435,12 +555,34 @@ impl Machine {
                     let mask = self.mideleg & (1 << 1);
                     self.software_pending = (self.software_pending & !mask) | (value & mask);
                 }
-                0x10a | 0x180 | 0x301 | 0x30a => (),
-                0x300 => {
-                    self.status =
-                        (value & (MSTATUS & !MPP)) | ((Privilege::from_mpp(value) as u64) << 11)
+                0x301 => (),
+                0x10a | 0x30a => {
+                    if let Some(mmu) = &mut self.mmu {
+                        if address == 0x10a {
+                            mmu.senvcfg = value & 1;
+                        } else {
+                            mmu.menvcfg = value & (sv39::ADUE | 1);
+                        }
+                    }
                 }
-                0x302 => self.medeleg = value & ((1 << 19) | 0x3ff),
+                0x180 => {
+                    if let Some(mmu) = &mut self.mmu {
+                        mmu.set_satp(value);
+                    }
+                }
+                0x300 => {
+                    let mask = (MSTATUS & !MPP)
+                        | if self.mmu.is_some() {
+                            TVM | SUM | MXR
+                        } else {
+                            0
+                        };
+                    self.status = (value & mask) | ((Privilege::from_mpp(value) as u64) << 11)
+                }
+                0x302 => {
+                    self.medeleg =
+                        value & ((1 << 19) | 0x3ff | if self.mmu.is_some() { 0xb000 } else { 0 })
+                }
                 0x303 => self.mideleg = value & S_INTERRUPTS,
                 0x304 => self.mie = value & (S_INTERRUPTS | M_INTERRUPTS),
                 0x305 => self.machine.vector = value & !2,
@@ -490,8 +632,16 @@ impl Machine {
         }
     }
 
-    fn interrupt(&self, timer_pending: bool) -> Option<(u64, bool)> {
-        let enabled = (self.software_pending | (u64::from(timer_pending) << 7)) & self.mie;
+    pub(crate) fn wake_pending(&self, devices: u64) -> bool {
+        (self.software_pending | devices) & self.mie != 0
+    }
+
+    pub(crate) fn timer_enabled(&self) -> bool {
+        self.mie & (1 << 7) != 0
+    }
+
+    fn interrupt(&self, devices: u64) -> Option<(u64, bool)> {
+        let enabled = (self.software_pending | devices) & self.mie;
         let (eligible, delegated) = if enabled & !self.mideleg != 0
             && (self.mode < Privilege::Machine || self.status & MIE != 0)
         {
@@ -509,12 +659,12 @@ impl Machine {
         Some(((1 << 63) | cause, delegated))
     }
 
-    pub fn interrupt_eligible(&self, timer_pending: bool) -> bool {
-        self.interrupt(timer_pending).is_some()
+    pub fn interrupt_eligible(&self, devices: u64) -> bool {
+        self.interrupt(devices).is_some()
     }
 
-    pub fn timer_interrupt(&mut self, pc: u64, pending: bool) -> Option<u64> {
-        self.timer_pending = pending;
+    pub fn sample_interrupt(&mut self, pc: u64, pending: u64) -> Option<u64> {
+        self.device_pending = pending;
         let (cause, delegated) = self.interrupt(pending)?;
         Some(self.trap(pc, cause, 0, delegated))
     }
@@ -529,6 +679,14 @@ impl Machine {
             FaultReason::AccessFault(AccessKind::Read) => (5, fault.address.unwrap_or(0)),
             FaultReason::Misaligned(AccessKind::Write) => (6, fault.address.unwrap_or(0)),
             FaultReason::AccessFault(AccessKind::Write) => (7, fault.address.unwrap_or(0)),
+            FaultReason::PageFault(kind) => (
+                match kind {
+                    AccessKind::Fetch => 12,
+                    AccessKind::Read => 13,
+                    AccessKind::Write => 15,
+                },
+                fault.address.unwrap_or(fault.pc),
+            ),
             FaultReason::EnvironmentCall => (8 + self.mode as u64, 0),
             FaultReason::ResponseMismatch(_) => return None,
         };

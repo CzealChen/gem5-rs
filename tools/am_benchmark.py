@@ -39,6 +39,7 @@ from gem5rs import (
     SimulatedTimerClock,
     SimulationError,
     StopReason,
+    Sv39Config,
     Tick,
     WallTimerClock,
     am_test_platform,
@@ -324,6 +325,7 @@ def prepare_guest(
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
+    sv39: Sv39Config | None = None,
 ) -> tuple[Machine, RunLimit]:
     if l2 is not None and not l1:
         raise ValueError("L2 requires private I/D L1 caches")
@@ -337,6 +339,7 @@ def prepare_guest(
         stack_bytes=platform.stack_bytes,
         difftest=difftest,
         machine_mode=machine_mode,
+        sv39=sv39,
         experiment=ExperimentConfig(
             platform.tick_femtoseconds,
             platform.instruction_budget

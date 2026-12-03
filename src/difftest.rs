@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const SPIKE_COMMIT: &str = "d140cbc0ae4ef4fc64ad323f3f175ff15f6dca56";
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 const MAX_MESSAGE: usize = 16384;
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
@@ -202,6 +202,7 @@ pub struct Platform {
     /// Board-validated timer: 64-bit reads at base/+8, writes only at +8.
     pub timers: Vec<u64>,
     pub machine_mode: bool,
+    pub sv39: bool,
 }
 
 pub struct Driver {
@@ -209,7 +210,6 @@ pub struct Driver {
     config: Config,
     platform: Platform,
     reference_pc: u64,
-    reference_registers: [u64; 32],
     stats: Statistics,
     recent: VecDeque<String>,
     failure: Option<String>,
@@ -236,7 +236,13 @@ impl Driver {
         }
         let mut reference = Reference::start(&config)?;
         let isa = crate::riscv::isa::ISA;
-        let profile = if platform.machine_mode { "msu" } else { "bare" };
+        let profile = if platform.sv39 {
+            "sv39"
+        } else if platform.machine_mode {
+            "msu"
+        } else {
+            "bare"
+        };
         let command = format!("init {isa} {profile} {} {}", ram.start, ram.end - ram.start);
         reference.ok(state_command(
             &command,
@@ -258,7 +264,6 @@ impl Driver {
             config,
             platform,
             reference_pc: image.entry,
-            reference_registers: image.initial_registers(),
             stats: Statistics {
                 protocol_version: PROTOCOL_VERSION,
                 reference_commit: SPIKE_COMMIT.into(),
@@ -348,7 +353,6 @@ impl Driver {
                 commit.pc, self.reference_pc
             ));
         }
-        let mut special = false;
         if commit.machine.is_some() != self.platform.machine_mode {
             return Err("machine observation/configuration mismatch".into());
         }
@@ -358,33 +362,6 @@ impl Driver {
             {
                 return Err("invalid completed service observation".into());
             }
-            self.stats.synced_m5 += 1;
-            special = true;
-        } else if let Some(memory) = &commit.memory
-            && memory.data.len() == 8
-            && self.platform.timers.iter().any(|base| {
-                memory.address == base + 8 || (!memory.write && memory.address == *base)
-            })
-        {
-            self.stats.synced_mmio += 1;
-            special = true;
-        } else if let Some(memory) = &commit.memory
-            && memory.write
-            && commit.instruction & 0x7f == 0x23
-        {
-            if memory.data.len() == 1 && self.platform.console.contains(&memory.address) {
-                self.stats.synced_console += 1;
-                special = true;
-            } else if self
-                .platform
-                .exit
-                .contains(&(memory.address, memory.data.len()))
-            {
-                self.stats.synced_exit += 1;
-                special = true;
-            }
-        }
-        if special {
             let instruction = self.reference.exchange("inspect".into())?;
             if instruction != format!("instruction {} {}", commit.pc, commit.instruction) {
                 return Err(format!("platform instruction mismatch: {instruction}"));
@@ -392,59 +369,61 @@ impl Driver {
             if commit.next_pc != commit.pc.wrapping_add(4) {
                 return Err("platform operation has nonsequential next PC".into());
             }
-            if let Some(memory) = &commit.memory {
-                // Decode from the last compared state; a DUT-provided MMIO
-                // address alone cannot authorize skipping an ordinary RAM access.
-                let decoded =
-                    crate::riscv::execute(commit.pc, commit.instruction, &self.reference_registers)
-                        .map_err(|fault| format!("platform access decode: {fault:?}"))?;
-                let crate::riscv::Step::Memory(pending) = decoded else {
-                    return Err("platform access is not a decoded load/store".into());
-                };
-                let completion = match pending.access() {
-                    crate::riscv::Access::Write { address, data }
-                        if memory.write && *address == memory.address && *data == memory.data =>
-                    {
-                        crate::riscv::Response::WriteAck
-                    }
-                    crate::riscv::Access::Read { address, size }
-                        if !memory.write
-                            && *address == memory.address
-                            && *size == memory.data.len() =>
-                    {
-                        crate::riscv::Response::ReadData(&memory.data)
-                    }
-                    _ => {
-                        return Err(
-                            "platform address/width/data disagree with decoded instruction".into(),
-                        );
-                    }
-                };
-                let expected = pending
-                    .complete(completion)
-                    .map_err(|fault| format!("platform completion: {fault:?}"))?;
-                let mut registers = self.reference_registers;
-                let mut pc = self.reference_pc;
-                expected.apply(&mut pc, &mut registers);
-                if registers != commit.registers || pc != commit.next_pc {
-                    return Err("platform completion register/PC mismatch".into());
-                }
-            }
             self.reference
                 .ok(state_command("sync", commit.next_pc, &commit.registers))?;
             if let Some(machine) = commit.machine {
                 self.inspect_machine(commit.next_pc, &commit.registers, machine)?;
             }
+            self.stats.synced_m5 += 1;
         } else {
-            let command = commit.clock.map_or_else(
-                || "step".into(),
-                |clock| {
+            let device = commit.memory.as_ref().filter(|access| {
+                let address = access.physical_address;
+                if access.data.len() == 8
+                    && self
+                        .platform
+                        .timers
+                        .iter()
+                        .any(|base| address == base + 8 || (!access.write && address == *base))
+                {
+                    self.stats.synced_mmio += 1;
+                } else if access.write
+                    && access.data.len() == 1
+                    && self.platform.console.contains(&address)
+                {
+                    self.stats.synced_console += 1;
+                } else if access.write && self.platform.exit.contains(&(address, access.data.len()))
+                {
+                    self.stats.synced_exit += 1;
+                } else {
+                    return false;
+                }
+                true
+            });
+            let command = if let Some(access) = device {
+                let mut bytes = [0; 8];
+                bytes[..access.data.len()].copy_from_slice(&access.data);
+                if access.write {
                     format!(
-                        "step-clock {} {} {}",
-                        clock.execute_cycle, clock.execute_time, clock.commit_cycle
+                        "step-io {} write {}",
+                        access.physical_address,
+                        access.data.len()
                     )
-                },
-            );
+                } else {
+                    format!(
+                        "step-io {} read {} {}",
+                        access.physical_address,
+                        access.data.len(),
+                        u64::from_le_bytes(bytes)
+                    )
+                }
+            } else if let Some(clock) = commit.clock {
+                format!(
+                    "step-clock {} {} {}",
+                    clock.execute_cycle, clock.execute_time, clock.commit_cycle
+                )
+            } else {
+                "step".into()
+            };
             let reply = self.reference.exchange(command)?;
             if reply.starts_with("fault ") {
                 return Err(format!("reference architectural {reply}"));
@@ -476,10 +455,9 @@ impl Driver {
                 ));
             }
             self.check_machine(commit.machine, state.machine)?;
-            self.stats.compared += 1;
+            self.stats.compared += u64::from(device.is_none());
         }
         self.reference_pc = commit.next_pc;
-        self.reference_registers = commit.registers;
         Ok(())
     }
 }
@@ -531,7 +509,6 @@ impl Observer for Driver {
             }
             self.inspect_machine(trap.next_pc, &trap.registers, trap.machine)?;
             self.reference_pc = trap.next_pc;
-            self.reference_registers = trap.registers;
             if cause >> 63 != 0 {
                 self.stats.interrupts += 1;
             } else {
@@ -565,6 +542,9 @@ impl Observer for Driver {
             FaultReason::Misaligned(AccessKind::Write) => 6,
             FaultReason::AccessFault(AccessKind::Write) => 7,
             FaultReason::EnvironmentCall => 11,
+            FaultReason::PageFault(AccessKind::Fetch) => 12,
+            FaultReason::PageFault(AccessKind::Read) => 13,
+            FaultReason::PageFault(AccessKind::Write) => 15,
             FaultReason::ResponseMismatch(_) => {
                 return Err("DUT memory protocol error is not an architectural trap".into());
             }
@@ -665,6 +645,7 @@ fn parse_state(reply: &str) -> Result<Retirement, String> {
                 _ => return Err("reference invalid memory kind".into()),
             };
             let address = number(&mut fields)?;
+            let physical_address = number(&mut fields)?;
             let size = number(&mut fields)?;
             if !matches!(size, 1 | 2 | 4 | 8) {
                 return Err("reference invalid memory width".into());
@@ -672,6 +653,7 @@ fn parse_state(reply: &str) -> Result<Retirement, String> {
             let value = number(&mut fields)?;
             Some(MemoryEffect {
                 address,
+                physical_address,
                 write,
                 data: value.to_le_bytes()[..size as usize].to_vec(),
             })
@@ -720,6 +702,7 @@ fn parse_machine(
         stval: number(fields)?,
         mcounteren: number(fields)?,
         scounteren: number(fields)?,
+        satp: number(fields)?,
     })
 }
 
@@ -736,7 +719,10 @@ mod tests {
             valid.replace(" 19 ", " 4294967296 "),
             format!("{valid} extra"),
             format!("state 4096 19 4100 1{} 0", " 0".repeat(31)),
-            format!("state 4096 19 4100{} 1 read 8192 3 0", " 0".repeat(32)),
+            format!(
+                "state 4096 19 4100{} 1 read 8192 12288 3 0",
+                " 0".repeat(32)
+            ),
         ] {
             assert!(parse_state(&invalid).is_err(), "{invalid}");
         }

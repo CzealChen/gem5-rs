@@ -1,3 +1,4 @@
+use crate::machine::{PhysicalAddress, Translation, TranslationRequest, VirtualAddress, Walk};
 use crate::memory::{Operation, ResponseResult, Source, SourceAction, SourceEvent};
 use crate::riscv::{self, Access, Pending, Step};
 
@@ -30,9 +31,14 @@ pub(crate) use pipeline::{FiveStageCore, PipelineConfig};
 
 enum Phase {
     Start,
+    WaitingForInterrupt,
+    FetchLookup,
+    FetchWalk(u64, Walk),
     Fetch(u64),
     Execute(Result<u32, Fault>),
-    Data(u64, Pending),
+    Data(u64, Pending, PhysicalAddress),
+    DataLookup(Pending),
+    DataWalk(u64, Walk, Pending),
     Synchronizing(u64, riscv::Commit),
     Stopped,
 }
@@ -57,42 +63,43 @@ struct Requests {
     next_id: u64,
 }
 impl Requests {
-    fn synchronize_instructions(&mut self) -> SourceAction {
+    fn allocate(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id = id.wrapping_add(1);
-        SourceAction::SynchronizeInstructions { id }
+        id
+    }
+
+    fn synchronize_instructions(&mut self) -> SourceAction {
+        SourceAction::SynchronizeInstructions {
+            id: self.allocate(),
+        }
     }
 
     fn send(&mut self, at: u64, address: u64, operation: Operation) -> SourceAction {
-        let id = self.next_id;
-        self.next_id = id.wrapping_add(1);
         SourceAction::Send {
             at,
-            id,
+            id: self.allocate(),
             address,
             operation,
         }
     }
 
-    fn send_data(&mut self, at: u64, pending: &Pending) -> SourceAction {
-        let (address, operation) = match pending.access() {
+    fn send_data(&mut self, at: u64, physical: PhysicalAddress, pending: &Pending) -> SourceAction {
+        let operation = match pending.access() {
             Access::Atomic {
-                address,
                 kind,
                 width,
                 operand,
-            } => (
-                *address,
-                Operation::Atomic {
-                    kind: *kind,
-                    width: *width,
-                    operand: *operand,
-                },
-            ),
-            Access::Read { address, size } => (*address, Operation::Read { size: *size }),
-            Access::Write { address, data } => (*address, Operation::Write { data: data.clone() }),
+                ..
+            } => Operation::Atomic {
+                kind: *kind,
+                width: *width,
+                operand: *operand,
+            },
+            Access::Read { size, .. } => Operation::Read { size: *size },
+            Access::Write { data, .. } => Operation::Write { data: data.clone() },
         };
-        self.send(at, address, operation)
+        self.send(at, physical.0, operation)
     }
 }
 
@@ -108,6 +115,7 @@ pub struct BlockingCore {
 /// Architectural observations collected after component execution.
 #[derive(Default)]
 pub(crate) struct CoreReport<'a> {
+    pub hart: Option<crate::boot_stats::HartState>,
     pub commits: &'a [Commit],
     pub committed: u64,
     pub timer_interrupts: u64,
@@ -146,6 +154,11 @@ impl BlockingCore {
 
     pub fn with_machine_mode(mut self, enabled: bool) -> Self {
         self.arch.machine = enabled.then(crate::machine::Machine::default);
+        self
+    }
+
+    pub fn with_sv39(mut self, config: crate::machine::Sv39Config) -> Self {
+        self.arch.machine = Some(crate::machine::Machine::with_sv39(config));
         self
     }
 
@@ -205,13 +218,52 @@ impl BlockingCore {
     }
 
     fn fetch(&mut self, at: u64) -> SourceAction {
-        match self.arch.fetch_address(self.arch.pc) {
-            Ok(address) => {
+        let ready = self
+            .arch
+            .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch);
+        if ready != at {
+            self.phase = Phase::FetchLookup;
+            return SourceAction::WakeAt(ready);
+        }
+        let translation = self.arch.fetch_translation(self.arch.pc, at);
+        self.translated_fetch(at, translation)
+    }
+
+    fn translated_fetch(&mut self, at: u64, translation: Translation) -> SourceAction {
+        match translation {
+            Translation::Physical(address) => {
                 self.phase = Phase::Fetch(self.requests.next_id);
                 self.requests
-                    .send(at, address, Operation::Fetch { size: 4 })
+                    .send(at, address.0, Operation::Fetch { size: 4 })
             }
-            Err(fault) => self.latch_fetch(at, Err(isa_fault(fault, None))),
+            Translation::Fault(fault) => self.latch_fetch(at, Err(isa_fault(fault, None))),
+            Translation::Walk(walk, address, op) => {
+                self.phase = Phase::FetchWalk(self.requests.next_id, walk);
+                self.requests.send(at, address.0, op)
+            }
+            Translation::Busy | Translation::Stale => unreachable!("single blocking walk"),
+        }
+    }
+
+    fn translated_data(
+        &mut self,
+        at: u64,
+        pending: Pending,
+        translation: Translation,
+    ) -> Result<SourceAction, Fault> {
+        match translation {
+            Translation::Physical(address) => {
+                let id = self.requests.next_id;
+                let send = self.requests.send_data(at, address, &pending);
+                self.phase = Phase::Data(id, pending, address);
+                Ok(send)
+            }
+            Translation::Walk(walk, address, op) => {
+                self.phase = Phase::DataWalk(self.requests.next_id, walk, pending);
+                Ok(self.requests.send(at, address.0, op))
+            }
+            Translation::Fault(fault) => Err(isa_fault(fault, None)),
+            Translation::Busy | Translation::Stale => unreachable!("single blocking walk"),
         }
     }
 
@@ -230,16 +282,11 @@ impl BlockingCore {
     }
 
     fn execute(&mut self, at: u64, instruction: Result<u32, Fault>) -> Result<SourceAction, Fault> {
-        if self
-            .arch
-            .experiment
-            .as_ref()
-            .is_some_and(|experiment| self.arch.committed >= experiment.budget())
-        {
+        if self.arch.budget_reached(0) {
             self.arch.instruction_limit = true;
             return Ok(SourceAction::Stop("instruction budget exhausted".into()));
         }
-        let level = self.arch.timer_level(at);
+        let level = self.arch.interrupt_lines(at);
         if self.arch.needs_interrupt_boundary(level) && self.arch.sample_interrupt(level)? {
             return Ok(self.fetch(at));
         }
@@ -285,11 +332,13 @@ impl BlockingCore {
                 self.commit(at, commit, None, None)
             }
             Step::Memory(pending) => {
-                self.arch.check_data(&pending)?;
-                let id = self.requests.next_id;
-                let action = self.requests.send_data(at, &pending);
-                self.phase = Phase::Data(id, pending);
-                Ok(action)
+                let ready = self.arch.lookup_tick(at, self.cycle, pending.location().2);
+                if ready != at {
+                    self.phase = Phase::DataLookup(pending);
+                    return Ok(SourceAction::WakeAt(ready));
+                }
+                let translation = self.arch.data_translation(&pending, at);
+                self.translated_data(at, pending, translation)
             }
         }
     }
@@ -303,37 +352,91 @@ impl BlockingCore {
     ) -> Result<SourceAction, Fault> {
         self.arch
             .retire(at, commit, memory, &self.timing, None, clock)?;
+        if self.arch.waiting_since.is_some() {
+            self.phase = Phase::WaitingForInterrupt;
+            return Ok(SourceAction::WaitForInterrupt);
+        }
         Ok(self.fetch(at))
     }
 }
 
 impl Source for BlockingCore {
+    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+        self.arch.next_interrupt_wake(at, self.cycle)
+    }
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         self.arch.roi_boundary.take()
     }
     fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
         let mut timing = self.timing;
         match self.phase {
-            Phase::Fetch(_) => timing.fetch_stall_ticks += at - self.last_event,
-            Phase::Data(..) => timing.data_stall_ticks += at - self.last_event,
+            Phase::Fetch(_) | Phase::FetchLookup | Phase::FetchWalk(..) => {
+                timing.fetch_stall_ticks += at - self.last_event
+            }
+            Phase::Data(..) | Phase::DataLookup(_) | Phase::DataWalk(..) => {
+                timing.data_stall_ticks += at - self.last_event
+            }
             Phase::Synchronizing(..) => timing.instruction_sync_ticks += at - self.last_event,
             _ => (),
         }
-        crate::memory::counters(&timing)
+        let mut counters = crate::memory::counters(&timing);
+        self.arch.interrupt_counters(at, &mut counters);
+        if let Some(machine) = &self.arch.machine {
+            counters.extend(machine.translation_counters());
+        }
+        counters
     }
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         let elapsed = at - self.last_event;
         self.last_event = at;
         match self.phase {
-            Phase::Fetch(_) => self.timing.fetch_stall_ticks += elapsed,
-            Phase::Data(..) => self.timing.data_stall_ticks += elapsed,
+            Phase::Fetch(_) | Phase::FetchLookup | Phase::FetchWalk(..) => {
+                self.timing.fetch_stall_ticks += elapsed
+            }
+            Phase::Data(..) | Phase::DataLookup(_) | Phase::DataWalk(..) => {
+                self.timing.data_stall_ticks += elapsed
+            }
             Phase::Synchronizing(..) => self.timing.instruction_sync_ticks += elapsed,
             _ => (),
         }
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
         let action = match (phase, event) {
             (Phase::Start, SourceEvent::Wake) => Ok(self.fetch(at)),
+            (Phase::WaitingForInterrupt, SourceEvent::Wake) => {
+                if self.arch.waiting_for_interrupt(at) {
+                    self.phase = Phase::WaitingForInterrupt;
+                    Ok(SourceAction::WaitForInterrupt)
+                } else {
+                    Ok(self.fetch(at))
+                }
+            }
+            (Phase::FetchLookup, SourceEvent::Wake) => {
+                let translation = self.arch.fetch_translation(self.arch.pc, at);
+                Ok(self.translated_fetch(at, translation))
+            }
+            (Phase::DataLookup(p), SourceEvent::Wake) => {
+                let translation = self.arch.data_translation(&p, at);
+                self.translated_data(at, p, translation)
+            }
+            (Phase::FetchWalk(id, walk), SourceEvent::Response(r)) if id == r.id => {
+                let translation = self
+                    .arch
+                    .machine
+                    .as_mut()
+                    .unwrap()
+                    .resume_walk(walk, &r.result, at);
+                Ok(self.translated_fetch(at, translation))
+            }
+            (Phase::DataWalk(id, walk, p), SourceEvent::Response(r)) if id == r.id => {
+                let translation = self
+                    .arch
+                    .machine
+                    .as_mut()
+                    .unwrap()
+                    .resume_walk(walk, &r.result, at);
+                self.translated_data(at, p, translation)
+            }
             (Phase::Execute(instruction), SourceEvent::Wake) => self.execute(at, instruction),
             (Phase::Fetch(id), SourceEvent::Response(response)) if id == response.id => {
                 let (response, target_fault) = isa_response(&response.result);
@@ -341,8 +444,12 @@ impl Source for BlockingCore {
                     .map_err(|fault| isa_fault(fault, target_fault));
                 Ok(self.latch_fetch(at, instruction))
             }
-            (Phase::Data(id, pending), SourceEvent::Response(response)) if id == response.id => {
-                let memory = self.arch.memory_effect(&pending, &response.result);
+            (Phase::Data(id, pending, physical), SourceEvent::Response(response))
+                if id == response.id =>
+            {
+                let memory = self
+                    .arch
+                    .memory_effect(&pending, physical, &response.result);
                 let (response, target_fault) = isa_response(&response.result);
                 pending
                     .complete(response)

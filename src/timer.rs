@@ -1,6 +1,3 @@
-//! Single-hart machine timer: read-only mtime at +0, mtimecmp at +8.
-//! Selectable simulation-tick or host monotonic clock. The interrupt level
-//! is sampled at instruction boundaries (this core has no WFI/idle state).
 use crate::memory::{Fault, MemoryTarget, Operation, Request, ResponseResult, TargetCompletion};
 use std::{
     cell::RefCell,
@@ -41,6 +38,8 @@ impl ClockConfig {
                     start: Instant::now(),
                 },
                 compare: u64::MAX,
+                offset: 0,
+                devices: None,
             },
         }
     }
@@ -64,7 +63,9 @@ fn wall_count(elapsed: Duration, frequency_hz: NonZeroU64) -> u64 {
 
 pub struct Timer {
     clock: Clock,
-    compare: u64,
+    pub(crate) compare: u64,
+    offset: u64,
+    pub(crate) devices: Option<Rc<RefCell<crate::devices::Signals>>>,
 }
 
 impl Timer {
@@ -72,6 +73,8 @@ impl Timer {
         Self {
             clock: Clock::Simulated(tick_period),
             compare: u64::MAX,
+            offset: 0,
+            devices: None,
         }
     }
     pub fn reset_wall_clock(&mut self) {
@@ -80,16 +83,42 @@ impl Timer {
         }
     }
     pub fn time(&self, at: u64) -> u64 {
-        match self.clock {
+        self.offset.wrapping_add(match self.clock {
             Clock::Simulated(period) => at / period,
             Clock::Wall {
                 frequency_hz,
                 start,
             } => wall_count(start.elapsed(), frequency_hz),
-        }
+        })
+    }
+    pub(crate) fn set_time(&mut self, at: u64, new: u64) {
+        self.offset = self.offset.wrapping_add(new.wrapping_sub(self.time(at)));
     }
     pub fn pending(&self, at: u64) -> bool {
         self.time(at) >= self.compare
+    }
+    pub fn interrupts(&self, at: u64) -> u64 {
+        (u64::from(self.pending(at)) << 7)
+            | self
+                .devices
+                .as_ref()
+                .map_or(0, |s| s.borrow_mut().interrupts(at))
+    }
+    pub(crate) fn simulated(&self) -> bool {
+        matches!(self.clock, Clock::Simulated(_))
+    }
+    pub(crate) fn next_event(&self, at: u64, timer_enabled: bool) -> Option<u64> {
+        let timer = match self.clock {
+            Clock::Simulated(period) if timer_enabled && self.time(at) < self.compare => (at
+                / period)
+                .checked_add(self.compare - self.time(at))
+                .and_then(|t| t.checked_mul(period.get())),
+            _ => None,
+        };
+        timer
+            .into_iter()
+            .chain(self.devices.as_ref().and_then(|s| s.borrow().next_change()))
+            .min()
     }
 }
 

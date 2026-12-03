@@ -96,6 +96,15 @@ class DifftestConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class Sv39Config:
+    instruction_entries: int = 32
+    data_entries: int = 32
+    instruction_lookup_cycles: int = 1
+    data_lookup_cycles: int = 1
+    walkers: int = 2
+
+
+@dataclass(frozen=True, slots=True)
 class _CoreConfig:
     elf: bytes
     stack_pointer: Address
@@ -104,6 +113,7 @@ class _CoreConfig:
     stack_bytes: int = 16
     difftest: DifftestConfig | None = None
     machine_mode: bool = False
+    sv39: Sv39Config | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +311,7 @@ class StopReason(StrEnum):
 class AccessKind(StrEnum):
     FETCH = "fetch"
     READ = "read"
+    PAGE_TABLE_READ = "page_table_read"
     WRITE = "write"
     ATOMIC = "atomic"
 
@@ -471,6 +482,25 @@ class PipelineStatistics:
 
 
 @dataclass(frozen=True, slots=True)
+class TranslationStatistics:
+    itlb_hits: int
+    itlb_misses: int
+    itlb_invalidations: int
+    dtlb_hits: int
+    dtlb_misses: int
+    dtlb_invalidations: int
+    ptw_started: int
+    ptw_pte_reads: int
+    ptw_4k_leaves: int
+    ptw_2m_leaves: int
+    ptw_1g_leaves: int
+    ptw_ad_updates: int
+    ptw_cas_retries: int
+    ptw_stale: int
+    ptw_ticks: Tick
+
+
+@dataclass(frozen=True, slots=True)
 class CpuStatistics:
     fetch_stall_ticks: Tick
     data_stall_ticks: Tick
@@ -483,7 +513,10 @@ class CpuStatistics:
     instruction_syncs: int
     instruction_sync_completed: int
     instruction_sync_ticks: Tick
+    wfi_wait_ticks: Tick
+    wfi_wakeups: int
     pipeline: PipelineStatistics | None = None
+    translation: TranslationStatistics | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -515,6 +548,82 @@ class RunFailure:
     message: str
 
 
+class Privilege(StrEnum):
+    MACHINE = "machine"
+    SUPERVISOR = "supervisor"
+    USER = "user"
+
+
+@dataclass(frozen=True, slots=True)
+class BootBoundary:
+    tick: Tick
+    retired: int
+    layers: LayerStatistics
+
+
+@dataclass(frozen=True, slots=True)
+class BootTrap:
+    pc: Address
+    handler: Address
+    from_mode: Privilege
+    to_mode: Privilege
+    cause: int
+    tval: int
+
+
+@dataclass(frozen=True, slots=True)
+class CsrSnapshot:
+    privilege: int
+    mstatus: int
+    mie: int
+    mip: int
+    mtvec: int
+    mscratch: int
+    mepc: int
+    mcause: int
+    mtval: int
+    medeleg: int
+    mideleg: int
+    stvec: int
+    sscratch: int
+    sepc: int
+    scause: int
+    stval: int
+    mcounteren: int
+    scounteren: int
+    satp: int
+
+
+@dataclass(frozen=True, slots=True)
+class HartSnapshot:
+    pc: Address
+    registers: tuple[int, ...]
+    csrs: CsrSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class BootRequest:
+    source: int
+    id: int
+    address: Address
+    state: TransactionState
+
+
+@dataclass(frozen=True, slots=True)
+class BootStatistics:
+    milestones: dict[str, BootBoundary]
+    retired: dict[Privilege, int]
+    traps: dict[Privilege, dict[int, int]]
+    returns: int
+    csr: int
+    csr_serialization_ticks: Tick
+    wfi: int
+    recent_instructions: tuple[tuple[Address, int], ...]
+    recent_traps: tuple[BootTrap, ...]
+    stopped_hart: HartSnapshot | None
+    in_flight: tuple[BootRequest, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class RunResult:
     stop_reason: StopReason
@@ -537,6 +646,8 @@ class RunResult:
     drain_complete: bool = True
     failure: RunFailure | None = None
     cache_transfers: tuple[Transaction, ...] = ()
+    boot: BootStatistics | None = None
+    initramfs: AddressRange | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -89,7 +89,7 @@ impl Configuration {
         trace: bool,
         drain_events: u64,
     ) -> Result<String, RunError> {
-        run::run(&self.plan, events, ticks, trace, drain_events)
+        run::run(&self.plan, events, ticks, trace, drain_events, None)
     }
 }
 
@@ -103,3 +103,5 @@ pub fn run(graph: &str, events: u64) -> Result<String, Box<dyn std::error::Error
 
 #[cfg(test)]
 mod tests;
+
+pub mod p6;

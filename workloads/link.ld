@@ -2,7 +2,7 @@ OUTPUT_ARCH(riscv)
 ENTRY(_start)
 
 MEMORY {
-    RAM (rwx) : ORIGIN = 0x80000000, LENGTH = 4K
+    RAM (rwx) : ORIGIN = 0x80000000, LENGTH = DEFINED(probe_ram_bytes) ? probe_ram_bytes : 4K
 }
 
 PHDRS {

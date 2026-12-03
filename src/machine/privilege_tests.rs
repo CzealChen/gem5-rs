@@ -89,15 +89,15 @@ fn interrupt_delegation_priority_and_privilege_enable_stack() {
     csr(&mut m, 0x303, Some(1 << 5)).unwrap();
     csr(&mut m, 0x304, Some((1 << 7) | (1 << 5))).unwrap();
     csr(&mut m, 0x344, Some(1 << 5)).unwrap();
-    assert_eq!(m.timer_interrupt(0x40, false), None);
+    assert_eq!(m.sample_interrupt(0x40, 0), None);
     csr(&mut m, 0x300, Some(0)).unwrap();
     operation(&mut m, MRET, 0).unwrap();
-    assert_eq!(m.timer_interrupt(0x40, true), Some(0x1000 + 4 * 7));
+    assert_eq!(m.sample_interrupt(0x40, 1 << 7), Some(0x1000 + 4 * 7));
     assert_eq!(m.snapshot().mcause, (1 << 63) | 7);
     operation(&mut m, MRET, 0).unwrap();
-    assert_eq!(m.timer_interrupt(0x40, false), Some(0x2000 + 4 * 5));
+    assert_eq!(m.sample_interrupt(0x40, 0), Some(0x2000 + 4 * 5));
     assert_eq!(csr(&mut m, 0x142, None).unwrap(), (1 << 63) | 5);
-    assert_eq!(m.timer_interrupt(0x80, false), None);
+    assert_eq!(m.sample_interrupt(0x80, 0), None);
 }
 
 #[test]
@@ -221,26 +221,26 @@ fn machine_trap_stack_metadata_and_level_sensitive_timer() {
     let mut m = Machine::default();
     csr(&mut m, 0x305, Some(0x1000)).unwrap();
     csr(&mut m, 0x300, Some(MIE)).unwrap();
-    assert!(!m.interrupt_eligible(true));
-    assert_eq!(m.timer_interrupt(0x400, true), None);
+    assert!(!m.interrupt_eligible(1 << 7));
+    assert_eq!(m.sample_interrupt(0x400, 1 << 7), None);
     assert_eq!(csr(&mut m, 0x344, None).unwrap(), 128);
     csr(&mut m, 0x304, Some(128)).unwrap();
-    assert!(m.interrupt_eligible(true));
-    assert_eq!(m.timer_interrupt(0x400, true), Some(0x1000));
+    assert!(m.interrupt_eligible(1 << 7));
+    assert_eq!(m.sample_interrupt(0x400, 1 << 7), Some(0x1000));
     let state = m.snapshot();
     assert_eq!(
         (state.mepc, state.mcause, state.mtval),
         (0x400, (1 << 63) | 7, 0)
     );
     assert_eq!(state.mstatus & (MIE | MPIE | MPP), MPIE | MPP);
-    assert_eq!(m.timer_interrupt(0x1000, true), None);
+    assert_eq!(m.sample_interrupt(0x1000, 1 << 7), None);
     csr(&mut m, 0x344, Some(0)).unwrap();
     assert_eq!(csr(&mut m, 0x344, None).unwrap(), 128);
     assert_eq!(operation(&mut m, MRET, 0).unwrap().next_pc, 0x400);
     assert_eq!(m.snapshot().mstatus & (MIE | MPIE | MPP), MIE | MPIE);
-    assert_eq!(m.timer_interrupt(0x400, true), Some(0x1000));
+    assert_eq!(m.sample_interrupt(0x400, 1 << 7), Some(0x1000));
     operation(&mut m, MRET, 0).unwrap();
-    assert_eq!(m.timer_interrupt(0x400, false), None);
+    assert_eq!(m.sample_interrupt(0x400, 0), None);
     assert_eq!(csr(&mut m, 0x344, None).unwrap(), 0);
     for (reason, address, cause, value) in [
         (

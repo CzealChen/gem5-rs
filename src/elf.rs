@@ -69,6 +69,22 @@ pub(crate) fn load_at(
     stack_top: u64,
     stack_size: u64,
 ) -> Result<Image, ElfError> {
+    let stack_bottom = stack_top
+        .checked_sub(stack_size)
+        .filter(|&bottom| stack_size != 0 && bottom >= ram.start && stack_top <= ram.end)
+        .ok_or(ElfError::Stack)?;
+    load_segments(bytes, ram, Some(stack_bottom..stack_top))
+}
+
+pub(crate) fn load_without_stack(bytes: &[u8], ram: Range<u64>) -> Result<Image, ElfError> {
+    load_segments(bytes, ram, None)
+}
+
+fn load_segments(
+    bytes: &[u8],
+    ram: Range<u64>,
+    stack: Option<Range<u64>>,
+) -> Result<Image, ElfError> {
     type Header = elf::FileHeader64<Le>;
     let header = Header::parse(bytes).context(ReaderSnafu {
         region: "ELF64 header",
@@ -90,10 +106,6 @@ pub(crate) fn load_at(
     let phdrs = header.program_headers(Le, bytes).context(ReaderSnafu {
         region: "ELF64 program header table",
     })?;
-    let stack_bottom = stack_top
-        .checked_sub(stack_size)
-        .filter(|&bottom| stack_size != 0 && bottom >= ram.start && stack_top <= ram.end)
-        .ok_or(ElfError::Stack)?;
     let mut segments = Vec::new();
     let mut entry_mapped = false;
     for (index, phdr) in phdrs.iter().enumerate() {
@@ -107,6 +119,9 @@ pub(crate) fn load_at(
         }
         let offset = phdr.p_offset(Le);
         let address = phdr.p_vaddr(Le); // p_vaddr, the address used by the program
+        if stack.is_none() && phdr.p_paddr(Le) != address {
+            return Err(error("FW_JUMP payload must use identity-mapped segments"));
+        }
         let file_size = phdr.p_filesz(Le);
         let mem_size = phdr.p_memsz(Le);
         let align = phdr.p_align(Le);
@@ -125,7 +140,10 @@ pub(crate) fn load_at(
         if address < ram.start || end > ram.end {
             return Err(error("load segment outside RAM"));
         }
-        if address < stack_top && end > stack_bottom {
+        if stack
+            .as_ref()
+            .is_some_and(|reserved| address < reserved.end && end > reserved.start)
+        {
             return Err(ElfError::StackOverlap { address });
         }
         let data = if file_size == 0 {
@@ -155,7 +173,7 @@ pub(crate) fn load_at(
     }
     Ok(Image {
         entry,
-        stack: stack_bottom..stack_top,
+        stack: stack.unwrap_or(0..0),
         segments: segments
             .into_iter()
             .map(|(range, data, zero_fill)| Segment {

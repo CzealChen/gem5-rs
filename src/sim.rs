@@ -106,6 +106,10 @@ impl<E> Queue<E> {
         self.pending.is_empty()
     }
 
+    pub(crate) fn next_tick(&self) -> Option<u64> {
+        self.pending.peek().map(|entry| entry.key.0)
+    }
+
     /// Dispatch up to `max_events` events through the inclusive tick `max_tick`.
     /// Each call starts a fresh event budget. The clock records the last popped
     /// tick, and pending events remain queued for the next call.

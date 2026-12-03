@@ -1,0 +1,176 @@
+use super::{Kind, Platform};
+use device_tree::{DeviceTree, Node};
+use std::{collections::BTreeSet, num::NonZeroU64, ops::Range};
+
+fn word(node: &Node, name: &str) -> Result<u32, String> {
+    node.prop_raw(name)
+        .and_then(|p| p.as_slice().try_into().ok())
+        .map(u32::from_be_bytes)
+        .ok_or_else(|| format!("{}.{} must be a single DT cell", node.name, name))
+}
+
+fn span(node: &Node) -> Result<Range<u64>, String> {
+    let bytes: &[u8; 16] = node
+        .prop_raw("reg")
+        .and_then(|r| r.as_slice().try_into().ok())
+        .ok_or_else(|| {
+            format!(
+                "{}.reg must describe one 64-bit address and size",
+                node.name
+            )
+        })?;
+    let start = u64::from_be_bytes(bytes[..8].try_into().unwrap());
+    let size = u64::from_be_bytes(bytes[8..].try_into().unwrap());
+    let end = start
+        .checked_add(size)
+        .filter(|_| size != 0)
+        .ok_or("invalid DT register range")?;
+    Ok(start..end)
+}
+
+impl Platform {
+    pub(super) fn validate_uart(node: &Node) -> Result<(), String> {
+        for (property, value) in [("reg-shift", 0), ("reg-io-width", 1), ("reg-offset", 0)] {
+            if node.has_prop(property) && word(node, property)? != value {
+                return Err(format!("P6 UART requires {property}={value}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let tree = DeviceTree::load(bytes).map_err(|e| format!("DTB: {e:?}"))?;
+        let node = |path: &str| tree.find(path).ok_or_else(|| format!("DTB missing {path}"));
+        let soc = node("/soc")?;
+        if [soc, &tree.root]
+            .iter()
+            .any(|n| word(n, "#address-cells") != Ok(2) || word(n, "#size-cells") != Ok(2))
+            || soc
+                .prop_raw("ranges")
+                .is_none_or(|ranges| !ranges.is_empty())
+        {
+            return Err("P6 requires a 64-bit identity-mapped soc bus".into());
+        }
+        let device = |compat: &str| {
+            let mut matches = soc.children.iter().filter(|n| {
+                n.prop_str("compatible")
+                    .is_ok_and(|v| v.split('\0').any(|v| v == compat))
+            });
+            let device = matches
+                .next()
+                .ok_or_else(|| format!("DTB missing device {compat}"))?;
+            if matches.next().is_some() {
+                return Err(format!("duplicate DT device {compat}"));
+            }
+            Ok(device)
+        };
+        let cpus = node("/cpus")?;
+        let mut harts = cpus
+            .children
+            .iter()
+            .filter(|child| child.prop_str("device_type").ok() == Some("cpu"));
+        let cpu = harts.next().ok_or("DTB missing CPU")?;
+        let hart = word(cpu, "reg")?;
+        if harts.next().is_some()
+            || hart != 0
+            || tree.boot_cpuid_phys != hart
+            || cpu.prop_str("mmu-type").ok() != Some("riscv,sv39")
+        {
+            return Err("P6 requires one Sv39 hart with ID zero".into());
+        }
+        let (base, extensions) = crate::riscv::isa::ISA
+            .split_once('_')
+            .expect("P6 ISA profile");
+        let expected: BTreeSet<_> = base
+            .trim_start_matches("rv64")
+            .chars()
+            .map(|c| c.to_string())
+            .chain(extensions.split('_').map(str::to_owned))
+            .chain(["svadu".to_owned()])
+            .collect();
+        let actual: BTreeSet<_> = cpu
+            .prop_str("riscv,isa-extensions")
+            .map_err(|_| "DTB lacks ISA extensions")?
+            .split('\0')
+            .map(str::to_owned)
+            .collect();
+        if expected != actual || cpu.prop_str("riscv,isa-base").ok() != Some("rv64i") {
+            return Err("DT CPU extensions disagree with the frozen P6 ISA".into());
+        }
+        let uart = device("ns16550a")?;
+        Self::validate_uart(uart)?;
+        let plic = device("riscv,plic0")?;
+        let clint = device("riscv,clint0")?;
+        let finisher = device("sifive,test1")?;
+        let cpu_intc = cpu
+            .children
+            .iter()
+            .find(|n| n.has_prop("interrupt-controller"))
+            .ok_or("missing CPU interrupt controller")?;
+        let intc = word(cpu_intc, "phandle")?;
+        let extended = |n: &Node, low: u32, high: u32| {
+            let expected = [intc, low, intc, high].map(u32::to_be_bytes).concat();
+            n.prop_raw("interrupts-extended") == Some(&expected)
+        };
+        if word(uart, "interrupt-parent")? != word(plic, "phandle")?
+            || !extended(clint, 3, 7)
+            || !extended(plic, 11, 9)
+        {
+            return Err(
+                "DT interrupt topology must route UART via PLIC and CLINT to hart 0".into(),
+            );
+        }
+        let poweroff = node("/poweroff")?;
+        if word(poweroff, "regmap")? != word(finisher, "phandle")?
+            || word(poweroff, "offset")? != 0
+            || word(poweroff, "value")? != 0x5555
+        {
+            return Err("invalid DT finisher shutdown mapping".into());
+        }
+        let mut memories = tree
+            .root
+            .children
+            .iter()
+            .filter(|n| n.prop_str("device_type").ok() == Some("memory"));
+        let ram = span(memories.next().ok_or("DTB missing RAM")?)?;
+        if memories.next().is_some() {
+            return Err("P6 supports one RAM region".into());
+        }
+        let mut reserved = Vec::new();
+        for (address, size) in tree.reserved.iter().copied().filter(|(_, size)| *size != 0) {
+            reserved.push(address..address.checked_add(size).ok_or("DT reservation overflow")?);
+        }
+        if let Some(node) = tree.find("/reserved-memory") {
+            if node
+                .prop_raw("ranges")
+                .is_none_or(|ranges| !ranges.is_empty())
+                || word(node, "#address-cells")? != 2
+                || word(node, "#size-cells")? != 2
+            {
+                return Err("P6 requires identity-mapped static DT reservations".into());
+            }
+            for child in &node.children {
+                if child.prop_str("status").ok() != Some("disabled") {
+                    reserved.push(span(child)?);
+                }
+            }
+        }
+        Ok(Self {
+            ram,
+            reserved,
+            hart: u64::from(hart),
+            timebase: NonZeroU64::new(u64::from(word(cpus, "timebase-frequency")?))
+                .ok_or("timebase-frequency must be positive")?,
+            uart_hz: NonZeroU64::new(u64::from(word(uart, "clock-frequency")?))
+                .ok_or("UART clock must be positive")?,
+            uart_source: word(uart, "interrupts")?,
+            plic_sources: word(plic, "riscv,ndev")?,
+            devices: [
+                (Kind::Uart, span(uart)?),
+                (Kind::Plic, span(plic)?),
+                (Kind::Clint, span(clint)?),
+                (Kind::Finisher, span(finisher)?),
+            ],
+        })
+    }
+}

@@ -27,4 +27,4 @@ devenv --profile p6 shell -- bash tools/check-p6-boot.sh
 - 参考启动的已翻译指令块包含 M/S 的 `status`、`tvec`、`scratch`、`epc`、`cause`、`tval`、`ie` 和 `ip`，以及 `misa`、委托寄存器、`satp`、PMP、`menvcfg`、`mcounteren`、`scounteren` 和 `rdtime`。对 `pmpaddr16`、`mhpmcounter3..31`、`stimecmp`、`tselect` 等可选 CSR 的探测在参考轨迹中触发非法指令异常，固件捕获后继续运行。具体 PC 和指令分别由 `traps.log` 的 `epc` 和 `tval` 给出。
 - 两次均进入 `/init`、完成 BusyBox 子进程与内存自检后关机，QEMU 自行退出，退出码为 0。观测到 39 次用户态 ECALL、40 次 S 态 ECALL、6 次取指缺页、3 次读缺页、18 次写缺页、11 次 M 态定时器中断、11 次 S 态定时器中断和 6 次 S 态外部中断。计数来自 QEMU 的异常轨迹，只用于绑定该次参考运行。
 
-后续阶段的五级核验收见 [P6 计划](p6_plan.md#实施顺序与阶段验收)。
+五级核上的装载、Linux 启动和终端验收见[五级核启动与交互终端](p6_results.md)。

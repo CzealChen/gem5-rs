@@ -1,4 +1,4 @@
-use super::graph::{MountTarget, Plan, Scheduled, Source};
+use super::graph::{Core, MountTarget, Plan, Scheduled, Source};
 use super::{EncodeSnafu, EngineSnafu, RunError};
 use crate::{
     cpu::{BlockingCore, CoreModel, CoreReport},
@@ -14,6 +14,9 @@ struct SourcePorts<S> {
 }
 
 impl<S: memory::Source> memory::Source for SourcePorts<S> {
+    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+        self.source.next_interrupt_wake(at)
+    }
     fn buffered_byte(&self, address: u64) -> Option<u8> {
         self.source.buffered_byte(address)
     }
@@ -105,20 +108,22 @@ fn instantiate_core(
     trace: bool,
     timer: Option<&crate::timer::Line>,
     reference: Option<&std::rc::Rc<RefCell<crate::difftest::Driver>>>,
+    boot: Option<(&super::p6::Boot, &crate::boot_stats::BootStats)>,
 ) -> Option<Box<dyn CoreModel>> {
-    let Source::Core {
+    let Source::Core(core) = source else {
+        return None;
+    };
+    let Core {
         image,
         stack_pointer,
         cycle,
         experiment,
         machine_mode,
+        sv39,
         five_stage,
         pipeline_config,
         ..
-    } = source
-    else {
-        return None;
-    };
+    } = core.as_ref();
     let mut arch = crate::cpu::ArchState::new(image.entry, *stack_pointer).with_trace(trace);
     if let Some(config) = experiment {
         arch = arch.with_experiment(
@@ -128,7 +133,16 @@ fn instantiate_core(
     if let Some(reference) = reference {
         arch = arch.with_observer(crate::observation::Shared(reference.clone()));
     }
-    arch.machine = machine_mode.then(crate::machine::Machine::default);
+    arch.machine = machine_mode.then(|| {
+        sv39.map_or_else(
+            crate::machine::Machine::default,
+            crate::machine::Machine::with_sv39,
+        )
+    });
+    if let Some((boot, stats)) = boot {
+        arch.boot = Some(stats.clone());
+        arch = arch.with_boot_arguments(boot.platform.hart, boot.dtb, boot.instructions.get());
+    }
     arch.timer = timer.cloned();
     if *five_stage {
         let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)
@@ -145,12 +159,49 @@ pub(super) fn run(
     ticks: u64,
     trace: bool,
     drain_events: u64,
+    execution: Option<super::p6::Execution<'_>>,
 ) -> Result<String, RunError> {
+    let (boot, serial) = execution.map_or((None, None), |run| (Some(run.boot), run.serial));
     let driver = start_reference(plan)?;
-    let timer = plan.routes.iter().find_map(|mount| match mount.target {
-        MountTarget::Timer { clock, .. } => Some(std::rc::Rc::new(RefCell::new(clock.build()))),
-        _ => None,
-    });
+    let boot_stats =
+        boot.map(|b| crate::boot_stats::BootStats::new(b.platform.ram.start, b.payload_entry));
+    let platform = boot
+        .map(|b| {
+            let (rx, trigger) = if serial.is_some() {
+                (Vec::new(), Vec::new())
+            } else {
+                (b.rx.clone(), b.rx_after_tx.clone())
+            };
+            crate::devices::Platform::new(
+                crate::timer::ClockConfig::Simulated {
+                    tick_period: b.tick_period,
+                },
+                b.platform.uart_source,
+                b.platform.plic_sources,
+                super::p6::TICKS_PER_SECOND,
+                b.platform.uart_hz,
+                rx,
+                trigger,
+            )
+        })
+        .transpose()?;
+    if let Some(serial) = serial {
+        platform
+            .as_ref()
+            .expect("serial requires the P6 platform")
+            .attach_serial(serial.rx, serial.tx);
+    }
+    let timer = platform
+        .as_ref()
+        .map(crate::devices::Platform::timer)
+        .or_else(|| {
+            plan.routes.iter().find_map(|mount| match mount.target {
+                MountTarget::Timer { clock, .. } => {
+                    Some(std::rc::Rc::new(RefCell::new(clock.build())))
+                }
+                _ => None,
+            })
+        });
     let mut cpu = plan.sources.iter().find_map(|request| {
         instantiate_core(
             &request.source,
@@ -158,6 +209,7 @@ pub(super) fn run(
             trace,
             timer.as_ref(),
             driver.as_ref(),
+            boot.zip(boot_stats.as_ref()),
         )
     });
     let console = RefCell::new(Vec::new());
@@ -166,12 +218,25 @@ pub(super) fn run(
         .with_network(plan.network.clone())
         .with_drain_budget(drain_events)
         .with_trace(trace);
+    if let Some(stats) = &boot_stats {
+        machine = machine.with_boot_stats(stats.clone());
+    }
     for (port, (name, cfg)) in &plan.caches {
         let offers = plan.cache_offer_limits[port];
         machine.add_cache(*port, name.clone(), cfg.clone(), offers)?;
     }
     for mount in &plan.routes {
         let mounted = match mount.target {
+            MountTarget::PlatformDevice { device } => machine.add_target(
+                mount.range.start,
+                (mount.range.end - mount.range.start) as usize,
+                &[1],
+                platform.as_ref().expect("platform device plan").target(
+                    device,
+                    boot.expect("platform device plan").pio_latency,
+                    &console,
+                ),
+            ),
             MountTarget::Timer { base, latency, .. } => machine.add_target(
                 base,
                 16,
@@ -199,11 +264,7 @@ pub(super) fn run(
         mounted.map_err(Into::into).with_context(|_| EngineSnafu {
             location: mount.label.clone(),
         })?;
-        let base = match mount.target {
-            MountTarget::Memory(route) => route.base,
-            MountTarget::Console { base, .. } | MountTarget::Timer { base, .. } => base,
-        };
-        machine.name_target(base, &mount.label);
+        machine.name_target(mount.range.start, &mount.label);
     }
     let names = plan
         .sources
@@ -233,7 +294,8 @@ pub(super) fn run(
                     },
                 )
             }
-            Source::Core { image, cycle, .. } => {
+            Source::Core(config) => {
+                let Core { image, cycle, .. } = config.as_ref();
                 machine.name_cpu(&req.name);
                 for segment in &image.segments {
                     // RAM starts zeroed and validated ELF segments are disjoint.
@@ -279,6 +341,9 @@ pub(super) fn run(
         .context(EngineSnafu {
             location: "event queue",
         })?;
+    if let Some(platform) = &platform {
+        platform.flush_console(result.tick, &console)?;
+    }
     let core = cpu.as_deref().map(CoreModel::report).unwrap_or_default();
     if let Some(error) = core.observation_error {
         return Err(error.to_owned().into());
@@ -312,8 +377,27 @@ pub(super) fn run(
         &core,
         console.into_inner(),
         trace,
-        difftest,
+        Diagnostics {
+            difftest,
+            boot: boot_stats.map(|b| {
+                let mut report = b.finish(result.measurement_end, &result.layers);
+                if !matches!(result.stop, memory::StopReason::Exit(0)) {
+                    report.stopped_hart = core.hart;
+                }
+                report
+            }),
+            initramfs: boot.and_then(|b| b.archive.clone()),
+        },
     )
+}
+
+#[derive(Serialize)]
+struct Diagnostics {
+    difftest: Option<crate::difftest::Statistics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boot: Option<crate::boot_stats::BootReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initramfs: Option<std::ops::Range<u64>>,
 }
 
 fn encode(
@@ -322,7 +406,7 @@ fn encode(
     core: &CoreReport,
     console: Vec<crate::console::Byte>,
     trace: bool,
-    difftest: Option<crate::difftest::Statistics>,
+    diagnostics: Diagnostics,
 ) -> Result<String, RunError> {
     let commits = core.commits;
     let stats = Stats {
@@ -338,8 +422,10 @@ fn encode(
         let (kind, size_bytes) = match &tx.request.operation {
             memory::Operation::Fetch { size } => (AccessKind::Fetch, *size),
             memory::Operation::Read { size } => (AccessKind::Read, *size),
+            memory::Operation::PageTableRead => (AccessKind::PageTableRead, 8),
             memory::Operation::Write { data } => (AccessKind::Write, data.len()),
             memory::Operation::Atomic { width, .. } => (AccessKind::Atomic, width.bytes()),
+            memory::Operation::CompareExchange { .. } => (AccessKind::Atomic, 8),
         };
         let (data, fault) = match &tx.result {
             Some(memory::ResponseResult::ReadData(bytes)) => (Some(bytes.as_slice()), None),
@@ -398,6 +484,7 @@ fn encode(
         }
     };
     serde_json::to_string(&Report {
+        diagnostics,
         failure: result.failure.as_ref(),
         layers: &result.layers,
         region_layers: &result.region_layers,
@@ -416,7 +503,6 @@ fn encode(
         commits: if trace { commits } else { &[] },
         stats,
         console,
-        difftest,
         regions: core.regions,
     })
     .context(EncodeSnafu)
@@ -427,6 +513,7 @@ fn encode(
 enum AccessKind {
     Fetch,
     Read,
+    PageTableRead,
     Write,
     Atomic,
 }
@@ -450,6 +537,8 @@ struct Fault<'a> {
 }
 #[derive(Serialize)]
 struct Report<'a> {
+    #[serde(flatten)]
+    diagnostics: Diagnostics,
     failure: Option<&'a memory::RunFailure>,
     layers: &'a memory::Layers,
     region_layers: &'a [memory::Layers],
@@ -469,20 +558,17 @@ struct Report<'a> {
     stats: Stats,
     console: Vec<crate::console::Byte>,
     regions: &'a [crate::experiment::Region],
-    difftest: Option<crate::difftest::Statistics>,
 }
 
 fn start_reference(
     plan: &Plan,
 ) -> Result<Option<std::rc::Rc<RefCell<crate::difftest::Driver>>>, RunError> {
-    let Some((image, config, machine_mode)) =
+    let Some((image, config, machine_mode, sv39)) =
         plan.sources.iter().find_map(|source| match &source.source {
-            Source::Core {
-                image,
-                difftest: Some(config),
-                machine_mode,
-                ..
-            } => Some((image, config, *machine_mode)),
+            Source::Core(core) => core
+                .difftest
+                .as_ref()
+                .map(|config| (&core.image, config, core.machine_mode, core.sv39.is_some())),
             _ => None,
         })
     else {
@@ -496,10 +582,16 @@ fn start_reference(
     let mut ram = None;
     let mut platform = crate::difftest::Platform {
         machine_mode,
+        sv39,
         ..Default::default()
     };
     for mount in &plan.routes {
         match mount.target {
+            MountTarget::PlatformDevice { .. } => {
+                return Err("Spike adapter does not expose the P6 platform"
+                    .to_string()
+                    .into());
+            }
             MountTarget::Timer { base, .. } => platform.timers.push(base),
             MountTarget::Console { base, .. } => platform.console.push(base),
             MountTarget::Memory(memory::Route { base, target }) => match target {

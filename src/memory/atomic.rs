@@ -107,7 +107,7 @@ impl StorageDomain {
         bytes: &mut [u8],
     ) -> (ResponseResult, bool) {
         match *operation {
-            Operation::Fetch { .. } | Operation::Read { .. } => {
+            Operation::Fetch { .. } | Operation::Read { .. } | Operation::PageTableRead => {
                 (ResponseResult::ReadData(bytes.to_vec()), false)
             }
             Operation::Write { ref data } => {
@@ -116,6 +116,18 @@ impl StorageDomain {
                     self.0.borrow_mut().invalidate(address, bytes.len());
                 }
                 (ResponseResult::WriteAck, true)
+            }
+            Operation::CompareExchange {
+                expected,
+                replacement,
+            } => {
+                let observed = bytes.to_vec();
+                let matched = bytes == expected.to_le_bytes();
+                if matched {
+                    bytes.copy_from_slice(&replacement.to_le_bytes());
+                    self.0.borrow_mut().invalidate(address, bytes.len());
+                }
+                (ResponseResult::ReadData(observed), matched)
             }
             Operation::Atomic {
                 kind,

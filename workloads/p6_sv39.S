@@ -1,0 +1,180 @@
+.macro entry slot, page, flags
+    la t0, \slot
+    la t1, \page
+    srli t1, t1, 2
+    ori t1, t1, \flags
+    sd t1, (t0)
+.endm
+.macro space root, asid
+    la t0, \root
+    srli t0, t0, 12
+    li t1, (8 << 60) | (\asid << 44)
+    or t0, t0, t1
+    csrw satp, t0
+.endm
+.section .text.start, "ax"
+.globl _start
+_start:
+    la t0, machine_trap
+    csrw mtvec, t0
+    li t0, -1
+    csrw pmpaddr0, t0
+    li t0, 0x1f
+    csrw pmpcfg0, t0
+    li t0, 0xb100
+    csrw medeleg, t0
+    entry root_a, mid_a, 1
+    entry root_b, mid_b, 1
+    entry mid_a, leaf_a, 1
+    entry mid_b, leaf_b, 1
+    entry leaf_a+32, data_a, 7
+    entry leaf_b+32, data_b, 7
+    entry leaf_a+40, data_b, 0x19
+    entry leaf_a+128, user, 0x1b
+    la t0, root_a
+    la t1, root_b
+    li t2, 0x2000000f
+    sd t2, 16(t0)
+    sd t2, 16(t1)
+    la t0, mid_a
+    li t2, 0x20000003
+    sd t2, 8(t0)
+    li t2, 0x20000403
+    sd t2, 16(t0)
+    la t0, supervisor
+    csrw mepc, t0
+    la t0, supervisor_trap
+    csrw stvec, t0
+    li t0, 0x1800
+    csrc mstatus, t0
+    li t0, 0x800
+    csrs mstatus, t0
+    space root_a, 1
+    mret
+supervisor:
+    li s0, 0x4000
+    li s3, 0x5000
+    li s4, 0
+    ld t0, (s0)
+    li t1, 0x123
+    bne t0, t1, fail
+    la s2, leaf_a
+    ld t0, 32(s2)
+    andi t0, t0, 0xc0
+    li t1, 0x40
+    bne t0, t1, fail
+    li t0, 0x456
+    sd t0, (s0)
+    ld t0, 32(s2)
+    andi t0, t0, 0xc0
+    li t1, 0xc0
+    bne t0, t1, fail
+    la t4, data_a
+    lr.d t1, (s0)
+    addi t5, t1, 1
+    sc.d t2, t5, (t4)
+    bnez t2, 1f
+    mv t1, t5
+1:
+    ld t2, (s0)
+    bne t2, t1, fail
+    lr.d t1, (s0)
+    xori t5, t1, 1
+    sd t5, (t4)
+    sc.d t2, t1, (s0)
+    beqz t2, fail
+    ld t2, (s0)
+    bne t2, t5, fail
+    li t1, 0x456
+    sd t1, (s0)
+    li s7, 13
+    mv s8, s3
+    ld t0, (s3)
+    li t0, 1 << 18
+    csrs sstatus, t0
+    ld t0, (s3)
+    li t0, 1 << 19
+    csrs sstatus, t0
+    ld t0, (s3)
+    li t1, 0x789
+    bne t0, t1, fail
+    li t0, 0x200000
+    lwu t0, (t0)
+    la t1, _start
+    lwu t1, (t1)
+    bne t0, t1, fail
+    li s8, 0x400000
+    ld t0, (s8)
+    li s8, 0x4000000000
+    ld t0, (s8)
+    li s7, 15
+    li s8, 0x7000
+    sd zero, (s8)
+    space root_b, 2
+    ld t0, (s0)
+    li t1, 0x789
+    bne t0, t1, fail
+    entry leaf_b+32, data_a, 7
+    li t0, 2
+    sfence.vma s0, t0
+    ld t0, (s0)
+    li t1, 0x456
+    bne t0, t1, fail
+    space root_a, 1
+    li t0, 0x10000
+    csrw sepc, t0
+    li t0, 1 << 8
+    csrc sstatus, t0
+    sret
+supervisor_trap:
+    csrr t0, scause
+    li t1, 8
+    beq t0, t1, from_user
+    bne t0, s7, fail
+    csrr t0, stval
+    bne t0, s8, fail
+    csrr t0, sepc
+    addi t0, t0, 4
+    csrw sepc, t0
+    addi s4, s4, 1
+    sret
+from_user:
+    li t0, 6
+    bne s4, t0, fail
+    li a1, 0
+    ecall
+fail:
+    li a1, 1
+    ecall
+    j .
+machine_trap:
+    csrr t0, mcause
+    li t1, 9
+    bne t0, t1, machine_fail
+    bnez a1, machine_fail
+    li a0, 0
+    j m5_exit
+machine_fail:
+    li a1, 1
+    li a0, 0
+    j m5_fail
+.balign 4096
+user:
+    li s7, 13
+    mv s8, s0
+    ld t0, (s0)
+    ecall
+    j .
+.section .data
+.balign 4096
+data_a: .dword 0x123
+.balign 4096
+data_b: .dword 0x789
+.section .bss
+.balign 4096
+root_a: .space 4096
+root_b: .space 4096
+mid_a: .space 4096
+mid_b: .space 4096
+leaf_a: .space 4096
+leaf_b: .space 4096

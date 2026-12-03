@@ -60,6 +60,12 @@ impl Frontend {
         !self.ready() && !self.pending.is_empty()
     }
 
+    pub fn live(&self, id: u64) -> bool {
+        self.pending
+            .get(&id)
+            .is_some_and(|(_, generation)| *generation == self.generation)
+    }
+
     pub fn requests_on_path(&self) -> u64 {
         self.slots
             .iter()

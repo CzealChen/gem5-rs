@@ -42,3 +42,26 @@ check-p6-ma:
     cargo test --locked --offline --lib memory::cache::
     cargo test --locked --offline --test memory_transactions atomic::
     bash tools/check-p6-core.sh ma
+
+check-p6-platform:
+    cargo test --locked --offline --lib devices::tests
+    cargo test --locked --offline --lib board::p6::tests
+    cargo test --locked --offline --test virt_devices
+    bash tools/check-p6-system.sh supervisor
+
+check-p6-sv39:
+    cargo test --locked --offline --lib sv39
+    cargo test --locked --offline --lib cpu::pipeline::translation::tests
+    cargo test --locked --offline --test memory_transactions atomic::
+    bash tools/check-p6-core.sh sv39
+
+check-p6-linux:
+    bash tools/check-p6-system.sh linux
+
+check-p6-terminal:
+    bash tools/check-p6-terminal.sh
+
+check-p6-performance:
+    cargo test --locked --offline --test boot_measurement
+    bash tools/check-p6-system.sh performance
+    bash tools/check-p6-train.sh

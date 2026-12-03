@@ -101,7 +101,11 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
                 Operation::Read { size } | Operation::Fetch { size } => {
                     ResponseResult::ReadData(self.0[offset..offset + size].to_vec())
                 }
-                Operation::Atomic { .. } => ResponseResult::Fault(Fault::InvalidMmioAccess),
+                Operation::Atomic { .. }
+                | Operation::PageTableRead
+                | Operation::CompareExchange { .. } => {
+                    ResponseResult::Fault(Fault::InvalidMmioAccess)
+                }
             })
         }
 

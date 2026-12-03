@@ -1,0 +1,309 @@
+use super::*;
+use crate::memory::{Operation, ResponseResult};
+
+fn configured() -> Machine {
+    let mut m = Machine::with_sv39(Sv39Config::default());
+    m.pmp.write(0x3b0, u64::MAX);
+    m.pmp.write(0x3a0, 0x1f);
+    m.mode = Privilege::Supervisor;
+    m.mmu.as_mut().unwrap().set_satp(8 << 60 | 1);
+    m
+}
+
+#[test]
+fn canonical_endpoints_of_each_half_and_forbidden_gap() {
+    let mut m = configured();
+    for va in [0, (1 << 38) - 4, u64::MAX << 38, u64::MAX - 3] {
+        let Translation::Walk(walk, ..) = m.translate(request(va, AccessKind::Fetch), 0) else {
+            panic!("{va:#x}")
+        };
+        m.cancel_walk(walk, None, 0);
+    }
+    for va in [1 << 38, (u64::MAX << 38) - 4] {
+        assert!(
+            matches!(m.translate(request(va, AccessKind::Fetch), 0), Translation::Fault(Fault {reason: FaultReason::PageFault(AccessKind::Fetch), address: Some(failed), ..}) if failed == va)
+        );
+    }
+}
+
+#[test]
+fn misaligned_crossing_accesses_fault_before_the_walk_and_ptw_credits_are_bounded() {
+    let edge = 1 << 38;
+    let mut registers = [0u64; 32];
+    registers[1] = edge - 4;
+    let store_double = 1 << 15 | 3 << 12 | 0x23;
+    assert!(matches!(crate::riscv::execute(0, store_double, &registers),
+        Err(Fault { reason: FaultReason::Misaligned(AccessKind::Write), address: Some(va), .. }) if va == edge - 4));
+    assert!(matches!(crate::riscv::fetch_address(edge - 2),
+        Err(Fault { reason: FaultReason::Misaligned(AccessKind::Fetch), address: Some(va), .. }) if va == edge - 2));
+    let mut m = configured();
+    m.mmu.as_mut().unwrap().config.walkers = std::num::NonZeroUsize::MIN;
+    let Translation::Walk(walk, ..) = m.translate(request(0, AccessKind::Fetch), 1) else {
+        panic!()
+    };
+    assert!(matches!(
+        m.translate(request(4096, AccessKind::Read), 2),
+        Translation::Busy
+    ));
+    m.cancel_walk(walk, None, 3);
+    assert!(matches!(
+        m.translate(request(4096, AccessKind::Read), 3),
+        Translation::Walk(..)
+    ));
+}
+
+fn request(va: u64, kind: AccessKind) -> TranslationRequest {
+    TranslationRequest {
+        pc: 0x1000,
+        virtual_address: VirtualAddress(va),
+        size: 4,
+        kind,
+        read_modify_write: false,
+    }
+}
+
+fn pte(m: &mut Machine, step: Translation, address: u64, value: u64) -> Translation {
+    let Translation::Walk(walk, PhysicalAddress(actual), Operation::PageTableRead) = step else {
+        panic!("expected PTE read, got {step:?}")
+    };
+    assert_eq!(actual, address);
+    m.resume_walk(
+        walk,
+        &ResponseResult::ReadData(value.to_le_bytes().to_vec()),
+        10,
+    )
+}
+
+#[test]
+fn three_levels_ad_cas_retries_changed_pte_and_never_installs_an_obsolete_mapping() {
+    let mut m = configured();
+    let access = request(0x4000_3000, AccessKind::Write);
+    let mut step = m.translate(access, 0);
+    step = pte(&mut m, step, 0x1008, (2 << 10) | 1);
+    step = pte(&mut m, step, 0x2000, (3 << 10) | 1);
+    let old = 7 | (0x55 << 10);
+    step = pte(&mut m, step, 0x3018, old);
+    let Translation::Walk(
+        walk,
+        PhysicalAddress(0x3018),
+        Operation::CompareExchange {
+            expected,
+            replacement,
+        },
+    ) = step
+    else {
+        panic!("{step:?}")
+    };
+    assert_eq!((expected, replacement), (old, old | 0xc0));
+    let new: u64 = 0xc7 | (0x44 << 10);
+    step = m.resume_walk(
+        walk,
+        &ResponseResult::ReadData(new.to_le_bytes().to_vec()),
+        20,
+    );
+    step = pte(&mut m, step, 0x1008, (2 << 10) | 1);
+    step = pte(&mut m, step, 0x2000, (3 << 10) | 1);
+    step = pte(&mut m, step, 0x3018, new);
+    assert!(matches!(
+        step,
+        Translation::Physical(PhysicalAddress(0x44000))
+    ));
+    assert!(matches!(
+        m.translate(access, 21),
+        Translation::Physical(PhysicalAddress(0x44000))
+    ));
+}
+
+#[test]
+fn stale_ad_cas_counts_its_physical_write_without_installing_a_translation() {
+    let mut m = configured();
+    let req = request(0x100, AccessKind::Fetch);
+    let step = m.translate(req, 0);
+    let Translation::Walk(walk, _, Operation::CompareExchange { expected, .. }) =
+        pte(&mut m, step, 0x1000, 9)
+    else {
+        panic!()
+    };
+    m.mmu.as_mut().unwrap().fence(None, None);
+    let completed = ResponseResult::ReadData(expected.to_le_bytes().to_vec());
+    assert!(matches!(
+        m.resume_walk(walk, &completed, 12),
+        Translation::Stale
+    ));
+    let counters = m.translation_counters();
+    assert_eq!(
+        (
+            counters["ptw_ad_updates"],
+            counters["ptw_stale"],
+            counters["ptw_1g_leaves"]
+        ),
+        (1, 1, 0)
+    );
+    assert!(matches!(m.translate(req, 13), Translation::Walk(..)));
+}
+
+#[test]
+fn sv39_user_superpage_permissions_rechecked_on_hit_and_noncanonical_va_faults() {
+    let mut m = configured();
+    let va = 0xffff_ffff_8000_0200;
+    let access = request(va, AccessKind::Read);
+    m.status = SUM | MXR;
+    let step = m.translate(access, 0);
+    let leaf = (0x40000 << 10) | 0x59;
+    assert!(matches!(
+        pte(&mut m, step, 0x1ff0, leaf),
+        Translation::Physical(PhysicalAddress(0x4000_0200))
+    ));
+    m.status = SUM;
+    assert!(matches!(
+        m.translate(access, 1),
+        Translation::Fault(Fault {
+            reason: FaultReason::PageFault(AccessKind::Read),
+            ..
+        })
+    ));
+    m.status = MXR;
+    assert!(matches!(m.translate(access, 2), Translation::Fault(_)));
+    let noncanonical = request(1 << 38, AccessKind::Read);
+    assert!(
+        matches!(m.translate(noncanonical, 3), Translation::Fault(Fault{address: Some(a), ..}) if a==1<<38)
+    );
+    m.mode = Privilege::User;
+    assert!(matches!(m.translate(access, 4), Translation::Physical(_)));
+}
+
+#[test]
+fn fence_asid_and_global_superpage_lifetime_and_stale_walk_completion() {
+    let mut m = configured();
+    let r = request(0x4000_0080, AccessKind::Fetch);
+    let step = m.translate(r, 0);
+    assert!(matches!(
+        pte(&mut m, step, 0x1008, 0x69),
+        Translation::Physical(PhysicalAddress(0x80))
+    ));
+    m.mmu
+        .as_mut()
+        .unwrap()
+        .fence(Some(r.virtual_address), Some(0));
+    assert!(matches!(m.translate(r, 1), Translation::Physical(_)));
+    m.mmu.as_mut().unwrap().fence(Some(r.virtual_address), None);
+    let Translation::Walk(walk, _, _) = m.translate(r, 2) else {
+        panic!()
+    };
+    m.mmu.as_mut().unwrap().set_satp((8 << 60) | (1 << 44) | 2);
+    assert!(matches!(
+        m.resume_walk(
+            walk,
+            &ResponseResult::ReadData(0x69u64.to_le_bytes().to_vec()),
+            3
+        ),
+        Translation::Stale
+    ));
+    assert!(matches!(
+        m.translate(r, 4),
+        Translation::Walk(_, PhysicalAddress(0x2008), _)
+    ));
+}
+
+#[test]
+fn pte_and_final_physical_failures_report_original_access_type_and_virtual_address() {
+    let r = request(0x4000_0040, AccessKind::Write);
+    let expected = Fault {
+        pc: r.pc,
+        reason: FaultReason::AccessFault(r.kind),
+        address: Some(r.virtual_address.0),
+    };
+    let mut m = configured();
+    m.pmp.write(0x3b0, 0x1000 >> 2);
+    m.pmp.write(0x3a0, 0x0f);
+    assert!(matches!(m.translate(r, 0), Translation::Fault(f) if f == expected));
+    m.pmp.write(0x3b0, 0x2000 >> 2);
+    m.pmp.write(0x3a0, 0x09);
+    let step = m.translate(r, 1);
+    assert!(matches!(pte(&mut m, step, 0x1008, 0x07), Translation::Fault(f) if f == expected));
+    let step = m.translate(r, 2);
+    assert!(matches!(pte(&mut m, step, 0x1008, 0xc7), Translation::Fault(f) if f == expected));
+    let Translation::Walk(walk, _, _) = m.translate(request(0, AccessKind::Fetch), 3) else {
+        panic!()
+    };
+    let result = m.resume_walk(
+        walk,
+        &ResponseResult::Fault(crate::memory::Fault::Unmapped),
+        5,
+    );
+    assert!(matches!(
+        result,
+        Translation::Fault(Fault {
+            reason: FaultReason::AccessFault(AccessKind::Fetch),
+            address: Some(0),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn malformed_leaves_pointers_and_disabled_ad_updates_raise_page_fault_without_a_write() {
+    for value in [
+        0,
+        5,
+        1 << 54 | 0xc3,
+        1 << 63 | 0xc3,
+        1 << 10 | 0xc3,
+        0x11,
+        0x41,
+        0x81,
+    ] {
+        let mut m = configured();
+        let req = request(0, AccessKind::Read);
+        let step = m.translate(req, 0);
+        assert!(matches!(
+            pte(&mut m, step, 0x1000, value),
+            Translation::Fault(Fault {
+                reason: FaultReason::PageFault(AccessKind::Read),
+                ..
+            })
+        ));
+    }
+    let mut m = configured();
+    m.mmu.as_mut().unwrap().menvcfg = 0;
+    let step = m.translate(request(0, AccessKind::Read), 0);
+    assert!(matches!(
+        pte(&mut m, step, 0x1000, 3),
+        Translation::Fault(Fault {
+            reason: FaultReason::PageFault(AccessKind::Read),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn asid_fence_preserves_other_roots_and_ancestor_global_mappings() {
+    let mut m = configured();
+    let r = request(0, AccessKind::Read);
+    for asid in [1, 2] {
+        m.mmu.as_mut().unwrap().set_satp(8 << 60 | asid << 44 | 1);
+        let step = m.translate(r, 0);
+        assert!(matches!(
+            pte(&mut m, step, 0x1000, (asid << 28) | 0x43),
+            Translation::Physical(_)
+        ));
+    }
+    m.mmu.as_mut().unwrap().fence(None, Some(1));
+    assert!(matches!(
+        m.translate(r, 1),
+        Translation::Physical(PhysicalAddress(0x8000_0000))
+    ));
+    m.mmu.as_mut().unwrap().set_satp(8 << 60 | 1 << 44 | 1);
+    let step = m.translate(r, 2);
+    let step = pte(&mut m, step, 0x1000, (2 << 10) | 0x21);
+    assert!(matches!(
+        pte(&mut m, step, 0x2000, 0x43),
+        Translation::Physical(PhysicalAddress(0))
+    ));
+    m.mmu.as_mut().unwrap().fence(None, Some(1));
+    m.mmu.as_mut().unwrap().set_satp(8 << 60 | 7 << 44 | 5);
+    assert!(matches!(
+        m.translate(r, 3),
+        Translation::Physical(PhysicalAddress(0))
+    ));
+}

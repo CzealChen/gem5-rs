@@ -3,19 +3,20 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 case "${1:-}" in
-    ma|privilege) probe=$1 ;;
-    *) echo "usage: $0 ma|privilege" >&2; exit 2 ;;
+    ma|privilege|sv39) probe=$1 ;;
+    *) echo "usage: $0 ma|privilege|sv39" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cargo run --quiet --offline --locked --bin m5-stubs > "$work/m5.S"
+link_options=()
+if [[ $probe == sv39 ]]; then link_options+=(-Wl,--defsym,probe_ram_bytes=65536); fi
 riscv64-none-elf-gcc -march="$(< workloads/p6/isa)" -mabi=lp64 -mno-relax \
-    -nostdlib -nostartfiles -static -Wl,--no-relax,--build-id=none -T workloads/link.ld \
+    -nostdlib -nostartfiles -static -Wl,--no-relax,--build-id=none "${link_options[@]}" -T workloads/link.ld \
     "workloads/p6_$probe.S" "$work/m5.S" -o "$work/probe.elf"
 bash tools/build-spike-adapter.sh
 py=$(command -v python)
-maturin build --release --locked --offline --interpreter "$py" --out "$work/dist"
-uv pip install --python "$py" --target "$work" --no-index --no-deps "$work"/dist/*.whl
+bash tools/install-p6-wheel.sh "$work"
 cp tools/am_benchmark.py tests/e2e/p6_core.py "$work/"
 cd "$work"
 unset PYTHONPATH PYTHONHOME PYTHONOPTIMIZE MYPYPATH

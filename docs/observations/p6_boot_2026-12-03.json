@@ -1,0 +1,503 @@
+{
+  "host_seconds": {
+    "repeat-1": 229.44166696699995,
+    "repeat-2": 188.84774590899997,
+    "awake": 192.43847158300014
+  },
+  "images_sha256": "31c7d4fe04072ae441aab702c40c622516db102321dc80a7c9199c522ba45c15",
+  "binary_sha256": "367e005508d6bf69990a5f6017fc4d9ad42aa9672f8bce81971334c21b149ae2",
+  "configuration": {
+    "firmware": "target/p6/reference/fw_jump.bin",
+    "dtb": "target/p6/reference/platform.dtb",
+    "events": 2000000000,
+    "ticks": 5000000000,
+    "instructions": 200000000,
+    "cpu_period": 10,
+    "ram_latency": 10,
+    "pio_latency": 20,
+    "pipeline": {
+      "fetch_depth": 2,
+      "store_capacity": 4,
+      "btb_entries": 256,
+      "direction_entries": 1024,
+      "history_bits": 8,
+      "suspend_idle": true
+    },
+    "payload": {
+      "linux": {
+        "image": "target/p6/reference/Image",
+        "initramfs": "target/p6/reference/initramfs.cpio"
+      }
+    }
+  },
+  "boot": {
+    "retired": {
+      "user": 345826,
+      "supervisor": 36641741,
+      "machine": 28507706
+    },
+    "traps": {
+      "user": {
+        "8": 39,
+        "12": 5,
+        "13": 2,
+        "15": 14,
+        "9223372036854775813": 1,
+        "9223372036854775815": 1,
+        "9223372036854775817": 1
+      },
+      "supervisor": {
+        "4": 1,
+        "9": 188,
+        "12": 1,
+        "13": 1,
+        "15": 4,
+        "9223372036854775813": 84,
+        "9223372036854775815": 84,
+        "9223372036854775817": 7
+      },
+      "machine": {
+        "2": 37,
+        "3": 1
+      }
+    },
+    "returns": 470,
+    "wfi": 7,
+    "csr": 140597,
+    "csr_serialization_ticks": 2600010
+  },
+  "phases": [
+    {
+      "from": "firmware",
+      "to": "payload",
+      "ticks": 302384040,
+      "retired": 28427760,
+      "layers": {
+        "cpu/cpu": {
+          "arithmetic_stall_ticks": 69710,
+          "branches": 5398329,
+          "control_stall_ticks": 2807630,
+          "data_stall_ticks": 58410490,
+          "discarded_fetches": 245874,
+          "dtlb_hits": 0,
+          "dtlb_invalidations": 0,
+          "dtlb_misses": 0,
+          "fetch_stall_ticks": 1320,
+          "instruction_sync_completed": 2,
+          "instruction_sync_ticks": 20,
+          "instruction_syncs": 2,
+          "itlb_hits": 0,
+          "itlb_invalidations": 0,
+          "itlb_misses": 0,
+          "load_use_stall_ticks": 30798320,
+          "ptw_1g_leaves": 0,
+          "ptw_2m_leaves": 0,
+          "ptw_4k_leaves": 0,
+          "ptw_ad_updates": 0,
+          "ptw_cas_retries": 0,
+          "ptw_pte_reads": 0,
+          "ptw_stale": 0,
+          "ptw_started": 0,
+          "ptw_ticks": 0,
+          "redirects": 93588,
+          "wfi_wait_ticks": 0,
+          "wfi_wakeups": 0
+        },
+        "interconnect/bus": {
+          "accepted": 36291502,
+          "forward_ticks": 0,
+          "forwarded": 36291502,
+          "rejected": 118930,
+          "request_bytes": 1968425,
+          "response_bytes": 143344639,
+          "responses": 36291502,
+          "retries": 118930,
+          "round_trip_ticks": 379165820
+        },
+        "target/clint.input": {
+          "accepted": 2,
+          "completed": 2,
+          "completion_latency_ticks": 40,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 40
+        },
+        "target/finisher.input": {
+          "accepted": 0,
+          "completed": 0,
+          "completion_latency_ticks": 0,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 0
+        },
+        "target/plic.input": {
+          "accepted": 103,
+          "completed": 103,
+          "completion_latency_ticks": 2060,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 2060
+        },
+        "target/ram.input": {
+          "accepted": 34785352,
+          "completed": 34785352,
+          "completion_latency_ticks": 349042820,
+          "rejected": 118930,
+          "retries": 118930,
+          "service_ticks": 347853520
+        },
+        "target/uart.input": {
+          "accepted": 1506045,
+          "completed": 1506045,
+          "completion_latency_ticks": 30120900,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 30120900
+        },
+        "transactions": {
+          "accepted": 36291502,
+          "atomic_rmw": 162,
+          "fetches": 28673800,
+          "load_reserved": 1,
+          "reads": 7302758,
+          "rejected": 118930,
+          "reservation_write_invalidations": 0,
+          "retries": 118930,
+          "store_conditional_failure": 0,
+          "store_conditional_success": 1,
+          "writes": 314944
+        }
+      }
+    },
+    {
+      "from": "payload",
+      "to": "user",
+      "ticks": 555426100,
+      "retired": 36222632,
+      "layers": {
+        "cpu/cpu": {
+          "arithmetic_stall_ticks": 93962480,
+          "branches": 6012516,
+          "control_stall_ticks": 25638330,
+          "data_stall_ticks": 120194880,
+          "discarded_fetches": 1930935,
+          "dtlb_hits": 8236066,
+          "dtlb_invalidations": 907,
+          "dtlb_misses": 925,
+          "fetch_stall_ticks": 46790,
+          "instruction_sync_completed": 7,
+          "instruction_sync_ticks": 70,
+          "instruction_syncs": 7,
+          "itlb_hits": 37354337,
+          "itlb_invalidations": 5,
+          "itlb_misses": 25,
+          "load_use_stall_ticks": 28610540,
+          "ptw_1g_leaves": 0,
+          "ptw_2m_leaves": 32,
+          "ptw_4k_leaves": 908,
+          "ptw_ad_updates": 0,
+          "ptw_cas_retries": 0,
+          "ptw_pte_reads": 2806,
+          "ptw_stale": 1,
+          "ptw_started": 950,
+          "ptw_ticks": 28060,
+          "redirects": 642342,
+          "wfi_wait_ticks": 11360770,
+          "wfi_wakeups": 4
+        },
+        "interconnect/bus": {
+          "accepted": 45932081,
+          "forward_ticks": 0,
+          "forwarded": 45932081,
+          "rejected": 151598,
+          "request_bytes": 16687201,
+          "response_bytes": 175588726,
+          "responses": 45932081,
+          "retries": 151598,
+          "round_trip_ticks": 466576560
+        },
+        "target/clint.input": {
+          "accepted": 161,
+          "completed": 161,
+          "completion_latency_ticks": 3220,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 3220
+        },
+        "target/finisher.input": {
+          "accepted": 0,
+          "completed": 0,
+          "completion_latency_ticks": 0,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 0
+        },
+        "target/plic.input": {
+          "accepted": 300,
+          "completed": 300,
+          "completion_latency_ticks": 6000,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 6000
+        },
+        "target/ram.input": {
+          "accepted": 45358104,
+          "completed": 45358104,
+          "completion_latency_ticks": 455097020,
+          "rejected": 151598,
+          "retries": 151598,
+          "service_ticks": 453581040
+        },
+        "target/uart.input": {
+          "accepted": 573516,
+          "completed": 573516,
+          "completion_latency_ticks": 11470320,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 11470320
+        },
+        "transactions": {
+          "accepted": 45932081,
+          "atomic_rmw": 31374,
+          "fetches": 37602018,
+          "load_reserved": 16335,
+          "reads": 5866821,
+          "rejected": 151598,
+          "reservation_write_invalidations": 1,
+          "retries": 151598,
+          "store_conditional_failure": 85,
+          "store_conditional_success": 16272,
+          "writes": 2463242
+        }
+      }
+    },
+    {
+      "from": "user",
+      "to": "poweroff_request",
+      "ticks": 18789360,
+      "retired": 717639,
+      "layers": {
+        "cpu/cpu": {
+          "arithmetic_stall_ticks": 17800,
+          "branches": 115656,
+          "control_stall_ticks": 837970,
+          "data_stall_ticks": 2728600,
+          "discarded_fetches": 63721,
+          "dtlb_hits": 187112,
+          "dtlb_invalidations": 35,
+          "dtlb_misses": 52,
+          "fetch_stall_ticks": 6050,
+          "instruction_sync_completed": 34,
+          "instruction_sync_ticks": 340,
+          "instruction_syncs": 34,
+          "itlb_hits": 758565,
+          "itlb_invalidations": 35,
+          "itlb_misses": 90,
+          "load_use_stall_ticks": 169280,
+          "ptw_1g_leaves": 0,
+          "ptw_2m_leaves": 0,
+          "ptw_4k_leaves": 111,
+          "ptw_ad_updates": 3,
+          "ptw_cas_retries": 0,
+          "ptw_pte_reads": 419,
+          "ptw_stale": 4,
+          "ptw_started": 142,
+          "ptw_ticks": 4260,
+          "redirects": 20980,
+          "wfi_wait_ticks": 9894100,
+          "wfi_wakeups": 3
+        },
+        "interconnect/bus": {
+          "accepted": 953285,
+          "forward_ticks": 0,
+          "forwarded": 953285,
+          "rejected": 5455,
+          "request_bytes": 537004,
+          "response_bytes": 3577573,
+          "responses": 953285,
+          "retries": 5455,
+          "round_trip_ticks": 9588430
+        },
+        "target/clint.input": {
+          "accepted": 10,
+          "completed": 10,
+          "completion_latency_ticks": 200,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 200
+        },
+        "target/finisher.input": {
+          "accepted": 0,
+          "completed": 0,
+          "completion_latency_ticks": 0,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 0
+        },
+        "target/plic.input": {
+          "accepted": 15,
+          "completed": 15,
+          "completion_latency_ticks": 300,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 300
+        },
+        "target/ram.input": {
+          "accepted": 953182,
+          "completed": 953182,
+          "completion_latency_ticks": 9586370,
+          "rejected": 5455,
+          "retries": 5455,
+          "service_ticks": 9531820
+        },
+        "target/uart.input": {
+          "accepted": 78,
+          "completed": 78,
+          "completion_latency_ticks": 1560,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 1560
+        },
+        "transactions": {
+          "accepted": 953285,
+          "atomic_rmw": 1504,
+          "fetches": 763582,
+          "load_reserved": 207,
+          "reads": 95487,
+          "rejected": 5455,
+          "reservation_write_invalidations": 0,
+          "retries": 5455,
+          "store_conditional_failure": 72,
+          "store_conditional_success": 207,
+          "writes": 94216
+        }
+      }
+    },
+    {
+      "from": "poweroff_request",
+      "to": "stop",
+      "ticks": 2883710,
+      "retired": 127241,
+      "layers": {
+        "cpu/cpu": {
+          "arithmetic_stall_ticks": 1170130,
+          "branches": 27889,
+          "control_stall_ticks": 56360,
+          "data_stall_ticks": 336340,
+          "discarded_fetches": 4257,
+          "dtlb_hits": 21652,
+          "dtlb_invalidations": 0,
+          "dtlb_misses": 0,
+          "fetch_stall_ticks": 180,
+          "instruction_sync_completed": 0,
+          "instruction_sync_ticks": 0,
+          "instruction_syncs": 0,
+          "itlb_hits": 128272,
+          "itlb_invalidations": 0,
+          "itlb_misses": 0,
+          "load_use_stall_ticks": 79220,
+          "ptw_1g_leaves": 0,
+          "ptw_2m_leaves": 0,
+          "ptw_4k_leaves": 0,
+          "ptw_ad_updates": 0,
+          "ptw_cas_retries": 0,
+          "ptw_pte_reads": 0,
+          "ptw_stale": 0,
+          "ptw_started": 0,
+          "ptw_ticks": 0,
+          "redirects": 1447,
+          "wfi_wait_ticks": 0,
+          "wfi_wakeups": 0
+        },
+        "interconnect/bus": {
+          "accepted": 152838,
+          "forward_ticks": 0,
+          "forwarded": 152838,
+          "rejected": 159,
+          "request_bytes": 27429,
+          "response_bytes": 610757,
+          "responses": 152838,
+          "retries": 159,
+          "round_trip_ticks": 1548650
+        },
+        "target/clint.input": {
+          "accepted": 2,
+          "completed": 2,
+          "completion_latency_ticks": 40,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 40
+        },
+        "target/finisher.input": {
+          "accepted": 2,
+          "completed": 2,
+          "completion_latency_ticks": 40,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 40
+        },
+        "target/plic.input": {
+          "accepted": 3,
+          "completed": 3,
+          "completion_latency_ticks": 60,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 60
+        },
+        "target/ram.input": {
+          "accepted": 150970,
+          "completed": 150970,
+          "completion_latency_ticks": 1511290,
+          "rejected": 159,
+          "retries": 159,
+          "service_ticks": 1509700
+        },
+        "target/uart.input": {
+          "accepted": 1861,
+          "completed": 1861,
+          "completion_latency_ticks": 37220,
+          "rejected": 0,
+          "retries": 0,
+          "service_ticks": 37220
+        },
+        "transactions": {
+          "accepted": 152838,
+          "atomic_rmw": 256,
+          "fetches": 130412,
+          "load_reserved": 263,
+          "reads": 17330,
+          "rejected": 159,
+          "reservation_write_invalidations": 0,
+          "retries": 159,
+          "store_conditional_failure": 2,
+          "store_conditional_success": 262,
+          "writes": 5096
+        }
+      }
+    }
+  ],
+  "boundaries": {
+    "firmware": {
+      "tick": 50,
+      "retired": 1
+    },
+    "payload": {
+      "tick": 302384090,
+      "retired": 28427761
+    },
+    "poweroff_request": {
+      "tick": 876599550,
+      "retired": 65368032
+    },
+    "stop": {
+      "tick": 879483260,
+      "retired": 65495273
+    },
+    "user": {
+      "tick": 857810190,
+      "retired": 64650393
+    }
+  },
+  "suspended_events": 405345933,
+  "awake_events": 405346044
+}

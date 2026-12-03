@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import assert_type
 
 from gem5rs import (
@@ -21,7 +22,9 @@ from gem5rs import (
     InterconnectHandle,
     L1Cache,
     LayerStatistics,
+    LinuxPayload,
     MachineTimer,
+    P6Boot,
     PipelineConfig,
     PipelineStatistics,
     Read,
@@ -32,6 +35,7 @@ from gem5rs import (
     StageStatistics,
     Statistics,
     StopReason,
+    Sv39Config,
     TargetHandle,
     TargetStatistics,
     Tick,
@@ -101,6 +105,8 @@ def assemble(elf: bytes) -> None:
     assert_type(result.region_layers, tuple[LayerStatistics, ...])
     assert_type(result.layers.cpus["cpu"], CpuStatistics)
     assert_type(result.layers.cpus["cpu"].arithmetic_stall_ticks, Tick)
+    assert_type(result.layers.cpus["cpu"].wfi_wait_ticks, Tick)
+    assert_type(result.layers.cpus["cpu"].wfi_wakeups, int)
     pipeline = result.layers.cpus["cpu"].pipeline
     assert_type(pipeline, PipelineStatistics | None)
     if pipeline is not None:
@@ -201,3 +207,16 @@ def cache_array_configuration() -> None:
         data_ports=ports,
         data_latency=Tick(1000),
     )
+
+
+def linux_boot(directory: Path) -> None:
+    config = P6Boot(
+        firmware=directory / "fw_jump.bin",
+        dtb=directory / "platform.dtb",
+        payload=LinuxPayload(directory / "Image", directory / "initramfs.cpio"),
+        ticks=Tick(1000),
+        events=2000,
+        instructions=100,
+        sv39=Sv39Config(walkers=1),
+    )
+    assert_type(config.configuration_json(), str)

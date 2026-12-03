@@ -229,14 +229,14 @@ def check_sweep(destination: Path) -> None:
 
 def check_spike_protocol_evidence() -> None:
     frozen = load_report(ROOT / "tests/baselines/p2/microbench-test.json")
-    difftest = {**record(frozen["difftest"]), "protocol_version": 3}
+    difftest = {**record(frozen["difftest"]), "protocol_version": 4}
     actual = {**frozen, "difftest": difftest}
     assert (
         compare_reports(frozen, actual)
-        == "Spike report protocols: reference v2, actual v3"
+        == "Spike report protocols: reference v2, actual v4"
     )
     changes: dict[str, object] = {
-        "protocol_version": 4,
+        "protocol_version": 99,
         "reference_commit": "different",
         "compared": integer(difftest["compared"]) - 1,
         "passed": False,

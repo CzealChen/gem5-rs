@@ -30,50 +30,96 @@ static void end(std::istream& input) {
   require(!(input >> extra), "extra fields");
 }
 
-class Memory final : public simif_t {
+class Memory final : public simif_t, public memtracer_t {
   struct Span {
     reg_t begin;
     reg_t end;
   };
   std::optional<Span> reservation;
+  std::optional<Span> last_load;
+  std::optional<Span> last_store;
+  struct DeviceAccess {
+    reg_t address;
+    size_t size;
+    bool write;
+    reg_t input;
+    bool used = false;
+  };
+  std::optional<DeviceAccess> io;
+  uint64_t reserved_value = 0;
   size_t conditional_width = 0;
 public:
   reg_t base = 0;
   std::vector<char> ram;
   cfg_t cfg;
   std::map<size_t, processor_t*> harts;
+  bool interested_in_range(uint64_t, uint64_t, access_type type) override { return type != FETCH; }
+  void trace(uint64_t address, size_t size, access_type type) override {
+    if (type == LOAD) last_load = Span{address, address + size};
+    if (type == STORE) last_store = Span{address, address + size};
+    if (type == STORE && reservation && address < reservation->end && reservation->begin < address + size)
+      reservation.reset();
+  }
+  void clean_invalidate(uint64_t, size_t, bool, bool) override {}
+  reg_t physical(bool write, size_t width) const {
+    const auto& span = write ? last_store : last_load;
+    require(span && span->end - span->begin == width, "missing physical reference access");
+    return span->begin;
+  }
+  uint64_t loaded(size_t width) {
+    const reg_t address = physical(false, width);
+    if (io && io->used && !io->write && io->address == address) return io->input;
+    return read(address, width);
+  }
   char* addr_to_mem(reg_t address) override {
     return address >= base && address - base < ram.size() ? ram.data() + address - base : nullptr;
   }
   bool reservable(reg_t address) override {
     if (!addr_to_mem(address)) return false;
     if (conditional_width && (!reservation || address < reservation->begin ||
-                              address + conditional_width > reservation->end))
+                              address + conditional_width > reservation->end ||
+                              read(reservation->begin, reservation->end - reservation->begin) != reserved_value))
       harts.at(0)->get_mmu()->yield_load_reservation();
     return true;
   }
   void begin_instruction(uint64_t instruction) {
+    last_load.reset();
+    last_store.reset();
+    io.reset();
     if ((instruction & MASK_SC_W) == MATCH_SC_W) conditional_width = 4;
     else if ((instruction & MASK_SC_D) == MATCH_SC_D) conditional_width = 8;
     else conditional_width = 0;
   }
-  void end_instruction(uint64_t instruction, const state_t& state, bool trapped) {
+  void end_instruction(uint64_t instruction, bool trapped) {
     const bool conditional = conditional_width != 0;
     conditional_width = 0;
     if (trapped) return;
     if (conditional) reservation.reset();
     if ((instruction & MASK_LR_W) == MATCH_LR_W || (instruction & MASK_LR_D) == MATCH_LR_D) {
-      require(state.log_mem_read.size() == 1, "LR requires one reference read");
-      auto [address, value, size] = state.log_mem_read.front();
-      reservation = Span{address, address + size};
-    }
-    for (auto [address, value, size] : state.log_mem_write) {
-      if (reservation && address < reservation->end && reservation->begin < address + size)
-        reservation.reset();
+      reserved_value = loaded((instruction & MASK_LR_D) == MATCH_LR_D ? 8 : 4);
+      reservation = last_load;
     }
   }
-  bool mmio_load(reg_t, size_t, uint8_t*) override { return false; }
-  bool mmio_store(reg_t, size_t, const uint8_t*) override { return false; }
+  void device_input(std::istream& stream) {
+    const auto address = number(stream);
+    std::string direction;
+    stream >> direction;
+    const auto width = number(stream);
+    require(direction == "read" || direction == "write", "invalid device direction");
+    require(width == 1 || width == 2 || width == 4 || width == 8, "invalid device width");
+    io = DeviceAccess{address, width, direction == "write", direction == "read" ? number(stream) : 0};
+  }
+  bool mmio_load(reg_t address, size_t size, uint8_t* bytes) override {
+    if (!io || io->used || io->write || io->address != address || io->size != size) return false;
+    io->used = true;
+    for (size_t i = 0; i < size; ++i) bytes[i] = io->input >> (i * 8);
+    return true;
+  }
+  bool mmio_store(reg_t address, size_t size, const uint8_t*) override {
+    if (!io || io->used || !io->write || io->address != address || io->size != size) return false;
+    io->used = true;
+    return true;
+  }
   void proc_reset(unsigned) override {}
   const cfg_t& get_cfg() const override { return cfg; }
   const std::map<size_t, processor_t*>& get_harts() const override { return harts; }
@@ -101,7 +147,7 @@ static void machine_state(state_t* state) {
             << ' ' << state->stvec->read() << ' ' << state->csrmap.at(CSR_SSCRATCH)->read()
             << ' ' << state->sepc->read() << ' ' << state->scause->read()
             << ' ' << state->stval->read() << ' ' << state->mcounteren->read()
-            << ' ' << state->scounteren->read();
+            << ' ' << state->scounteren->read() << ' ' << state->satp->read();
 }
 
 static void sync(std::istream& input, state_t* state) {
@@ -117,13 +163,14 @@ static void sync(std::istream& input, state_t* state) {
 int main(int argc, char** argv) {
   try {
     require(argc == 2, "expected the platform ISA");
-    const std::string spike_isa = std::string(argv[1]) + "_za64rs";
+    std::string spike_isa = std::string(argv[1]) + "_za64rs";
     Memory memory;
     std::unique_ptr<processor_t> cpu;
     std::unique_ptr<FILE, decltype(&fclose)> log(fopen("/dev/null", "w"), fclose);
     require(bool(log), "cannot open commit log sink");
     bool started = false;
     bool machine = false;
+    bool sv39 = false;
     uint64_t last_counter_cycle = 0;
     uint64_t cycle_counter = 0;
     std::array<char, 16385> line;
@@ -133,15 +180,17 @@ int main(int argc, char** argv) {
       input >> command;
       if (command == "hello") {
         end(input);
-        std::cout << "hello 3 " << SPIKE_SOURCE_COMMIT << " pc_gpr_mem_msu\n";
+        std::cout << "hello 4 " << SPIKE_SOURCE_COMMIT << " pc_gpr_mem_msu\n";
       } else if (command == "init") {
         require(!cpu, "already initialized");
         std::string isa;
         std::string profile;
         input >> isa >> profile;
         require(isa == argv[1], "unsupported ISA");
-        require(profile == "msu" || profile == "bare", "unsupported privilege profile");
-        machine = profile == "msu";
+        require(profile == "msu" || profile == "bare" || profile == "sv39", "unsupported privilege profile");
+        sv39 = profile == "sv39";
+        machine = profile != "bare";
+        if (sv39) spike_isa += "_svadu";
         memory.base = number(input);
         uint64_t size = number(input);
         require(size && size <= 256 * 1024 * 1024 && !(size % 4096) && !(memory.base % 4096) && memory.base <= UINT64_MAX - size, "invalid RAM layout");
@@ -154,7 +203,13 @@ int main(int argc, char** argv) {
         memory.cfg.mem_layout = {mem_cfg_t(memory.base, size)};
         cpu = std::make_unique<processor_t>(memory.cfg.isa, memory.cfg.priv, &memory.cfg, &memory, 0, false, log.get(), std::cerr);
         memory.harts.emplace(0, cpu.get());
+        if (sv39) {
+          cpu->set_max_vaddr_bits(39);
+          cpu->reset();
+          cpu->get_state()->menvcfg->write(MENVCFG_ADUE);
+        }
         cpu->enable_log_commits();
+        cpu->get_mmu()->register_memtracer(&memory);
         if (machine) {
           auto* state = cpu->get_state();
           state->csrmap.at(CSR_MARCHID) = std::make_shared<const_csr_t>(cpu.get(), CSR_MARCHID, 0);
@@ -222,13 +277,21 @@ int main(int argc, char** argv) {
         auto pc = state->pc;
         const auto instruction = cpu->get_mmu()->load_insn(pc).insn.bits();
         std::cout << "instruction " << pc << ' ' << instruction << '\n';
-      } else if (command == "step" || command == "step-clock") {
+      } else if (command == "step" || command == "step-clock" || command == "step-io") {
         require(bool(cpu), "not initialized");
         started = true;
         auto* state = cpu->get_state();
         uint64_t pc = state->pc;
-        uint64_t instruction = pc >= memory.base && pc - memory.base <= memory.ram.size() - 4 ? memory.read(pc, 4) : 0;
+        uint64_t instruction = 0;
+        if (sv39) {
+          try { instruction = cpu->get_mmu()->load_insn(pc).insn.bits(); }
+          catch (const trap_t&) {}
+        } else if (pc >= memory.base && pc - memory.base <= memory.ram.size() - 4) {
+          instruction = memory.read(pc, 4);
+        }
         const bool timed = command == "step-clock";
+        memory.begin_instruction(instruction);
+        if (command == "step-io") memory.device_input(input);
         uint64_t execute_cycle = 0, commit_cycle = 0;
         const bool counting = !(state->mcountinhibit->read() & MCOUNTINHIBIT_CY);
         if (timed) {
@@ -248,7 +311,6 @@ int main(int argc, char** argv) {
         end(input);
         state->log_reg_write.clear();
         state->log_mem_read.clear(); state->log_mem_write.clear();
-        memory.begin_instruction(instruction);
         cpu->step(1);
         const bool supervisor = state->prv == PRV_S;
         const auto epc = supervisor ? state->sepc : state->mepc;
@@ -261,7 +323,7 @@ int main(int argc, char** argv) {
           last_counter_cycle = commit_cycle;
         }
         const bool trapped = written.contains((epc->address << 4) | 4) && written.contains((cause->address << 4) | 4);
-        memory.end_instruction(instruction, *state, trapped);
+        memory.end_instruction(instruction, trapped);
         if (trapped) {
           std::cout << "fault " << pc << ' ' << instruction << ' ' << cause->read() << ' ' << epc->read() << ' ' << tval->read() << '\n';
         } else {
@@ -280,10 +342,10 @@ int main(int argc, char** argv) {
           std::cout << ' ' << reads.size() + writes.size();
           for (auto [address, ignored, size] : reads) {
             (void)ignored;
-            std::cout << " read " << address << ' ' << unsigned(size) << ' ' << memory.read(address, size);
+            std::cout << " read " << address << ' ' << memory.physical(false, size) << ' ' << unsigned(size) << ' ' << memory.loaded(size);
           }
           for (auto [address, value, size] : writes)
-            std::cout << " write " << address << ' ' << unsigned(size) << ' ' << value;
+            std::cout << " write " << address << ' ' << memory.physical(true, size) << ' ' << unsigned(size) << ' ' << value;
           if (machine) {
             std::cout << " machine";
             machine_state(state);

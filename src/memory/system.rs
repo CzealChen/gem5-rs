@@ -115,6 +115,7 @@ enum Event {
 }
 
 pub struct System<'a> {
+    boot: Option<crate::boot_stats::BootStats>,
     storage: StorageDomain,
     queue: Queue<Event>,
     private: Vec<Box<dyn PrivateComponent + 'a>>,
@@ -136,6 +137,7 @@ pub struct System<'a> {
     ranks: BTreeMap<SourceId, usize>,
     cpu_name: String,
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
+    interrupt_waiters: BTreeSet<SourceId>,
     routes: BTreeMap<u64, Mounted<'a>>,
     transactions: BTreeMap<usize, Transaction>,
     caches: BTreeMap<SourceId, PortCache>,
@@ -187,6 +189,7 @@ impl<'a> System<'a> {
             ranks,
             cpu_name: "cpu".into(),
             sources: BTreeMap::new(),
+            interrupt_waiters: BTreeSet::new(),
             routes: BTreeMap::new(),
             transactions: BTreeMap::new(),
             caches: BTreeMap::new(),
@@ -194,6 +197,7 @@ impl<'a> System<'a> {
             completed_transfers: Vec::new(),
             drain_budget: 1_000_000,
             region_start: None,
+            boot: None,
             region_layers: Vec::new(),
             trace: true,
             next_tx: 0,
@@ -212,6 +216,11 @@ impl<'a> System<'a> {
     /// Response transit time across the board's shared router.
     pub fn with_response_latency(mut self, latency: crate::clock::Tick) -> Self {
         self.response_latency = latency.0;
+        self
+    }
+
+    pub fn with_boot_stats(mut self, stats: crate::boot_stats::BootStats) -> Self {
+        self.boot = Some(stats);
         self
     }
 
@@ -691,6 +700,18 @@ impl<'a> System<'a> {
             if self.stopping.is_some() && events - drain_start >= self.drain_budget {
                 break self.stopping.take().unwrap();
             }
+            if !self.interrupt_waiters.is_empty()
+                && self.stopping.is_none()
+                && let Some((deadline, id)) = self
+                    .interrupt_waiters
+                    .iter()
+                    .filter_map(|id| Some((self.sources[id].next_interrupt_wake(tick)?, *id)))
+                    .min()
+                && self.queue.next_tick().is_none_or(|next| deadline <= next)
+            {
+                self.interrupt_waiters.remove(&id);
+                self.queue.schedule(deadline, SOURCE, Event::Wake(id))?;
+            }
             if self.queue.is_empty() {
                 debug_assert!(self.live.values().all(BTreeMap::is_empty));
                 break StopReason::Idle;
@@ -797,6 +818,11 @@ impl<'a> System<'a> {
             })
             .sum::<usize>();
         let outstanding = buffered + live_other + usize::from(self.instruction_sync.is_some());
+        if let Some(boot) = &self.boot
+            && !matches!(stop, StopReason::Exit(0))
+        {
+            boot.stopped_requests(self.transactions.values());
+        }
         Ok(RunResult {
             failure: self.failure,
             layers,
@@ -853,7 +879,11 @@ impl<'a> System<'a> {
     fn target_slot(&self, base: u64, request: &Request) -> Result<Slot, Fault> {
         let offset = (request.address - base) as usize;
         let route = &self.routes[&base];
-        if matches!(request.operation, Operation::Atomic { .. }) && !route.atomic_memory {
+        if matches!(
+            request.operation,
+            Operation::Atomic { .. } | Operation::CompareExchange { .. } | Operation::PageTableRead
+        ) && !route.atomic_memory
+        {
             return Err(Fault::InvalidMmioAccess);
         }
         let lane = route.target.select_lane(offset, request)?;
@@ -909,6 +939,11 @@ impl<'a> System<'a> {
             .get_mut(&id)
             .unwrap()
             .on_event(self.queue.now(), event);
+        if let Some(boot) = &self.boot
+            && boot.pending()
+        {
+            boot.capture(self.queue.now(), &self.snapshot(self.queue.now()));
+        }
         if let Some((begin, cpu)) = self.sources.get_mut(&id).unwrap().take_roi_boundary() {
             let mut snapshot = self.snapshot(self.queue.now());
             if !cpu.is_empty() {
@@ -967,6 +1002,9 @@ impl<'a> System<'a> {
                             .ok_or("unbound withdrawal output")?
                     };
                     self.withdraw(port, request)?;
+                }
+                SourceAction::WaitForInterrupt => {
+                    self.interrupt_waiters.insert(id);
                 }
                 SourceAction::WakeAt(at) => {
                     if at < self.queue.now() || (at == self.queue.now() && !responding) {

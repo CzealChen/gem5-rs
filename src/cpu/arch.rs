@@ -1,10 +1,14 @@
 use super::*;
 
 pub(crate) struct ArchState {
+    pub(crate) boot: Option<crate::boot_stats::BootStats>,
     pub(crate) machine: Option<crate::machine::Machine>,
     pub(crate) timer: Option<crate::timer::Line>,
     pub(super) timer_interrupts: u64,
-    timer_pending: bool,
+    device_pending: u64,
+    pub(super) waiting_since: Option<u64>,
+    wfi_wait_ticks: u64,
+    wfi_wakeups: u64,
     pub(super) roi_boundary: Option<(bool, crate::memory::Counters)>,
     pub(super) pc: u64,
     pub(super) registers: [u64; 32],
@@ -13,6 +17,7 @@ pub(crate) struct ArchState {
     retain_trace: bool,
     pub(super) fault: Option<Fault>,
     pub(super) experiment: Option<crate::experiment::Experiment>,
+    retirement_budget: Option<u64>,
     pub(super) instruction_limit: bool,
     pub(super) observer: Option<Box<dyn crate::observation::Observer>>,
     pub(super) observation_error: Option<String>,
@@ -23,10 +28,14 @@ impl ArchState {
         let mut registers = [0; 32];
         registers[2] = stack_pointer;
         Self {
+            boot: None,
             machine: None,
             timer: None,
             timer_interrupts: 0,
-            timer_pending: false,
+            device_pending: 0,
+            waiting_since: None,
+            wfi_wait_ticks: 0,
+            wfi_wakeups: 0,
             roi_boundary: None,
             pc: entry,
             registers,
@@ -35,10 +44,23 @@ impl ArchState {
             retain_trace: true,
             fault: None,
             experiment: None,
+            retirement_budget: None,
             instruction_limit: false,
             observer: None,
             observation_error: None,
         }
+    }
+
+    pub(crate) fn with_boot_arguments(mut self, hart: u64, dtb: u64, budget: u64) -> Self {
+        self.registers[10] = hart;
+        self.registers[11] = dtb;
+        self.retirement_budget = Some(budget);
+        self
+    }
+
+    pub(super) fn budget_reached(&self, pending: u64) -> bool {
+        self.retirement_budget
+            .is_some_and(|budget| self.committed.saturating_add(pending) >= budget)
     }
 
     pub(crate) fn with_trace(mut self, retain: bool) -> Self {
@@ -47,6 +69,7 @@ impl ArchState {
     }
 
     pub(crate) fn with_experiment(mut self, experiment: crate::experiment::Experiment) -> Self {
+        self.retirement_budget = Some(experiment.budget());
         self.experiment = Some(experiment);
         self
     }
@@ -61,6 +84,13 @@ impl ArchState {
 
     pub(super) fn report(&self) -> CoreReport<'_> {
         CoreReport {
+            hart: self.boot.as_ref().and(self.machine.as_ref()).map(|m| {
+                crate::boot_stats::HartState {
+                    pc: self.pc,
+                    registers: self.registers,
+                    csrs: m.snapshot(),
+                }
+            }),
             commits: &self.commits,
             committed: self.committed,
             timer_interrupts: self.timer_interrupts,
@@ -89,63 +119,108 @@ impl ArchState {
         }
     }
 
-    pub(super) fn fetch_address(&self, pc: u64) -> Result<u64, riscv::Fault> {
-        let address = riscv::fetch_address(pc)?;
-        if let Some(machine) = &self.machine {
-            machine.check_access(pc, address, 4, riscv::AccessKind::Fetch)?;
-        }
-        Ok(address)
+    pub(super) fn lookup_tick(&self, at: u64, cycle: u64, kind: riscv::AccessKind) -> u64 {
+        let cycles = self
+            .machine
+            .as_ref()
+            .map_or(0, |m| m.translation_cycles(kind));
+        at.saturating_add(cycle.saturating_mul(u64::from(cycles)))
     }
 
-    pub(super) fn check_data(&self, pending: &Pending) -> Result<(), Fault> {
-        let Some(machine) = &self.machine else {
-            return Ok(());
-        };
-        let (address, size, kind) = pending.location();
-        machine
-            .check_access(pending.pc(), address, size, kind)
-            .map_err(|fault| isa_fault(fault, None))?;
-        if let Access::Atomic { kind, .. } = pending.access()
-            && !matches!(
+    pub(super) fn fetch_translation(&mut self, pc: u64, at: u64) -> Translation {
+        if let Err(fault) = riscv::fetch_address(pc) {
+            return Translation::Fault(fault);
+        }
+        self.translate(
+            TranslationRequest {
+                pc,
+                virtual_address: VirtualAddress(pc),
+                size: 4,
+                kind: riscv::AccessKind::Fetch,
+                read_modify_write: false,
+            },
+            at,
+        )
+    }
+
+    pub(super) fn data_translation(&mut self, pending: &Pending, at: u64) -> Translation {
+        let (va, size, kind) = pending.location();
+        let rmw = matches!(pending.access(), Access::Atomic { kind, .. } if !matches!(kind, crate::memory::AtomicKind::LoadReserved | crate::memory::AtomicKind::StoreConditional));
+        self.translate(
+            TranslationRequest {
+                pc: pending.pc(),
+                virtual_address: VirtualAddress(va),
+                size,
                 kind,
-                crate::memory::AtomicKind::LoadReserved
-                    | crate::memory::AtomicKind::StoreConditional
-            )
-            && machine
-                .check_access(pending.pc(), address, size, riscv::AccessKind::Read)
-                .is_err()
-        {
-            return Err(isa_fault(
-                riscv::Fault {
-                    pc: pending.pc(),
-                    reason: riscv::FaultReason::AccessFault(riscv::AccessKind::Write),
-                    address: Some(address),
-                },
-                None,
-            ));
-        }
-        Ok(())
+                read_modify_write: rmw,
+            },
+            at,
+        )
     }
 
-    pub(super) fn timer_level(&self, at: u64) -> bool {
+    fn translate(&mut self, req: TranslationRequest, at: u64) -> Translation {
+        self.machine.as_mut().map_or_else(
+            || Translation::Physical(PhysicalAddress(req.virtual_address.0)),
+            |machine| machine.translate(req, at),
+        )
+    }
+
+    pub(super) fn interrupt_lines(&self, at: u64) -> u64 {
         self.timer
             .as_ref()
-            .is_some_and(|timer| timer.borrow().pending(at))
+            .map_or(0, |timer| timer.borrow().interrupts(at))
     }
 
-    pub(super) fn needs_interrupt_boundary(&self, level: bool) -> bool {
+    pub(super) fn next_interrupt_wake(&self, at: u64, cycle: u64) -> Option<u64> {
+        let machine = self.machine.as_ref()?;
+        let timer = self.timer.as_ref()?.borrow();
+        let tick = if machine.wake_pending(timer.interrupts(at)) {
+            at
+        } else {
+            timer.next_event(at, machine.timer_enabled())?
+        };
+        crate::clock::CpuClock::new(crate::clock::Tick(cycle))?
+            .edge_at_or_after(crate::clock::Tick(tick))
+            .map(|edge| edge.0)
+    }
+
+    pub(super) fn waiting_for_interrupt(&mut self, at: u64) -> bool {
+        if let Some(start) = self.waiting_since
+            && self
+                .machine
+                .as_ref()
+                .is_some_and(|machine| machine.wake_pending(self.interrupt_lines(at)))
+        {
+            self.waiting_since = None;
+            self.wfi_wait_ticks += at - start;
+            self.wfi_wakeups += 1;
+        }
+        self.waiting_since.is_some()
+    }
+
+    pub(super) fn interrupt_counters(&self, at: u64, counts: &mut crate::memory::Counters) {
+        if self.timer.is_some() {
+            counts.insert(
+                "wfi_wait_ticks".into(),
+                self.wfi_wait_ticks + self.waiting_since.map_or(0, |start| at - start),
+            );
+            counts.insert("wfi_wakeups".into(), self.wfi_wakeups);
+        }
+    }
+
+    pub(super) fn needs_interrupt_boundary(&self, level: u64) -> bool {
         self.machine
             .as_ref()
-            .is_some_and(|m| self.timer_pending != level || m.interrupt_eligible(level))
+            .is_some_and(|m| self.device_pending != level || m.interrupt_eligible(level))
     }
 
-    pub(super) fn sample_interrupt(&mut self, level: bool) -> Result<bool, Fault> {
+    pub(super) fn sample_interrupt(&mut self, level: u64) -> Result<bool, Fault> {
         let Some(machine) = &mut self.machine else {
             return Ok(false);
         };
-        self.timer_pending = level;
+        self.device_pending = level;
         if let Some(observer) = &mut self.observer
-            && let Err(reason) = observer.timer_pending(level)
+            && let Err(reason) = observer.timer_pending(level & (1 << 7) != 0)
         {
             self.observation_error = Some(reason.clone());
             return Err(Fault {
@@ -155,7 +230,7 @@ impl ArchState {
                 architectural: None,
             });
         }
-        if let Some(vector) = machine.timer_interrupt(self.pc, level) {
+        if let Some(vector) = machine.sample_interrupt(self.pc, level) {
             let state = machine.snapshot();
             self.timer_interrupts +=
                 u64::from(state.privilege == 3 && state.mcause == ((1 << 63) | 7));
@@ -176,6 +251,9 @@ impl ArchState {
     }
 
     fn enter_vector(&mut self, pc: u64, vector: u64) -> Result<(), Fault> {
+        if let Some(boot) = &self.boot {
+            boot.trapped(pc, vector, self.machine.as_ref().unwrap(), &self.registers);
+        }
         if let Some(observer) = &mut self.observer {
             let trap = crate::observation::Trap {
                 pc,
@@ -200,6 +278,7 @@ impl ArchState {
     pub(super) fn memory_effect(
         &self,
         pending: &Pending,
+        physical: PhysicalAddress,
         result: &ResponseResult,
     ) -> Option<crate::observation::MemoryEffect> {
         self.observer.as_ref()?;
@@ -207,6 +286,7 @@ impl ArchState {
             (Access::Read { address, .. }, ResponseResult::ReadData(data)) => {
                 Some(crate::observation::MemoryEffect {
                     address: *address,
+                    physical_address: physical.0,
                     write: false,
                     data: data.clone(),
                 })
@@ -214,6 +294,7 @@ impl ArchState {
             (Access::Write { address, data }, ResponseResult::WriteAck) => {
                 Some(crate::observation::MemoryEffect {
                     address: *address,
+                    physical_address: physical.0,
                     write: true,
                     data: data.clone(),
                 })
@@ -235,6 +316,7 @@ impl ArchState {
                 }
                 Some(crate::observation::MemoryEffect {
                     address: *address,
+                    physical_address: physical.0,
                     write: stored.is_some(),
                     data: stored.map_or_else(
                         || data.clone(),
@@ -264,6 +346,19 @@ impl ArchState {
             }
             _ => (),
         }
+        if commit.instruction == 0x1050_0073
+            && !self.budget_reached(1)
+            && self
+                .timer
+                .as_ref()
+                .is_some_and(|timer| timer.borrow().simulated())
+            && self
+                .machine
+                .as_ref()
+                .is_some_and(|machine| !machine.wake_pending(self.interrupt_lines(at)))
+        {
+            self.waiting_since = Some(at);
+        }
         self.committed = self.committed.checked_add(1).ok_or_else(|| Fault {
             reason: "commit count overflow".into(),
             pc: commit.pc,
@@ -271,6 +366,13 @@ impl ArchState {
             architectural: None,
         })?;
         commit.apply(&mut self.pc, &mut self.registers);
+        if let Some(boot) = &self.boot {
+            boot.retired(
+                commit.pc,
+                commit.instruction,
+                self.machine.as_ref().unwrap().mode(),
+            );
+        }
         if self.retain_trace {
             self.commits.push(Commit {
                 at,

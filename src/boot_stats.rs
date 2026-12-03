@@ -1,0 +1,221 @@
+use crate::{
+    machine::{Machine, Privilege},
+    memory::Layers,
+};
+use serde::Serialize;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+};
+
+#[derive(Clone, Serialize)]
+struct Boundary {
+    tick: u64,
+    retired: u64,
+    layers: Layers,
+}
+
+#[derive(Clone, Serialize)]
+struct Trap {
+    pc: u64,
+    handler: u64,
+    from: Privilege,
+    to: Privilege,
+    cause: u64,
+    tval: u64,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct HartState {
+    pub pc: u64,
+    pub registers: [u64; 32],
+    pub csrs: crate::machine::Snapshot,
+}
+
+#[derive(Clone, Serialize)]
+struct InFlight {
+    source: usize,
+    id: u64,
+    address: u64,
+    state: crate::memory::TransactionState,
+}
+
+#[derive(Clone, Serialize)]
+pub struct BootReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stopped_hart: Option<HartState>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    in_flight: Vec<InFlight>,
+    milestones: BTreeMap<&'static str, Boundary>,
+    retired: BTreeMap<Privilege, u64>,
+    traps: BTreeMap<Privilege, BTreeMap<u64, u64>>,
+    returns: u64,
+    csr: u64,
+    csr_serialization_ticks: u64,
+    wfi: u64,
+    recent_instructions: VecDeque<(u64, u32)>,
+    recent_traps: VecDeque<Trap>,
+}
+
+struct State {
+    report: BootReport,
+    entries: [u64; 2],
+    next: usize,
+    total: u64,
+    mode: Privilege,
+    pending: Option<&'static str>,
+}
+
+#[derive(Clone)]
+pub struct BootStats(Rc<RefCell<State>>);
+
+impl BootStats {
+    pub fn new(firmware: u64, payload: u64) -> Self {
+        Self(Rc::new(RefCell::new(State {
+            report: BootReport {
+                stopped_hart: None,
+                in_flight: Vec::new(),
+                milestones: BTreeMap::new(),
+                retired: [Privilege::Machine, Privilege::Supervisor, Privilege::User]
+                    .map(|mode| (mode, 0))
+                    .into(),
+                traps: BTreeMap::new(),
+                returns: 0,
+                csr: 0,
+                csr_serialization_ticks: 0,
+                wfi: 0,
+                recent_instructions: VecDeque::with_capacity(16),
+                recent_traps: VecDeque::with_capacity(8),
+            },
+            entries: [firmware, payload],
+            next: 0,
+            total: 0,
+            mode: Privilege::Machine,
+            pending: None,
+        })))
+    }
+
+    pub fn retired(&self, pc: u64, word: u32, next_mode: Privilege) {
+        let mut state = self.0.borrow_mut();
+        let mode = state.mode;
+        let mark = match (state.next, mode) {
+            (0, Privilege::Machine) if pc == state.entries[0] => Some("firmware"),
+            (1, Privilege::Supervisor) if pc == state.entries[1] => Some("payload"),
+            (2, Privilege::User) => Some("user"),
+            _ => None,
+        };
+        if let Some(name) = mark {
+            state.pending = Some(name);
+            state.next += 1;
+        }
+        state.mode = next_mode;
+        state.total += 1;
+        *state.report.retired.get_mut(&mode).unwrap() += 1;
+        match word {
+            0x30200073 | 0x10200073 => state.report.returns += 1,
+            0x10500073 => state.report.wfi += 1,
+            _ if word & 0x7f == 0x73 && word & 0x7000 != 0 => state.report.csr += 1,
+            _ => {}
+        }
+        let recent = &mut state.report.recent_instructions;
+        if recent.len() == 16 {
+            recent.pop_front();
+        }
+        recent.push_back((pc, word));
+    }
+
+    pub(crate) fn trapped(&self, pc: u64, handler: u64, machine: &Machine, regs: &[u64; 32]) {
+        let mut state = self.0.borrow_mut();
+        let from = state.mode;
+        let to = machine.mode();
+        let snapshot = machine.snapshot();
+        let (cause, tval) = if to == Privilege::Supervisor {
+            (snapshot.scause, snapshot.stval)
+        } else {
+            (snapshot.mcause, snapshot.mtval)
+        };
+        *state
+            .report
+            .traps
+            .entry(from)
+            .or_default()
+            .entry(cause)
+            .or_default() += 1;
+        if state.next == 3
+            && from == Privilege::User
+            && cause == 8
+            && regs[17] == 142
+            && regs[12] == 0x4321fedc
+        {
+            state.pending = Some("poweroff_request");
+            state.next += 1;
+        }
+        let recent = &mut state.report.recent_traps;
+        if recent.len() == 8 {
+            recent.pop_front();
+        }
+        recent.push_back(Trap {
+            pc,
+            handler,
+            from,
+            to,
+            cause,
+            tval,
+        });
+        state.mode = to;
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.0.borrow().pending.is_some()
+    }
+
+    pub(crate) fn stalled_csr(&self, ticks: u64) {
+        self.0.borrow_mut().report.csr_serialization_ticks += ticks;
+    }
+
+    pub fn capture(&self, tick: u64, layers: &Layers) {
+        let mut state = self.0.borrow_mut();
+        if let Some(name) = state.pending.take() {
+            let retired = state.total;
+            state.report.milestones.insert(
+                name,
+                Boundary {
+                    tick,
+                    retired,
+                    layers: layers.clone(),
+                },
+            );
+        }
+    }
+
+    pub fn finish(&self, tick: u64, layers: &Layers) -> BootReport {
+        let state = self.0.borrow();
+        let mut report = state.report.clone();
+        report.milestones.insert(
+            "stop",
+            Boundary {
+                tick,
+                retired: state.total,
+                layers: layers.clone(),
+            },
+        );
+        report
+    }
+
+    pub(crate) fn stopped_requests<'a>(
+        &self,
+        requests: impl Iterator<Item = &'a crate::memory::Transaction>,
+    ) {
+        self.0.borrow_mut().report.in_flight = requests
+            .filter(|r| r.withdrawn_at.is_none() && r.delivered_at.is_none())
+            .take(16)
+            .map(|r| InFlight {
+                source: r.request.source,
+                id: r.request.id,
+                address: r.request.address,
+                state: r.state(),
+            })
+            .collect();
+    }
+}

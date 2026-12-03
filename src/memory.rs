@@ -14,6 +14,7 @@ pub type SourceId = usize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    PageTableRead,
     Fetch {
         size: usize,
     },
@@ -28,6 +29,10 @@ pub enum Operation {
         width: AtomicWidth,
         operand: u64,
     },
+    CompareExchange {
+        expected: u64,
+        replacement: u64,
+    },
 }
 
 impl Operation {
@@ -36,22 +41,23 @@ impl Operation {
             Self::Fetch { size } | Self::Read { size } => *size,
             Self::Write { data } => data.len(),
             Self::Atomic { width, .. } => width.bytes(),
+            Self::PageTableRead | Self::CompareExchange { .. } => 8,
         }
     }
 
     fn carries_write_data(&self) -> bool {
         match self {
-            Self::Write { .. } => true,
+            Self::Write { .. } | Self::CompareExchange { .. } => true,
             Self::Atomic { kind, .. } => *kind != AtomicKind::LoadReserved,
-            Self::Fetch { .. } | Self::Read { .. } => false,
+            Self::Fetch { .. } | Self::Read { .. } | Self::PageTableRead => false,
         }
     }
 
     fn payload_bytes(&self) -> u64 {
-        if self.carries_write_data() {
-            self.size() as u64
-        } else {
-            0
+        match self {
+            Self::CompareExchange { .. } => 16,
+            _ if self.carries_write_data() => self.size() as u64,
+            _ => 0,
         }
     }
 }
@@ -113,6 +119,7 @@ pub enum SourceAction {
         operation: Operation,
     },
     WakeAt(u64),
+    WaitForInterrupt,
     Withdraw {
         id: u64,
         output: usize,
@@ -123,6 +130,9 @@ pub enum SourceAction {
 
 /// A request producer driven by its timers and transaction responses.
 pub trait Source {
+    fn next_interrupt_wake(&self, _at: u64) -> Option<u64> {
+        None
+    }
     fn buffered_byte(&self, _address: u64) -> Option<u8> {
         None
     }
@@ -157,6 +167,9 @@ pub trait Source {
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+        (**self).next_interrupt_wake(at)
+    }
     fn buffered_byte(&self, address: u64) -> Option<u8> {
         (**self).buffered_byte(address)
     }
@@ -325,11 +338,14 @@ impl TransactionStats {
         match operation {
             Operation::Fetch { .. } => self.fetches += 1,
             Operation::Read { .. }
+            | Operation::PageTableRead
             | Operation::Atomic {
                 kind: AtomicKind::LoadReserved,
                 ..
             } => self.reads += 1,
-            Operation::Write { .. } | Operation::Atomic { .. } => self.writes += 1,
+            Operation::Write { .. }
+            | Operation::Atomic { .. }
+            | Operation::CompareExchange { .. } => self.writes += 1,
         }
     }
 }

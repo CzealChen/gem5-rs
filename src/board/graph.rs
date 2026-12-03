@@ -58,6 +58,12 @@ enum Model {
         difftest: Option<crate::difftest::Config>,
         #[serde(default)]
         machine_mode: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sv39: Option<crate::machine::Sv39Config>,
+    },
+    #[serde(skip)]
+    PlatformDevice {
+        device: crate::devices::Kind,
     },
     FixedRam {
         #[serde(default)]
@@ -160,16 +166,19 @@ pub(super) struct Requestor {
 
 pub(super) enum Source {
     Traffic(Vec<Scheduled>),
-    Core {
-        five_stage: bool,
-        pipeline_config: crate::cpu::PipelineConfig,
-        image: elf::Image,
-        stack_pointer: u64,
-        cycle: u64,
-        experiment: Option<crate::experiment::Config>,
-        difftest: Option<crate::difftest::Config>,
-        machine_mode: bool,
-    },
+    Core(Box<Core>),
+}
+
+pub(super) struct Core {
+    pub five_stage: bool,
+    pub pipeline_config: crate::cpu::PipelineConfig,
+    pub image: elf::Image,
+    pub stack_pointer: u64,
+    pub cycle: u64,
+    pub experiment: Option<crate::experiment::Config>,
+    pub difftest: Option<crate::difftest::Config>,
+    pub machine_mode: bool,
+    pub sv39: Option<crate::machine::Sv39Config>,
 }
 
 #[derive(Clone)]
@@ -187,6 +196,9 @@ pub(super) struct Mount {
 }
 
 pub(super) enum MountTarget {
+    PlatformDevice {
+        device: crate::devices::Kind,
+    },
     Timer {
         base: u64,
         clock: crate::timer::ClockConfig,
@@ -352,6 +364,13 @@ impl Graph {
     }
 
     pub fn plan(&self) -> Result<Plan, ConfigError> {
+        self.plan_with_image(None)
+    }
+
+    pub(super) fn plan_with_image(
+        &self,
+        mut boot_image: Option<elf::Image>,
+    ) -> Result<Plan, ConfigError> {
         self.check_interrupts()?;
         let mut outgoing = BTreeMap::new();
         let mut incoming = BTreeMap::new();
@@ -460,8 +479,15 @@ impl Graph {
         for &id in &ordered {
             sender_limits[id] = match &self.nodes[id].model {
                 Model::Core {
-                    pipeline_config, ..
-                } => pipeline_config.request_window().get(),
+                    five_stage,
+                    pipeline_config,
+                    sv39,
+                    ..
+                } if *five_stage => pipeline_config
+                    .request_window()
+                    .get()
+                    .saturating_add(sv39.map_or(0, |cfg| cfg.walkers.get())),
+                Model::Core { .. } => 1,
                 Model::Traffic { operations } => operations.len(),
                 Model::Cache { config } => {
                     cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
@@ -692,6 +718,7 @@ impl Graph {
                         stack_bytes,
                         difftest,
                         machine_mode,
+                        sv39,
                         five_stage,
                         pipeline_config,
                     } => {
@@ -713,14 +740,18 @@ impl Graph {
                                 "{label}: cycle must be positive"
                             )));
                         }
-                        Source::Core {
+                        if sv39.is_some() && !machine_mode {
+                            return Err(ConfigError::from("Sv39 requires machine_mode"));
+                        }
+                        Source::Core(Box::new(Core {
+                            sv39: *sv39,
                             five_stage: *five_stage,
                             pipeline_config: *pipeline_config,
-                            image: image(elf, *stack_pointer, *stack_bytes, &routes)
+                            image: if let Some(image) = boot_image.take() { image } else { image(elf, *stack_pointer, *stack_bytes, &routes)
                                 .map_err(Box::new)
                                 .with_context(|_| ContextSnafu {
                                     location: label.clone(),
-                                })?,
+                                })? },
                             machine_mode: *machine_mode,
                             stack_pointer: *stack_pointer,
                             cycle: *cycle,
@@ -731,7 +762,7 @@ impl Graph {
                                 .clone()
                                 .map(crate::difftest::Config::validate)
                                 .transpose()?,
-                        }
+                        }))
                     }
                     _ => unreachable!(),
                 };
@@ -1097,6 +1128,14 @@ impl Node {
                 label,
             });
         }
+        if let Model::PlatformDevice { device } = self.model {
+            let (address, _) = window.ok_or("platform device requires an address window")?;
+            return Ok(Mount {
+                target: MountTarget::PlatformDevice { device },
+                range: address_range(address.start, address.size_bytes)?,
+                label,
+            });
+        }
         let (base, size, target) = match self.model {
             Model::FixedRam {
                 bandwidth,
@@ -1241,3 +1280,5 @@ fn image(
         location: ram.label.clone(),
     })
 }
+
+mod p6;

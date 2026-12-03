@@ -162,6 +162,7 @@ def _node(model: _Model) -> dict[str, object]:
                     else {}
                 ),
                 "machine_mode": machine_mode,
+                "sv39": asdict(model.sv39) if model.sv39 is not None else None,
                 "elf": list(elf),
                 "stack_pointer": stack_pointer,
                 "cycle": cycle,

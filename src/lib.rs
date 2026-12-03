@@ -1,7 +1,9 @@
 pub mod board;
+pub mod boot_stats;
 pub mod clock;
 pub mod console;
 pub mod cpu;
+pub mod devices;
 pub mod difftest;
 pub mod elf;
 pub mod experiment;

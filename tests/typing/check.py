@@ -71,6 +71,7 @@ def main() -> None:
                 f"Expected diagnostics on lines {list(expected)}:\n{run.stdout}{run.stderr}"
             )
 
+        source = source.replace("ticks=Address(3)", "ticks=Tick(3)")
         source = source.replace("period=Address(1000)", "period=Tick(1000)")
         source = source.replace(
             "issue_interval=Address(1000)", "issue_interval=Tick(1000)"

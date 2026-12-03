@@ -12,6 +12,7 @@ pub enum FaultReason {
     Breakpoint,
     Misaligned(AccessKind),
     AccessFault(AccessKind),
+    PageFault(AccessKind),
     ResponseMismatch(AccessKind),
 }
 
@@ -174,6 +175,7 @@ impl Decoded {
             self.operation,
             riscv_isa::Instruction::FENCE { .. } | riscv_isa::Instruction::FENCE_I
         ) || self.word & 0x707f == 0x000f
+            || self.word & 0xfe00_7fff == 0x1200_0073
     }
 
     pub(crate) fn branch_taken(&self, [lhs, rhs]: [u64; 2]) -> Option<bool> {

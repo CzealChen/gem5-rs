@@ -417,8 +417,9 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
             let kind = match expected.request.operation {
                 Operation::Fetch { .. } => "fetch",
                 Operation::Read { .. } => "read",
+                Operation::PageTableRead => "page_table_read",
                 Operation::Write { .. } => "write",
-                Operation::Atomic { .. } => "atomic",
+                Operation::Atomic { .. } | Operation::CompareExchange { .. } => "atomic",
             };
             assert_eq!(actual["kind"], kind);
             match &expected.result {

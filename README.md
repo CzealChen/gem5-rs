@@ -58,4 +58,10 @@ AM 命令默认不限制指令数、事件数和仿真时间；需要限额时�
 `--instruction-budget`、`--event-budget` 或 `--tick-budget`。OS 示例使用显式
 指令预算验收进展，不加预算会持续运行。
 
-OpenSBI 与 Linux 的[分阶段验收入口](docs/p6_plan.md#阶段验收入口)包含 QEMU 参考启动，以及在阻塞核和五级核上运行的特权态与 RV64M/A 探针。
+五级核可以从 OpenSBI 冷启动 Linux，运行 BusyBox 和 initramfs 自检，并通过 SBI 关机：
+
+```sh
+devenv --profile p6 shell -- just check-p6-linux
+```
+
+[五级核启动与交互终端](docs/p6_results.md)给出串口操作和实测结果。[P6 分阶段验收入口](docs/p6_plan.md#阶段验收入口)列出 QEMU 参考启动、两种核的 Spike 差分、设备及时序回归。

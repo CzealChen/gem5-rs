@@ -100,7 +100,7 @@ MicroBench JSON。使用 devenv shell -- python -m tools.am_benchmark --difftest
     devenv shell -- python tools/check_p2_baseline.py tests/baselines/p2/microbench-test.json target/am-results/acceptance.json
 
 比较器检查全部十项、ELF、配置、事务统计、ROI、console、终止状态和 Spike
-比较记录。冻结 ELF 的 v2 报告与当前 v3 报告保留各自协议号；[比较器](../tools/check_p2_baseline.py)报告两端协议号并逐项核对其余差分字段，包括 Spike 参考提交、比较次数与成功标记。协议扩展见 [Spike 对照](../tools/spike/README.md)。宿主用时仅作溯源。wall 定时器只验进展。
+比较记录。冻结 ELF 的报告保留生成时的协议号。[比较器](../tools/check_p2_baseline.py)报告两端协议号并逐项核对其余差分字段，包括 Spike 参考提交、比较次数与成功标记。协议扩展见 [Spike 对照](../tools/spike/README.md)。宿主用时仅作溯源。wall 定时器只验进展。
 
 ### 机器态与定时器
 

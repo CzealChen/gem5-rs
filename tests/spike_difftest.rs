@@ -38,6 +38,7 @@ fn ordinary(pc: u64, word: u32, regs: &mut [u64; 32], ram: &mut [u8]) -> Retirem
                     ram[(*address - BASE) as usize..(*address - BASE) as usize + size].to_vec();
                 memory = Some(MemoryEffect {
                     address: *address,
+                    physical_address: *address,
                     write: false,
                     data: data.clone(),
                 });
@@ -48,6 +49,7 @@ fn ordinary(pc: u64, word: u32, regs: &mut [u64; 32], ram: &mut [u8]) -> Retirem
                     .copy_from_slice(data);
                 memory = Some(MemoryEffect {
                     address: *address,
+                    physical_address: *address,
                     write: true,
                     data: data.clone(),
                 });
@@ -293,6 +295,7 @@ fn console_and_legacy_exit_are_decoded_before_sync() {
             registers: regs,
             memory: Some(MemoryEffect {
                 address: 4096,
+                physical_address: 4096,
                 write: true,
                 data: if legacy {
                     65u64.to_le_bytes().to_vec()
@@ -352,13 +355,10 @@ fn console_and_legacy_exit_are_decoded_before_sync() {
         .retired(&ordinary(BASE, words[0], &mut regs, &mut ram))
         .unwrap();
     let mut store = ordinary(BASE + 4, words[1], &mut regs, &mut ram);
-    store.memory.as_mut().unwrap().address = 4096;
-    assert!(
-        driver
-            .retired(&store)
-            .unwrap_err()
-            .contains("address/width/data disagree")
-    );
+    let effect = store.memory.as_mut().unwrap();
+    effect.address = 4096;
+    effect.physical_address = 4096;
+    assert!(driver.retired(&store).unwrap_err().contains("memory DUT="));
 }
 
 #[test]
@@ -499,6 +499,12 @@ impl Observer for MachineObserver {
         {
             match self.corrupt {
                 Some("mmio_address") => memory.address += 8,
+                Some("ram_physical") if memory.physical_address >= BASE => {
+                    memory.physical_address += 8;
+                }
+                Some("mmio_physical") if memory.physical_address == 4096 => {
+                    memory.physical_address += 8;
+                }
                 Some("mmio_width") => {
                     memory.data.truncate(4);
                 }
@@ -528,6 +534,7 @@ impl Observer for MachineObserver {
 fn machine_run(
     words: &[u32],
     timer: bool,
+    sv39: bool,
     corrupt: Option<&'static str>,
 ) -> Result<gem5rs::difftest::Statistics, String> {
     use gem5rs::{cpu::BlockingCore, experiment, memory, timer as clock};
@@ -539,6 +546,7 @@ fn machine_run(
         &image,
         Platform {
             machine_mode: true,
+            sv39,
             timers: if timer { vec![4096] } else { vec![] },
             ..Default::default()
         },
@@ -556,6 +564,9 @@ fn machine_run(
             driver: driver.clone(),
             corrupt,
         });
+    if sv39 {
+        cpu = cpu.with_sv39(Default::default());
+    }
     let mut bus = memory::System::new(vec![0]).unwrap();
     bus.add_route(memory::Route {
         base: BASE,
@@ -630,12 +641,12 @@ fn machine_csrs_synchronous_traps_and_mret_are_independently_compared() {
         csr(0x341, 0, 21, 1),
         0x30200073,
     ]);
-    let stats = machine_run(&words, false, None).unwrap();
+    let stats = machine_run(&words, false, false, None).unwrap();
     assert_eq!(stats.traps, 1);
     assert!(stats.csr_compared > 10);
     for corrupt in ["csr", "mepc", "mstatus", "csr_after_m5"] {
         assert!(
-            machine_run(&words, false, Some(corrupt))
+            machine_run(&words, false, false, Some(corrupt))
                 .unwrap_err()
                 .contains("difference")
         );
@@ -670,7 +681,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
         0x0041b423,
         0x30200073,
     ]);
-    let stats = machine_run(&words, true, None).unwrap();
+    let stats = machine_run(&words, true, false, None).unwrap();
     assert_eq!(stats.interrupts, 1);
     assert_eq!(stats.synced_mmio, 3);
     for corrupt in [
@@ -681,16 +692,61 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
         "csr_after_mmio",
     ] {
         assert!(
-            machine_run(&words, true, Some(corrupt))
+            machine_run(&words, true, false, Some(corrupt))
                 .unwrap_err()
                 .contains("difference")
         );
     }
     assert!(
-        machine_run(&words, true, Some("irq"))
+        machine_run(&words, true, false, Some("irq"))
             .unwrap_err()
             .contains("trap")
     );
+}
+
+#[test]
+#[ignore = "run devenv shell -- just check-spike"]
+fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
+    let words = [
+        0x0200006f,
+        0,
+        0xcf,
+        0,
+        0x200000cf,
+        0,
+        0,
+        0,
+        0xfff00093,
+        csr(0x3b0, 0, 1, 1),
+        0x01f00093,
+        csr(0x3a0, 0, 1, 1),
+        0x00000117,
+        0x00c15113,
+        0x00100093,
+        0x03f09093,
+        0x00116133,
+        csr(0x180, 0, 2, 1),
+        0x00100093,
+        0x00b09093,
+        csr(0x300, 0, 1, 1),
+        0x00000297,
+        0x01028293,
+        csr(0x341, 0, 5, 1),
+        0x30200073,
+        0x400010b7,
+        0x0000b303,
+        0xfff00393,
+        0x0070b423,
+        0x0080b303,
+        0x0002a403,
+        m5::Operation::Exit.instruction(),
+    ];
+    let stats = machine_run(&words, true, true, None).unwrap();
+    assert_eq!((stats.synced_mmio, stats.traps), (3, 0));
+    for corruption in ["ram_physical", "mmio_physical"] {
+        let error = machine_run(&words, true, true, Some(corruption)).unwrap_err();
+        assert!(error.contains("first difference"), "{error}");
+    }
 }
 
 #[test]

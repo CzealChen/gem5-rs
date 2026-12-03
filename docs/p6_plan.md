@@ -10,15 +10,21 @@
 
 ## 阶段验收入口
 
+五级核 Linux 的交互命令和时序数据见[实测记录](p6_results.md)。
+
 | 阶段 | 复现命令 | 实现与验收依据 |
 | --- | --- | --- |
 | P6.0 参考启动 | `devenv --profile p6 shell -- just check-p6-boot` | [参考环境、镜像摘要与启动记录](p6_reference.md) |
 | P6.1 两种核模型的共享特权态 | `devenv shell -- just check-p6-privilege` | [共享特权状态](../src/machine.rs)、[PMP](../src/machine/pmp.rs)、[特权探针](../workloads/p6_privilege.S)、[计数器与权限测试](../src/machine/privilege_tests.rs) |
 | P6.2 乘除与原子访存 | `devenv shell -- just check-p6-ma` | [RV64M](../src/riscv/multiply.rs)、[原子操作与保留状态](../src/memory/atomic.rs)、[M/A 探针](../workloads/p6_ma.S)、[并发、故障与失效测试](../tests/memory_transactions/atomic.rs) |
+| P6.3 固件与标准设备 | `devenv --profile p6 shell -- just check-p6-platform` | [板级装配与镜像放置](../src/board/p6.rs)、[设备模型](../src/devices.rs)、[独立 S 态载荷](../workloads/p6/supervisor.S) |
+| P6.4 Sv39 | `devenv shell -- just check-p6-sv39` | [翻译、TLB 与页表遍历](../src/machine/sv39.rs)、[五级核翻译事务](../src/cpu/pipeline/translation.rs)、[特权与翻译探针](../workloads/p6_sv39.S) |
+| P6.5 Linux 与用户态 | `devenv --profile p6 shell -- just check-p6-linux` | [五级核启动入口](../src/bin/p6-boot.rs)、[具名 Python 启动配置](../python/gem5rs/_p6.py)、[自检与串口往返验收](../tools/p6_system.py) |
+| P6.6 时序与性能 | `devenv --profile p6 shell -- just check-p6-performance` | [启动统计](../src/boot_stats.rs)、[重复启动与挂起对照](../tools/p6_system.py)、[冻结 train 复跑](../tools/check-p6-train.sh) |
 
 [两核差分入口](../tests/e2e/p6_core.py)分别在无缓存和 L1 配置执行，两种配置中的五级核都开启 store buffer。[五级核定向测试](../src/cpu/pipeline/performance_tests.rs)验证可配置的乘除延迟。
 
-P6.2 的原子访问使用单 hart 的数据端口，按完整访存屏障排序。多个写源共用可写缓存路径或直接访问同一 RAM 时共享该数据视图。跨独立私有缓存的一致性属于后续多核平台范围。P6.3 的交付物是仿真器上的 OpenSBI 和独立 S 态载荷。
+P6 的原子访问使用单 hart 的数据端口，按完整访存屏障排序。多个写源共用可写缓存路径或直接访问同一 RAM 时共享该数据视图。跨独立私有缓存的一致性属于后续多核平台范围。
 
 ## 首个可验收平台
 

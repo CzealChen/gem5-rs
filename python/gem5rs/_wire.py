@@ -5,14 +5,21 @@ from typing import Literal, get_args
 from ._types import (
     AccessKind,
     Address,
+    AddressRange,
+    BootBoundary,
+    BootRequest,
+    BootStatistics,
+    BootTrap,
     CacheStatistics,
     Commit,
     CommitSlotName,
     ConsoleByte,
     CpuStatistics,
+    CsrSnapshot,
     CycleHistogram,
     DifftestStatistics,
     Fault,
+    HartSnapshot,
     InterconnectCounters,
     InterconnectStatistics,
     LayerStatistics,
@@ -20,6 +27,7 @@ from ._types import (
     OccupancyBucket,
     OperandStatistics,
     PipelineStatistics,
+    Privilege,
     Region,
     RegisterWrite,
     RunFailure,
@@ -31,6 +39,7 @@ from ._types import (
     Tick,
     Transaction,
     TransactionState,
+    TranslationStatistics,
 )
 
 
@@ -355,7 +364,28 @@ def _layers(value: object) -> LayerStatistics:
                 stats["instruction_syncs"],
                 stats["instruction_sync_completed"],
                 Tick(stats["instruction_sync_ticks"]),
+                Tick(stats.get("wfi_wait_ticks", 0)),
+                stats.get("wfi_wakeups", 0),
                 _pipeline(stats),
+                TranslationStatistics(
+                    stats["itlb_hits"],
+                    stats["itlb_misses"],
+                    stats["itlb_invalidations"],
+                    stats["dtlb_hits"],
+                    stats["dtlb_misses"],
+                    stats["dtlb_invalidations"],
+                    stats["ptw_started"],
+                    stats["ptw_pte_reads"],
+                    stats["ptw_4k_leaves"],
+                    stats["ptw_2m_leaves"],
+                    stats["ptw_1g_leaves"],
+                    stats["ptw_ad_updates"],
+                    stats["ptw_cas_retries"],
+                    stats["ptw_stale"],
+                    Tick(stats["ptw_ticks"]),
+                )
+                if "ptw_started" in stats
+                else None,
             )
         elif kind == "cache":
             layers.caches[name] = _cache(raw_stats)
@@ -377,6 +407,70 @@ def _layers(value: object) -> LayerStatistics:
     return layers
 
 
+def _boot(value: object) -> BootStatistics | None:
+    if value is None:
+        return None
+    boot = _record(value)
+    milestones: dict[str, BootBoundary] = {}
+    for name, raw in _record(boot["milestones"]).items():
+        boundary = _record(raw)
+        milestones[_text(name)] = BootBoundary(
+            Tick(_uint(boundary["tick"])),
+            _uint(boundary["retired"]),
+            _layers(boundary["layers"]),
+        )
+    recent_traps = tuple(
+        BootTrap(
+            Address(_uint(t["pc"])),
+            Address(_uint(t["handler"])),
+            Privilege(_text(t["from"])),
+            Privilege(_text(t["to"])),
+            _uint(t["cause"]),
+            _uint(t["tval"]),
+        )
+        for t in map(_record, _items(boot["recent_traps"]))
+    )
+    stopped_hart = None
+    if (raw_hart := boot.get("stopped_hart")) is not None:
+        hart = _record(raw_hart)
+        registers = tuple(_uint(word) for word in _items(hart["registers"]))
+        if len(registers) != 32:
+            raise ValueError("stopped hart must have 32 integer registers")
+        csrs = CsrSnapshot(
+            **{_text(k): _uint(v) for k, v in _record(hart["csrs"]).items()}
+        )
+        stopped_hart = HartSnapshot(Address(_uint(hart["pc"])), registers, csrs)
+    return BootStatistics(
+        milestones,
+        {Privilege(_text(k)): _uint(v) for k, v in _record(boot["retired"]).items()},
+        {
+            Privilege(_text(k)): {
+                int(_text(cause)): _uint(count) for cause, count in _record(v).items()
+            }
+            for k, v in _record(boot["traps"]).items()
+        },
+        _uint(boot["returns"]),
+        _uint(boot["csr"]),
+        Tick(_uint(boot["csr_serialization_ticks"])),
+        _uint(boot["wfi"]),
+        tuple(
+            (Address(_uint(pc)), _uint(word))
+            for pc, word in map(_items, _items(boot["recent_instructions"]))
+        ),
+        recent_traps,
+        stopped_hart,
+        tuple(
+            BootRequest(
+                _uint(r["source"]),
+                _uint(r["id"]),
+                Address(_uint(r["address"])),
+                TransactionState(_text(r["state"])),
+            )
+            for r in map(_record, _items(boot.get("in_flight", [])))
+        ),
+    )
+
+
 def decode_result(payload: str) -> RunResult:
     decoded: object = json.loads(payload)
     result = _record(decoded)
@@ -384,7 +478,18 @@ def decode_result(payload: str) -> RunResult:
     if not isinstance(drain_complete, bool):
         raise ValueError("drain_complete must be a boolean")
     exit_code = result["exit_code"]
+    archive = result.get("initramfs")
+    initramfs = None
+    if archive is not None:
+        span = _record(archive)
+        start = Address(_uint(span["start"]))
+        end = _uint(span["end"])
+        if end <= start:
+            raise ValueError("invalid initramfs range")
+        initramfs = AddressRange(start, end - start)
     return RunResult(
+        boot=_boot(result.get("boot")),
+        initramfs=initramfs,
         stop_reason=StopReason(_text(result["stop_reason"])),
         drain_complete=drain_complete,
         failure=_failure(result["failure"]),
