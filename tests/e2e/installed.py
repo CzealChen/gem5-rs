@@ -25,14 +25,14 @@ def main() -> None:
     assert {
         "BlockingCore",
         "FiveStageCore",
+        "CoreHandle",
         "Interconnect",
         "LayerStatistics",
         "CpuStatistics",
         "TargetStatistics",
     } <= set(gem5rs.__all__)
     assert all(
-        not hasattr(gem5rs, name)
-        for name in ("Rv64Core", "Router", "CoreHandle", "RouterHandle")
+        not hasattr(gem5rs, name) for name in ("Rv64Core", "Router", "RouterHandle")
     )
     for cls in (gem5rs.ConfigurationError, gem5rs.SimulationError):
         assert cls.__module__ == "gem5rs._native", cls.__module__

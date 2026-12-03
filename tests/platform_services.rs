@@ -258,6 +258,7 @@ fn console_rejects_read_fetch_wide_and_nonregister_accesses() {
                 offset,
                 &Request {
                     source: 0,
+                    initiator: Some(0),
                     id: 0,
                     address: 4096 + offset as u64,
                     operation

@@ -57,3 +57,5 @@ python -m tools.am_benchmark --workload thread-os --instruction-budget 6000000 -
 AM 命令默认不限制指令数、事件数和仿真时间；需要限额时显式传入
 `--instruction-budget`、`--event-budget` 或 `--tick-budget`。OS 示例使用显式
 指令预算验收进展，不加预算会持续运行。
+
+OpenSBI 与 Linux 的[分阶段验收入口](docs/p6_plan.md#阶段验收入口)包含 QEMU 参考启动，以及在阻塞核和五级核上运行的特权态与 RV64M/A 探针。

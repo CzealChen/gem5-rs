@@ -1,14 +1,45 @@
-//! Opt-in M-only trap execution (RV64I + Zicsr, optional machine timer).
-//! Semantics: RISC-V privileged specification, Machine-Level ISA, sections
-//! Machine Status/Trap Setup/Trap Handling and Trap-Return Instructions.
-//! https://docs.riscv.org/reference/isa/priv/machine.html
 use crate::riscv::{AccessKind, Commit, Fault, FaultReason};
 
-const MIE: u64 = 1 << 3;
-const MPIE: u64 = 1 << 7;
-const MPP: u64 = 3 << 11;
+mod pmp;
+#[cfg(test)]
+mod privilege_tests;
 
-/// Architectural M-mode state checked independently by reference execution.
+const SIE: u64 = 1 << 1;
+const MIE: u64 = 1 << 3;
+const SPIE: u64 = 1 << 5;
+const MPIE: u64 = 1 << 7;
+const SPP: u64 = 1 << 8;
+const MPP: u64 = 3 << 11;
+const FS: u64 = 3 << 13;
+const MPRV: u64 = 1 << 17;
+const TW: u64 = 1 << 21;
+const TSR: u64 = 1 << 22;
+const UXL64: u64 = 2 << 32;
+const SXL64: u64 = 2 << 34;
+const SD: u64 = 1 << 63;
+const SSTATUS: u64 = SIE | SPIE | SPP | FS;
+const MSTATUS: u64 = SSTATUS | MIE | MPIE | MPP | MPRV | TW | TSR;
+const S_INTERRUPTS: u64 = (1 << 1) | (1 << 5) | (1 << 9);
+const M_INTERRUPTS: u64 = (1 << 3) | (1 << 7) | (1 << 11);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Privilege {
+    User = 0,
+    Supervisor = 1,
+    Machine = 3,
+}
+
+impl Privilege {
+    fn from_mpp(status: u64) -> Self {
+        match (status & MPP) >> 11 {
+            1 => Self::Supervisor,
+            3 => Self::Machine,
+            _ => Self::User,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub privilege: u64,
@@ -20,157 +51,474 @@ pub struct Snapshot {
     pub mepc: u64,
     pub mcause: u64,
     pub mtval: u64,
+    pub medeleg: u64,
+    pub mideleg: u64,
+    pub stvec: u64,
+    pub sscratch: u64,
+    pub sepc: u64,
+    pub scause: u64,
+    pub stval: u64,
+    pub mcounteren: u64,
+    pub scounteren: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CounterValues {
+    pub cycle: u64,
+    pub time: u64,
+    pub instret: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ClockSample {
+    pub execute_cycle: u64,
+    pub execute_time: u64,
+    pub commit_cycle: u64,
+}
+
+#[derive(Debug)]
+enum Counter {
+    Running(u64),
+    Inhibited(u64),
+}
+
+impl Counter {
+    fn value(&self, source: u64) -> u64 {
+        match self {
+            Self::Running(offset) => source.wrapping_add(*offset),
+            Self::Inhibited(value) => *value,
+        }
+    }
+
+    fn set(&mut self, value: u64, source: u64, inhibited: bool) {
+        *self = if inhibited {
+            Self::Inhibited(value)
+        } else {
+            Self::Running(value.wrapping_sub(source))
+        };
+    }
+
+    fn inhibited(&self) -> bool {
+        matches!(self, Self::Inhibited(_))
+    }
+}
+
+#[derive(Debug, Default)]
+struct TrapBank {
+    vector: u64,
+    scratch: u64,
+    epc: u64,
+    cause: u64,
+    tval: u64,
+}
+
+impl TrapBank {
+    fn enter(&mut self, pc: u64, cause: u64, tval: u64) -> u64 {
+        self.epc = pc & !3;
+        self.cause = cause;
+        self.tval = tval;
+        let base = self.vector & !3;
+        if self.vector & 1 != 0 && cause >> 63 != 0 {
+            base.wrapping_add(cause.wrapping_mul(4))
+        } else {
+            base
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Change {
+    None,
+    WriteCsr { address: u32, value: u64 },
+    Return(Privilege),
+}
+
+#[derive(Debug)]
+pub struct PrivilegedEffect(Change);
+
+impl PrivilegedEffect {
+    pub fn refetch(&self) -> bool {
+        matches!(
+            self.0,
+            Change::Return(_)
+                | Change::WriteCsr {
+                    address: 0x180 | 0x3a0 | 0x3a2 | 0x3b0..=0x3bf,
+                    ..
+                }
+        )
+    }
+}
+
+#[derive(Debug)]
+pub struct PrivilegedCommit {
+    pub commit: Commit,
+    pub effect: PrivilegedEffect,
+    clock: Option<(u64, u64)>,
+}
+
+impl PrivilegedCommit {
+    pub(crate) fn commit(
+        self,
+        machine: &mut Machine,
+        counters: CounterValues,
+    ) -> (Commit, Option<ClockSample>) {
+        machine.apply(self.effect, counters);
+        let clock = self.clock.map(|(execute_cycle, execute_time)| ClockSample {
+            execute_cycle,
+            execute_time,
+            commit_cycle: counters.cycle,
+        });
+        (self.commit, clock)
+    }
 }
 
 #[derive(Debug)]
 pub struct Machine {
-    mstatus: u64,
+    mode: Privilege,
+    status: u64,
     mie: u64,
+    software_pending: u64,
     timer_pending: bool,
-    mtvec: u64,
-    mscratch: u64,
-    mepc: u64,
-    mcause: u64,
-    mtval: u64,
+    machine: TrapBank,
+    supervisor: TrapBank,
+    medeleg: u64,
+    mideleg: u64,
+    mcounteren: u64,
+    scounteren: u64,
+    cycle: Counter,
+    instret: Counter,
+    pmp: pmp::Pmp,
 }
 
 impl Default for Machine {
     fn default() -> Self {
         Self {
-            mstatus: MPP,
+            mode: Privilege::Machine,
+            status: MPP,
             mie: 0,
+            software_pending: 0,
             timer_pending: false,
-            mtvec: 0,
-            mscratch: 0,
-            mepc: 0,
-            mcause: 0,
-            mtval: 0,
+            machine: TrapBank::default(),
+            supervisor: TrapBank::default(),
+            medeleg: 0,
+            mideleg: 0,
+            mcounteren: 0,
+            scounteren: 0,
+            cycle: Counter::Running(0),
+            instret: Counter::Running(0),
+            pmp: pmp::Pmp::default(),
         }
     }
 }
 
 impl Machine {
+    fn mstatus(&self) -> u64 {
+        self.status | SXL64 | UXL64 | if self.status & FS == FS { SD } else { 0 }
+    }
+
+    fn mip(&self) -> u64 {
+        self.software_pending | (u64::from(self.timer_pending) << 7)
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            privilege: 3,
-            mstatus: self.mstatus,
+            privilege: self.mode as u64,
+            mstatus: self.mstatus(),
             mie: self.mie,
-            mip: u64::from(self.timer_pending) << 7,
-            mtvec: self.mtvec,
-            mscratch: self.mscratch,
-            mepc: self.mepc,
-            mcause: self.mcause,
-            mtval: self.mtval,
+            mip: self.mip(),
+            mtvec: self.machine.vector,
+            mscratch: self.machine.scratch,
+            mepc: self.machine.epc,
+            mcause: self.machine.cause,
+            mtval: self.machine.tval,
+            medeleg: self.medeleg,
+            mideleg: self.mideleg,
+            stvec: self.supervisor.vector,
+            sscratch: self.supervisor.scratch,
+            sepc: self.supervisor.epc,
+            scause: self.supervisor.cause,
+            stval: self.supervisor.tval,
+            mcounteren: self.mcounteren,
+            scounteren: self.scounteren,
         }
     }
 
-    fn read(&self, csr: u32) -> Option<u64> {
+    pub fn check_access(
+        &self,
+        pc: u64,
+        address: u64,
+        size: usize,
+        kind: AccessKind,
+    ) -> Result<(), Fault> {
+        let mode = if self.status & MPRV != 0 && kind != AccessKind::Fetch {
+            Privilege::from_mpp(self.status)
+        } else {
+            self.mode
+        };
+        if self.pmp.permits(mode, kind, address, size) {
+            Ok(())
+        } else {
+            Err(Fault {
+                pc,
+                reason: FaultReason::AccessFault(kind),
+                address: Some(address),
+            })
+        }
+    }
+
+    fn read(&self, csr: u32, counters: CounterValues) -> Option<u64> {
+        if (self.mode as u32) < (csr >> 8) & 3 {
+            return None;
+        }
+        if (0xc00..=0xc02).contains(&csr) {
+            let bit = 1 << (csr - 0xc00);
+            if (self.mode < Privilege::Machine && self.mcounteren & bit == 0)
+                || (self.mode == Privilege::User && self.scounteren & bit == 0)
+            {
+                return None;
+            }
+        }
         Some(match csr {
-            0x300 => self.mstatus,
-            0x301 => (2 << 62) | (1 << 8), // RV64I; only M privilege exists.
+            0x100 => self.mstatus() & (SSTATUS | UXL64 | SD),
+            0x104 => self.mie & self.mideleg,
+            0x105 => self.supervisor.vector,
+            0x106 => self.scounteren,
+            0x10a | 0x30a => 0,
+            0x140 => self.supervisor.scratch,
+            0x141 => self.supervisor.epc,
+            0x142 => self.supervisor.cause,
+            0x143 => self.supervisor.tval,
+            0x144 => self.mip() & self.mideleg,
+            0x180 => 0,
+            0x300 => self.mstatus(),
+            0x301 => crate::riscv::isa::misa(),
+            0x302 => self.medeleg,
+            0x303 => self.mideleg,
             0x304 => self.mie,
-            0x344 => u64::from(self.timer_pending) << 7,
-            0x305 => self.mtvec,
-            0x340 => self.mscratch,
-            0x341 => self.mepc,
-            0x342 => self.mcause,
-            0x343 => self.mtval,
-            0xf14 => 0, // single hart
-            _ => return None,
+            0x305 => self.machine.vector,
+            0x306 => self.mcounteren,
+            0x320 => u64::from(self.cycle.inhibited()) | (u64::from(self.instret.inhibited()) << 2),
+            0x340 => self.machine.scratch,
+            0x341 => self.machine.epc,
+            0x342 => self.machine.cause,
+            0x343 => self.machine.tval,
+            0x344 => self.mip(),
+            0xb00 | 0xc00 => self.cycle.value(counters.cycle),
+            0xc01 => counters.time,
+            0xb02 | 0xc02 => self.instret.value(counters.instret),
+            0xf11..=0xf15 => 0,
+            _ => return self.pmp.read(csr),
         })
     }
 
-    fn write(&mut self, csr: u32, value: u64) -> bool {
-        match csr {
-            0x300 => self.mstatus = (value & (MIE | MPIE)) | MPP,
-            0x301 => {} // WARL fixed ISA
-            0x304 => self.mie = value & (1 << 7),
-            0x344 => {}                       // MTIP is a read-only hardware level.
-            0x305 => self.mtvec = value & !3, // direct mode only
-            0x340 => self.mscratch = value,
-            0x341 => self.mepc = value & !3, // IALIGN=32
-            0x342 => self.mcause = value,
-            0x343 => self.mtval = value,
-            _ => return false,
-        }
-        true
-    }
-
-    /// CSR/mret only; other instructions go to the RV64I executor.
-    pub fn execute(
-        &mut self,
+    pub fn prepare(
+        &self,
         pc: u64,
         instruction: u32,
         registers: &[u64; 32],
-    ) -> Option<Result<Commit, Fault>> {
+        counters: CounterValues,
+    ) -> Option<Result<PrivilegedCommit, Fault>> {
+        if instruction & 0x7f != 0x73 {
+            return None;
+        }
+        let illegal = || {
+            Some(Err(Fault {
+                pc,
+                reason: FaultReason::IllegalInstruction(instruction),
+                address: None,
+            }))
+        };
         let mut commit = Commit {
             pc,
             instruction,
             next_pc: pc.wrapping_add(4),
             register_write: None,
         };
-        if instruction == 0x3020_0073 {
-            commit.next_pc = self.mepc;
-            self.mstatus = MPP | MPIE | ((self.mstatus & MPIE) >> 4);
-            return Some(Ok(commit));
-        }
-        let op = (instruction >> 12) & 7;
-        if instruction & 0x7f != 0x73 || !matches!(op, 1 | 2 | 3 | 5 | 6 | 7) {
-            return None;
-        }
-        let illegal = || {
-            Err(Fault {
-                pc,
-                reason: FaultReason::IllegalInstruction(instruction),
-                address: None,
-            })
-        };
-        let csr = instruction >> 20;
-        let Some(old) = self.read(csr) else {
-            return Some(illegal());
-        };
-        let rs1 = ((instruction >> 15) & 31) as usize;
-        let rd = ((instruction >> 7) & 31) as usize;
-        let operand = if op & 4 != 0 {
-            rs1 as u64
-        } else if rs1 == 0 {
-            0
-        } else {
-            registers[rs1]
-        };
-        let writes = op & 3 == 1 || rs1 != 0;
-        if writes {
-            let value = match op & 3 {
-                1 => operand,
-                2 => old | operand,
-                _ => old & !operand,
-            };
-            if !self.write(csr, value) {
-                return Some(illegal());
+        let effect = match instruction {
+            0x3020_0073 if self.mode == Privilege::Machine => {
+                commit.next_pc = self.machine.epc;
+                Change::Return(Privilege::Machine)
             }
-        }
-        if rd != 0 {
-            commit.register_write = Some((rd, old));
-        }
-        Some(Ok(commit))
+            0x1020_0073
+                if self.mode == Privilege::Machine
+                    || (self.mode == Privilege::Supervisor && self.status & TSR == 0) =>
+            {
+                commit.next_pc = self.supervisor.epc;
+                Change::Return(Privilege::Supervisor)
+            }
+            0x1050_0073
+                if self.mode == Privilege::Machine
+                    || (self.mode == Privilege::Supervisor && self.status & TW == 0) =>
+            {
+                Change::None
+            }
+            0x0000_0073 | 0x0010_0073 => return None,
+            _ => {
+                let op = instruction >> 12 & 7;
+                if !matches!(op, 1 | 2 | 3 | 5 | 6 | 7) {
+                    return illegal();
+                }
+                let csr = instruction >> 20;
+                let Some(old) = self.read(csr, counters) else {
+                    return illegal();
+                };
+                let rs1 = ((instruction >> 15) & 31) as usize;
+                let rd = ((instruction >> 7) & 31) as usize;
+                if rd != 0 {
+                    commit.register_write = Some((rd, old));
+                }
+                if op & 3 == 1 || rs1 != 0 {
+                    if csr >> 10 == 3 {
+                        return illegal();
+                    }
+                    let operand = if op & 4 != 0 || rs1 == 0 {
+                        rs1 as u64
+                    } else {
+                        registers[rs1]
+                    };
+                    let value = match op & 3 {
+                        1 => operand,
+                        2 => old | operand,
+                        _ => old & !operand,
+                    };
+                    Change::WriteCsr {
+                        address: csr,
+                        value,
+                    }
+                } else {
+                    Change::None
+                }
+            }
+        };
+        Some(Ok(PrivilegedCommit {
+            commit,
+            effect: PrivilegedEffect(effect),
+            clock: matches!(instruction >> 20, 0x320 | 0xb00 | 0xc00 | 0xc01)
+                .then_some((counters.cycle, counters.time)),
+        }))
     }
 
-    /// Interrupts retain the next instruction PC; pending is cleared only by
-    /// the timer device, not by entry or software writes to mip.
+    pub fn apply(&mut self, effect: PrivilegedEffect, counters: CounterValues) {
+        match effect.0 {
+            Change::None => (),
+            Change::Return(from) => {
+                let (mode, ie, pie, pp) = match from {
+                    Privilege::Machine => (Privilege::from_mpp(self.status), MIE, MPIE, MPP),
+                    Privilege::Supervisor => (
+                        if self.status & SPP != 0 {
+                            Privilege::Supervisor
+                        } else {
+                            Privilege::User
+                        },
+                        SIE,
+                        SPIE,
+                        SPP,
+                    ),
+                    Privilege::User => unreachable!(),
+                };
+                self.mode = mode;
+                self.status = (self.status & !(pp | ie | pie)) | ((self.status & pie) >> 4) | pie;
+                if mode != Privilege::Machine {
+                    self.status &= !MPRV;
+                }
+            }
+            Change::WriteCsr { address, value } => match address {
+                0x100 => self.status = (self.status & !SSTATUS) | (value & SSTATUS),
+                0x104 => self.mie = (self.mie & !self.mideleg) | (value & self.mideleg),
+                0x105 => self.supervisor.vector = value & !2,
+                0x106 => self.scounteren = value & 7,
+                0x140 => self.supervisor.scratch = value,
+                0x141 => self.supervisor.epc = value & !3,
+                0x142 => self.supervisor.cause = value,
+                0x143 => self.supervisor.tval = value,
+                0x144 => {
+                    let mask = self.mideleg & (1 << 1);
+                    self.software_pending = (self.software_pending & !mask) | (value & mask);
+                }
+                0x10a | 0x180 | 0x301 | 0x30a => (),
+                0x300 => {
+                    self.status =
+                        (value & (MSTATUS & !MPP)) | ((Privilege::from_mpp(value) as u64) << 11)
+                }
+                0x302 => self.medeleg = value & ((1 << 19) | 0x3ff),
+                0x303 => self.mideleg = value & S_INTERRUPTS,
+                0x304 => self.mie = value & (S_INTERRUPTS | M_INTERRUPTS),
+                0x305 => self.machine.vector = value & !2,
+                0x306 => self.mcounteren = value & 7,
+                0x320 => {
+                    self.cycle.set(
+                        self.cycle.value(counters.cycle),
+                        counters.cycle,
+                        value & 1 != 0,
+                    );
+                    let next = counters.instret.wrapping_add(1);
+                    self.instret
+                        .set(self.instret.value(next), next, value & 4 != 0);
+                }
+                0x340 => self.machine.scratch = value,
+                0x341 => self.machine.epc = value & !3,
+                0x342 => self.machine.cause = value,
+                0x343 => self.machine.tval = value,
+                0x344 => self.software_pending = value & S_INTERRUPTS,
+                0xb00 => self
+                    .cycle
+                    .set(value, counters.cycle, self.cycle.inhibited()),
+                0xb02 => self.instret.set(
+                    value,
+                    counters.instret.wrapping_add(1),
+                    self.instret.inhibited(),
+                ),
+                _ => self.pmp.write(address, value),
+            },
+        }
+    }
+
+    fn trap(&mut self, pc: u64, cause: u64, tval: u64, delegated: bool) -> u64 {
+        let old = self.mode;
+        if old != Privilege::Machine && delegated {
+            self.mode = Privilege::Supervisor;
+            self.status = (self.status & !(SPIE | SPP | SIE))
+                | ((self.status & SIE) << 4)
+                | (u64::from(old == Privilege::Supervisor) << 8);
+            self.supervisor.enter(pc, cause, tval)
+        } else {
+            self.mode = Privilege::Machine;
+            self.status = (self.status & !(MPIE | MPP | MIE))
+                | ((self.status & MIE) << 4)
+                | ((old as u64) << 11);
+            self.machine.enter(pc, cause, tval)
+        }
+    }
+
+    fn interrupt(&self, timer_pending: bool) -> Option<(u64, bool)> {
+        let enabled = (self.software_pending | (u64::from(timer_pending) << 7)) & self.mie;
+        let (eligible, delegated) = if enabled & !self.mideleg != 0
+            && (self.mode < Privilege::Machine || self.status & MIE != 0)
+        {
+            (enabled & !self.mideleg, false)
+        } else if self.mode == Privilege::User
+            || (self.mode == Privilege::Supervisor && self.status & SIE != 0)
+        {
+            (enabled & self.mideleg, true)
+        } else {
+            return None;
+        };
+        let cause = [11, 3, 7, 9, 1, 5]
+            .into_iter()
+            .find(|cause| eligible & (1 << cause) != 0)?;
+        Some(((1 << 63) | cause, delegated))
+    }
+
+    pub fn interrupt_eligible(&self, timer_pending: bool) -> bool {
+        self.interrupt(timer_pending).is_some()
+    }
+
     pub fn timer_interrupt(&mut self, pc: u64, pending: bool) -> Option<u64> {
         self.timer_pending = pending;
-        if pending && self.mie & (1 << 7) != 0 && self.mstatus & MIE != 0 {
-            self.mepc = pc;
-            self.mcause = (1 << 63) | 7;
-            self.mtval = 0;
-            self.mstatus = MPP | ((self.mstatus & MIE) << 4);
-            Some(self.mtvec)
-        } else {
-            None
-        }
+        let (cause, delegated) = self.interrupt(pending)?;
+        Some(self.trap(pc, cause, 0, delegated))
     }
 
-    /// Trap entry does not retire the faulting instruction.
     pub fn enter(&mut self, fault: &Fault) -> Option<u64> {
         let (cause, value) = match fault.reason {
             FaultReason::Misaligned(AccessKind::Fetch) => (0, fault.address.unwrap_or(fault.pc)),
@@ -181,114 +529,9 @@ impl Machine {
             FaultReason::AccessFault(AccessKind::Read) => (5, fault.address.unwrap_or(0)),
             FaultReason::Misaligned(AccessKind::Write) => (6, fault.address.unwrap_or(0)),
             FaultReason::AccessFault(AccessKind::Write) => (7, fault.address.unwrap_or(0)),
-            FaultReason::EnvironmentCall => (11, 0),
-            FaultReason::ResponseMismatch(_) => return None, // simulator protocol error
+            FaultReason::EnvironmentCall => (8 + self.mode as u64, 0),
+            FaultReason::ResponseMismatch(_) => return None,
         };
-        self.mepc = fault.pc & !3;
-        self.mcause = cause;
-        self.mtval = value;
-        self.mstatus = MPP | ((self.mstatus & MIE) << 4);
-        Some(self.mtvec)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn csr(
-        machine: &mut Machine,
-        address: u32,
-        op: u32,
-        rd: u32,
-        rs1: u32,
-        value: u64,
-    ) -> Result<Commit, Fault> {
-        let mut regs = [0; 32];
-        regs[rs1 as usize] = value;
-        machine
-            .execute(
-                0x100,
-                address << 20 | rs1 << 15 | op << 12 | rd << 7 | 0x73,
-                &regs,
-            )
-            .unwrap()
-    }
-
-    #[test]
-    fn csr_forms_zero_operands_readonly_and_warl() {
-        let mut m = Machine::default();
-        csr(&mut m, 0x340, 1, 0, 1, 0x88).unwrap();
-        assert_eq!(
-            csr(&mut m, 0x340, 2, 2, 0, 999).unwrap().register_write,
-            Some((2, 0x88))
-        );
-        csr(&mut m, 0x340, 6, 0, 1, 0).unwrap();
-        assert_eq!(m.mscratch, 0x89);
-        csr(&mut m, 0x340, 7, 0, 8, 0).unwrap();
-        assert_eq!(m.mscratch, 0x81);
-        csr(&mut m, 0x340, 3, 0, 1, 0x80).unwrap();
-        assert_eq!(m.mscratch, 1);
-        csr(&mut m, 0x340, 5, 0, 0, 0).unwrap();
-        assert_eq!(m.mscratch, 0);
-        assert!(csr(&mut m, 0xf14, 2, 1, 0, 0).is_ok());
-        assert!(csr(&mut m, 0xf14, 2, 0, 1, 0).is_err());
-        assert!(csr(&mut m, 0xf14, 1, 0, 0, 0).is_err());
-        assert!(csr(&mut m, 0xfff, 2, 1, 0, 0).is_err());
-        csr(&mut m, 0x305, 1, 0, 1, 0x123).unwrap();
-        csr(&mut m, 0x341, 1, 0, 1, 0x987).unwrap();
-        assert_eq!((m.mtvec, m.mepc), (0x120, 0x984));
-    }
-
-    #[test]
-    fn trap_and_return_preserve_interrupt_stack_and_fault_metadata() {
-        let mut m = Machine::default();
-        m.write(0x305, 0x8000_1000);
-        m.write(0x300, MIE);
-        let fault = Fault {
-            pc: 0x8000_2000,
-            reason: FaultReason::EnvironmentCall,
-            address: None,
-        };
-        assert_eq!(m.enter(&fault), Some(0x8000_1000));
-        assert_eq!(
-            (m.mepc, m.mcause, m.mtval, m.mstatus),
-            (fault.pc, 11, 0, MPP | MPIE)
-        );
-        m.write(0x341, fault.pc + 4);
-        let ret = m.execute(0, 0x3020_0073, &[0; 32]).unwrap().unwrap();
-        assert_eq!((ret.next_pc, m.mstatus), (fault.pc + 4, MPP | MPIE | MIE));
-        m.enter(&Fault {
-            reason: FaultReason::IllegalInstruction(0xffff_ffff),
-            ..fault
-        });
-        assert_eq!((m.mcause, m.mtval), (2, 0xffff_ffff));
-        m.enter(&Fault {
-            reason: FaultReason::Misaligned(AccessKind::Write),
-            address: Some(17),
-            ..fault
-        });
-        assert_eq!((m.mcause, m.mtval, m.mstatus), (6, 17, MPP));
-    }
-
-    #[test]
-    fn timer_is_level_triggered_maskable_and_does_not_advance_pc() {
-        let mut m = Machine::default();
-        m.write(0x305, 0x1000);
-        assert_eq!(m.timer_interrupt(0x400, true), None);
-        assert_eq!(m.read(0x344), Some(128));
-        m.write(0x300, MIE);
-        assert_eq!(m.timer_interrupt(0x400, true), None); // MTIE is off
-        m.write(0x304, 128);
-        assert_eq!(m.timer_interrupt(0x400, true), Some(0x1000));
-        assert_eq!((m.mepc, m.mcause, m.mtval), (0x400, (1 << 63) | 7, 0));
-        assert_eq!(m.timer_interrupt(0x1000, true), None); // trap masks MIE
-        m.write(0x344, 0);
-        assert_eq!(m.read(0x344), Some(128)); // software cannot acknowledge MTIP
-        m.execute(0, 0x3020_0073, &[0; 32]).unwrap().unwrap();
-        assert_eq!(m.timer_interrupt(0x400, true), Some(0x1000)); // still pending
-        m.execute(0, 0x3020_0073, &[0; 32]).unwrap().unwrap();
-        assert_eq!(m.timer_interrupt(0x400, false), None); // device acknowledged
-        assert_eq!(m.read(0x344), Some(0));
+        Some(self.trap(fault.pc, cause, value, self.medeleg & (1 << cause) != 0))
     }
 }

@@ -8,19 +8,21 @@
 
 硬件时间继续使用 tick，宿主耗时使用 s。保留 P5 的性能计数和 train 回归；P6 不设无依据的加速倍率，以完整启动、架构正确和可解释时序为准。
 
-## 当前起点
+## 阶段验收入口
 
-| 范围 | 已有基础 | P6 缺口 |
+| 阶段 | 复现命令 | 实现与验收依据 |
 | --- | --- | --- |
-| ISA | [RV64I 解码](../src/riscv/decode.rs)、[执行与 FENCE.I](../src/riscv.rs) | M/A 扩展及完整的特权指令支持 |
-| 特权态 | [M-only CSR、异常与返回](../src/machine.rs)，BlockingCore 已接入 | M/S/U、异常委托、权限检查、五级核精确提交 |
-| 内存 | 缓存、事务、store buffer、[指令同步](../src/memory/system/instructions.rs) | Sv39、TLB、真实页表遍历、原子访问和 PMP |
-| 平台 | [裸机装配](../python/gem5rs/_platform.py)、[定时器](../src/timer.rs)、[ELF 装载](../src/elf.rs) | 标准固件设备、DTB、多镜像装载和启动协议 |
-| 验证 | [Spike 对照](../src/difftest.rs)、[P5 检查](../tools/check-p5.sh) | 特权/MMU/原子差分及 Linux 启动验收 |
+| P6.0 参考启动 | `devenv --profile p6 shell -- just check-p6-boot` | [参考环境、镜像摘要与启动记录](p6_reference.md) |
+| P6.1 两种核模型的共享特权态 | `devenv shell -- just check-p6-privilege` | [共享特权状态](../src/machine.rs)、[PMP](../src/machine/pmp.rs)、[特权探针](../workloads/p6_privilege.S)、[计数器与权限测试](../src/machine/privilege_tests.rs) |
+| P6.2 乘除与原子访存 | `devenv shell -- just check-p6-ma` | [RV64M](../src/riscv/multiply.rs)、[原子操作与保留状态](../src/memory/atomic.rs)、[M/A 探针](../workloads/p6_ma.S)、[并发、故障与失效测试](../tests/memory_transactions/atomic.rs) |
+
+[两核差分入口](../tests/e2e/p6_core.py)分别在无缓存和 L1 配置执行，两种配置中的五级核都开启 store buffer。[五级核定向测试](../src/cpu/pipeline/performance_tests.rs)验证可配置的乘除延迟。
+
+P6.2 的原子访问使用单 hart 的数据端口，按完整访存屏障排序。多个写源共用可写缓存路径或直接访问同一 RAM 时共享该数据视图。跨独立私有缓存的一致性属于后续多核平台范围。P6.3 的交付物是仿真器上的 OpenSBI 和独立 S 态载荷。
 
 ## 首个可验收平台
 
-- 单 hart RV64IMA + Zicsr + Zifencei，M/S/U，Sv39。首版固件、内核及用户态统一采用无压缩、无浮点指令的构建配置；用户态采用 LP64 soft-float。冻结版本后必须检查实际 ISA 需求，不能只依赖编译参数推断兼容性。
+- 单 hart 的[冻结 ISA](../workloads/p6/isa)，M/S/U，Sv39 与硬件 A/D 位更新。首版固件、内核及用户态统一采用无压缩、无浮点指令的构建配置；用户态采用 LP64 soft-float。冻结版本后必须检查实际 ISA 需求，不能只依赖编译参数推断兼容性。
 - 使用上游 OpenSBI generic 平台，优先采用 `FW_JUMP`，由装载器放置固件、Linux Image、DTB 和 initramfs。固件真实执行 SBI；不由宿主拦截 ECALL 伪造 Linux 服务。
 - 设备集合为 NS16550A UART、ACLINT/CLINT 兼容的机器定时器与软件中断、PLIC，以及支持标准驱动的关机设备。具体 compatible、寄存器行为和中断拓扑以冻结版本实际使用的驱动为验收对象。
 - Linux 使用 MMU、单核配置和内置 initramfs，关闭 F/D、C、SMP 及未实现扩展的依赖。用户态采用可复现的最小 BusyBox/自检环境；初始目标无需块设备和网络。

@@ -1,4 +1,5 @@
-use riscv_isa::{Instruction, Target, Xlen, decode_full};
+use crate::memory::AtomicKind;
+use riscv_isa::{Instruction, decode_full};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
@@ -22,6 +23,11 @@ impl Class {
     pub(crate) fn control(self) -> bool {
         matches!(self, Self::Branch | Self::Jal | Self::Jalr)
     }
+}
+
+pub(crate) enum ArithmeticUnit {
+    Multiply,
+    Divide,
 }
 
 pub(crate) struct Decoded {
@@ -49,16 +55,22 @@ impl Decoded {
 
     pub(crate) fn new(word: u32) -> Self {
         use Instruction::*;
-        let operation = decode_full(
-            word,
-            &Target {
-                xlen: Xlen::Rv64,
-                zifencei: true,
-                ..Target::default()
-            },
-        );
+        let operation = decode_full(word, &super::isa::TARGET);
         let (class, sources) = match operation {
-            ADD { rs1, rs2, .. }
+            MUL { rs1, rs2, .. }
+            | MULH { rs1, rs2, .. }
+            | MULHSU { rs1, rs2, .. }
+            | MULHU { rs1, rs2, .. }
+            | MULW { rs1, rs2, .. }
+            | DIV { rs1, rs2, .. }
+            | DIVU { rs1, rs2, .. }
+            | DIVW { rs1, rs2, .. }
+            | DIVUW { rs1, rs2, .. }
+            | REM { rs1, rs2, .. }
+            | REMU { rs1, rs2, .. }
+            | REMW { rs1, rs2, .. }
+            | REMUW { rs1, rs2, .. }
+            | ADD { rs1, rs2, .. }
             | SUB { rs1, rs2, .. }
             | SLL { rs1, rs2, .. }
             | SLT { rs1, rs2, .. }
@@ -105,6 +117,13 @@ impl Decoded {
             | BGEU { rs1, rs2, .. } => (Class::Branch, [Some(rs1 as usize), Some(rs2 as usize)]),
             JALR { rs1, .. } => (Class::Jalr, [Some(rs1 as usize), None]),
             JAL { .. } => (Class::Jal, [None; 2]),
+            _ if operation != UNIMP && word & 0x7f == 0x2f => (
+                Class::Other,
+                [
+                    Some(((word >> 15) & 31) as usize),
+                    Some(((word >> 20) & 31) as usize),
+                ],
+            ),
             _ => (Class::Other, [None; 2]),
         };
         Self {
@@ -113,6 +132,42 @@ impl Decoded {
             class,
             sources,
         }
+    }
+
+    pub(crate) fn arithmetic_unit(&self) -> Option<ArithmeticUnit> {
+        use Instruction::*;
+        match self.operation {
+            MUL { .. } | MULH { .. } | MULHSU { .. } | MULHU { .. } | MULW { .. } => {
+                Some(ArithmeticUnit::Multiply)
+            }
+            DIV { .. }
+            | DIVU { .. }
+            | DIVW { .. }
+            | DIVUW { .. }
+            | REM { .. }
+            | REMU { .. }
+            | REMW { .. }
+            | REMUW { .. } => Some(ArithmeticUnit::Divide),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn atomic_kind(&self) -> Option<AtomicKind> {
+        use Instruction::*;
+        Some(match self.operation {
+            LR_W { .. } | LR_D { .. } => AtomicKind::LoadReserved,
+            SC_W { .. } | SC_D { .. } => AtomicKind::StoreConditional,
+            AMOSWAP_W { .. } | AMOSWAP_D { .. } => AtomicKind::Swap,
+            AMOADD_W { .. } | AMOADD_D { .. } => AtomicKind::Add,
+            AMOXOR_W { .. } | AMOXOR_D { .. } => AtomicKind::Xor,
+            AMOAND_W { .. } | AMOAND_D { .. } => AtomicKind::And,
+            AMOOR_W { .. } | AMOOR_D { .. } => AtomicKind::Or,
+            AMOMIN_W { .. } | AMOMIN_D { .. } => AtomicKind::Min,
+            AMOMAX_W { .. } | AMOMAX_D { .. } => AtomicKind::Max,
+            AMOMINU_W { .. } | AMOMINU_D { .. } => AtomicKind::MinUnsigned,
+            AMOMAXU_W { .. } | AMOMAXU_D { .. } => AtomicKind::MaxUnsigned,
+            _ => return None,
+        })
     }
 
     pub(crate) fn reads(&self, register: usize) -> bool {

@@ -51,22 +51,21 @@ def check_timer_abi(
             cwd=work,
             check=True,
         )
-        probe = run_guest(
-            (work / "build/thread-os-riscv64-gem5rs.elf").read_bytes(),
-            platform,
-            machine_mode=True,
-        )
-        assert probe.stop_reason == StopReason.EXIT and probe.exit_code == 0
-        assert probe.stats.timer_interrupts >= 3
-        compared = run_guest(
-            (work / "build/thread-os-riscv64-gem5rs.elf").read_bytes(),
-            platform,
-            machine_mode=True,
-            difftest=reference,
-        )
-        assert replace(compared, difftest=None) == probe
-        assert compared.difftest is not None and compared.difftest.passed
-        assert compared.difftest.interrupts == probe.stats.timer_interrupts
+        elf = (work / "build/thread-os-riscv64-gem5rs.elf").read_bytes()
+        for five_stage in (False, True):
+            probe = run_guest(elf, platform, machine_mode=True, five_stage=five_stage)
+            assert probe.stop_reason == StopReason.EXIT and probe.exit_code == 0
+            assert probe.stats.timer_interrupts >= 3
+            compared = run_guest(
+                elf,
+                platform,
+                machine_mode=True,
+                five_stage=five_stage,
+                difftest=reference,
+            )
+            assert replace(compared, difftest=None) == probe
+            assert compared.difftest is not None and compared.difftest.passed
+            assert compared.difftest.interrupts == probe.stats.timer_interrupts
         # Same reload count, but 100 Hz gives a long enough host-time quantum
         # for reference IPC; no exact timing/output equality is expected here.
         wall = replace(
@@ -76,7 +75,7 @@ def check_timer_abi(
             timer_interval_us=platform.timer_reload * 10000,
         )
         wall_probe = run_guest(
-            (work / "build/thread-os-riscv64-gem5rs.elf").read_bytes(),
+            elf,
             wall,
             machine_mode=True,
             difftest=reference,

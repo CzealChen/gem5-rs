@@ -83,7 +83,7 @@ impl System<'_> {
         config: cache::Config,
         offer_limit: usize,
     ) -> Result<(), String> {
-        let model = cache::Cache::configured(&config)?;
+        let model = cache::Cache::configured(&config, self.storage.clone())?;
         self.caches.insert(
             port,
             PortCache {
@@ -165,15 +165,14 @@ impl System<'_> {
             cache::Action::Respond(ResponseResult::Fault(fault))
         } else if crosses(req.address + (req.operation.size() - 1) as u64) {
             cache::Action::Respond(ResponseResult::Fault(Fault::CrossesRoute))
-        } else if cached
-            && req.operation.size() > 0
-            && !req.address.is_multiple_of(req.operation.size() as u64)
-        {
-            cache::Action::Respond(ResponseResult::Fault(Fault::Misaligned))
         } else {
-            cache
-                .model
-                .lookup_for(tx, req.address, req.operation.clone(), cached)
+            cache.model.lookup_for(
+                tx,
+                req.initiator,
+                req.address,
+                req.operation.clone(),
+                cached,
+            )
         };
         let delay = if cached { 0 } else { cfg.bypass_latency };
         let progress = action != cache::Action::Blocked;
@@ -230,6 +229,11 @@ impl System<'_> {
                     .ok_or("transaction sequence exhausted")?;
                 let cache = self.caches.get_mut(&port).unwrap();
                 cache.transfers.insert(child, tx);
+                let initiator = if cache.model.bypass == Some(tx) {
+                    self.transactions[&tx].request.initiator
+                } else {
+                    None
+                };
                 let now = self.queue.now();
                 let ready = if cache.model.writing_back(tx) {
                     cache.data_ready(now)?
@@ -247,6 +251,7 @@ impl System<'_> {
                         parent_source: Some(self.transactions[&tx].request.source),
                         request: Request {
                             source: port,
+                            initiator,
                             id: child as u64,
                             address,
                             operation,

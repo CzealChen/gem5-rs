@@ -34,8 +34,8 @@ def assemble() -> None:
     pipeline = board.add(FiveStageCore(b"", Address(4096)))
     board.connect(pipeline.ifetch, pipeline.daccess)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
     board.connect(pipeline.daccess, cache.input)
-    pipeline_mode = board.add(FiveStageCore(b"", Address(4096), machine_mode=True))  # error: Argument "machine_mode" to "FiveStageCore" has incompatible type "Literal[True]"; expected "Literal[False]"  [arg-type]
-    board.connect_interrupt(timer.interrupt, pipeline.timer_interrupt)  # error: "FiveStageCoreHandle" has no attribute "timer_interrupt"  [attr-defined]
+    FiveStageCore(b"", Address(4096), machine_mode="yes")  # error: Argument "machine_mode" to "FiveStageCore" has incompatible type "str"; expected "bool"  [arg-type]
+    board.connect_interrupt(timer.interrupt, pipeline.daccess)  # error: Argument 2 to "connect_interrupt" of "Board" has incompatible type "RequestOut"; expected "InterruptIn"  [arg-type]
 
     shared = board.add(Cache(AddressRange(Address(0), 64)))
     board.connect(up.outputs[0], shared.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]

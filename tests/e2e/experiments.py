@@ -8,7 +8,7 @@ from pathlib import Path
 
 from am import main as check_compiled_guests
 from am_benchmark import ROOT, ModelConfig, cases, interval
-from check_p2_baseline import check_matrix_counts
+from check_p2_baseline import check_matrix_counts, compare_reports, load_report
 from frozen_am import check as check_frozen_guest
 from gem5rs import Tick
 
@@ -52,7 +52,7 @@ def execute(destination: Path, options: list[str]) -> dict[str, Path]:
 
 def check_matrix(destination: Path) -> None:
     fixture = ROOT / "tests/baselines/p2/microbench-test.elf"
-    baseline = read(fixture.with_suffix(".json"))
+    baseline = load_report(fixture.with_suffix(".json"))
     frozen_counts = read(fixture.with_name("matrix.json"))
     budgets = {
         "event_budget": 16_000_000,
@@ -132,9 +132,9 @@ def check_matrix(destination: Path) -> None:
                 {"icache", "dcache"} if label.endswith("-l1") else set()
             )
         if label == "blocking-none":
-            assert {**config, **dict.fromkeys(budgets)} == baseline["configuration"]
-            for key in ("final_tick", "statistics", "regions", "difftest", "console"):
-                assert run[key] == baseline[key], key
+            report = load_report(path)
+            report["configuration"] = {**config, **dict.fromkeys(budgets)}
+            print(compare_reports(baseline, report), flush=True)
 
 
 def check_sweep(destination: Path) -> None:
@@ -227,7 +227,33 @@ def check_sweep(destination: Path) -> None:
     assert interval(0, 10, 0, Tick(10))["cpi"] is None
 
 
+def check_spike_protocol_evidence() -> None:
+    frozen = load_report(ROOT / "tests/baselines/p2/microbench-test.json")
+    difftest = {**record(frozen["difftest"]), "protocol_version": 3}
+    actual = {**frozen, "difftest": difftest}
+    assert (
+        compare_reports(frozen, actual)
+        == "Spike report protocols: reference v2, actual v3"
+    )
+    changes: dict[str, object] = {
+        "protocol_version": 4,
+        "reference_commit": "different",
+        "compared": integer(difftest["compared"]) - 1,
+        "passed": False,
+    }
+    for field, changed in changes.items():
+        try:
+            compare_reports(
+                frozen, {**actual, "difftest": {**difftest, field: changed}}
+            )
+        except ValueError as error:
+            assert ("protocol" if field == "protocol_version" else field) in str(error)
+        else:
+            raise AssertionError(f"baseline accepted changed {field}")
+
+
 def check_suite() -> None:
+    check_spike_protocol_evidence()
     out = ROOT / "target/am-results/m5"
     # The four frozen jobs only read guest artifacts. The compiled-guest suite
     # owns the build directory until it finishes, then the sweep can reuse it.

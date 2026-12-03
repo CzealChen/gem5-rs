@@ -16,6 +16,7 @@ pub struct Retirement {
     /// Present only after a supported enabled service completed successfully.
     pub service: Option<crate::m5::Operation>,
     pub machine: Option<crate::machine::Snapshot>,
+    pub clock: Option<crate::machine::ClockSample>,
 }
 
 #[derive(Clone, Debug)]

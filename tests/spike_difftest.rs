@@ -1,11 +1,11 @@
 //! Real reference tests are opt-in; process-failure tests need no Spike library.
 use gem5rs::{
-    difftest::{Config, Driver, Platform, Reference, SPIKE_COMMIT},
+    difftest::{Config, Driver, PROTOCOL_VERSION, Platform, Reference, SPIKE_COMMIT},
     elf::{Image, Segment},
     experiment::Exit,
     m5,
     observation::{MemoryEffect, Observer, Retirement},
-    riscv::{self, Access, Response, Step},
+    riscv::{self, Access, Response, Step, isa::ISA},
 };
 const BASE: u64 = 0x8000_0000;
 fn config() -> Config {
@@ -53,6 +53,7 @@ fn ordinary(pc: u64, word: u32, regs: &mut [u64; 32], ram: &mut [u8]) -> Retirem
                 });
                 pending.complete(Response::WriteAck).unwrap()
             }
+            Access::Atomic { .. } => panic!("expected an ordinary load or store"),
         },
     };
     let mut next_pc = pc;
@@ -65,6 +66,7 @@ fn ordinary(pc: u64, word: u32, regs: &mut [u64; 32], ram: &mut [u8]) -> Retirem
         memory,
         service: None,
         machine: None,
+        clock: None,
     }
 }
 
@@ -103,6 +105,7 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
                     memory: None,
                     service: Some(service),
                     machine: None,
+                    clock: None,
                 }
             } else {
                 ordinary(pc, word, &mut regs, &mut ram)
@@ -159,6 +162,7 @@ fn injected_alu_branch_store_address_and_data_errors_fail_before_later_sync() {
                     memory: None,
                     service: Some(m5::Operation::Rpns),
                     machine: None,
+                    clock: None,
                 };
                 assert_eq!(driver.retired(&later).unwrap_err(), failure);
                 assert_eq!(
@@ -298,6 +302,7 @@ fn console_and_legacy_exit_are_decoded_before_sync() {
             }),
             service: None,
             machine: None,
+            clock: None,
         };
         driver.retired(&record).unwrap();
         if !legacy {
@@ -312,6 +317,7 @@ fn console_and_legacy_exit_are_decoded_before_sync() {
                 memory: None,
                 service: Some(m5::Operation::Exit),
                 machine: None,
+                clock: None,
             };
             driver.retired(&record).unwrap();
         }
@@ -361,14 +367,14 @@ fn protocol_rejects_bad_isa_sync_and_reports_repeated_traps() {
     let mut reference = Reference::start(&config()).unwrap();
     assert!(
         reference
-            .exchange(state("init rv64im 2147483648 4096", BASE))
+            .exchange(state("init rv64im bare 2147483648 4096", BASE))
             .unwrap_err()
             .contains("unsupported ISA")
     );
     let mut reference = Reference::start(&config()).unwrap();
     assert_eq!(
         reference
-            .exchange(state("init rv64i_zifencei 2147483648 4096", BASE))
+            .exchange(state(&format!("init {ISA} bare {BASE} 4096"), BASE))
             .unwrap(),
         "ok"
     );
@@ -389,10 +395,7 @@ fn protocol_rejects_bad_isa_sync_and_reports_repeated_traps() {
             .contains("invalid PC/x0")
     );
     let mut reference = Reference::start(&config()).unwrap();
-    let bad = format!(
-        "init rv64i_zifencei {BASE} 4096 {BASE} 1{}",
-        " 0".repeat(31)
-    );
+    let bad = format!("init {ISA} bare {BASE} 4096 {BASE} 1{}", " 0".repeat(31));
     assert!(
         reference
             .exchange(bad)
@@ -463,7 +466,7 @@ mod process_failures {
     #[test]
     fn abnormal_exit_after_bye_is_not_success() {
         let script = Script::new(&format!(
-            "read request\nprintf 'hello 2 {SPIKE_COMMIT} rv64i_zicsr_zifencei pc_gpr_mem_machine\\n'\nread request\nprintf 'bye\\n'\nexit 42"
+            "read request\nprintf 'hello {PROTOCOL_VERSION} {SPIKE_COMMIT} pc_gpr_mem_msu\\n'\nread request\nprintf 'bye\\n'\nexit 42"
         ));
         let mut reference = Reference::start(&script.config()).unwrap();
         assert!(reference.finish().unwrap_err().contains("abnormal exit"));
@@ -481,6 +484,10 @@ struct MachineObserver {
 impl Observer for MachineObserver {
     fn retired(&mut self, retirement: &Retirement) -> Result<(), String> {
         let mut record = retirement.clone();
+        if self.corrupt == Some("clock_register") && record.clock.is_some() {
+            let rd = ((record.instruction >> 7) & 31) as usize;
+            record.registers[rd] ^= 1;
+        }
         if self.corrupt == Some("csr")
             || (self.corrupt == Some("csr_after_m5") && record.service.is_some())
             || (self.corrupt == Some("csr_after_mmio") && record.memory.is_some())
@@ -649,6 +656,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
         csr(0x304, 0, 5, 2),
         csr(0x300, 0, 8, 6),
         0x0001b303, // ld x6,mtime
+        csr(0xc01, 6, 0, 2),
         0x06400393, // 100 iterations guarantee deadline crosses
         0xfff38393,
         0xfe039ee3,
@@ -666,6 +674,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
     assert_eq!(stats.interrupts, 1);
     assert_eq!(stats.synced_mmio, 3);
     for corrupt in [
+        "clock_register",
         "mmio_address",
         "mmio_width",
         "mmio_register",
@@ -688,10 +697,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
 #[ignore = "run devenv shell -- just check-spike"]
 fn skipping_exit_cannot_hide_an_eligible_timer_interrupt() {
     let mut reference = Reference::start(&config()).unwrap();
-    let init = format!(
-        "init rv64i_zicsr_zifencei {BASE} 4096 {BASE}{}",
-        " 0".repeat(32)
-    );
+    let init = format!("init {ISA} msu {BASE} 4096 {BASE}{}", " 0".repeat(32));
     assert_eq!(reference.exchange(init).unwrap(), "ok");
     let words = [
         0x08000093,

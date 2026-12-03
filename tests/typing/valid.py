@@ -6,10 +6,10 @@ from gem5rs import (
     ArrayPorts,
     Bandwidth,
     BlockingCore,
-    BlockingCoreHandle,
     Board,
     Cache,
     Commit,
+    CoreHandle,
     CpuStatistics,
     DifftestStatistics,
     DualBankRam,
@@ -22,6 +22,7 @@ from gem5rs import (
     L1Cache,
     LayerStatistics,
     MachineTimer,
+    PipelineConfig,
     PipelineStatistics,
     Read,
     RequestorHandle,
@@ -79,7 +80,7 @@ def assemble(elf: bytes) -> None:
         )
     )
     assert_type(traffic, RequestorHandle)
-    assert_type(core, BlockingCoreHandle)
+    assert_type(core, CoreHandle)
     assert_type(ram, TargetHandle)
     assert_type(exit_port, TargetHandle)
     assert_type(router, InterconnectHandle)
@@ -99,6 +100,7 @@ def assemble(elf: bytes) -> None:
     assert_type(result.commits[0].pc, Address)
     assert_type(result.region_layers, tuple[LayerStatistics, ...])
     assert_type(result.layers.cpus["cpu"], CpuStatistics)
+    assert_type(result.layers.cpus["cpu"].arithmetic_stall_ticks, Tick)
     pipeline = result.layers.cpus["cpu"].pipeline
     assert_type(pipeline, PipelineStatistics | None)
     if pipeline is not None:
@@ -110,9 +112,20 @@ def assemble(elf: bytes) -> None:
     assert_type(result.difftest, DifftestStatistics | None)
 
 
-def timer_assembly(elf: bytes) -> None:
+def timer_assembly(elf: bytes, five_stage: bool) -> None:
     board = Board()
-    core = board.add(BlockingCore(elf, Address(0x80010000), machine_mode=True))
+    model = (
+        FiveStageCore(
+            elf,
+            Address(0x80010000),
+            machine_mode=True,
+            pipeline=PipelineConfig(multiply_cycles=3, divide_cycles=16),
+        )
+        if five_stage
+        else BlockingCore(elf, Address(0x80010000), machine_mode=True)
+    )
+    core = board.add(model)
+    assert_type(core, CoreHandle)
     timer = board.add(
         MachineTimer(Address(0x2000000), SimulatedTimerClock(Tick(1000)), Tick(10))
     )

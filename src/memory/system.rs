@@ -42,6 +42,7 @@ struct Mounted<'a> {
     name: String,
     stats: TargetStats,
     end: u64,
+    atomic_memory: bool,
     target: Box<dyn MemoryTarget + 'a>,
     lanes: Vec<Lane>,
 }
@@ -114,6 +115,7 @@ enum Event {
 }
 
 pub struct System<'a> {
+    storage: StorageDomain,
     queue: Queue<Event>,
     private: Vec<Box<dyn PrivateComponent + 'a>>,
     starts: BTreeMap<String, (u64, usize)>,
@@ -164,6 +166,7 @@ impl<'a> System<'a> {
             }
         }
         Ok(Self {
+            storage: StorageDomain::default(),
             queue: Queue::new(),
             private: Vec::new(),
             starts: BTreeMap::new(),
@@ -264,9 +267,7 @@ impl<'a> System<'a> {
             let record = &self.transactions[&tx];
             let stats = &mut self.arbiters[hop].stats;
             stats.accepted += 1;
-            if let Operation::Write { data } = &record.request.operation {
-                stats.request_bytes += data.len() as u64;
-            }
+            stats.request_bytes += record.request.operation.payload_bytes();
             self.paths.entry(tx).or_default().push(fabric::ReturnPath {
                 hop,
                 entered_at: at,
@@ -280,10 +281,7 @@ impl<'a> System<'a> {
                     .iter()
                     .position(|link| link.range.contains(&record.request.address))
                     .unwrap_or(stage.links.len());
-                let bytes = match &record.request.operation {
-                    Operation::Write { data } => data.len() as u64,
-                    _ => 0,
-                };
+                let bytes = record.request.operation.payload_bytes();
                 let payload = self.payloads.entry(tx).or_default();
                 (start, *payload) = self.transfer_layers[hop]
                     .requests
@@ -505,6 +503,7 @@ impl<'a> System<'a> {
             ));
         }
         let end = self.route_end(base, size)?;
+        let atomic_memory = matches!(target, Target::FixedRam { .. } | Target::BankedRam { .. });
         let target: Box<dyn MemoryTarget + 'a> = match target {
             Target::ExitMmio { .. } => Box::new(ExitRegister {
                 width: size,
@@ -517,13 +516,21 @@ impl<'a> System<'a> {
                     .map_err(|err| err.to_string())?;
                 bytes.resize(size, 0);
                 Box::new(Ram {
+                    domain: self.storage.clone(),
                     bytes,
                     bank_bytes,
                     latency,
                 })
             }
         };
-        self.mount(base, end, &capacities, issue_interval, target);
+        self.mount(
+            base,
+            end,
+            &capacities,
+            issue_interval,
+            target,
+            atomic_memory,
+        );
         for lane in &mut self.routes.get_mut(&base).unwrap().lanes {
             lane.bandwidth = bandwidth;
         }
@@ -544,7 +551,7 @@ impl<'a> System<'a> {
                 "target at {base:#x} needs lanes with positive capacities"
             ));
         }
-        self.mount(base, end, lane_capacities, 0, Box::new(target));
+        self.mount(base, end, lane_capacities, 0, Box::new(target), false);
         Ok(())
     }
 
@@ -568,6 +575,7 @@ impl<'a> System<'a> {
         capacities: &[usize],
         issue_interval: u64,
         target: Box<dyn MemoryTarget + 'a>,
+        atomic_memory: bool,
     ) {
         self.routes.insert(
             base,
@@ -575,6 +583,7 @@ impl<'a> System<'a> {
                 name: format!("{base:#x}"),
                 stats: TargetStats::default(),
                 end,
+                atomic_memory,
                 target,
                 lanes: capacities
                     .iter()
@@ -843,7 +852,11 @@ impl<'a> System<'a> {
 
     fn target_slot(&self, base: u64, request: &Request) -> Result<Slot, Fault> {
         let offset = (request.address - base) as usize;
-        let lane = self.routes[&base].target.select_lane(offset, request)?;
+        let route = &self.routes[&base];
+        if matches!(request.operation, Operation::Atomic { .. }) && !route.atomic_memory {
+            return Err(Fault::InvalidMmioAccess);
+        }
+        let lane = route.target.select_lane(offset, request)?;
         Ok(Slot { base, lane })
     }
 
@@ -863,7 +876,9 @@ impl<'a> System<'a> {
                 layers.insert(format!("cpu/{}", self.cpu_name), counts);
             }
         }
-        layers.insert("transactions".into(), counters(&self.stats));
+        let mut transactions = counters(&self.stats);
+        transactions.extend(counters(&self.storage.counters()));
+        layers.insert("transactions".into(), transactions);
         for cache in self.caches.values() {
             let mut counts = counters(&cache.model.stats);
             if let Some(start) = cache.busy_since {
@@ -1008,6 +1023,7 @@ impl<'a> System<'a> {
         let tx = self.reserve(
             Request {
                 source: port,
+                initiator: Some(id),
                 id: tx,
                 address,
                 operation,
@@ -1321,9 +1337,8 @@ impl<'a> System<'a> {
         {
             self.direct_stats.accepted += 1;
             self.direct_stats.forwarded += 1;
-            if let Operation::Write { data } = &self.transactions[&tx].request.operation {
-                self.direct_stats.request_bytes += data.len() as u64;
-            }
+            self.direct_stats.request_bytes +=
+                self.transactions[&tx].request.operation.payload_bytes();
         }
         if let Ok(slot) = slot {
             let request = &self.transactions[&tx].request;

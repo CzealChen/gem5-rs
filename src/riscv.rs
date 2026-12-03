@@ -1,5 +1,3 @@
-//! RV64I instruction semantics and transaction completions.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessKind {
     Fetch,
@@ -26,8 +24,20 @@ pub struct Fault {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Access {
-    Read { address: u64, size: usize },
-    Write { address: u64, data: Vec<u8> },
+    Atomic {
+        address: u64,
+        kind: crate::memory::AtomicKind,
+        width: crate::memory::AtomicWidth,
+        operand: u64,
+    },
+    Read {
+        address: u64,
+        size: usize,
+    },
+    Write {
+        address: u64,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,9 +80,36 @@ pub struct Pending {
 }
 
 mod decode;
-pub(crate) use decode::{Class, Decoded, ReturnStackAction};
+pub mod isa;
+mod multiply;
+pub(crate) use decode::{ArithmeticUnit, Class, Decoded, ReturnStackAction};
 
 impl Pending {
+    pub(crate) fn pc(&self) -> u64 {
+        self.commit.pc
+    }
+
+    pub(crate) fn location(&self) -> (u64, usize, AccessKind) {
+        match self.access() {
+            Access::Read { address, size } => (*address, *size, AccessKind::Read),
+            Access::Write { address, data } => (*address, data.len(), AccessKind::Write),
+            Access::Atomic {
+                address,
+                kind,
+                width,
+                ..
+            } => (
+                *address,
+                width.bytes(),
+                if *kind == crate::memory::AtomicKind::LoadReserved {
+                    AccessKind::Read
+                } else {
+                    AccessKind::Write
+                },
+            ),
+        }
+    }
+
     pub(crate) fn load_destination(&self) -> Option<usize> {
         (self.load_rd != 0).then_some(self.load_rd)
     }
@@ -82,10 +119,13 @@ impl Pending {
     }
 
     pub fn complete(mut self, response: Response<'_>) -> Result<Commit, Fault> {
-        let (kind, address) = match (&self.access, response) {
-            (Access::Read { size, .. }, Response::ReadData(bytes)) if bytes.len() == *size => {
+        let (address, size, kind) = self.location();
+        match (&self.access, response) {
+            (Access::Read { .. } | Access::Atomic { .. }, Response::ReadData(bytes))
+                if bytes.len() == size =>
+            {
                 let mut data = [0; 8];
-                data[..*size].copy_from_slice(bytes);
+                data[..size].copy_from_slice(bytes);
                 let value = u64::from_le_bytes(data);
                 if self.load_rd != 0 {
                     let value = if self.signed {
@@ -98,9 +138,8 @@ impl Pending {
                 return Ok(self.commit);
             }
             (Access::Write { .. }, Response::WriteAck) => return Ok(self.commit),
-            (Access::Read { address, .. }, _) => (AccessKind::Read, *address),
-            (Access::Write { address, .. }, _) => (AccessKind::Write, *address),
-        };
+            _ => (),
+        }
         Err(response_fault(self.commit.pc, address, kind, response))
     }
 }
@@ -257,6 +296,30 @@ impl Decoded {
             // as normal fences; all prior transactions have completed here.
             UNIMP if instruction & 0x707f == 0x000f => None,
             other => {
+                if let Some(kind) = self.atomic_kind() {
+                    let width = if instruction & 0x1000 == 0 {
+                        crate::memory::AtomicWidth::Word
+                    } else {
+                        crate::memory::AtomicWidth::Double
+                    };
+                    let pending = Pending {
+                        access: Access::Atomic {
+                            address: lhs,
+                            kind,
+                            width,
+                            operand: rhs,
+                        },
+                        commit,
+                        load_rd: ((instruction >> 7) & 31) as usize,
+                        signed: true,
+                    };
+                    check_alignment(pc, lhs, width.bytes(), pending.location().2)?;
+                    return Ok(Step::Memory(pending));
+                }
+                if let Some((rd, value)) = multiply::execute(other, lhs, rhs) {
+                    commit.register_write = (rd != 0).then_some((rd as usize, value));
+                    return Ok(Step::Commit(commit));
+                }
                 let reason = match other {
                     ECALL => FaultReason::EnvironmentCall,
                     EBREAK => FaultReason::Breakpoint,
@@ -676,7 +739,7 @@ mod tests {
         for instruction in [
             0,
             0x0000_0001,
-            0x0220_81b3,
+            0x0420_81b3,
             0x0200_919b,
             0x0010_1173,
             0x3020_0073, // MRET and WFI decode even with privileged=false in 0.3.1.

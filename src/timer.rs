@@ -138,6 +138,7 @@ mod tests {
     fn request(operation: Operation) -> Request {
         Request {
             source: 0,
+            initiator: Some(0),
             id: 0,
             address: 0,
             operation,

@@ -81,6 +81,33 @@ def check_matrix_counts(
         )
 
 
+def spike_evidence(value: object) -> tuple[int, dict[str, object]]:
+    evidence = record(value)
+    version = evidence.pop("protocol_version", None)
+    if type(version) is not int or version not in (2, 3):
+        raise ValueError(f"unsupported P2 Spike report protocol: {version!r}")
+    return version, evidence
+
+
+def compare_reports(reference: dict[str, object], actual: dict[str, object]) -> str:
+    reference_version, expected = spike_evidence(reference["difftest"])
+    actual_version, observed = spike_evidence(actual["difftest"])
+    identity = f"Spike report protocols: reference v{reference_version}, actual v{actual_version}"
+    differences = [
+        key for key in FIELDS if key != "difftest" and actual[key] != reference[key]
+    ]
+    differences.extend(
+        f"difftest.{key}"
+        for key in sorted(expected.keys() | observed.keys())
+        if key not in expected or key not in observed or expected[key] != observed[key]
+    )
+    if differences:
+        raise ValueError(
+            f"P2 baseline mismatch in {', '.join(differences)} ({identity})"
+        )
+    return identity
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
@@ -88,10 +115,11 @@ def main() -> None:
     args = parser.parse_args()
     reference = load_report(args.reference)
     actual = load_report(args.actual)
-    differences = [key for key in FIELDS if actual[key] != reference[key]]
-    if differences:
-        raise SystemExit(f"P2 baseline mismatch in {', '.join(differences)}")
-    print("P2 uncached blocking-core baseline matches")
+    try:
+        identity = compare_reports(reference, actual)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+    print(f"P2 uncached blocking-core baseline matches ({identity})")
 
 
 if __name__ == "__main__":

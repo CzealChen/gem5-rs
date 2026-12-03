@@ -1,0 +1,197 @@
+.section .text.start
+.globl _start
+_start:
+    csrr s3, mstatus
+    li t0, -1
+    csrw mstatus, t0
+    csrr t1, mstatus
+    csrr t1, sstatus
+    csrw mstatus, zero
+    csrr t1, mstatus
+    csrw sstatus, t0
+    csrr t1, sstatus
+    csrr t1, mstatus
+    li t0, 0x2000
+    csrw sstatus, t0
+    csrr t1, mstatus
+    li t0, 0x4000
+    csrw mstatus, t0
+    csrr t1, sstatus
+    csrw sstatus, zero
+    csrr t1, mstatus
+    csrw mstatus, s3
+    csrr t1, mvendorid
+    csrr t1, marchid
+    csrr t1, mimpid
+    csrr t1, mhartid
+    csrr t1, mconfigptr
+    li t0, -1
+    csrw misa, t0
+    csrr t1, misa
+    csrw pmpaddr15, t0
+    csrr t1, pmpaddr15
+    csrw medeleg, t0
+    csrr t1, medeleg
+    csrw medeleg, zero
+    csrw menvcfg, t0
+    csrr t1, menvcfg
+    csrw senvcfg, t0
+    csrr t1, senvcfg
+    li t0, 0x8000000000000123
+    csrw satp, t0
+    csrr t1, satp
+    bnez t1, failed
+    rdcycle s6
+    rdtime s7
+    csrsi mcountinhibit, 1
+    rdcycle t0
+    rdcycle t1
+    bne t0, t1, failed
+    li t0, 37
+    csrw mcycle, t0
+    rdcycle t1
+    bne t0, t1, failed
+    csrci mcountinhibit, 1
+    li t2, 10000
+    rdcycle t1
+    bgeu t0, t1, failed
+    csrrw t3, mcycle, t2
+    rdcycle t4
+    bltu t4, t2, failed
+    la t0, irq_before_fetch
+    csrw mtvec, t0
+    li t0, 0x1808
+    csrc mstatus, t0
+    li t0, 2
+    csrw mie, t0
+    csrw mip, t0
+    csrw mepc, zero
+    mret
+irq_before_fetch:
+    csrr t0, mcause
+    li t1, 0x8000000000000001
+    bne t0, t1, failed
+    csrw mip, zero
+    csrw mie, zero
+    li t0, 7
+    csrw mcounteren, t0
+    csrw scounteren, t0
+    la t0, machine_trap
+    csrw mtvec, t0
+    la t0, supervisor_trap
+    csrw stvec, t0
+    la s0, protected
+    srli t0, s0, 2
+    csrw pmpaddr0, t0
+    li t0, -1
+    csrw pmpaddr1, t0
+    li t0, 0x1f11
+    csrw pmpcfg0, t0
+    li t0, 0x1c4
+    csrw medeleg, t0
+    li t0, 0x1800
+    csrc mstatus, t0
+    li t0, 0x800
+    csrs mstatus, t0
+    la t0, supervisor
+    csrw mepc, t0
+    mret
+supervisor:
+    beq zero, zero, supervisor_path
+    csrw sscratch, s0
+supervisor_path:
+    la t0, user
+    csrw sepc, t0
+    sret
+user:
+    rdcycle t0
+    rdtime t1
+    bgeu s7, t1, failed
+    rdinstret t0
+    rdinstret t1
+    sub t1, t1, t0
+    li t0, 1
+    bne t1, t0, failed
+    li s1, 0
+    li s2, 0
+    beq zero, zero, user_path
+    csrw sscratch, s0
+user_path:
+    csrr t0, mstatus
+    li t0, 42
+    sd t0, 0(s0)
+    li s5, 99
+    amoadd.w.aqrl s5, s5, (s0)
+    sc.w.rl s5, s5, (s0)
+    la s3, writable
+    addi s4, s3, 1
+    amoadd.w s5, s5, (s4)
+    li t0, 99
+    bne s5, t0, failed
+    ld t0, 0(s3)
+    bnez t0, failed
+    ecall
+    li t0, 6
+    bne s1, t0, failed
+    li t0, 1
+    bne s2, t0, failed
+    lw t1, 0(s0)
+    bnez t1, failed
+    li a0, 0
+    j m5_exit
+supervisor_trap:
+    csrr t3, scause
+    li t0, 2
+    beq t3, t0, illegal
+    li t0, 7
+    beq t3, t0, denied
+    li t0, 6
+    beq t3, t0, misaligned
+    li t0, 8
+    bne t3, t0, failed
+    csrr t0, sscratch
+    bnez t0, failed
+    ecall
+    j resume_user
+illegal:
+    bnez s1, failed
+    j resume_user
+denied:
+    li t0, 1
+    bltu s1, t0, failed
+    li t0, 3
+    bltu t0, s1, failed
+    csrr t0, stval
+    bne t0, s0, failed
+    j resume_user
+misaligned:
+    li t0, 4
+    bne s1, t0, failed
+    csrr t0, stval
+    bne t0, s4, failed
+resume_user:
+    addi s1, s1, 1
+    csrr t0, sepc
+    addi t0, t0, 4
+    csrw sepc, t0
+    sret
+machine_trap:
+    csrr t0, mcause
+    li t1, 9
+    bne t0, t1, failed
+    addi s2, s2, 1
+    csrr t0, mepc
+    addi t0, t0, 4
+    csrw mepc, t0
+    mret
+failed:
+    li a0, 0
+    li a1, 1
+    j m5_fail
+
+.section .data
+.balign 8
+protected:
+    .dword 0
+writable:
+    .dword 0

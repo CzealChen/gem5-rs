@@ -1,10 +1,11 @@
-// Versioned RV64I reference process; Spike owns all instruction semantics.
 #include <riscv/processor.h>
+#include <riscv/mmu.h>
 #include <riscv/simif.h>
 #include <array>
 #include <charconv>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -30,6 +31,12 @@ static void end(std::istream& input) {
 }
 
 class Memory final : public simif_t {
+  struct Span {
+    reg_t begin;
+    reg_t end;
+  };
+  std::optional<Span> reservation;
+  size_t conditional_width = 0;
 public:
   reg_t base = 0;
   std::vector<char> ram;
@@ -37,6 +44,33 @@ public:
   std::map<size_t, processor_t*> harts;
   char* addr_to_mem(reg_t address) override {
     return address >= base && address - base < ram.size() ? ram.data() + address - base : nullptr;
+  }
+  bool reservable(reg_t address) override {
+    if (!addr_to_mem(address)) return false;
+    if (conditional_width && (!reservation || address < reservation->begin ||
+                              address + conditional_width > reservation->end))
+      harts.at(0)->get_mmu()->yield_load_reservation();
+    return true;
+  }
+  void begin_instruction(uint64_t instruction) {
+    if ((instruction & MASK_SC_W) == MATCH_SC_W) conditional_width = 4;
+    else if ((instruction & MASK_SC_D) == MATCH_SC_D) conditional_width = 8;
+    else conditional_width = 0;
+  }
+  void end_instruction(uint64_t instruction, const state_t& state, bool trapped) {
+    const bool conditional = conditional_width != 0;
+    conditional_width = 0;
+    if (trapped) return;
+    if (conditional) reservation.reset();
+    if ((instruction & MASK_LR_W) == MATCH_LR_W || (instruction & MASK_LR_D) == MATCH_LR_D) {
+      require(state.log_mem_read.size() == 1, "LR requires one reference read");
+      auto [address, value, size] = state.log_mem_read.front();
+      reservation = Span{address, address + size};
+    }
+    for (auto [address, value, size] : state.log_mem_write) {
+      if (reservation && address < reservation->end && reservation->begin < address + size)
+        reservation.reset();
+    }
   }
   bool mmio_load(reg_t, size_t, uint8_t*) override { return false; }
   bool mmio_store(reg_t, size_t, const uint8_t*) override { return false; }
@@ -62,7 +96,12 @@ static void machine_state(state_t* state) {
             << ' ' << state->mie->read() << ' ' << state->mip->read()
             << ' ' << state->mtvec->read() << ' ' << state->csrmap.at(0x340)->read()
             << ' ' << state->mepc->read() << ' ' << state->mcause->read()
-            << ' ' << state->mtval->read();
+            << ' ' << state->mtval->read()
+            << ' ' << state->medeleg->read() << ' ' << state->mideleg->read()
+            << ' ' << state->stvec->read() << ' ' << state->csrmap.at(CSR_SSCRATCH)->read()
+            << ' ' << state->sepc->read() << ' ' << state->scause->read()
+            << ' ' << state->stval->read() << ' ' << state->mcounteren->read()
+            << ' ' << state->scounteren->read();
 }
 
 static void sync(std::istream& input, state_t* state) {
@@ -75,14 +114,18 @@ static void sync(std::istream& input, state_t* state) {
   for (size_t i = 0; i < registers.size(); ++i) state->XPR.write(i, registers[i]);
 }
 
-int main() {
+int main(int argc, char** argv) {
   try {
+    require(argc == 2, "expected the platform ISA");
+    const std::string spike_isa = std::string(argv[1]) + "_za64rs";
     Memory memory;
     std::unique_ptr<processor_t> cpu;
     std::unique_ptr<FILE, decltype(&fclose)> log(fopen("/dev/null", "w"), fclose);
     require(bool(log), "cannot open commit log sink");
     bool started = false;
     bool machine = false;
+    uint64_t last_counter_cycle = 0;
+    uint64_t cycle_counter = 0;
     std::array<char, 16385> line;
     while (std::cin.getline(line.data(), line.size())) {
       std::istringstream input(line.data());
@@ -90,24 +133,35 @@ int main() {
       input >> command;
       if (command == "hello") {
         end(input);
-        std::cout << "hello 2 " << SPIKE_SOURCE_COMMIT << " rv64i_zicsr_zifencei pc_gpr_mem_machine\n";
+        std::cout << "hello 3 " << SPIKE_SOURCE_COMMIT << " pc_gpr_mem_msu\n";
       } else if (command == "init") {
         require(!cpu, "already initialized");
         std::string isa;
-        input >> isa;
-        require(isa == "rv64i_zifencei" || isa == "rv64i_zicsr_zifencei", "unsupported ISA");
-        machine = isa == "rv64i_zicsr_zifencei";
+        std::string profile;
+        input >> isa >> profile;
+        require(isa == argv[1], "unsupported ISA");
+        require(profile == "msu" || profile == "bare", "unsupported privilege profile");
+        machine = profile == "msu";
         memory.base = number(input);
         uint64_t size = number(input);
         require(size && size <= 256 * 1024 * 1024 && !(size % 4096) && !(memory.base % 4096) && memory.base <= UINT64_MAX - size, "invalid RAM layout");
         memory.ram.resize(size, 0);
-        memory.cfg.isa = machine ? "RV64I_Zicsr_Zifencei" : "RV64I_Zifencei";
-        memory.cfg.priv = "M";
+        memory.cfg.isa = spike_isa.c_str();
+        memory.cfg.priv = machine ? "MSU" : "M";
+        memory.cfg.pmpregions = 16;
+        memory.cfg.pmpgranularity = 4;
+        memory.cfg.wfi_as_nop = true;
         memory.cfg.mem_layout = {mem_cfg_t(memory.base, size)};
-        cpu = std::make_unique<processor_t>(memory.cfg.isa, "M", &memory.cfg, &memory, 0, false, log.get(), std::cerr);
+        cpu = std::make_unique<processor_t>(memory.cfg.isa, memory.cfg.priv, &memory.cfg, &memory, 0, false, log.get(), std::cerr);
         memory.harts.emplace(0, cpu.get());
         cpu->enable_log_commits();
-        if (machine) cpu->get_state()->mstatus->write(3ULL << 11);
+        if (machine) {
+          auto* state = cpu->get_state();
+          state->csrmap.at(CSR_MARCHID) = std::make_shared<const_csr_t>(cpu.get(), CSR_MARCHID, 0);
+          state->mstatus->write(3ULL << 11);
+          state->csrmap.at(CSR_PMPCFG0)->write(0);
+          state->csrmap.at(CSR_PMPADDR0)->write(0);
+        }
         sync(input, cpu->get_state());
         memory.offset(cpu->get_state()->pc, 4);
         std::cout << "ok\n";
@@ -130,7 +184,9 @@ int main() {
         std::cout << "ok\n";
       } else if (command == "sync") {
         require(bool(cpu), "not initialized");
-        sync(input, cpu->get_state());
+        auto* state = cpu->get_state();
+        sync(input, state);
+        if (!(state->mcountinhibit->read() & MCOUNTINHIBIT_IR)) state->minstret->bump(1);
         started = true;
         std::cout << "ok\n";
       } else if (command == "pending") {
@@ -152,31 +208,75 @@ int main() {
         require(bool(cpu), "not initialized");
         end(input);
         auto* state = cpu->get_state();
-        // Skipping a platform instruction must not hide a DUT that missed an
-        // eligible interrupt, especially when that instruction is m5_exit.
-        require(!machine || !(state->mstatus->read() & (1ULL << 3)) ||
-                !(state->mie->read() & state->mip->read() & (1ULL << 7)),
-                "pending timer interrupt before platform instruction");
+        if (machine) {
+          const auto pending = state->mie->read() & state->mip->read();
+          const auto delegated = state->mideleg->read();
+          const auto status = state->mstatus->read();
+          const bool machine_enabled = state->prv < PRV_M || (status & MSTATUS_MIE);
+          const bool supervisor_enabled = state->prv < PRV_S ||
+                                          (state->prv == PRV_S && (status & MSTATUS_SIE));
+          require(!(machine_enabled && (pending & ~delegated)) &&
+                  !(supervisor_enabled && (pending & delegated)),
+                  "pending timer interrupt or software interrupt before platform instruction");
+        }
         auto pc = state->pc;
-        std::cout << "instruction " << pc << ' ' << memory.read(pc, 4) << '\n';
-      } else if (command == "step") {
+        const auto instruction = cpu->get_mmu()->load_insn(pc).insn.bits();
+        std::cout << "instruction " << pc << ' ' << instruction << '\n';
+      } else if (command == "step" || command == "step-clock") {
         require(bool(cpu), "not initialized");
-        end(input);
         started = true;
         auto* state = cpu->get_state();
         uint64_t pc = state->pc;
         uint64_t instruction = pc >= memory.base && pc - memory.base <= memory.ram.size() - 4 ? memory.read(pc, 4) : 0;
-        uint64_t retired = state->minstret->read();
+        const bool timed = command == "step-clock";
+        uint64_t execute_cycle = 0, commit_cycle = 0;
+        const bool counting = !(state->mcountinhibit->read() & MCOUNTINHIBIT_CY);
+        if (timed) {
+          const auto csr = instruction >> 20;
+          require(machine && (instruction & 0x7f) == 0x73 &&
+                  (csr == CSR_MCYCLE || csr == CSR_CYCLE || csr == CSR_TIME || csr == CSR_MCOUNTINHIBIT),
+                  "clock sample requires a clock CSR");
+          execute_cycle = number(input);
+          const auto time = number(input);
+          commit_cycle = number(input);
+          require(last_counter_cycle <= execute_cycle && execute_cycle <= commit_cycle, "out-of-order clock sample");
+          if (counting) cycle_counter += execute_cycle - last_counter_cycle;
+          state->mcycle->write(cycle_counter);
+          state->mcycle->bump(0);
+          state->time->sync(time);
+        }
+        end(input);
+        state->log_reg_write.clear();
         state->log_mem_read.clear(); state->log_mem_write.clear();
+        memory.begin_instruction(instruction);
         cpu->step(1);
-        if (state->minstret->read() != retired + 1) {
-          std::cout << "fault " << pc << ' ' << instruction << ' ' << state->mcause->read() << ' ' << state->mepc->read() << ' ' << state->mtval->read() << '\n';
+        const bool supervisor = state->prv == PRV_S;
+        const auto epc = supervisor ? state->sepc : state->mepc;
+        const auto cause = supervisor ? state->scause : state->mcause;
+        const auto tval = supervisor ? state->stval : state->mtval;
+        const auto& written = state->log_reg_write;
+        if (timed) {
+          if (written.contains((CSR_MCYCLE << 4) | 4)) cycle_counter = state->mcycle->read();
+          else if (counting) cycle_counter += commit_cycle - execute_cycle;
+          last_counter_cycle = commit_cycle;
+        }
+        const bool trapped = written.contains((epc->address << 4) | 4) && written.contains((cause->address << 4) | 4);
+        memory.end_instruction(instruction, *state, trapped);
+        if (trapped) {
+          std::cout << "fault " << pc << ' ' << instruction << ' ' << cause->read() << ' ' << epc->read() << ' ' << tval->read() << '\n';
         } else {
           std::cout << "state " << pc << ' ' << instruction << ' ' << state->pc;
           for (size_t i = 0; i < 32; ++i) std::cout << ' ' << state->XPR[i];
           auto& reads = state->log_mem_read;
           auto& writes = state->log_mem_write;
-          require(reads.size() + writes.size() <= 1, "memory effects outside RV64I scope");
+          if (!reads.empty() && !writes.empty()) {
+            require((instruction & 0x7f) == 0x2f && reads.size() == 1 && writes.size() == 1 &&
+                    std::get<0>(reads.front()) == std::get<0>(writes.front()) &&
+                    std::get<2>(reads.front()) == std::get<2>(writes.front()),
+                    "unexpected compound memory effect");
+            reads.clear();
+          }
+          require(reads.size() + writes.size() <= 1, "unexpected memory effects");
           std::cout << ' ' << reads.size() + writes.size();
           for (auto [address, ignored, size] : reads) {
             (void)ignored;

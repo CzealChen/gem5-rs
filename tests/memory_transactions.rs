@@ -4,6 +4,9 @@ use gem5rs::memory::{
 };
 use std::num::NonZeroU64;
 
+#[path = "memory_transactions/atomic.rs"]
+mod atomic;
+
 const LIMITS: RunLimits = RunLimits {
     events: 100,
     ticks: 100,
@@ -98,6 +101,7 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
                 Operation::Read { size } | Operation::Fetch { size } => {
                     ResponseResult::ReadData(self.0[offset..offset + size].to_vec())
                 }
+                Operation::Atomic { .. } => ResponseResult::Fault(Fault::InvalidMmioAccess),
             })
         }
 

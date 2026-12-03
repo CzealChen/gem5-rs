@@ -5,6 +5,7 @@
 
 static volatile unsigned interrupts;
 static int cell;
+extern volatile uint64_t _timer[];
 
 static Context *interrupt(Event event, Context *ctx) {
   assert(event.event == EVENT_IRQ_TIMER);
@@ -30,6 +31,9 @@ static void entry(void) {
 
 int main(const char *args) {
   (void)args;
+  uint64_t before = _timer[0], time;
+  __asm__ volatile("csrr %0, 0xc01" : "=r"(time) : : "memory");
+  assert(before <= time && time <= _timer[0]);
   assert(cpu_count() == 1 && cpu_current() == 0);
   iset(false);
   assert(atomic_xchg(&cell, 7) == 0 && !ienabled());

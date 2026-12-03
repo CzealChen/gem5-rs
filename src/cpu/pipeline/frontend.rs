@@ -13,7 +13,7 @@ pub(super) struct Occupancy {
 }
 
 struct Slot {
-    id: u64,
+    request: Option<u64>,
     pc: u64,
     prediction: Prediction,
     word: Option<Result<u32, Fault>>,
@@ -49,7 +49,7 @@ impl Frontend {
             self.pending.insert(id, (pc, self.generation));
         }
         self.slots.push_back(Slot {
-            id,
+            request: fault.is_none().then_some(id),
             pc,
             prediction,
             word: fault.map(Err),
@@ -63,7 +63,7 @@ impl Frontend {
     pub fn requests_on_path(&self) -> u64 {
         self.slots
             .iter()
-            .filter(|slot| slot.pc.is_multiple_of(4))
+            .filter(|slot| slot.request.is_some())
             .count() as u64
     }
 
@@ -98,7 +98,7 @@ impl Frontend {
             let slot = self
                 .slots
                 .iter_mut()
-                .find(|s| s.id == id)
+                .find(|s| s.request == Some(id))
                 .expect("live fetch");
             slot.word = Some(decode(pc));
         }
@@ -109,6 +109,33 @@ impl Frontend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_fetch_fault_cannot_claim_a_later_bus_response() {
+        let mut frontend = Frontend::default();
+        let prediction = Prediction {
+            next: 4,
+            taken: false,
+            hit: false,
+            ras: false,
+            direction_index: None,
+        };
+        frontend.push(
+            7,
+            0,
+            prediction,
+            Some(Fault {
+                reason: "instruction access fault".into(),
+                pc: 0,
+                addr: Some(0),
+                architectural: None,
+            }),
+        );
+        frontend.push(7, 4, prediction, None);
+        assert_eq!(frontend.complete(7, false, |_| Ok(0x13)), Some(false));
+        assert!(frontend.pop().unwrap().2.is_err());
+        assert_eq!(frontend.pop().unwrap().2.unwrap(), 0x13);
+    }
 
     #[test]
     fn redirect_keeps_request_credit_and_late_fault_out_of_new_stream() {

@@ -1,6 +1,9 @@
 //! Event-driven transactions shared by request sources and memory targets.
 
 pub(crate) mod access;
+mod atomic;
+use atomic::StorageDomain;
+pub use atomic::{AtomicKind, AtomicWidth};
 pub mod bandwidth;
 pub mod cache;
 pub(crate) mod fabric;
@@ -11,9 +14,20 @@ pub type SourceId = usize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
-    Fetch { size: usize },
-    Read { size: usize },
-    Write { data: Vec<u8> },
+    Fetch {
+        size: usize,
+    },
+    Read {
+        size: usize,
+    },
+    Write {
+        data: Vec<u8>,
+    },
+    Atomic {
+        kind: AtomicKind,
+        width: AtomicWidth,
+        operand: u64,
+    },
 }
 
 impl Operation {
@@ -21,6 +35,23 @@ impl Operation {
         match self {
             Self::Fetch { size } | Self::Read { size } => *size,
             Self::Write { data } => data.len(),
+            Self::Atomic { width, .. } => width.bytes(),
+        }
+    }
+
+    fn carries_write_data(&self) -> bool {
+        match self {
+            Self::Write { .. } => true,
+            Self::Atomic { kind, .. } => *kind != AtomicKind::LoadReserved,
+            Self::Fetch { .. } | Self::Read { .. } => false,
+        }
+    }
+
+    fn payload_bytes(&self) -> u64 {
+        if self.carries_write_data() {
+            self.size() as u64
+        } else {
+            0
         }
     }
 }
@@ -28,6 +59,7 @@ impl Operation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub source: SourceId,
+    pub initiator: Option<SourceId>,
     pub id: u64,
     pub address: u64,
     pub operation: Operation,
@@ -292,8 +324,12 @@ impl TransactionStats {
         self.accepted += 1;
         match operation {
             Operation::Fetch { .. } => self.fetches += 1,
-            Operation::Read { .. } => self.reads += 1,
-            Operation::Write { .. } => self.writes += 1,
+            Operation::Read { .. }
+            | Operation::Atomic {
+                kind: AtomicKind::LoadReserved,
+                ..
+            } => self.reads += 1,
+            Operation::Write { .. } | Operation::Atomic { .. } => self.writes += 1,
         }
     }
 }
@@ -338,6 +374,7 @@ pub struct RunFailure {
 }
 
 struct Ram {
+    domain: StorageDomain,
     bytes: Vec<u8>,
     bank_bytes: Option<usize>,
     latency: NonZeroU64,
@@ -363,13 +400,11 @@ impl MemoryTarget for Ram {
 
     fn complete(&mut self, _at: u64, offset: usize, request: &Request) -> TargetCompletion {
         let area = &mut self.bytes[offset..offset + request.operation.size()];
-        TargetCompletion::Respond(match &request.operation {
-            Operation::Write { data } => {
-                area.copy_from_slice(data);
-                ResponseResult::WriteAck
-            }
-            _ => ResponseResult::ReadData(area.to_vec()),
-        })
+        TargetCompletion::Respond(
+            self.domain
+                .access(request.initiator, request.address, &request.operation, area)
+                .0,
+        )
     }
 
     fn initialize(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {

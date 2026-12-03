@@ -1,0 +1,9 @@
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+nod /dev/null 0666 0 0 c 1 3
+dir /bin 0755 0 0
+dir /proc 0555 0 0
+dir /sys 0555 0 0
+file /init ${P6_USER}/init 0755 0 0
+file /bin/busybox ${P6_USER}/bin/busybox 0755 0 0
+slink /bin/sh busybox 0777 0 0

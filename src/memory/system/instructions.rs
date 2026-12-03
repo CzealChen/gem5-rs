@@ -88,6 +88,7 @@ impl System<'_> {
                 let tx = self.reserve(
                     Request {
                         source: port,
+                        initiator: None,
                         id,
                         address,
                         operation: Operation::Write { data },

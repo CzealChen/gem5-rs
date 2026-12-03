@@ -22,6 +22,8 @@ pub(crate) struct PipelineConfig {
     pub return_stack_entries: usize,
     pub history_bits: u8,
     pub lookup_cycles: u32,
+    pub multiply_cycles: std::num::NonZeroU32,
+    pub divide_cycles: std::num::NonZeroU32,
 }
 impl Default for PipelineConfig {
     fn default() -> Self {
@@ -35,6 +37,8 @@ impl Default for PipelineConfig {
             store_capacity: 0,
             suspend_idle: false,
             lookup_cycles: 0,
+            multiply_cycles: std::num::NonZeroU32::new(3).unwrap(),
+            divide_cycles: std::num::NonZeroU32::new(16).unwrap(),
         }
     }
 }
@@ -109,6 +113,7 @@ impl Forwarding {
 }
 
 enum ResultSlot {
+    Privileged(crate::machine::PrivilegedCommit),
     Store(Pending),
     Plain(
         riscv::Commit,
@@ -139,6 +144,7 @@ struct IdleSpan {
 
 enum Stall {
     Synchronizing,
+    Arithmetic,
     None,
     Fetch,
     Data,
@@ -154,6 +160,7 @@ impl Stall {
             Stall::Data => timing.data_stall_ticks += ticks,
             Stall::LoadUse => timing.load_use_stall_ticks += ticks,
             Stall::Control => timing.control_stall_ticks += ticks,
+            Stall::Arithmetic => timing.arithmetic_stall_ticks += ticks,
             Stall::None => (),
         }
     }
@@ -172,6 +179,7 @@ pub(crate) struct FiveStageCore {
     predictor: Predictor,
     config: PipelineConfig,
     next_lookup: u64,
+    execute_ready: Option<u64>,
     sleeping: Option<IdleSpan>,
     decode: Option<Fetch>,
     execute: Option<(u64, Prediction, Result<Decoded, Fault>)>,
@@ -209,6 +217,7 @@ impl FiveStageCore {
             ),
             config,
             next_lookup: 0,
+            execute_ready: None,
             sleeping: None,
             decode: None,
             execute: None,
@@ -247,6 +256,10 @@ impl FiveStageCore {
         self.metrics.flushed[1] = self.decode.is_some();
         self.recovering = true;
         self.timing.redirects += 1;
+        self.reset_fetch(at, pc);
+    }
+
+    fn reset_fetch(&mut self, at: u64, pc: u64) {
         self.timing.discarded_fetches +=
             u64::from(self.decode.is_some()) + self.frontend.redirect() as u64;
         self.next_lookup = at;
@@ -261,6 +274,7 @@ impl FiveStageCore {
         forwarding: &mut Forwarding,
     ) -> Result<Option<SourceAction>, Fault> {
         let mut resolved = None;
+        let mut clock = None;
         let (commit, effect, service, exit, kind) = match slot {
             ResultSlot::Plain(commit, effect, kind, training) => {
                 resolved = training.map(|training| (commit.pc, commit.next_pc, training));
@@ -281,7 +295,28 @@ impl FiveStageCore {
             ResultSlot::Exit(commit, effect, code) => {
                 (commit, effect, None, Some(code), ValueKind::Alu)
             }
-            ResultSlot::Fault(fault) => return Err(fault),
+            ResultSlot::Privileged(prepared) => {
+                let counters = self.arch.counters(at, self.cycle);
+                let refetch = prepared.effect.refetch();
+                let machine = self.arch.machine.as_mut().expect("privileged instruction");
+                let (commit, sampled) = prepared.commit(machine, counters);
+                clock = sampled;
+                if refetch || commit.next_pc != commit.pc.wrapping_add(4) {
+                    self.execute = None;
+                    self.execute_ready = None;
+                    self.reset_fetch(at, commit.next_pc);
+                }
+                (commit, None, None, None, ValueKind::Alu)
+            }
+            ResultSlot::Fault(fault) => {
+                if self.arch.handle_fault(&fault)? {
+                    self.execute = None;
+                    self.execute_ready = None;
+                    self.reset_fetch(at, self.arch.pc);
+                    return Ok(None);
+                }
+                return Err(fault);
+            }
             ResultSlot::Service(pc, op) => (
                 self.arch.service(at, pc, op)?,
                 None,
@@ -292,7 +327,7 @@ impl FiveStageCore {
         };
         forwarding.wb = commit.register_write.map(|(rd, _)| (rd, kind));
         self.arch
-            .retire(at, commit, effect, &self.timing, None, service)?;
+            .retire(at, commit, effect, &self.timing, service, clock)?;
         if let Some((pc, target, training)) = resolved {
             self.predictor.train(
                 pc,
@@ -346,6 +381,20 @@ impl FiveStageCore {
             && let Some(service) = crate::m5::Operation::decode(instruction.word)
         {
             return Mem::Ready(ResultSlot::Service(pc, service));
+        }
+        if instruction.word & 0x7f == 0x73
+            && let Some(machine) = &self.arch.machine
+            && let Some(result) = machine.prepare(
+                pc,
+                instruction.word,
+                &self.arch.registers,
+                self.arch.counters(at, self.cycle),
+            )
+        {
+            return Mem::Ready(match result {
+                Ok(prepared) => ResultSlot::Privileged(prepared),
+                Err(fault) => ResultSlot::Fault(isa_fault(fault, None)),
+            });
         }
         let (operands, paths) = forwarding.resolve(&instruction, &self.arch.registers);
         let result = instruction.execute(pc, operands);
@@ -401,16 +450,16 @@ impl FiveStageCore {
                 }
                 Mem::Ready(ResultSlot::Plain(commit, None, ValueKind::Alu, training))
             }
-            Ok(Step::Memory(pending)) => self.issue_memory(at, pending, actions),
+            Ok(Step::Memory(pending)) => match self.arch.check_data(&pending) {
+                Ok(()) => self.issue_memory(at, pending, actions),
+                Err(fault) => Mem::Ready(ResultSlot::Fault(fault)),
+            },
             Err(fault) => Mem::Ready(ResultSlot::Fault(isa_fault(fault, None))),
         }
     }
 
     fn issue_memory(&mut self, at: u64, pending: Pending, actions: &mut Vec<SourceAction>) -> Mem {
-        let (address, size) = match pending.access() {
-            Access::Write { address, data } => (*address, data.len()),
-            Access::Read { address, size } => (*address, *size),
-        };
+        let (address, size, _) = pending.location();
         use crate::memory::access::{AccessSpan, Address, ReadPolicy, WritePolicy};
         let policy = AccessSpan::new(Address(address), size)
             .map(|span| self.access.policy(span))
@@ -430,7 +479,7 @@ impl FiveStageCore {
         };
         if self.stores.len() != 0 || retiring.is_some() {
             if policy.read != ReadPolicy::Forward
-                || matches!(pending.access(), Access::Write { .. })
+                || !matches!(pending.access(), Access::Read { .. })
             {
                 self.metrics.add(metrics::Counter::StoreOrderWait, 1);
                 return Mem::Deferred(pending);
@@ -571,10 +620,14 @@ impl FiveStageCore {
             self.wb = Some(result);
         }
         if self.memory.is_none() {
-            // m5 produces its value at WB. Hold the dependent stream until then.
             let serialized = matches!(
                 self.wb,
-                Some(ResultSlot::Service(..) | ResultSlot::Fault(_) | ResultSlot::Exit(..))
+                Some(
+                    ResultSlot::Service(..)
+                        | ResultSlot::Privileged(_)
+                        | ResultSlot::Fault(_)
+                        | ResultSlot::Exit(..)
+                )
             );
             self.metrics.add(
                 metrics::Counter::ExecutionSerialized,
@@ -595,11 +648,50 @@ impl FiveStageCore {
             if !serialized && fence_wait {
                 self.metrics.add(metrics::Counter::StoreOrderWait, 1);
             }
-            if !serialized
-                && !budget_boundary
-                && !fence_wait
+            let level = self.arch.timer_level(at);
+            let boundary = self.arch.needs_interrupt_boundary(level);
+            if boundary && self.wb.is_none() && self.arch.sample_interrupt(level)? {
+                self.execute = None;
+                self.execute_ready = None;
+                self.reset_fetch(at, self.arch.pc);
+            }
+            let privilege_wait = self.wb.is_some()
+                && self.arch.machine.is_some()
+                && self
+                    .execute
+                    .as_ref()
+                    .is_some_and(|(_, _, d)| d.as_ref().is_ok_and(|d| d.word & 0x7f == 0x73));
+            let issue = !(serialized
+                || budget_boundary
+                || fence_wait
+                || privilege_wait
+                || boundary && self.wb.is_some());
+            if issue
+                && let Some((_, _, Ok(d))) = &self.execute
+                && let Some(unit) = d.arithmetic_unit()
+                && self.execute_ready.is_none()
+            {
+                let cycles = match unit {
+                    riscv::ArithmeticUnit::Multiply => self.config.multiply_cycles,
+                    riscv::ArithmeticUnit::Divide => self.config.divide_cycles,
+                };
+                self.execute_ready = Some(
+                    (u64::from(cycles.get() - 1))
+                        .checked_mul(self.cycle)
+                        .and_then(|ticks| at.checked_add(ticks))
+                        .ok_or_else(|| Fault {
+                            reason: "arithmetic completion tick overflow".into(),
+                            pc: self.arch.pc,
+                            addr: None,
+                            architectural: None,
+                        })?,
+                );
+            }
+            if issue
+                && self.execute_ready.is_none_or(|ready| at >= ready)
                 && let Some((pc, prediction, word)) = self.execute.take()
             {
+                self.execute_ready = None;
                 self.metrics.advanced[2] = true;
                 self.memory =
                     Some(self.execute_stage(at, pc, prediction, word, &forwarding, actions));
@@ -627,7 +719,7 @@ impl FiveStageCore {
                 .cycle
                 .saturating_mul(1 + u64::from(self.config.lookup_cycles));
             self.next_lookup = at.saturating_add(interval);
-            let address = riscv::fetch_address(pc);
+            let address = self.arch.fetch_address(pc);
             self.frontend.push(
                 self.requests.next_id,
                 pc,
@@ -646,6 +738,8 @@ impl FiveStageCore {
             }
         } else if matches!(self.memory, Some(Mem::Synchronizing(..))) {
             Stall::Synchronizing
+        } else if self.execute_ready.is_some() {
+            Stall::Arithmetic
         } else if self.recovering {
             Stall::Control
         } else if self.decode.is_none() && self.frontend.waiting() {
@@ -701,6 +795,7 @@ impl FiveStageCore {
                 unreachable!()
             };
             let kind = match p.access() {
+                Access::Atomic { .. } => ValueKind::Load,
                 Access::Read { .. } => {
                     self.metrics.load_completed(at - issued_at, self.cycle);
                     ValueKind::Load
@@ -722,7 +817,7 @@ impl FiveStageCore {
 }
 impl CoreModel for FiveStageCore {
     fn report(&self) -> CoreReport<'_> {
-        self.arch.report(0)
+        self.arch.report()
     }
 }
 impl Source for FiveStageCore {

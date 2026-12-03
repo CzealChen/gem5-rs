@@ -80,6 +80,7 @@ struct Line {
 }
 
 struct Demand {
+    initiator: Option<super::SourceId>,
     address: u64,
     operation: Operation,
 }
@@ -143,6 +144,7 @@ impl From<&str> for TransferError {
 }
 
 pub struct Cache {
+    domain: super::StorageDomain,
     lines: Vec<Option<Line>>,
     bytes: usize,
     read_only: bool,
@@ -153,7 +155,7 @@ pub struct Cache {
     accesses: BTreeMap<usize, (usize, Demand)>,
     misses: BTreeMap<usize, Miss>,
     writebacks: BTreeMap<usize, Line>,
-    bypass: Option<usize>,
+    pub(super) bypass: Option<usize>,
     sequence: u64,
     pub stats: CacheStats,
 }
@@ -194,10 +196,16 @@ impl Cache {
     }
 
     pub fn new(bytes: usize, sets: usize, read_only: bool) -> Result<Self, String> {
-        Self::with_ways(bytes, sets, 1, read_only)
+        Self::with_ways(bytes, sets, 1, read_only, super::StorageDomain::default())
     }
 
-    fn with_ways(bytes: usize, sets: usize, ways: usize, read_only: bool) -> Result<Self, String> {
+    fn with_ways(
+        bytes: usize,
+        sets: usize,
+        ways: usize,
+        read_only: bool,
+        domain: super::StorageDomain,
+    ) -> Result<Self, String> {
         if !bytes.is_power_of_two() || !sets.is_power_of_two() || ways == 0 {
             return Err("invalid cache geometry".into());
         }
@@ -206,6 +214,7 @@ impl Cache {
         lines.try_reserve_exact(count).map_err(|e| e.to_string())?;
         lines.resize_with(count, || None);
         Ok(Self {
+            domain,
             lines,
             bytes,
             ways,
@@ -222,13 +231,17 @@ impl Cache {
         })
     }
 
-    pub(super) fn configured(config: &Config) -> Result<Self, String> {
+    pub(super) fn configured(
+        config: &Config,
+        domain: super::StorageDomain,
+    ) -> Result<Self, String> {
         config.validate()?;
         let mut model = Self::with_ways(
             config.line_bytes,
             config.sets,
             config.ways,
             config.read_only,
+            domain,
         )?;
         model.mshr_limit = config.mshrs;
         model.target_limit = config.targets_per_mshr;
@@ -260,7 +273,7 @@ impl Cache {
         if !self.misses.is_empty() || self.bypass.is_some() {
             return Err("serial lookup has an outstanding transfer".into());
         }
-        let action = self.lookup_for(0, address, operation, cacheable);
+        let action = self.lookup_for(0, Some(0), address, operation, cacheable);
         Ok(if action == Action::Access {
             self.complete_access(0)
         } else {
@@ -271,11 +284,16 @@ impl Cache {
     pub(super) fn lookup_for(
         &mut self,
         tx: usize,
+        initiator: Option<super::SourceId>,
         address: u64,
         operation: Operation,
         cacheable: bool,
     ) -> Action {
-        if self.read_only && matches!(operation, Operation::Write { .. }) {
+        let size = operation.size();
+        if cacheable && size > 0 && !address.is_multiple_of(size as u64) {
+            return Action::Respond(ResponseResult::Fault(Fault::Misaligned));
+        }
+        if self.read_only && operation.carries_write_data() {
             return Action::Respond(ResponseResult::Fault(Fault::InvalidMmioAccess));
         }
         if self.bypass.is_some() {
@@ -291,10 +309,10 @@ impl Cache {
         }
         let offset = address as usize & (self.bytes - 1);
         let base = address - offset as u64;
-        if operation.size() == 0 {
+        if size == 0 {
             return Action::Respond(ResponseResult::Fault(Fault::ZeroSize));
         }
-        if operation.size() > self.bytes - offset {
+        if size > self.bytes - offset {
             return Action::Respond(ResponseResult::Fault(Fault::CrossesRoute));
         }
         if let Some((&leader, miss)) = self.misses.iter_mut().find(|(_, m)| m.base == base) {
@@ -304,7 +322,14 @@ impl Cache {
             }
             self.stats.misses += 1;
             self.stats.merged += 1;
-            miss.demands.push((tx, Demand { address, operation }));
+            miss.demands.push((
+                tx,
+                Demand {
+                    initiator,
+                    address,
+                    operation,
+                },
+            ));
             return Action::Merged(leader);
         }
         if self.writebacks.values().any(|line| line.address == base) {
@@ -322,8 +347,17 @@ impl Cache {
                 return Action::Blocked;
             }
             self.stats.hits += 1;
-            self.accesses
-                .insert(tx, (way, Demand { address, operation }));
+            self.accesses.insert(
+                tx,
+                (
+                    way,
+                    Demand {
+                        initiator,
+                        address,
+                        operation,
+                    },
+                ),
+            );
             return Action::Access;
         }
         if self.misses.len() == self.mshr_limit {
@@ -346,13 +380,20 @@ impl Cache {
             return Action::Blocked;
         }
         self.stats.misses += 1;
-        self.stats.write_allocations += u64::from(matches!(operation, Operation::Write { .. }));
+        self.stats.write_allocations += u64::from(operation.carries_write_data());
         self.misses.insert(
             tx,
             Miss {
                 base,
                 way,
-                demands: vec![(tx, Demand { address, operation })],
+                demands: vec![(
+                    tx,
+                    Demand {
+                        initiator,
+                        address,
+                        operation,
+                    },
+                )],
             },
         );
         if dirty {
@@ -376,25 +417,16 @@ impl Cache {
         let line = self.lines[way].as_mut().expect("reserved data line");
         line.last_used = self.sequence;
         let offset = (demand.address - line.address) as usize;
-        Self::access(line, offset, demand.operation)
+        let bytes = &mut line.data[offset..offset + demand.operation.size()];
+        let (result, written) =
+            self.domain
+                .access(demand.initiator, demand.address, &demand.operation, bytes);
+        line.dirty |= written;
+        Action::Respond(result)
     }
 
     pub(super) fn writing_back(&self, tx: usize) -> bool {
         self.writebacks.contains_key(&tx)
-    }
-
-    fn access(line: &mut Line, offset: usize, operation: Operation) -> Action {
-        let bytes = &mut line.data[offset..offset + operation.size()];
-        Action::Respond(match operation {
-            Operation::Read { .. } | Operation::Fetch { .. } => {
-                ResponseResult::ReadData(bytes.to_vec())
-            }
-            Operation::Write { data } => {
-                bytes.copy_from_slice(&data);
-                line.dirty = true;
-                ResponseResult::WriteAck
-            }
-        })
     }
 
     pub(super) fn waiting_for_fill(&self, tx: usize) -> bool {
@@ -724,6 +756,163 @@ mod transport_tests {
                 .unwrap();
         }
         system
+    }
+
+    #[test]
+    fn dirty_eviction_preserves_reservation_until_another_initiator_writes() {
+        use crate::clock::Tick;
+        use crate::memory::{AtomicKind, AtomicWidth, Route, Target, fabric};
+        struct Timeline(Vec<SourceAction>);
+        impl Source for Timeline {
+            fn request_window(&self) -> std::num::NonZeroUsize {
+                self.0.len().try_into().unwrap()
+            }
+            fn on_event(&mut self, _: u64, _: SourceEvent) -> Vec<SourceAction> {
+                std::mem::take(&mut self.0)
+            }
+        }
+        let mut network = fabric::Network::default();
+        network.entries.insert(0, fabric::Receiver::Cache(2));
+        network.entries.insert(1, fabric::Receiver::Target(0));
+        network.entries.insert(2, fabric::Receiver::Target(0));
+        let mut system = System::new(vec![0, 1, 2]).unwrap().with_network(network);
+        system
+            .add_route(Route {
+                base: 0,
+                target: Target::FixedRam {
+                    size_bytes: 64,
+                    latency: 2,
+                    capacity: 2,
+                    issue_interval: Tick(0),
+                    bandwidth: None,
+                },
+            })
+            .unwrap();
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "read_only":false,"start":0,"size_bytes":64,"line_bytes":8,"sets":1,
+            "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[]
+        })).unwrap();
+        system.add_cache(2, "d".into(), config, 6).unwrap();
+        let atom = |kind, operand| Operation::Atomic {
+            kind,
+            width: AtomicWidth::Double,
+            operand,
+        };
+        let send = |at, id, address, operation| SourceAction::Send {
+            at,
+            id,
+            address,
+            operation,
+        };
+        system
+            .add_source(
+                0,
+                0,
+                Timeline(vec![
+                    send(
+                        0,
+                        0,
+                        0,
+                        Operation::Write {
+                            data: 4u64.to_le_bytes().to_vec(),
+                        },
+                    ),
+                    send(10, 1, 0, atom(AtomicKind::LoadReserved, 0)),
+                    send(20, 2, 8, Operation::Read { size: 8 }),
+                    send(35, 3, 0, atom(AtomicKind::StoreConditional, 77)),
+                    send(50, 4, 0, atom(AtomicKind::LoadReserved, 0)),
+                    send(70, 5, 0, atom(AtomicKind::StoreConditional, 99)),
+                ]),
+            )
+            .unwrap();
+        system
+            .add_source(
+                1,
+                0,
+                Timeline(vec![send(60, 0, 7, Operation::Write { data: vec![0] })]),
+            )
+            .unwrap();
+        let result = system
+            .run(RunLimits {
+                events: 500,
+                ticks: 100,
+            })
+            .unwrap();
+        assert_eq!(result.stop, StopReason::Idle);
+        assert!(result.caches["d"].writebacks > 0);
+        for (id, value) in [(1, 4u64), (3, 0), (4, 77), (5, 1)] {
+            let transaction = result
+                .transactions
+                .iter()
+                .find(|tx| tx.request.source == 0 && tx.request.id == id)
+                .unwrap();
+            assert_eq!(
+                transaction.result,
+                Some(ResponseResult::ReadData(value.to_le_bytes().to_vec()))
+            );
+        }
+        assert_eq!(
+            result.layers["transactions"]["reservation_write_invalidations"],
+            1
+        );
+    }
+
+    #[test]
+    fn merged_atomics_see_the_dirty_line_and_consume_its_reservation() {
+        use crate::memory::{AtomicKind, AtomicWidth};
+        let atomic = |kind, operand| {
+            (
+                0,
+                Operation::Atomic {
+                    kind,
+                    width: AtomicWidth::Word,
+                    operand,
+                },
+            )
+        };
+        let requests = Burst(vec![
+            (
+                0,
+                Operation::Write {
+                    data: u32::MAX.to_le_bytes().to_vec(),
+                },
+            ),
+            atomic(AtomicKind::Add, 3),
+            atomic(AtomicKind::LoadReserved, 0),
+            atomic(AtomicKind::StoreConditional, 9),
+            atomic(AtomicKind::StoreConditional, 11),
+            (0, Operation::Read { size: 4 }),
+        ]);
+        let run = system(
+            2,
+            6,
+            requests,
+            FaultRam {
+                fail_fill: false,
+                fail_write: false,
+            },
+            0,
+            Burst(vec![]),
+        )
+        .run(RunLimits {
+            events: 250,
+            ticks: 100,
+        })
+        .unwrap();
+        assert_eq!(run.stop, StopReason::Idle);
+        assert_eq!(run.caches["L1"].merged, 5);
+        assert_eq!(run.caches["L2"].accepted, 1);
+        for (tx, expected) in run.transactions[1..6].iter().zip([u32::MAX, 2, 0, 1, 9]) {
+            assert_eq!(
+                tx.result,
+                Some(ResponseResult::ReadData(expected.to_le_bytes().to_vec()))
+            );
+        }
+        let counts = &run.layers["transactions"];
+        assert_eq!(counts["load_reserved"], 1);
+        assert_eq!(counts["atomic_rmw"], 1);
+        assert_eq!(counts["store_conditional_success"], 1);
+        assert_eq!(counts["store_conditional_failure"], 1);
     }
 
     #[test]

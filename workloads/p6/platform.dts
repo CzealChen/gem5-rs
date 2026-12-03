@@ -1,0 +1,88 @@
+/dts-v1/;
+
+/ {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    compatible = "riscv-virtio";
+    model = "gem5-rs P6";
+
+    aliases {
+        serial0 = &uart;
+        ram = &ram;
+    };
+
+    chosen {
+        stdout-path = "serial0:115200n8";
+        bootargs = "console=ttyS0,115200 earlycon rdinit=/init panic=-1";
+    };
+
+    ram: memory@80000000 {
+        device_type = "memory";
+        reg = <0 0x80000000 0 0x08000000>;
+    };
+
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        timebase-frequency = <10000000>;
+
+        cpu@0 {
+            device_type = "cpu";
+            compatible = "riscv";
+            reg = <0>;
+            status = "okay";
+            /include/ "isa.dtsi"
+            mmu-type = "riscv,sv39";
+
+            intc: interrupt-controller {
+                compatible = "riscv,cpu-intc";
+                #interrupt-cells = <1>;
+                #address-cells = <0>;
+                interrupt-controller;
+            };
+        };
+    };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        uart: serial@10000000 {
+            compatible = "ns16550a";
+            reg = <0 0x10000000 0 0x100>;
+            clock-frequency = <3686400>;
+            interrupt-parent = <&plic>;
+            interrupts = <10>;
+        };
+
+        clint@2000000 {
+            compatible = "sifive,clint0", "riscv,clint0";
+            reg = <0 0x02000000 0 0x10000>;
+            interrupts-extended = <&intc 3 &intc 7>;
+        };
+
+        plic: interrupt-controller@c000000 {
+            compatible = "sifive,plic-1.0.0", "riscv,plic0";
+            reg = <0 0x0c000000 0 0x600000>;
+            riscv,ndev = <95>;
+            #address-cells = <0>;
+            #interrupt-cells = <1>;
+            interrupt-controller;
+            interrupts-extended = <&intc 11 &intc 9>;
+        };
+
+        finisher: test@100000 {
+            compatible = "sifive,test1", "sifive,test0", "syscon";
+            reg = <0 0x00100000 0 0x1000>;
+        };
+    };
+
+    poweroff {
+        compatible = "syscon-poweroff";
+        regmap = <&finisher>;
+        offset = <0>;
+        value = <0x5555>;
+    };
+};

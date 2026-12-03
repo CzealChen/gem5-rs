@@ -14,6 +14,7 @@ use std::{
 };
 
 pub const SPIKE_COMMIT: &str = "d140cbc0ae4ef4fc64ad323f3f175ff15f6dca56";
+pub const PROTOCOL_VERSION: u32 = 3;
 const MAX_MESSAGE: usize = 16384;
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
@@ -53,6 +54,7 @@ impl Reference {
     pub fn start(config: &Config) -> Result<Self, String> {
         config.clone().validate()?;
         let mut child = Command::new(&config.adapter)
+            .arg(crate::riscv::isa::ISA)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -101,7 +103,7 @@ impl Reference {
             timeout: Duration::from_millis(config.timeout_ms),
         };
         let hello = reference.exchange("hello".into())?;
-        if hello != format!("hello 2 {SPIKE_COMMIT} rv64i_zicsr_zifencei pc_gpr_mem_machine") {
+        if hello != format!("hello {PROTOCOL_VERSION} {SPIKE_COMMIT} pc_gpr_mem_msu") {
             return Err(format!("reference handshake mismatch: {hello}"));
         }
         Ok(reference)
@@ -233,12 +235,9 @@ impl Driver {
             return Err("reference RAM range must be nonempty".into());
         }
         let mut reference = Reference::start(&config)?;
-        let isa = if platform.machine_mode {
-            "rv64i_zicsr_zifencei"
-        } else {
-            "rv64i_zifencei"
-        };
-        let command = format!("init {isa} {} {}", ram.start, ram.end - ram.start);
+        let isa = crate::riscv::isa::ISA;
+        let profile = if platform.machine_mode { "msu" } else { "bare" };
+        let command = format!("init {isa} {profile} {} {}", ram.start, ram.end - ram.start);
         reference.ok(state_command(
             &command,
             image.entry,
@@ -261,7 +260,7 @@ impl Driver {
             reference_pc: image.entry,
             reference_registers: image.initial_registers(),
             stats: Statistics {
-                protocol_version: 2,
+                protocol_version: PROTOCOL_VERSION,
                 reference_commit: SPIKE_COMMIT.into(),
                 ..Statistics::default()
             },
@@ -437,7 +436,16 @@ impl Driver {
                 self.inspect_machine(commit.next_pc, &commit.registers, machine)?;
             }
         } else {
-            let reply = self.reference.exchange("step".into())?;
+            let command = commit.clock.map_or_else(
+                || "step".into(),
+                |clock| {
+                    format!(
+                        "step-clock {} {} {}",
+                        clock.execute_cycle, clock.execute_time, clock.commit_cycle
+                    )
+                },
+            );
+            let reply = self.reference.exchange(command)?;
             if reply.starts_with("fault ") {
                 return Err(format!("reference architectural {reply}"));
             }
@@ -512,15 +520,13 @@ impl Observer for Driver {
             let cause = number(&mut fields)?;
             let epc = number(&mut fields)?;
             let value = number(&mut fields)?;
-            if fields.next().is_some()
-                || (pc, cause, epc, value)
-                    != (
-                        trap.pc,
-                        trap.machine.mcause,
-                        trap.machine.mepc,
-                        trap.machine.mtval,
-                    )
+            let expected = if trap.machine.privilege == crate::machine::Privilege::Supervisor as u64
             {
+                (trap.machine.scause, trap.machine.sepc, trap.machine.stval)
+            } else {
+                (trap.machine.mcause, trap.machine.mepc, trap.machine.mtval)
+            };
+            if fields.next().is_some() || pc != trap.pc || (cause, epc, value) != expected {
                 return Err(format!("trap differs: DUT={trap:?}, reference={reply}"));
             }
             self.inspect_machine(trap.next_pc, &trap.registers, trap.machine)?;
@@ -670,7 +676,7 @@ fn parse_state(reply: &str) -> Result<Retirement, String> {
                 data: value.to_le_bytes()[..size as usize].to_vec(),
             })
         }
-        _ => return Err("reference multiple memory effects outside RV64I scope".into()),
+        _ => return Err("reference returned multiple memory effects".into()),
     };
     let machine = match fields.next() {
         None => None,
@@ -688,6 +694,7 @@ fn parse_state(reply: &str) -> Result<Retirement, String> {
         memory,
         service: None,
         machine,
+        clock: None,
     })
 }
 
@@ -704,6 +711,15 @@ fn parse_machine(
         mepc: number(fields)?,
         mcause: number(fields)?,
         mtval: number(fields)?,
+        medeleg: number(fields)?,
+        mideleg: number(fields)?,
+        stvec: number(fields)?,
+        sscratch: number(fields)?,
+        sepc: number(fields)?,
+        scause: number(fields)?,
+        stval: number(fields)?,
+        mcounteren: number(fields)?,
+        scounteren: number(fields)?,
     })
 }
 

@@ -22,7 +22,6 @@ from gem5rs import (
     Bandwidth,
     BareMetalPlatform,
     BlockingCore,
-    BlockingCoreHandle,
     Board,
     Cache,
     DifftestConfig,
@@ -337,6 +336,7 @@ def prepare_guest(
         cycle=platform.cpu_period,
         stack_bytes=platform.stack_bytes,
         difftest=difftest,
+        machine_mode=machine_mode,
         experiment=ExperimentConfig(
             platform.tick_femtoseconds,
             platform.instruction_budget
@@ -350,10 +350,6 @@ def prepare_guest(
         if not isinstance(config, FiveStageCore):
             raise ValueError("pipeline configuration requires FiveStageCore")
         config = replace(config, pipeline=pipeline)
-    if machine_mode:
-        if not isinstance(config, BlockingCore):
-            raise ValueError("machine mode requires BlockingCore")
-        config = replace(config, machine_mode=True)
     core = board.add(config, name="cpu")
     ram = board.add(
         FixedRam(
@@ -436,8 +432,6 @@ def prepare_guest(
             name="timer",
         )
         board.connect(router.outputs[2], timer.input)
-        if not isinstance(core, BlockingCoreHandle):
-            raise ValueError("FiveStageCore does not support timer interrupts")
         board.connect_interrupt(timer.interrupt, core.timer_interrupt)
     return board.build(), RunLimit(
         platform.event_budget if platform.event_budget is not None else NATIVE_MAX,
@@ -886,10 +880,6 @@ def main() -> None:
     if model.memory_bus_bandwidth is not None and model.interconnect_capacity is None:
         parser.error("--memory-bus-width requires --interconnect-capacity")
     variants = cases(model, args.matrix, args.sweep, period_override=period_override)
-    if workload in ("yield-os", "thread-os") and any(
-        c.five_stage for c in variants.values()
-    ):
-        parser.error("OS workloads require --cpu blocking")
     elf_path: object = args.elf
     if elf_path is None:
         build = build_guest(platform, workload, mainargs)

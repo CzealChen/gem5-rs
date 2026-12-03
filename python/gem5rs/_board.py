@@ -8,13 +8,12 @@ from typing import Protocol, overload
 from . import _native
 from ._types import (
     BlockingCore,
-    BlockingCoreHandle,
     Cache,
     CacheHandle,
+    CoreHandle,
     DualBankRam,
     Exit,
     FiveStageCore,
-    FiveStageCoreHandle,
     FixedRam,
     Interconnect,
     InterconnectHandle,
@@ -51,8 +50,7 @@ type _Model = (
 )
 type _Handle = (
     CacheHandle
-    | BlockingCoreHandle
-    | FiveStageCoreHandle
+    | CoreHandle
     | RequestorHandle
     | TargetHandle
     | InterconnectHandle
@@ -212,13 +210,8 @@ class Board:
 
     @overload
     def add(
-        self, model: BlockingCore, *, name: str | None = None
-    ) -> BlockingCoreHandle: ...
-
-    @overload
-    def add(
-        self, model: FiveStageCore, *, name: str | None = None
-    ) -> FiveStageCoreHandle: ...
+        self, model: BlockingCore | FiveStageCore, *, name: str | None = None
+    ) -> CoreHandle: ...
 
     @overload
     def add(self, model: MachineTimer, *, name: str | None = None) -> TimerHandle: ...
@@ -247,12 +240,8 @@ class Board:
             handle = CacheHandle(
                 TargetIn(graph_id, index, 0), RequestOut(graph_id, index, 0)
             )
-        elif isinstance(model, FiveStageCore):
-            handle = FiveStageCoreHandle(
-                RequestOut(graph_id, index, 0), RequestOut(graph_id, index, 1)
-            )
-        elif isinstance(model, BlockingCore):
-            handle = BlockingCoreHandle(
+        elif isinstance(model, _CoreConfig):
+            handle = CoreHandle(
                 RequestOut(graph_id, index, 0),
                 RequestOut(graph_id, index, 1),
                 InterruptIn(graph_id, index, 0),

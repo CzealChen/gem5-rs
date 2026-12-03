@@ -2,6 +2,35 @@ use super::tests::drive;
 use super::*;
 
 #[test]
+fn configured_multiply_and_divide_occupy_execute_for_their_full_latency() {
+    for (multiply, divide) in [(1, 1), (3, 9)] {
+        let config = PipelineConfig {
+            multiply_cycles: multiply.try_into().unwrap(),
+            divide_cycles: divide.try_into().unwrap(),
+            ..PipelineConfig::default()
+        };
+        let cpu = FiveStageCore::configured(ArchState::new(0, 256), 1, config);
+        let (cpu, _) = super::tests::drive_core(
+            cpu,
+            &[0x00600093, 0x02108133, 0x021141b3, 0x00318233, 0],
+            ResponseResult::WriteAck,
+            |_| 1,
+            |_| {},
+        );
+        assert_eq!(cpu.arch.registers[2], 36);
+        assert_eq!(cpu.arch.registers[3], 6);
+        assert_eq!(cpu.arch.registers[4], 12);
+        let commits = &cpu.arch.commits;
+        assert_eq!(commits[1].at - commits[0].at, multiply as u64);
+        assert_eq!(commits[2].at - commits[1].at, divide as u64);
+        assert_eq!(
+            cpu.cpu_counters(cpu.last_event)["arithmetic_stall_ticks"],
+            (multiply + divide - 2) as u64
+        );
+    }
+}
+
+#[test]
 fn steady_streams_retire_each_cycle_without_false_dependencies() {
     for (word, expected) in [(0x00108093, 127), (0x00100093, 0), (0x00100013, 0)] {
         let mut words = vec![word; 128];

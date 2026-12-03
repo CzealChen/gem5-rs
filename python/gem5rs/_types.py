@@ -122,13 +122,14 @@ class PipelineConfig:
     lookup_cycles: int = 0
     store_capacity: int = 0
     suspend_idle: bool = False
+    multiply_cycles: int = 3
+    divide_cycles: int = 16
 
 
 @dataclass(frozen=True, slots=True)
 class FiveStageCore(_CoreConfig):
-    """In-order RV64I pipeline with separate instruction and data ports."""
+    """In-order pipeline with separate instruction and data ports."""
 
-    machine_mode: Literal[False] = False
     pipeline: PipelineConfig = PipelineConfig()
 
 
@@ -255,13 +256,7 @@ class InterruptIn:
 
 
 @dataclass(frozen=True, slots=True)
-class FiveStageCoreHandle:
-    ifetch: RequestOut
-    daccess: RequestOut
-
-
-@dataclass(frozen=True, slots=True)
-class BlockingCoreHandle:
+class CoreHandle:
     ifetch: RequestOut
     daccess: RequestOut
     timer_interrupt: InterruptIn
@@ -307,6 +302,7 @@ class AccessKind(StrEnum):
     FETCH = "fetch"
     READ = "read"
     WRITE = "write"
+    ATOMIC = "atomic"
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,6 +476,7 @@ class CpuStatistics:
     data_stall_ticks: Tick
     load_use_stall_ticks: Tick
     control_stall_ticks: Tick
+    arithmetic_stall_ticks: Tick
     branches: int
     redirects: int
     discarded_fetches: int

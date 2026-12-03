@@ -128,16 +128,14 @@ fn instantiate_core(
     if let Some(reference) = reference {
         arch = arch.with_observer(crate::observation::Shared(reference.clone()));
     }
+    arch.machine = machine_mode.then(crate::machine::Machine::default);
+    arch.timer = timer.cloned();
     if *five_stage {
         let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)
             .with_access(access.clone());
         Some(Box::new(core))
     } else {
-        let mut core = BlockingCore::from_arch(arch, *cycle).with_machine_mode(*machine_mode);
-        if let Some(timer) = timer {
-            core = core.with_timer(timer.clone());
-        }
-        Some(Box::new(core))
+        Some(Box::new(BlockingCore::from_arch(arch, *cycle)))
     }
 }
 
@@ -341,6 +339,7 @@ fn encode(
             memory::Operation::Fetch { size } => (AccessKind::Fetch, *size),
             memory::Operation::Read { size } => (AccessKind::Read, *size),
             memory::Operation::Write { data } => (AccessKind::Write, data.len()),
+            memory::Operation::Atomic { width, .. } => (AccessKind::Atomic, width.bytes()),
         };
         let (data, fault) = match &tx.result {
             Some(memory::ResponseResult::ReadData(bytes)) => (Some(bytes.as_slice()), None),
@@ -429,6 +428,7 @@ enum AccessKind {
     Fetch,
     Read,
     Write,
+    Atomic,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]

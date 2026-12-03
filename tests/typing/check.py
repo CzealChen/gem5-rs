@@ -111,11 +111,8 @@ def main() -> None:
             "pipeline.ifetch, pipeline.daccess", "pipeline.ifetch, cache.input"
         )
         corrected = corrected.replace(
-            'FiveStageCore(b"", Address(4096), machine_mode=True)',
-            'FiveStageCore(b"", Address(4096))',
-        )
-        corrected = corrected.replace(
-            "pipeline.timer_interrupt", "core.timer_interrupt"
+            "connect_interrupt(timer.interrupt, pipeline.daccess)",
+            "connect_interrupt(timer.interrupt, pipeline.timer_interrupt)",
         )
         corrected = corrected.replace(
             "up.outputs[0], shared.requests", "up.outputs[0], shared.input"

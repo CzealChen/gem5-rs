@@ -197,11 +197,9 @@ Large inputs still require host-memory planning for their configured working set
 
 ## Differential execution
 
-`--difftest` builds the pinned independent Spike adapter and attaches the Rust
-observer to the selected CPU. Every ordinary instruction compares PC, word,
-next PC, all GPRs and memory effects; machine mode also compares privilege and
-mstatus/mie/mip/mtvec/mscratch/mepc/mcause/mtval. Completed m5/console/Exit/timer operations synchronize
-all GPRs and PC; the reference never executes those platform operations.
+`--difftest` builds the pinned Spike adapter and attaches the Rust observer to
+the selected CPU. The [reference adapter](../../tools/spike/README.md) describes
+architectural comparisons and synchronization of board services.
 
 With simulated clocks the option does not change guest build inputs, timing,
 console bytes, ROI or end-to-end simulated statistics. Wall clocks are subject to
@@ -220,19 +218,10 @@ boundaries are documented in [the adapter README](../../tools/spike/README.md).
 
 `yield-os` compiles the unchanged upstream kernel with RV64I + Zicsr/LP64 and
 selects `BlockingCore(machine_mode=True)`; `thread-os` uses the same mode plus a timer.
-The benchmark workloads keep the default RV64I fault-stopping behavior. The native call signatures are unchanged: this
-optional typed core setting is serialized through the existing board graph.
-
-The core supports M-only synchronous traps, direct `mtvec`, six CSR instruction
-forms, and `mret`. Implemented CSRs are `mstatus`, fixed `misa`, `mtvec`, `mscratch`,
-`mepc`, `mcause`, `mtval`, read-only hart-zero `mhartid`, `mie` (MTIE), and `mip`
-(read-only hardware MTIP; writes do not acknowledge the timer). MPP is fixed to M;
-unsupported status bits read zero, `mtvec` mode is fixed to direct and `mepc` is
-four-byte aligned. Unknown CSR accesses trap; write attempts to `mhartid` trap.
-Misalignment/access faults, illegal instructions, breakpoints and machine ecalls
-enter the guest handler without retiring the faulting instruction. Simulator
-protocol failures remain terminal. A connected machine timer can deliver interrupts.
-There are no U/S privilege modes, MMU or multicore support in this feature.
+Benchmark workloads use the default fault-stopping mode. Both cores use the
+[shared privilege implementation](../../src/machine.rs) when `machine_mode`
+is enabled. The [privilege probes](../../src/machine/privilege_tests.rs) cover
+delegation, trap return, PMP and counter permissions.
 
 `cte.c` implements `cte_init/kcontext/yield`; `trap.S` saves/restores all GPRs,
 original SP and machine return state, and switches to the context selected by the
@@ -281,8 +270,7 @@ The AM profile places this 16-byte device at `0x02000000`; it is not a full CLIN
 
 Python wires the memory request path normally and connects the dedicated typed
 ports with `board.connect_interrupt(timer.interrupt, core.timer_interrupt)`.
-`Board.add(BlockingCore(...))` returns `BlockingCoreHandle` with instruction, data and timer ports. `Board.add(MachineTimer(...))` returns `TimerHandle` with
-MMIO input and interrupt output. A timer must connect to the board's single
+Both CPU models expose [CoreHandle](../../python/gem5rs/_types.py). The [typed assembly example](../../tests/typing/valid.py) connects the timer to either model. A timer must connect to the board's single
 machine-mode core; missing, cross-board or wrong-direction wiring is rejected.
 `RunLimit.drain_events` bounds post-stop event processing. Installed-wheel typing checks cover both valid and
 invalid interrupt wiring.
@@ -297,12 +285,9 @@ example uses a 10000 μs quantum to reduce host-dependent preemption overhead.
 symbol and guest reload count; inexact simulated periods or reload counts fail
 configuration validation. Clock selection alone does not change the guest ELF.
 
-The timer level is sampled at instruction execution boundaries. Pending interrupts
-survive masking; the in-flight memory instruction completes before any interrupt
-is taken. MIE and MTIE gate entry, trap entry masks MIE, and mret restores it.
-Only writing a future mtimecmp clears pending; CSR writes to mip do not. The
-handler rearms the device and dispatches `EVENT_IRQ_TIMER` without advancing mepc.
-This uses no per-timer-count events and does not implement WFI/idle wake-up.
+The [AM handler](cte.c) rearms the [timer](../../src/timer.rs) and dispatches
+`EVENT_IRQ_TIMER`. The [finite timer workload](timer-check.c) checks the saved
+context, interrupt masking and periodic rearming.
 
 The single-hart AM implementation supplies `cpu_count/cpu_current/mpe_init`,
 `iset/ienabled` and an interrupt-protected `atomic_xchg` that restores the previous

@@ -418,6 +418,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
                 Operation::Fetch { .. } => "fetch",
                 Operation::Read { .. } => "read",
                 Operation::Write { .. } => "write",
+                Operation::Atomic { .. } => "atomic",
             };
             assert_eq!(actual["kind"], kind);
             match &expected.result {
