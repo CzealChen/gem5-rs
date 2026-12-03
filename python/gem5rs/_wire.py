@@ -7,6 +7,7 @@ from ._types import (
     Address,
     CacheStatistics,
     Commit,
+    CommitSlotName,
     ConsoleByte,
     CpuStatistics,
     CycleHistogram,
@@ -270,6 +271,7 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
         for name in ("commit_gap", "recovery", "store_completion", "load_completion")
     }
     occupancy_buckets: tuple[OccupancyBucket, ...] = get_args(OccupancyBucket)
+    commit_slots: tuple[CommitSlotName, ...] = get_args(CommitSlotName)
     return PipelineStatistics(
         edges=stats["pipeline.edges"],
         stages=stages,
@@ -285,6 +287,21 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
             bucket: stats[f"pipeline.store_occupancy.{bucket}"]
             for bucket in occupancy_buckets
         },
+        fetch_requests={
+            bucket: stats[f"pipeline.fetch_requests.{bucket}"]
+            for bucket in occupancy_buckets
+        },
+        fetch_slots={
+            bucket: stats[f"pipeline.fetch_slots.{bucket}"]
+            for bucket in occupancy_buckets
+        },
+        fetch_stale={
+            bucket: stats[f"pipeline.fetch_stale.{bucket}"]
+            for bucket in occupancy_buckets
+        },
+        commit_slots={
+            bucket: stats[f"pipeline.commit_slots.{bucket}"] for bucket in commit_slots
+        },
         **{
             field: stats[f"pipeline.{field}"]
             for field in (
@@ -299,6 +316,10 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
                 "store_partial_wait_cycles",
                 "store_order_wait_cycles",
                 "wrong_path_fetches",
+                "fetch_request_full_cycles",
+                "fetch_buffer_full_cycles",
+                "fetch_stale_cycles",
+                "fetch_empty_cycles",
                 "execution_serialized_cycles",
                 "store_pending_forwarded",
                 "load_ready_blocked",

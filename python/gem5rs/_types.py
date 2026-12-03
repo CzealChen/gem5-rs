@@ -114,6 +114,7 @@ class BlockingCore(_CoreConfig):
 @dataclass(frozen=True, slots=True)
 class PipelineConfig:
     fetch_depth: int = 1
+    fetch_buffer_entries: int | None = None
     btb_entries: int = 0
     lookup_cycles: int = 0
     store_capacity: int = 0
@@ -413,6 +414,15 @@ class OperandStatistics:
 
 
 OccupancyBucket = Literal["0", "1", "2", "3", "4", "5_plus"]
+CommitSlotName = Literal[
+    "retired",
+    "terminal",
+    "store_full",
+    "data_wait",
+    "synchronizing",
+    "frontend",
+    "pipeline",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,8 +434,16 @@ class PipelineStatistics:
     store_retired: int
     store_completed: int
     wrong_path_fetches: int
+    fetch_request_full_cycles: int
+    fetch_buffer_full_cycles: int
+    fetch_stale_cycles: int
+    fetch_empty_cycles: int
     execution_serialized_cycles: int
     store_pending_forwarded: int
+    fetch_requests: dict[OccupancyBucket, int]
+    fetch_slots: dict[OccupancyBucket, int]
+    fetch_stale: dict[OccupancyBucket, int]
+    commit_slots: dict[CommitSlotName, int]
     store_full_cycles: int
     store_forwarded: int
     store_partial_wait_cycles: int

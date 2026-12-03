@@ -3,6 +3,15 @@ use std::collections::{BTreeMap, VecDeque};
 
 pub(super) type Fetch = (u64, Prediction, Result<u32, Fault>);
 
+#[derive(Clone, Copy)]
+pub(super) struct Occupancy {
+    pub requests: usize,
+    pub slots: usize,
+    pub stale: usize,
+    pub request_full: bool,
+    pub buffer_full: bool,
+}
+
 struct Slot {
     id: u64,
     pc: u64,
@@ -18,8 +27,21 @@ pub(super) struct Frontend {
 }
 
 impl Frontend {
-    pub fn has_capacity(&self, depth: usize) -> bool {
-        self.slots.len() < depth && self.pending.len() < depth
+    pub fn occupancy(&self, depth: usize, slots: usize) -> Occupancy {
+        Occupancy {
+            requests: self.pending.len(),
+            slots: self.slots.len(),
+            stale: self
+                .pending
+                .values()
+                .filter(|(_, generation)| *generation != self.generation)
+                .count(),
+            request_full: self.pending.len() >= depth,
+            buffer_full: self.slots.len() >= slots,
+        }
+    }
+    pub fn has_capacity(&self, depth: usize, slots: usize) -> bool {
+        self.slots.len() < slots && self.pending.len() < depth
     }
 
     pub fn push(&mut self, id: u64, pc: u64, prediction: Prediction, fault: Option<Fault>) {
@@ -98,9 +120,9 @@ mod tests {
         };
         f.push(1, 0, p, None);
         assert_eq!(f.redirect(), 0);
-        assert!(f.has_capacity(2));
+        assert!(f.has_capacity(2, 2));
         f.push(2, 32, p, None);
-        assert!(!f.has_capacity(2));
+        assert!(!f.has_capacity(2, 2));
         assert_eq!(f.complete(2, false, |_| Ok(19)), Some(false));
         assert_eq!(f.pop().unwrap().0, 32);
         assert_eq!(f.complete(1, false, |_| unreachable!()), Some(true));

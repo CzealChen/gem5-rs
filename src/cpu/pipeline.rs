@@ -14,6 +14,7 @@ use predictor::{Prediction, Predictor};
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct PipelineConfig {
     pub fetch_depth: std::num::NonZeroUsize,
+    pub fetch_buffer_entries: Option<std::num::NonZeroUsize>,
     pub suspend_idle: bool,
     pub store_capacity: usize,
     pub btb_entries: usize,
@@ -23,6 +24,7 @@ impl Default for PipelineConfig {
     fn default() -> Self {
         Self {
             fetch_depth: std::num::NonZeroUsize::MIN,
+            fetch_buffer_entries: None,
             btb_entries: 0,
             store_capacity: 0,
             suspend_idle: false,
@@ -34,6 +36,9 @@ impl Default for PipelineConfig {
 impl PipelineConfig {
     pub fn is_reference(&self) -> bool {
         *self == Self::default()
+    }
+    pub fn fetch_slots(&self) -> usize {
+        self.fetch_buffer_entries.unwrap_or(self.fetch_depth).get()
     }
     pub fn request_window(&self) -> std::num::NonZeroUsize {
         self.fetch_depth
@@ -119,6 +124,9 @@ struct IdleSpan {
     valid: [bool; 5],
     waiting: [bool; 5],
     dependency: bool,
+    frontend: frontend::Occupancy,
+    front_ready: bool,
+    commit_slot: metrics::CommitSlot,
 }
 
 enum Stall {
@@ -454,6 +462,23 @@ impl FiveStageCore {
             valid,
             waiting,
             dependency,
+            frontend: self
+                .frontend
+                .occupancy(self.config.fetch_depth.get(), self.config.fetch_slots()),
+            front_ready: self.frontend.ready(),
+            commit_slot: if matches!(self.wb, Some(ResultSlot::Store(_)))
+                && self.stores.len() >= self.config.store_capacity
+            {
+                metrics::CommitSlot::StoreFull
+            } else if waiting[3] {
+                metrics::CommitSlot::DataWait
+            } else if matches!(self.memory, Some(Mem::Synchronizing(..))) {
+                metrics::CommitSlot::Synchronizing
+            } else if self.execute.is_none() && self.decode.is_none() && !self.frontend.ready() {
+                metrics::CommitSlot::Frontend
+            } else {
+                metrics::CommitSlot::Pipeline
+            },
         }
     }
 
@@ -562,7 +587,9 @@ impl FiveStageCore {
         }
         if !matches!(self.memory, Some(Mem::Synchronizing(..)))
             && at >= self.next_lookup
-            && self.frontend.has_capacity(self.config.fetch_depth.get())
+            && self
+                .frontend
+                .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())
         {
             let pc = self.fetch_pc;
             let prediction = self.predictor.lookup(pc);
@@ -606,7 +633,9 @@ impl FiveStageCore {
             && self.wb.is_none()
             && self.stores.len() == 0
             && waiting_for_response
-            && !self.frontend.has_capacity(self.config.fetch_depth.get())
+            && !self
+                .frontend
+                .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())
         {
             self.sleeping = Some(self.stage_state());
             return Ok(());
@@ -740,18 +769,14 @@ impl Source for FiveStageCore {
                 let occupancy = self.stores.len();
                 self.metrics.advanced = [false; 5];
                 self.metrics.flushed = [false; 5];
-                let IdleSpan {
-                    valid,
-                    waiting,
-                    dependency,
-                } = self.stage_state();
+                let span = self.stage_state();
                 let ready_dependency = match &self.memory {
                     Some(Mem::Ready(ResultSlot::Plain(commit, _, ValueKind::Load, _))) => {
                         self.depends_on(commit.register_write.map(|(rd, _)| rd))
                     }
                     _ => false,
                 };
-                if dependency {
+                if span.dependency {
                     self.metrics.add(metrics::Counter::LoadDependencyWait, 1);
                 }
                 if let Err(fault) = self.edge(at, &mut actions) {
@@ -761,7 +786,7 @@ impl Source for FiveStageCore {
                 if ready_dependency && !self.metrics.advanced[2] && !self.stopped {
                     self.metrics.add(metrics::Counter::LoadReadyBlocked, 1);
                 }
-                self.metrics.sample(valid, waiting, self.stopped, occupancy);
+                self.metrics.sample(span, self.stopped, occupancy);
             }
             SourceEvent::Wake => (),
         }

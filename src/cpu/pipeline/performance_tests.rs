@@ -429,6 +429,46 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
 }
 
 #[test]
+fn fetch_request_credits_and_instruction_slots_are_independent() {
+    let cpu = FiveStageCore::configured(
+        ArchState::new(0, 256),
+        1,
+        PipelineConfig {
+            fetch_depth: std::num::NonZeroUsize::new(4).unwrap(),
+            fetch_buffer_entries: std::num::NonZeroUsize::new(1),
+            ..Default::default()
+        },
+    );
+    let (cpu, requests) = super::tests::drive_core(
+        cpu,
+        &[0x13, 0x13, 0x13, 0],
+        ResponseResult::WriteAck,
+        |_| 3,
+        |_| {},
+    );
+    assert_eq!(requests[1].0 - requests[0].0, 3);
+    assert_eq!(cpu.report().committed, 3);
+    let counts = cpu.cpu_counters(cpu.last_event);
+    assert!(counts["pipeline.fetch_buffer_full_cycles"] > 0);
+    assert_eq!(counts["pipeline.fetch_request_full_cycles"], 0);
+    for name in [
+        "fetch_requests",
+        "fetch_slots",
+        "fetch_stale",
+        "commit_slots",
+    ] {
+        assert_eq!(
+            counts
+                .iter()
+                .filter(|(k, _)| k.starts_with(&format!("pipeline.{name}.")))
+                .map(|(_, v)| v)
+                .sum::<u64>(),
+            counts["pipeline.edges"]
+        );
+    }
+}
+
+#[test]
 fn buffered_store_allows_independent_execution_and_forwards_before_retirement() {
     for (next, expected) in [(0x00100193, 1), (0x00013183, 256)] {
         let cpu = FiveStageCore::configured(

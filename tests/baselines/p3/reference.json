@@ -4317,11 +4317,48 @@
                 },
                 "total_cycles": 1724625
               },
+              "commit_slots": {
+                "data_wait": 220072,
+                "frontend": 41752,
+                "pipeline": 331945,
+                "retired": 1131224,
+                "store_full": 0,
+                "synchronizing": 0,
+                "terminal": 0
+              },
               "conditional_branches": 170071,
               "conditional_redirects": 142559,
               "direction_errors": 164312,
               "edges": 1724993,
               "execution_serialized_cycles": 41,
+              "fetch_buffer_full_cycles": 1718751,
+              "fetch_empty_cycles": 45258,
+              "fetch_request_full_cycles": 45166,
+              "fetch_requests": {
+                "0": 1679827,
+                "1": 45166,
+                "2": 0,
+                "3": 0,
+                "4": 0,
+                "5_plus": 0
+              },
+              "fetch_slots": {
+                "0": 6242,
+                "1": 1718751,
+                "2": 0,
+                "3": 0,
+                "4": 0,
+                "5_plus": 0
+              },
+              "fetch_stale": {
+                "0": 1718843,
+                "1": 6150,
+                "2": 0,
+                "3": 0,
+                "4": 0,
+                "5_plus": 0
+              },
+              "fetch_stale_cycles": 6150,
               "jal": 4320,
               "jalr": 17433,
               "load_completed": 62166,
@@ -4640,11 +4677,48 @@
                     },
                     "total_cycles": 11566
                   },
+                  "commit_slots": {
+                    "data_wait": 365,
+                    "frontend": 781,
+                    "pipeline": 2868,
+                    "retired": 7631,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 1678,
                   "conditional_redirects": 1245,
                   "direction_errors": 1415,
                   "edges": 11645,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 11498,
+                  "fetch_empty_cycles": 816,
+                  "fetch_request_full_cycles": 814,
+                  "fetch_requests": {
+                    "0": 10831,
+                    "1": 814,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 147,
+                    "1": 11498,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 11500,
+                    "1": 145,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 145,
                   "jal": 35,
                   "jalr": 135,
                   "load_completed": 1605,
@@ -4964,11 +5038,48 @@
                     },
                     "total_cycles": 100962
                   },
+                  "commit_slots": {
+                    "data_wait": 219,
+                    "frontend": 635,
+                    "pipeline": 11209,
+                    "retired": 88904,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 6077,
                   "conditional_redirects": 1471,
                   "direction_errors": 5587,
                   "edges": 100967,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 100819,
+                  "fetch_empty_cycles": 668,
+                  "fetch_request_full_cycles": 666,
+                  "fetch_requests": {
+                    "0": 100301,
+                    "1": 666,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 148,
+                    "1": 100819,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 100821,
+                    "1": 146,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 146,
                   "jal": 0,
                   "jalr": 4116,
                   "load_completed": 16087,
@@ -5288,11 +5399,48 @@
                     },
                     "total_cycles": 165622
                   },
+                  "commit_slots": {
+                    "data_wait": 1676,
+                    "frontend": 2348,
+                    "pipeline": 39088,
+                    "retired": 122515,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 20596,
                   "conditional_redirects": 8257,
                   "direction_errors": 19481,
                   "edges": 165627,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 165554,
+                  "fetch_empty_cycles": 2443,
+                  "fetch_request_full_cycles": 2442,
+                  "fetch_requests": {
+                    "0": 163185,
+                    "1": 2442,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 73,
+                    "1": 165554,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 165555,
+                    "1": 72,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 72,
                   "jal": 3904,
                   "jalr": 7320,
                   "load_completed": 21650,
@@ -5612,11 +5760,48 @@
                     },
                     "total_cycles": 189135
                   },
+                  "commit_slots": {
+                    "data_wait": 0,
+                    "frontend": 1690,
+                    "pipeline": 39605,
+                    "retired": 147845,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 20373,
                   "conditional_redirects": 18809,
                   "direction_errors": 19760,
                   "edges": 189140,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 188772,
+                  "fetch_empty_cycles": 1781,
+                  "fetch_request_full_cycles": 1776,
+                  "fetch_requests": {
+                    "0": 187364,
+                    "1": 1776,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 368,
+                    "1": 188772,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 188777,
+                    "1": 363,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 363,
                   "jal": 3,
                   "jalr": 948,
                   "load_completed": 2323,
@@ -5936,11 +6121,48 @@
                     },
                     "total_cycles": 5414
                   },
+                  "commit_slots": {
+                    "data_wait": 0,
+                    "frontend": 920,
+                    "pipeline": 914,
+                    "retired": 3585,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 575,
                   "conditional_redirects": 413,
                   "direction_errors": 437,
                   "edges": 5419,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 4978,
+                  "fetch_empty_cycles": 968,
+                  "fetch_request_full_cycles": 962,
+                  "fetch_requests": {
+                    "0": 4457,
+                    "1": 962,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 441,
+                    "1": 4978,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 4984,
+                    "1": 435,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 435,
                   "jal": 2,
                   "jalr": 22,
                   "load_completed": 350,
@@ -6260,11 +6482,48 @@
                     },
                     "total_cycles": 41037
                   },
+                  "commit_slots": {
+                    "data_wait": 323,
+                    "frontend": 9749,
+                    "pipeline": 6762,
+                    "retired": 24222,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 3780,
                   "conditional_redirects": 2933,
                   "direction_errors": 3142,
                   "edges": 41056,
                   "execution_serialized_cycles": 0,
+                  "fetch_buffer_full_cycles": 39939,
+                  "fetch_empty_cycles": 10273,
+                  "fetch_request_full_cycles": 10257,
+                  "fetch_requests": {
+                    "0": 30799,
+                    "1": 10257,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 1117,
+                    "1": 39939,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 39955,
+                    "1": 1101,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 1101,
                   "jal": 43,
                   "jalr": 166,
                   "load_completed": 1701,
@@ -6584,11 +6843,48 @@
                     },
                     "total_cycles": 19546
                   },
+                  "commit_slots": {
+                    "data_wait": 794,
+                    "frontend": 2741,
+                    "pipeline": 2529,
+                    "retired": 13487,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 2137,
                   "conditional_redirects": 988,
                   "direction_errors": 1178,
                   "edges": 19551,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 19256,
+                  "fetch_empty_cycles": 2964,
+                  "fetch_request_full_cycles": 2960,
+                  "fetch_requests": {
+                    "0": 16591,
+                    "1": 2960,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 295,
+                    "1": 19256,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 19260,
+                    "1": 291,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 291,
                   "jal": 186,
                   "jalr": 4,
                   "load_completed": 3502,
@@ -6908,11 +7204,48 @@
                     },
                     "total_cycles": 13612
                   },
+                  "commit_slots": {
+                    "data_wait": 3158,
+                    "frontend": 2132,
+                    "pipeline": 1775,
+                    "retired": 6552,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 962,
                   "conditional_redirects": 771,
                   "direction_errors": 781,
                   "edges": 13617,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 13325,
+                  "fetch_empty_cycles": 2298,
+                  "fetch_request_full_cycles": 2294,
+                  "fetch_requests": {
+                    "0": 11323,
+                    "1": 2294,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 292,
+                    "1": 13325,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 13329,
+                    "1": 288,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 288,
                   "jal": 4,
                   "jalr": 6,
                   "load_completed": 727,
@@ -7232,11 +7565,48 @@
                     },
                     "total_cycles": 386217
                   },
+                  "commit_slots": {
+                    "data_wait": 1428,
+                    "frontend": 4441,
+                    "pipeline": 88115,
+                    "retired": 292238,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 45188,
                   "conditional_redirects": 43230,
                   "direction_errors": 43939,
                   "edges": 386222,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 385413,
+                  "fetch_empty_cycles": 4701,
+                  "fetch_request_full_cycles": 4690,
+                  "fetch_requests": {
+                    "0": 381532,
+                    "1": 4690,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 809,
+                    "1": 385413,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 385424,
+                    "1": 798,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 798,
                   "jal": 16,
                   "jalr": 693,
                   "load_completed": 4070,
@@ -7556,11 +7926,48 @@
                     },
                     "total_cycles": 8635
                   },
+                  "commit_slots": {
+                    "data_wait": 1306,
+                    "frontend": 1713,
+                    "pipeline": 699,
+                    "retired": 4936,
+                    "store_full": 0,
+                    "synchronizing": 0,
+                    "terminal": 0
+                  },
                   "conditional_branches": 490,
                   "conditional_redirects": 231,
                   "direction_errors": 299,
                   "edges": 8654,
                   "execution_serialized_cycles": 1,
+                  "fetch_buffer_full_cycles": 8493,
+                  "fetch_empty_cycles": 1807,
+                  "fetch_request_full_cycles": 1804,
+                  "fetch_requests": {
+                    "0": 6850,
+                    "1": 1804,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_slots": {
+                    "0": 161,
+                    "1": 8493,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale": {
+                    "0": 8496,
+                    "1": 158,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "fetch_stale_cycles": 158,
                   "jal": 64,
                   "jalr": 4,
                   "load_completed": 530,

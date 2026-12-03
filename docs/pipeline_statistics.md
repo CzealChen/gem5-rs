@@ -70,6 +70,12 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 
 两种核的 `CpuStatistics` 均提供 `instruction_syncs`、`instruction_sync_completed` 和 `instruction_sync_ticks`，分别计同步发起、CPU 收到完成确认及等待确认的 tick。FiveStage 的确认先于 FENCE.I 退休，二者不能等同；发起前等待 store buffer 排空由上述顺序等待计数描述。维护写流量见 `cache_transfers` 与缓存 writeback 计数，消耗的资源计入相应层，不额外硬加固定分支或同步罚周期。
 
+`fetch_requests`、`fetch_slots`、`fetch_stale` 使用与 store_occupancy 相同的 0、1、2、3、4、≥5 桶，分别采样全部在途取指、当前路径预留/已返回槽位、旧代在途取指。每个直方图之和均为 edges；采样在边沿推进前，挂起按静止状态补样本。
+
+`fetch_request_full_cycles` 和 `fetch_buffer_full_cycles` 表示对应资源达到配置上限的边沿数，不表示该边沿一定需要发新请求。`fetch_stale_cycles` 表示有旧代请求未回收；`fetch_empty_cycles` 表示队首无可交付指令，包含请求等待和空队列，不等于独占 CPU 停顿。`execution_serialized_cycles` 记录 EX 有指令但被 WB 的服务、故障或退出序列化的边沿。
+
+`commit_slots` 将每个活动或补偿边沿互斥归类：实际 retired 优先，其次 terminal；其他按边沿初始状态依次判定 store_full、data_wait、synchronizing、frontend，剩余为 pipeline。frontend 要求 ID/EX 都空且前端无可交付指令。桶之和为 edges，retired 等于 WB advanced。它是提交槽的状态分区，不是各因素可独立消除的 CPI 损失；同一流水线阻塞可影响多个边沿。
+
 `load_completed`、`load_completion_ticks`、`load_completion` 记录真正发出数据请求的 load 从 CPU 发出到收到响应的次数、累计 tick 和周期直方图；包括故障响应，包含接收前排队与重试，不包含发出前依赖等待。完全由 store 前递的 load 不进入该分布。非整周期向上取整，按完成时刻归属 ROI。
 
 `store_forwarded` 包含已提交 FIFO 与 WB 老 store 的完全字节覆盖；`store_pending_forwarded` 是其中实际使用 WB 老 store 字节的子集。部分覆盖仍等待，不凭空拼接缓存旧数据。

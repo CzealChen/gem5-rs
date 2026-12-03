@@ -1,6 +1,17 @@
 use crate::memory::Counters;
 use std::collections::VecDeque;
 
+const OCCUPANCY: [&str; 6] = ["0", "1", "2", "3", "4", "5_plus"];
+const COMMIT_SLOTS: [&str; 7] = [
+    "retired",
+    "terminal",
+    "store_full",
+    "data_wait",
+    "synchronizing",
+    "frontend",
+    "pipeline",
+];
+
 const STAGES: [&str; 5] = ["if", "id", "ex", "mem", "wb"];
 const BUCKETS: [&str; 9] = [
     "1", "2", "3", "4", "5_8", "9_16", "17_32", "33_64", "65_plus",
@@ -16,6 +27,17 @@ const ROLES: [&str; 8] = [
     "branch_rs2",
     "jalr_target",
 ];
+
+#[derive(Clone, Copy)]
+pub(super) enum CommitSlot {
+    Retired,
+    Terminal,
+    StoreFull,
+    DataWait,
+    Synchronizing,
+    Frontend,
+    Pipeline,
+}
 
 pub(super) enum Counter {
     Edges,
@@ -49,6 +71,8 @@ pub(super) struct Metrics {
     bypasses: [[u64; 8]; 4],
     histograms: [[u64; 9]; 4],
     occupancy: [u64; 6],
+    frontend: [[u64; 6]; 3],
+    commit_slots: [u64; 7],
     pub advanced: [bool; 5],
     pub flushed: [bool; 5],
     last_commit: Option<u64>,
@@ -58,6 +82,10 @@ pub(super) struct Metrics {
 #[derive(Default, Clone, serde::Serialize)]
 struct Scalars {
     wrong_path_fetches: u64,
+    fetch_request_full_cycles: u64,
+    fetch_buffer_full_cycles: u64,
+    fetch_stale_cycles: u64,
+    fetch_empty_cycles: u64,
     execution_serialized_cycles: u64,
     store_pending_forwarded: u64,
     store_full_cycles: u64,
@@ -151,6 +179,17 @@ impl Metrics {
         {
             counters.insert(format!("pipeline.store_occupancy.{bucket}"), count);
         }
+        for (name, buckets) in ["fetch_requests", "fetch_slots", "fetch_stale"]
+            .iter()
+            .zip(self.frontend)
+        {
+            for (bucket, value) in OCCUPANCY.iter().zip(buckets) {
+                counters.insert(format!("pipeline.{name}.{bucket}"), value);
+            }
+        }
+        for (name, value) in COMMIT_SLOTS.iter().zip(self.commit_slots) {
+            counters.insert(format!("pipeline.commit_slots.{name}"), value);
+        }
         counters
     }
 
@@ -176,6 +215,8 @@ impl Metrics {
     }
 
     pub fn idle(&mut self, span: super::IdleSpan, edges: u64) {
+        self.sample_frontend(span, edges);
+        self.commit_slots[span.commit_slot as usize] += edges;
         self.scalars.load_dependency_wait += u64::from(span.dependency) * edges;
         self.scalars.edges += edges;
         self.occupancy[0] += edges;
@@ -187,7 +228,32 @@ impl Metrics {
         }
     }
 
-    pub fn sample(&mut self, valid: [bool; 5], waiting: [bool; 5], terminal: bool, stores: usize) {
+    fn sample_frontend(&mut self, span: super::IdleSpan, edges: u64) {
+        let front = span.frontend;
+        for (histogram, count) in
+            self.frontend
+                .iter_mut()
+                .zip([front.requests, front.slots, front.stale])
+        {
+            histogram[count.min(5)] += edges;
+        }
+        self.scalars.fetch_request_full_cycles += u64::from(front.request_full) * edges;
+        self.scalars.fetch_buffer_full_cycles += u64::from(front.buffer_full) * edges;
+        self.scalars.fetch_stale_cycles += u64::from(front.stale != 0) * edges;
+        self.scalars.fetch_empty_cycles += u64::from(!span.front_ready) * edges;
+    }
+
+    pub fn sample(&mut self, span: super::IdleSpan, terminal: bool, stores: usize) {
+        self.sample_frontend(span, 1);
+        let slot = if self.advanced[4] {
+            CommitSlot::Retired
+        } else if terminal {
+            CommitSlot::Terminal
+        } else {
+            span.commit_slot
+        };
+        self.commit_slots[slot as usize] += 1;
+        let super::IdleSpan { valid, waiting, .. } = span;
         self.occupancy[stores.min(5)] += 1;
         self.add(Counter::Edges, 1);
         for i in 0..5 {
