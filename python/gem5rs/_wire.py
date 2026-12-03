@@ -1,6 +1,6 @@
 import json
 from collections.abc import Mapping, Sequence
-from typing import Literal
+from typing import Literal, get_args
 
 from ._types import (
     AccessKind,
@@ -16,6 +16,7 @@ from ._types import (
     InterconnectStatistics,
     LayerStatistics,
     ObservedByte,
+    OccupancyBucket,
     OperandStatistics,
     PipelineStatistics,
     Region,
@@ -266,14 +267,24 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
             },
             stats[f"pipeline.{name}_cycles"],
         )
-        for name in ("commit_gap", "recovery")
+        for name in ("commit_gap", "recovery", "store_completion", "load_completion")
     }
+    occupancy_buckets: tuple[OccupancyBucket, ...] = get_args(OccupancyBucket)
     return PipelineStatistics(
         edges=stats["pipeline.edges"],
         stages=stages,
         bypass=bypass,
         commit_gap=histograms["commit_gap"],
         recovery=histograms["recovery"],
+        store_completion=histograms["store_completion"],
+        load_completion=histograms["load_completion"],
+        load_completed=stats["pipeline.load_completed"],
+        load_completion_ticks=Tick(stats["pipeline.load_completion_ticks"]),
+        store_completion_ticks=Tick(stats["pipeline.store_completion_ticks"]),
+        store_occupancy={
+            bucket: stats[f"pipeline.store_occupancy.{bucket}"]
+            for bucket in occupancy_buckets
+        },
         **{
             field: stats[f"pipeline.{field}"]
             for field in (
@@ -285,7 +296,11 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
                 "store_completed",
                 "store_forwarded",
                 "store_full_cycles",
+                "store_partial_wait_cycles",
+                "store_order_wait_cycles",
                 "wrong_path_fetches",
+                "execution_serialized_cycles",
+                "store_pending_forwarded",
                 "load_ready_blocked",
                 "load_dependency_wait",
                 "conditional_branches",

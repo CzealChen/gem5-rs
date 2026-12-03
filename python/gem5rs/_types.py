@@ -412,6 +412,9 @@ class OperandStatistics:
     jalr_target: int
 
 
+OccupancyBucket = Literal["0", "1", "2", "3", "4", "5_plus"]
+
+
 @dataclass(frozen=True, slots=True)
 class PipelineStatistics:
     predictions: int
@@ -421,8 +424,18 @@ class PipelineStatistics:
     store_retired: int
     store_completed: int
     wrong_path_fetches: int
+    execution_serialized_cycles: int
+    store_pending_forwarded: int
     store_full_cycles: int
     store_forwarded: int
+    store_partial_wait_cycles: int
+    store_order_wait_cycles: int
+    store_completion_ticks: Tick
+    store_completion: CycleHistogram
+    load_completion: CycleHistogram
+    load_completed: int
+    load_completion_ticks: Tick
+    store_occupancy: dict[OccupancyBucket, int]
     edges: int
     stages: dict[Literal["if", "id", "ex", "mem", "wb"], StageStatistics]
     bypass: dict[Literal["mem_alu", "mem_load", "wb_alu", "wb_load"], OperandStatistics]

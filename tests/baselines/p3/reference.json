@@ -4321,8 +4321,25 @@
               "conditional_redirects": 142559,
               "direction_errors": 164312,
               "edges": 1724993,
+              "execution_serialized_cycles": 41,
               "jal": 4320,
               "jalr": 17433,
+              "load_completed": 62166,
+              "load_completion": {
+                "buckets": {
+                  "1": 61895,
+                  "17_32": 179,
+                  "2": 0,
+                  "3": 0,
+                  "33_64": 0,
+                  "4": 0,
+                  "5_8": 0,
+                  "65_plus": 85,
+                  "9_16": 7
+                },
+                "total_cycles": 73995
+              },
+              "load_completion_ticks": 73995000,
               "load_dependency_wait": 3608,
               "load_ready_blocked": 0,
               "predictions": 191824,
@@ -4385,8 +4402,34 @@
                 }
               },
               "store_completed": 0,
+              "store_completion": {
+                "buckets": {
+                  "1": 0,
+                  "17_32": 0,
+                  "2": 0,
+                  "3": 0,
+                  "33_64": 0,
+                  "4": 0,
+                  "5_8": 0,
+                  "65_plus": 0,
+                  "9_16": 0
+                },
+                "total_cycles": 0
+              },
+              "store_completion_ticks": 0,
               "store_forwarded": 0,
               "store_full_cycles": 0,
+              "store_occupancy": {
+                "0": 1724993,
+                "1": 0,
+                "2": 0,
+                "3": 0,
+                "4": 0,
+                "5_plus": 0
+              },
+              "store_order_wait_cycles": 0,
+              "store_partial_wait_cycles": 0,
+              "store_pending_forwarded": 0,
               "store_retired": 0,
               "target_errors": 0,
               "wrong_path_fetches": 328582
@@ -4601,8 +4644,25 @@
                   "conditional_redirects": 1245,
                   "direction_errors": 1415,
                   "edges": 11645,
+                  "execution_serialized_cycles": 1,
                   "jal": 35,
                   "jalr": 135,
+                  "load_completed": 1605,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 1605,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 1605
+                  },
+                  "load_completion_ticks": 1605000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 1848,
@@ -4665,8 +4725,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 11645,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 2829
@@ -4882,8 +4968,25 @@
                   "conditional_redirects": 1471,
                   "direction_errors": 5587,
                   "edges": 100967,
+                  "execution_serialized_cycles": 1,
                   "jal": 0,
                   "jalr": 4116,
+                  "load_completed": 16087,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 16087,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 16087
+                  },
+                  "load_completion_ticks": 16087000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 10193,
@@ -4946,8 +5049,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 100967,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 11174
@@ -5163,8 +5292,25 @@
                   "conditional_redirects": 8257,
                   "direction_errors": 19481,
                   "edges": 165627,
+                  "execution_serialized_cycles": 1,
                   "jal": 3904,
                   "jalr": 7320,
+                  "load_completed": 21650,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 21636,
+                      "17_32": 2,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 12,
+                      "9_16": 0
+                    },
+                    "total_cycles": 22734
+                  },
+                  "load_completion_ticks": 22734000,
                   "load_dependency_wait": 654,
                   "load_ready_blocked": 0,
                   "predictions": 31820,
@@ -5227,8 +5373,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 165627,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 38961
@@ -5444,8 +5616,25 @@
                   "conditional_redirects": 18809,
                   "direction_errors": 19760,
                   "edges": 189140,
+                  "execution_serialized_cycles": 1,
                   "jal": 3,
                   "jalr": 948,
+                  "load_completed": 2323,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 2323,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 2323
+                  },
+                  "load_completion_ticks": 2323000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 21324,
@@ -5508,8 +5697,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 189140,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 39518
@@ -5725,8 +5940,25 @@
                   "conditional_redirects": 413,
                   "direction_errors": 437,
                   "edges": 5419,
+                  "execution_serialized_cycles": 1,
                   "jal": 2,
                   "jalr": 22,
+                  "load_completed": 350,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 350,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 350
+                  },
+                  "load_completion_ticks": 350000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 599,
@@ -5789,8 +6021,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 5419,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 871
@@ -6006,8 +6264,25 @@
                   "conditional_redirects": 2933,
                   "direction_errors": 3142,
                   "edges": 41056,
+                  "execution_serialized_cycles": 0,
                   "jal": 43,
                   "jalr": 166,
+                  "load_completed": 1701,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 1699,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 2,
+                      "9_16": 0
+                    },
+                    "total_cycles": 1873
+                  },
+                  "load_completion_ticks": 1873000,
                   "load_dependency_wait": 172,
                   "load_ready_blocked": 0,
                   "predictions": 3989,
@@ -6070,8 +6345,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 41056,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 6277
@@ -6287,8 +6588,25 @@
                   "conditional_redirects": 988,
                   "direction_errors": 1178,
                   "edges": 19551,
+                  "execution_serialized_cycles": 1,
                   "jal": 186,
                   "jalr": 4,
+                  "load_completed": 3502,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 3478,
+                      "17_32": 22,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 2
+                    },
+                    "total_cycles": 4102
+                  },
+                  "load_completion_ticks": 4102000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 2327,
@@ -6351,8 +6669,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 19551,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 2355
@@ -6568,8 +6912,25 @@
                   "conditional_redirects": 771,
                   "direction_errors": 781,
                   "edges": 13617,
+                  "execution_serialized_cycles": 1,
                   "jal": 4,
                   "jalr": 6,
+                  "load_completed": 727,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 620,
+                      "17_32": 103,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 4
+                    },
+                    "total_cycles": 3461
+                  },
+                  "load_completion_ticks": 3461000,
                   "load_dependency_wait": 26,
                   "load_ready_blocked": 0,
                   "predictions": 972,
@@ -6632,8 +6993,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 13617,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 1558
@@ -6849,8 +7236,25 @@
                   "conditional_redirects": 43230,
                   "direction_errors": 43939,
                   "edges": 386222,
+                  "execution_serialized_cycles": 1,
                   "jal": 16,
                   "jalr": 693,
+                  "load_completed": 4070,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 4062,
+                      "17_32": 8,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 4278
+                  },
+                  "load_completion_ticks": 4278000,
                   "load_dependency_wait": 26,
                   "load_ready_blocked": 0,
                   "predictions": 45897,
@@ -6913,8 +7317,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 386222,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 87873
@@ -7130,8 +7560,25 @@
                   "conditional_redirects": 231,
                   "direction_errors": 299,
                   "edges": 8654,
+                  "execution_serialized_cycles": 1,
                   "jal": 64,
                   "jalr": 4,
+                  "load_completed": 530,
+                  "load_completion": {
+                    "buckets": {
+                      "1": 514,
+                      "17_32": 1,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 15,
+                      "9_16": 0
+                    },
+                    "total_cycles": 1846
+                  },
+                  "load_completion_ticks": 1846000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 558,
@@ -7194,8 +7641,34 @@
                     }
                   },
                   "store_completed": 0,
+                  "store_completion": {
+                    "buckets": {
+                      "1": 0,
+                      "17_32": 0,
+                      "2": 0,
+                      "3": 0,
+                      "33_64": 0,
+                      "4": 0,
+                      "5_8": 0,
+                      "65_plus": 0,
+                      "9_16": 0
+                    },
+                    "total_cycles": 0
+                  },
+                  "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_occupancy": {
+                    "0": 8654,
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_plus": 0
+                  },
+                  "store_order_wait_cycles": 0,
+                  "store_partial_wait_cycles": 0,
+                  "store_pending_forwarded": 0,
                   "store_retired": 0,
                   "target_errors": 0,
                   "wrong_path_fetches": 597

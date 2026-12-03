@@ -37,6 +37,9 @@ fn load_forwarding_distinguishes_store_operands_and_memory_wait() {
         assert_eq!(c["pipeline.load_dependency_wait"], 6);
         assert_eq!(c["pipeline.load_ready_blocked"], 0);
         assert_eq!(c["pipeline.stage.ex.blocked"], 13);
+        assert_eq!(c["pipeline.load_completed"], 1);
+        assert_eq!(c["pipeline.load_completion_ticks"], 7);
+        assert_eq!(c["pipeline.load_completion.5_8"], 1);
     }
 }
 
@@ -423,6 +426,72 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
             assert!(result.failure.is_none());
         }
     }
+}
+
+#[test]
+fn buffered_store_allows_independent_execution_and_forwards_before_retirement() {
+    for (next, expected) in [(0x00100193, 1), (0x00013183, 256)] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            1,
+            PipelineConfig {
+                store_capacity: 4,
+                ..Default::default()
+            },
+        )
+        .with_access(ram_access(256..272));
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[0x00213023, next, 0],
+            ResponseResult::ReadData(0u64.to_le_bytes().to_vec()),
+            |_| 1,
+            |_| {},
+        );
+        assert_eq!(cpu.arch.registers[3], expected);
+        assert_eq!(
+            cpu.report()
+                .commits
+                .iter()
+                .map(|c| c.at)
+                .collect::<Vec<_>>(),
+            [5, 6]
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|(_, _, op)| matches!(op, Operation::Read { .. }))
+        );
+    }
+}
+
+#[test]
+fn pending_store_shadows_full_fifo_before_the_younger_load_executes() {
+    let cpu = FiveStageCore::configured(
+        ArchState::new(0, 256),
+        1,
+        PipelineConfig {
+            store_capacity: 1,
+            ..Default::default()
+        },
+    )
+    .with_access(ram_access(256..272));
+    let (cpu, requests) = super::tests::drive_core(
+        cpu,
+        &[0x00213023, 0x00013023, 0x00013183, 0],
+        ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+        |_| 1,
+        |_| {},
+    );
+    assert_eq!(cpu.arch.registers[3], 0);
+    assert_eq!(cpu.report().commits.len(), 3);
+    assert!(
+        !requests
+            .iter()
+            .any(|(_, _, operation)| matches!(operation, Operation::Read { .. }))
+    );
+    let counts = cpu.cpu_counters(cpu.last_event);
+    assert!(counts["pipeline.store_full_cycles"] > 0);
+    assert_eq!(counts["pipeline.store_pending_forwarded"], 1);
 }
 
 #[test]

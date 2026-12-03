@@ -62,4 +62,14 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 
 ## 补充统计契约
 
+`store_partial_wait_cycles` 计 load 因 FIFO 仅覆盖部分字节而等待的 CPU 边沿；`store_order_wait_cycles` 计访存、屏障或退休因更老 buffered store 未完成而等待的边沿。它们与其他阶段阻塞计数可以重叠，不能相加为总执行时间。
+
+`store_occupancy` 在 CPU 边沿推进前采样 FIFO 条目数，桶为 0、1、2、3、4、≥5；桶总和等于 `edges`，挂起补样本归入零占用。它是边沿样本，不是按 tick 加权的时间分布。
+
+`store_completion_ticks` 为收到确认的 buffered store 从退休到确认的延迟总和；`store_completion` 按完成时刻累计同一延迟的周期直方图，非整数周期向上取整。尚未确认的写不进入完成分布，ROI 归属按完成时刻，起点可能在 ROI 之外。
+
 两种核的 `CpuStatistics` 均提供 `instruction_syncs`、`instruction_sync_completed` 和 `instruction_sync_ticks`，分别计同步发起、CPU 收到完成确认及等待确认的 tick。FiveStage 的确认先于 FENCE.I 退休，二者不能等同；发起前等待 store buffer 排空由上述顺序等待计数描述。维护写流量见 `cache_transfers` 与缓存 writeback 计数，消耗的资源计入相应层，不额外硬加固定分支或同步罚周期。
+
+`load_completed`、`load_completion_ticks`、`load_completion` 记录真正发出数据请求的 load 从 CPU 发出到收到响应的次数、累计 tick 和周期直方图；包括故障响应，包含接收前排队与重试，不包含发出前依赖等待。完全由 store 前递的 load 不进入该分布。非整周期向上取整，按完成时刻归属 ROI。
+
+`store_forwarded` 包含已提交 FIFO 与 WB 老 store 的完全字节覆盖；`store_pending_forwarded` 是其中实际使用 WB 老 store 字节的子集。部分覆盖仍等待，不凭空拼接缓存旧数据。

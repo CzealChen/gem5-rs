@@ -136,6 +136,27 @@ fn instruction_fence_publishes_dirty_code_and_invalidates_hot_fetch_lines() {
 }
 
 #[test]
+fn store_buffer_reports_partial_wait_occupancy_and_completion_latency() {
+    let board = buffered_load_board();
+    let result = run_board(&board, 10000);
+    assert_eq!(result["exit_code"], 42);
+    let stats = &result["layers"]["cpu/core"];
+    assert!(
+        stats["pipeline.store_partial_wait_cycles"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert_eq!(stats["pipeline.store_completion_ticks"], 30);
+    let occupied = stats["pipeline.store_occupancy.1"].as_u64().unwrap();
+    assert!(occupied > 0);
+    assert_eq!(
+        stats["pipeline.store_occupancy.0"].as_u64().unwrap() + occupied,
+        stats["pipeline.edges"].as_u64().unwrap()
+    );
+}
+
+#[test]
 fn instruction_sync_remains_outstanding_at_a_hard_budget() {
     let config =
         super::super::Configuration::build(&self_modifying_board(true, true, true).to_string())
@@ -276,4 +297,49 @@ fn wrong_path_instruction_fence_never_starts_synchronization() {
     assert_eq!(result["stop_reason"], "exit");
     assert_eq!(result["layers"]["cpu/core"]["instruction_syncs"], 0);
     assert_eq!(result["stats"]["committed"], 3);
+}
+
+fn buffered_load_board() -> Value {
+    let mut board = cpu_board(&[
+        0x30000093, 0x02a00193, 0x00308023, 0x00009203, 0x20000293, 0x0042b023,
+    ]);
+    board["nodes"][0]["five_stage"] = json!(true);
+    board["nodes"][0]["pipeline_config"] = json!({"store_capacity":4,"fetch_depth":4});
+    board["nodes"][2]["latency"] = json!(1);
+    board["nodes"][1]["ranges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"start":0x300,"size_bytes":64}));
+    let mut ram = fix_ram("data");
+    ram["latency"] = json!(30);
+    board["nodes"].as_array_mut().unwrap().push(ram);
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(1, 2, 4, 0));
+    board
+}
+
+#[test]
+fn ordinary_ram_remains_bufferable_through_cache_bypass_and_multiple_hops() {
+    let mut board = buffered_load_board();
+    board["nodes"][1]["capacity"] = json!(4);
+    board["nodes"].as_array_mut().unwrap().extend([
+        json!({"kind":"interconnect","name":"memory_bus","inputs":1,"capacity":1,
+            "ranges":[{"start":0x300,"size_bytes":64}],"priority":[0]}),
+        json!({"kind":"cache","name":"data_cache","config":{
+            "read_only":false,"start":0x100,"size_bytes":64,"line_bytes":8,"sets":2,
+            "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[]}})
+    ]);
+    board["connections"][1] = edge(0, 1, 6, 0);
+    board["connections"][4] = edge(1, 2, 5, 0);
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .extend([edge(6, 0, 1, 1), edge(5, 0, 4, 0)]);
+    let result = run_board(&board, 10000);
+    assert_eq!(result["stop_reason"], "exit");
+    assert_eq!(result["exit_code"], 42);
+    assert_eq!(result["layers"]["cpu/core"]["pipeline.store_retired"], 1);
+    assert!(result["caches"]["data_cache"]["bypasses"].as_u64().unwrap() > 0);
 }

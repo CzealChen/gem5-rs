@@ -111,7 +111,7 @@ enum Mem {
     Synchronizing(u64, riscv::Commit),
     Deferred(Pending),
     Ready(ResultSlot),
-    Waiting(u64, Pending),
+    Waiting(u64, Pending, u64),
 }
 
 #[derive(Clone, Copy)]
@@ -250,7 +250,7 @@ impl FiveStageCore {
                     unreachable!()
                 };
                 let effect = self.arch.memory_effect(&pending, &ResponseResult::WriteAck);
-                self.stores.push(*address, data.clone());
+                self.stores.push(at, *address, data.clone());
                 self.metrics.store_retired();
                 let commit = pending
                     .complete(riscv::Response::WriteAck)
@@ -384,15 +384,32 @@ impl FiveStageCore {
         {
             return Mem::Ready(ResultSlot::Store(pending));
         }
-        if self.stores.len() != 0 {
+        let retiring = match &self.wb {
+            Some(ResultSlot::Store(store)) => match store.access() {
+                Access::Write { address, data } => Some((*address, data.as_slice())),
+                _ => unreachable!(),
+            },
+            _ => None,
+        };
+        if self.stores.len() != 0 || retiring.is_some() {
             if policy.read != ReadPolicy::Forward
                 || matches!(pending.access(), Access::Write { .. })
             {
+                self.metrics.add(metrics::Counter::StoreOrderWait, 1);
                 return Mem::Deferred(pending);
             }
-            match self.stores.load(address, size) {
-                stores::Load::Wait => return Mem::Deferred(pending),
+            match self.stores.load(address, size, retiring) {
+                stores::Load::Wait => {
+                    self.metrics.add(metrics::Counter::StorePartialWait, 1);
+                    return Mem::Deferred(pending);
+                }
                 stores::Load::Forward(bytes) => {
+                    self.metrics.add(
+                        metrics::Counter::StorePendingForwarded,
+                        u64::from(retiring.is_some_and(|(start, data)| {
+                            address < start + data.len() as u64 && start < address + size as u64
+                        })),
+                    );
                     self.metrics.store_forwarded();
                     let effect = self
                         .arch
@@ -407,7 +424,7 @@ impl FiveStageCore {
         }
         let id = self.requests.next_id;
         actions.push(self.requests.send_data(at, &pending));
-        Mem::Waiting(id, pending)
+        Mem::Waiting(id, pending, at)
     }
 
     fn depends_on(&self, destination: Option<usize>) -> bool {
@@ -432,7 +449,7 @@ impl FiveStageCore {
             matches!(self.memory, Some(Mem::Waiting(..))),
             false,
         ];
-        let dependency = matches!(&self.memory, Some(Mem::Waiting(_,p)) if self.depends_on(p.load_destination()));
+        let dependency = matches!(&self.memory, Some(Mem::Waiting(_,p, _)) if self.depends_on(p.load_destination()));
         IdleSpan {
             valid,
             waiting,
@@ -459,7 +476,10 @@ impl FiveStageCore {
                 full
             }
             Some(ResultSlot::Fault(_) | ResultSlot::Exit(..) | ResultSlot::Service(..)) => {
-                self.stores.len() != 0
+                let waiting = self.stores.len() != 0;
+                self.metrics
+                    .add(metrics::Counter::StoreOrderWait, u64::from(waiting));
+                waiting
             }
             _ => false,
         };
@@ -500,12 +520,11 @@ impl FiveStageCore {
             // m5 produces its value at WB. Hold the dependent stream until then.
             let serialized = matches!(
                 self.wb,
-                Some(
-                    ResultSlot::Service(..)
-                        | ResultSlot::Fault(_)
-                        | ResultSlot::Exit(..)
-                        | ResultSlot::Store(_)
-                )
+                Some(ResultSlot::Service(..) | ResultSlot::Fault(_) | ResultSlot::Exit(..))
+            );
+            self.metrics.add(
+                metrics::Counter::ExecutionSerialized,
+                u64::from(serialized && self.execute.is_some()),
             );
             let budget_boundary = self.wb.is_some()
                 && self
@@ -513,13 +532,18 @@ impl FiveStageCore {
                     .experiment
                     .as_ref()
                     .is_some_and(|e| self.arch.committed + 1 >= e.budget());
+            let fence_wait = (self.stores.len() != 0
+                || matches!(self.wb, Some(ResultSlot::Store(_))))
+                && self
+                    .execute
+                    .as_ref()
+                    .is_some_and(|(_, _, d)| d.as_ref().is_ok_and(|d| d.fence()));
+            if !serialized && fence_wait {
+                self.metrics.add(metrics::Counter::StoreOrderWait, 1);
+            }
             if !serialized
                 && !budget_boundary
-                && !(self.stores.len() != 0
-                    && self
-                        .execute
-                        .as_ref()
-                        .is_some_and(|(_, _, d)| d.as_ref().is_ok_and(|d| d.fence())))
+                && !fence_wait
                 && let Some((pc, prediction, word)) = self.execute.take()
             {
                 self.metrics.advanced[2] = true;
@@ -558,7 +582,7 @@ impl FiveStageCore {
                 actions.push(self.requests.send(at, addr, Operation::Fetch { size: 4 }));
             }
         }
-        self.stall = if let Some(Mem::Waiting(_, pending)) = &self.memory {
+        self.stall = if let Some(Mem::Waiting(_, pending, _)) = &self.memory {
             if self.depends_on(pending.load_destination()) {
                 Stall::LoadUse
             } else {
@@ -594,7 +618,7 @@ impl FiveStageCore {
         Ok(())
     }
 
-    fn response(&mut self, r: crate::memory::Response) {
+    fn response(&mut self, at: u64, r: crate::memory::Response) {
         let (response, target) = isa_response(&r.result);
         if let Some(stale) = self.frontend.complete(r.id, self.stopped, |pc| {
             riscv::finish_fetch(pc, response).map_err(|f| isa_fault(f, target))
@@ -613,13 +637,16 @@ impl FiveStageCore {
                 ValueKind::Alu,
                 None,
             )));
-        } else if let Some(Mem::Waiting(expected, _)) = &self.memory {
+        } else if let Some(Mem::Waiting(expected, _, _)) = &self.memory {
             assert_eq!(*expected, r.id, "unexpected data response ID");
-            let Some(Mem::Waiting(_, p)) = self.memory.take() else {
+            let Some(Mem::Waiting(_, p, issued_at)) = self.memory.take() else {
                 unreachable!()
             };
             let kind = match p.access() {
-                Access::Read { .. } => ValueKind::Load,
+                Access::Read { .. } => {
+                    self.metrics.load_completed(at - issued_at, self.cycle);
+                    ValueKind::Load
+                }
                 Access::Write { .. } => ValueKind::Alu,
             };
             let effect = self.arch.memory_effect(&p, &r.result);
@@ -645,7 +672,7 @@ impl Source for FiveStageCore {
         self.config.request_window()
     }
     fn buffered_byte(&self, address: u64) -> Option<u8> {
-        self.stores.byte(address)
+        self.stores.byte(address, None)
     }
     fn buffered_writes(&self) -> (usize, Option<u64>) {
         (self.stores.len(), self.stores.inflight)
@@ -655,9 +682,12 @@ impl Source for FiveStageCore {
         if self.arch.instruction_limit || self.stores.inflight.is_some() {
             return None;
         }
-        let (address, data) = self.stores.front()?.clone();
+        let store = self.stores.front()?.clone();
         self.stores.inflight = Some(self.requests.next_id);
-        Some(self.requests.send(at, address, Operation::Write { data }))
+        Some(
+            self.requests
+                .send(at, store.address, Operation::Write { data: store.data }),
+        )
     }
 
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
@@ -693,10 +723,10 @@ impl Source for FiveStageCore {
         match event {
             SourceEvent::Response(response) if self.stores.inflight == Some(response.id) => {
                 if response.result == ResponseResult::WriteAck {
-                    self.stores.acknowledge();
-                    self.metrics.store_completed();
+                    let ticks = self.stores.acknowledge(at);
+                    self.metrics.store_completed(ticks, self.cycle);
                 } else {
-                    let address = self.stores.front().expect("outstanding store").0;
+                    let address = self.stores.front().expect("outstanding store").address;
                     actions.push(SourceAction::WriteFailure {
                         id: response.id,
                         address,
@@ -705,8 +735,9 @@ impl Source for FiveStageCore {
                     self.stopped = true;
                 }
             }
-            SourceEvent::Response(response) => self.response(response),
+            SourceEvent::Response(response) => self.response(at, response),
             SourceEvent::Wake if !self.stopped => {
+                let occupancy = self.stores.len();
                 self.metrics.advanced = [false; 5];
                 self.metrics.flushed = [false; 5];
                 let IdleSpan {
@@ -730,7 +761,7 @@ impl Source for FiveStageCore {
                 if ready_dependency && !self.metrics.advanced[2] && !self.stopped {
                     self.metrics.add(metrics::Counter::LoadReadyBlocked, 1);
                 }
-                self.metrics.sample(valid, waiting, self.stopped);
+                self.metrics.sample(valid, waiting, self.stopped, occupancy);
             }
             SourceEvent::Wake => (),
         }

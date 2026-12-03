@@ -19,6 +19,8 @@ const ROLES: [&str; 8] = [
 
 pub(super) enum Counter {
     Edges,
+    ExecutionSerialized,
+    StorePendingForwarded,
     LoadDependencyWait,
     LoadReadyBlocked,
     ConditionalBranches,
@@ -27,11 +29,15 @@ pub(super) enum Counter {
     Jalr,
     WrongPathFetches,
     StoreFull,
+    StorePartialWait,
+    StoreOrderWait,
     RecoveryStarted,
     RecoveryCompleted,
 }
 
 enum Histogram {
+    LoadCompletion,
+    StoreCompletion,
     CommitGap,
     Recovery,
 }
@@ -41,7 +47,8 @@ pub(super) struct Metrics {
     scalars: Scalars,
     stages: [[u64; 6]; 5],
     bypasses: [[u64; 8]; 4],
-    histograms: [[u64; 9]; 2],
+    histograms: [[u64; 9]; 4],
+    occupancy: [u64; 6],
     pub advanced: [bool; 5],
     pub flushed: [bool; 5],
     last_commit: Option<u64>,
@@ -51,7 +58,16 @@ pub(super) struct Metrics {
 #[derive(Default, Clone, serde::Serialize)]
 struct Scalars {
     wrong_path_fetches: u64,
+    execution_serialized_cycles: u64,
+    store_pending_forwarded: u64,
     store_full_cycles: u64,
+    store_partial_wait_cycles: u64,
+    store_order_wait_cycles: u64,
+    store_completion_ticks: u64,
+    load_completion_ticks: u64,
+    load_completion_cycles: u64,
+    load_completed: u64,
+    store_completion_cycles: u64,
     store_retired: u64,
     store_forwarded: u64,
     store_completed: u64,
@@ -73,11 +89,18 @@ struct Scalars {
 }
 
 impl Metrics {
+    pub fn load_completed(&mut self, ticks: u64, period: u64) {
+        self.scalars.load_completed += 1;
+        self.scalars.load_completion_ticks += ticks;
+        self.histogram(Histogram::LoadCompletion, ticks.div_ceil(period).max(1));
+    }
     pub fn store_retired(&mut self) {
         self.scalars.store_retired += 1;
     }
-    pub fn store_completed(&mut self) {
+    pub fn store_completed(&mut self, ticks: u64, period: u64) {
         self.scalars.store_completed += 1;
+        self.scalars.store_completion_ticks += ticks;
+        self.histogram(Histogram::StoreCompletion, ticks.div_ceil(period).max(1));
     }
     pub fn store_forwarded(&mut self) {
         self.scalars.store_forwarded += 1;
@@ -109,10 +132,24 @@ impl Metrics {
                 counters.insert(format!("pipeline.bypass.{origin}.{role}"), value);
             }
         }
-        for (name, counts) in ["commit_gap", "recovery"].iter().zip(self.histograms) {
+        for (name, counts) in [
+            "commit_gap",
+            "recovery",
+            "store_completion",
+            "load_completion",
+        ]
+        .iter()
+        .zip(self.histograms)
+        {
             for (bucket, value) in BUCKETS.iter().zip(counts) {
                 counters.insert(format!("pipeline.{name}.{bucket}"), value);
             }
+        }
+        for (bucket, count) in ["0", "1", "2", "3", "4", "5_plus"]
+            .iter()
+            .zip(self.occupancy)
+        {
+            counters.insert(format!("pipeline.store_occupancy.{bucket}"), count);
         }
         counters
     }
@@ -120,7 +157,11 @@ impl Metrics {
     pub fn add(&mut self, key: Counter, value: u64) {
         let field = match key {
             Counter::WrongPathFetches => &mut self.scalars.wrong_path_fetches,
+            Counter::StorePartialWait => &mut self.scalars.store_partial_wait_cycles,
+            Counter::StoreOrderWait => &mut self.scalars.store_order_wait_cycles,
             Counter::StoreFull => &mut self.scalars.store_full_cycles,
+            Counter::ExecutionSerialized => &mut self.scalars.execution_serialized_cycles,
+            Counter::StorePendingForwarded => &mut self.scalars.store_pending_forwarded,
             Counter::Edges => &mut self.scalars.edges,
             Counter::LoadReadyBlocked => &mut self.scalars.load_ready_blocked,
             Counter::LoadDependencyWait => &mut self.scalars.load_dependency_wait,
@@ -137,6 +178,7 @@ impl Metrics {
     pub fn idle(&mut self, span: super::IdleSpan, edges: u64) {
         self.scalars.load_dependency_wait += u64::from(span.dependency) * edges;
         self.scalars.edges += edges;
+        self.occupancy[0] += edges;
         for (i, valid) in span.valid.into_iter().enumerate() {
             self.stages[i][usize::from(!valid)] += edges;
             if valid {
@@ -145,7 +187,8 @@ impl Metrics {
         }
     }
 
-    pub fn sample(&mut self, valid: [bool; 5], waiting: [bool; 5], terminal: bool) {
+    pub fn sample(&mut self, valid: [bool; 5], waiting: [bool; 5], terminal: bool, stores: usize) {
+        self.occupancy[stores.min(5)] += 1;
         self.add(Counter::Edges, 1);
         for i in 0..5 {
             self.stages[i][usize::from(!valid[i])] += 1;
@@ -178,6 +221,14 @@ impl Metrics {
             _ => 8,
         };
         let index = match name {
+            Histogram::LoadCompletion => {
+                self.scalars.load_completion_cycles += cycles;
+                3
+            }
+            Histogram::StoreCompletion => {
+                self.scalars.store_completion_cycles += cycles;
+                2
+            }
             Histogram::CommitGap => {
                 self.scalars.commit_gap_cycles += cycles;
                 0
