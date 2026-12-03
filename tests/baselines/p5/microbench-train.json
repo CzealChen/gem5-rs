@@ -1,0 +1,7 @@
+{
+  "key": "b02750f759efdf6cfb0036f5ca2183358716d9cfaee109c2ab0f83e5fd269f4d",
+  "compiler": "riscv64-none-elf-gcc (GCC) 16.2.0\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "elf_sha256": "86c50a0b5a4ca80ce4dc152a5b418b38fbb4f32c20b6464d11b52191a412035a",
+  "input": "train",
+  "sources": "../../../workloads/am/sources.json"
+}
