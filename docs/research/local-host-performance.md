@@ -6,6 +6,7 @@
 
 ## 证据入口
 
+- [宿主 Roofline 与执行瓶颈](host-roofline.md)：实测计数、带宽参考与尚缺的 DRAM 流量边界。
 - [通用成本模型与验证边界](general-simulator-cost-model.md)：候选的适用条件、额外成本与通用性要求。
 - [大输入分窗采样](../observations/microbench_train_profile_2026-12-04.json)：基线 `train` 的五个采样窗口、搬移调用路径与产物身份；采样耗时不参与 A/B。
 - [本机测量与采样摘要](../observations/microbench_host_2026-12-04.json)：机器、源码/ELF/native 摘要、全部样本、生效配置、模拟结果及原始文件身份的唯一记录。

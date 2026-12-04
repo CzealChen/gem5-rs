@@ -1,0 +1,330 @@
+{
+  "date": "2026-12-04",
+  "host": "Apple M4, MacBook Air, macOS 26.0.1 (25A362)",
+  "tool": "xctrace 26.0 (17B54), CPU Counters standard template, bottleneck mode",
+  "status": "Partial Roofline evidence: valid test bottleneck counters; host DRAM bytes and matching compute ceiling unavailable. No empirical DRAM Roofline point.",
+  "variant": "Frozen inline-data native with inline-source; before store-wait accounting review fix.",
+  "test_counters": {
+    "source": "target/host-performance-research/roofline/metric-table.xml",
+    "sha256": "1bb8a412bddd346951ca128dfb5385b05bb811720cb2043d49c2fd79f250d8ac",
+    "scope": "Main Thread, entire profiled process, including setup, warmups, validation and serialization; not machine.run-only",
+    "aggregation": "Cycle-weighted mean of Apple MetricTableForThread fractions, separated by core type. Exclude any interval containing sentinel/missing values; do not renormalize fractions to sum to one.",
+    "groups": {
+      "Performance": {
+        "complete_intervals": 15052.0,
+        "excluded_intervals": 20.0,
+        "cycles": 14813303707.0,
+        "duration_ns": 3827061439.0,
+        "excluded_cycles": 440.0,
+        "delivery": 0.18922996561275107,
+        "discarded": 0.0993853621383594,
+        "processing": 0.08922526484689594,
+        "useful": 0.6154580078699031,
+        "fraction_sum": 0.9932986004679095
+      },
+      "Performance/window-0": {
+        "complete_intervals": 15052.0,
+        "excluded_intervals": 20.0,
+        "cycles": 14813303707.0,
+        "duration_ns": 3827061439.0,
+        "excluded_cycles": 440.0,
+        "delivery": 0.18922996561275107,
+        "discarded": 0.0993853621383594,
+        "processing": 0.08922526484689594,
+        "useful": 0.6154580078699031,
+        "fraction_sum": 0.9932986004679095
+      },
+      "Efficiency": {
+        "complete_intervals": 2674.0,
+        "excluded_intervals": 26.0,
+        "cycles": 153599296.0,
+        "duration_ns": 69545508.0,
+        "excluded_cycles": 598.0,
+        "delivery": 0.1860825919599917,
+        "discarded": 0.08351532239516316,
+        "processing": 0.21384568014360225,
+        "useful": 0.5154849819238407,
+        "fraction_sum": 0.9989285764225978
+      },
+      "Efficiency/window-0": {
+        "complete_intervals": 2674.0,
+        "excluded_intervals": 26.0,
+        "cycles": 153599296.0,
+        "duration_ns": 69545508.0,
+        "excluded_cycles": 598.0,
+        "delivery": 0.1860825919599917,
+        "discarded": 0.08351532239516316,
+        "processing": 0.21384568014360225,
+        "useful": 0.5154849819238407,
+        "fraction_sum": 0.9989285764225978
+      }
+    },
+    "metric_documentation": {
+      "discarded": "Discarded Bottleneck\nThe fraction of sustainable instruction bandwidth wasted due to the effects of a branch misprediction or a pipeline restart.\n\nMore specifically, this fraction represents \u00b5op bandwidth wasted while processing down the wrong predicted path, as well as lost bandwidth required to recover from the misprediction. A high fraction indicates that the control flow or memory dependencies or both are difficult to predict and the CPU is throwing away a significant amount of predicted work.\n\nBecause the instruction window and overall speculative execution capability of the CPU tends to increase from family to family, the amount of discarded work due to similar misprediction rates may also increase.\n\nTo improve performance, focus on removing branches through conditional moves or altering data structures and decision trees for a more stable path through the code.",
+      "processing": "Instruction Processing Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Processing component is executing instructions at a rate lower than the sustainable bandwidth.\n\nMore specifically, this component maintains a forward-looking set of \u00b5ops, called the instruction window, that the CPU collects from along a predicted instruction path and executes those \u00b5ops as they become ready. This fraction represents \u00b5op bandwidth lost when the instruction window becomes full due to slow processing. A high fraction indicates insufficient instruction-level parallelism in the code, and that the Instruction Delivery component is inserting instructions into the instruction window faster than they are completed.\n\nTo improve performance, reduce memory delays and improve available instruction-level parallelism. For example, make data structure locality improvements, prefetch data from other cache lines, and unroll loops to create additional parallel computational sequences.",
+      "delivery": "Instruction Delivery Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Delivery component did not deliver instructions at an adequate rate for the Instruction Processing component.\n\nMore specifically, the Instruction Delivery component reads bytes from memory, decodes them into instructions, and delivers them as \u00b5ops into the Instruction Processing component's instruction window. This fraction represents lost bandwidth when the processing component has room in the instruction window, but new \u00b5ops are not available from the predicted instruction stream. A high fraction indicates a higher Instruction Processing bandwidth might be possible if the Instruction Delivery component delivers new instructions faster.\n\nTo improve performance, reduce instruction memory delays by improving the locality of hot functions, and inline, unroll, and straighten common code sequences to create longer streams of sequentially fetched instructions. For less common code, optimize for smaller code size to improve cache performance using `-Os` with C-based languages or `-Osize` for Swift.",
+      "useful": "Useful\nThe fraction of sustainable instruction bandwidth that retired, meaning it was on the correct path through the code, and therefore contributed to forward progress of the application.\n\nMore specifically, this fraction directly relates to \u00b5ops per cycle (\u00b5PC) and largely to instructions per cycle (IPC). Rather than presenting the measured \u00b5PC directly, this category shows the measured \u00b5PC divided by the maximum \u00b5PC for the particular core in order to provide a fraction of achievable \u00b5PC. A high fraction indicates that the code is executing in the CPU at a high rate.\n\nTo improve performance, improve the efficiency of the algorithm or the instruction sequences you use to implement the algorithm."
+    }
+  },
+  "analysis_source": "from __future__ import annotations\n\nimport hashlib\nimport json\nimport sys\nimport xml.etree.ElementTree as ET\nfrom pathlib import Path\n\npath = Path(sys.argv[1])\nvalues: dict[str, tuple[str, str | None, str]] = {}\npending: dict[tuple[str, str, str], dict[str, float | None]] = {}\nmetrics = (\"delivery\", \"discarded\", \"processing\", \"useful\")\nsummary: dict[str, dict[str, float]] = {}\ndocumentation: dict[str, str] = {}\nfor _, element in ET.iterparse(path, events=(\"end\",)):\n    if \"id\" in element.attrib:\n        values[element.attrib[\"id\"]] = (\n            element.tag,\n            element.text,\n            element.attrib.get(\"fmt\", \"\"),\n        )\n    if element.tag != \"row\":\n        continue\n    columns = [\n        values[child.attrib[\"ref\"]]\n        if \"ref\" in child.attrib\n        else (child.tag, child.text, child.attrib.get(\"fmt\", \"\"))\n        for child in element\n    ]\n    assert len(columns) == 10\n    if columns[9][0] == \"markdown-text\":\n        doc = element[9]\n        if \"ref\" not in doc.attrib:\n            documentation[str(columns[6][1])] = \"\\n\".join(\n                values[child.attrib[\"ref\"]][1] or \"\"\n                if \"ref\" in child.attrib\n                else child.text or \"\"\n                for child in doc\n            )\n    if not columns[2][2].startswith(\"Main Thread\"):\n        element.clear()\n        continue\n    timestamp = columns[0][1]\n    core = columns[8][1]\n    metric = columns[6][1]\n    assert timestamp is not None and core is not None and metric is not None\n    assert metric in (*metrics, \"cycle\")\n    key = (timestamp, columns[2][2], core)\n    interval = pending.setdefault(key, {})\n    assert metric not in interval\n    raw_value = columns[4 if metric == \"cycle\" else 5][1]\n    interval[metric] = float(raw_value) if raw_value is not None else None\n    if len(interval) == 5:\n        duration = float(columns[1][1] or \"0\")\n        for group in (core, f\"{core}/window-{int(timestamp) // 10_000_000_000}\"):\n            total = summary.setdefault(\n                group,\n                dict.fromkeys(\n                    [\n                        \"complete_intervals\",\n                        \"excluded_intervals\",\n                        \"cycles\",\n                        \"duration_ns\",\n                        \"excluded_cycles\",\n                        *metrics,\n                    ],\n                    0.0,\n                ),\n            )\n            if any(value is None for value in interval.values()):\n                total[\"excluded_intervals\"] += 1\n                total[\"excluded_cycles\"] += interval[\"cycle\"] or 0\n                continue\n            cycles = interval[\"cycle\"]\n            assert cycles is not None\n            total[\"complete_intervals\"] += 1\n            total[\"cycles\"] += cycles\n            total[\"duration_ns\"] += duration\n            for metric_name in metrics:\n                fraction = interval[metric_name]\n                assert fraction is not None and 0 <= fraction <= 1\n                total[metric_name] += cycles * fraction\n        del pending[key]\n    element.clear()\nassert not pending\nfor total in summary.values():\n    for metric_name in metrics:\n        total[metric_name] = (\n            total[metric_name] / total[\"cycles\"] if total[\"cycles\"] else 0.0\n        )\n    total[\"fraction_sum\"] = sum(total[name] for name in metrics)\nresult = {\n    \"source\": str(path),\n    \"sha256\": hashlib.file_digest(path.open(\"rb\"), \"sha256\").hexdigest(),\n    \"scope\": \"Main Thread, entire profiled process, including setup, warmups, validation and serialization; not machine.run-only\",\n    \"aggregation\": \"Cycle-weighted mean of Apple MetricTableForThread fractions, separated by core type. Exclude any interval containing sentinel/missing values; do not renormalize fractions to sum to one.\",\n    \"groups\": summary,\n    \"metric_documentation\": documentation,\n}\nPath(sys.argv[2]).write_text(json.dumps(result, indent=2) + \"\\n\")\nprint(\n    json.dumps(\n        {key: value for key, value in summary.items() if \"/\" not in key}, indent=2\n    )\n)\n",
+  "profiles": {
+    "test": {
+      "report_path": "target/host-performance-research/roofline/counters-run.json",
+      "native_sha256": "20ab6c9ccf10408c9542be1369520b5e07b72a249fc856bfd340d6670c755d2e",
+      "elf_sha256": "89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e",
+      "source_sha256": {
+        "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+        "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+        "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+        "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+        "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+        "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+        "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+        "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+        "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+        "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+        "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+        "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+        "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+        "src/board/tests.rs": "3ae5b46acd39b6324af1bf9f17aa8cb7b6c20c34fbec3060e7bb5d4b0c0445ff",
+        "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+        "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+        "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+        "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+        "src/cpu/arch.rs": "8211b367127d6e8fbd4b3a477a41858231bc2ed76ea6ac07f25654fac6a58852",
+        "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+        "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+        "src/cpu/pipeline/performance_tests.rs": "8da74eec326d2a2ff62b321a561471b06ff639000e9b1ec022ef9b7021407e87",
+        "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+        "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+        "src/cpu/pipeline/translation.rs": "3e4b5d4cc675c6268e987911c3fddd7685acdda464a732b68d18a3ee0dd926f3",
+        "src/cpu/pipeline.rs": "df9d172574a8cb830f2d9f385b55b9c22d87c40e4ceafd57636a21cf1609135e",
+        "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+        "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+        "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+        "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+        "src/devices.rs": "da1537df74d3a4b220e6aade92354d3a23a2c2ad4df12bb9f2de4b18c52b8c21",
+        "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+        "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+        "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+        "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+        "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+        "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+        "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+        "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+        "src/machine/sv39_tests.rs": "e613dc97f4e624bda812ab43f26d0c9572b589699cef95920ee69ede12ea25fa",
+        "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+        "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+        "src/memory/atomic.rs": "d90aac3dc5183d9b41c6979743bcb55e114609e7c96764dc17b04cb6b85fbe6a",
+        "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+        "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+        "src/memory/cache.rs": "29cf86307798a94ed2e296a5c273db96ded8efc180f69c0c14d353fa057e35bf",
+        "src/memory/data.rs": "e77836f8bd7917a1c7620a2d984400f60f0b9a4c064c241e0fb048806a05957b",
+        "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+        "src/memory/system/cache_port.rs": "a175f4dde20c44a610f39579a8112e504e8b81e5e4fb1b838fee923876a635e2",
+        "src/memory/system/instructions.rs": "ef886c7ee8ec17eec151b3fd86c607d0a728a77c6853ae8127c80cfc7f60f926",
+        "src/memory/system.rs": "6e8a6511fbf082b66cb7495659740ffe1f1005dac0845e6e5498cc246cc019ba",
+        "src/memory.rs": "479abec97f5799aa2083ea0c483e30cacf372f088039a543426a02f5139591bc",
+        "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+        "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+        "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+        "src/riscv/isa.rs": "3a585a7c61511b000e05a2f757af912d0f53effb7d0205cdeda21638c1db37b7",
+        "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+        "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+        "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+        "src/timer.rs": "8425a3977c73ef6a539714a02fcad1441fb032c32e1ccf1235fbcf14a333cb92"
+      },
+      "result_configuration_identity_equal_to_ablation": true,
+      "warmups": 2,
+      "repeats": 5,
+      "profiled_wall_seconds_not_for_performance_comparison": [
+        0.5355389169417322,
+        0.5376218749443069,
+        0.5527635419275612,
+        0.581990291015245,
+        0.5804235420655459
+      ],
+      "profiled_cpu_seconds_not_for_performance_comparison": [
+        0.532816,
+        0.5353979999999998,
+        0.5388000000000002,
+        0.5451280000000001,
+        0.5601860000000003
+      ]
+    },
+    "train": {
+      "report_path": "target/host-performance-research/roofline/train-counters-run.json",
+      "native_sha256": "20ab6c9ccf10408c9542be1369520b5e07b72a249fc856bfd340d6670c755d2e",
+      "elf_sha256": "86c50a0b5a4ca80ce4dc152a5b418b38fbb4f32c20b6464d11b52191a412035a",
+      "source_sha256": {
+        "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+        "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+        "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+        "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+        "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+        "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+        "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+        "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+        "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+        "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+        "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+        "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+        "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+        "src/board/tests.rs": "3ae5b46acd39b6324af1bf9f17aa8cb7b6c20c34fbec3060e7bb5d4b0c0445ff",
+        "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+        "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+        "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+        "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+        "src/cpu/arch.rs": "8211b367127d6e8fbd4b3a477a41858231bc2ed76ea6ac07f25654fac6a58852",
+        "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+        "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+        "src/cpu/pipeline/performance_tests.rs": "8da74eec326d2a2ff62b321a561471b06ff639000e9b1ec022ef9b7021407e87",
+        "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+        "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+        "src/cpu/pipeline/translation.rs": "3e4b5d4cc675c6268e987911c3fddd7685acdda464a732b68d18a3ee0dd926f3",
+        "src/cpu/pipeline.rs": "df9d172574a8cb830f2d9f385b55b9c22d87c40e4ceafd57636a21cf1609135e",
+        "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+        "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+        "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+        "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+        "src/devices.rs": "da1537df74d3a4b220e6aade92354d3a23a2c2ad4df12bb9f2de4b18c52b8c21",
+        "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+        "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+        "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+        "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+        "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+        "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+        "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+        "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+        "src/machine/sv39_tests.rs": "e613dc97f4e624bda812ab43f26d0c9572b589699cef95920ee69ede12ea25fa",
+        "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+        "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+        "src/memory/atomic.rs": "d90aac3dc5183d9b41c6979743bcb55e114609e7c96764dc17b04cb6b85fbe6a",
+        "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+        "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+        "src/memory/cache.rs": "29cf86307798a94ed2e296a5c273db96ded8efc180f69c0c14d353fa057e35bf",
+        "src/memory/data.rs": "e77836f8bd7917a1c7620a2d984400f60f0b9a4c064c241e0fb048806a05957b",
+        "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+        "src/memory/system/cache_port.rs": "a175f4dde20c44a610f39579a8112e504e8b81e5e4fb1b838fee923876a635e2",
+        "src/memory/system/instructions.rs": "ef886c7ee8ec17eec151b3fd86c607d0a728a77c6853ae8127c80cfc7f60f926",
+        "src/memory/system.rs": "6e8a6511fbf082b66cb7495659740ffe1f1005dac0845e6e5498cc246cc019ba",
+        "src/memory.rs": "479abec97f5799aa2083ea0c483e30cacf372f088039a543426a02f5139591bc",
+        "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+        "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+        "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+        "src/riscv/isa.rs": "3a585a7c61511b000e05a2f757af912d0f53effb7d0205cdeda21638c1db37b7",
+        "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+        "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+        "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+        "src/timer.rs": "8425a3977c73ef6a539714a02fcad1441fb032c32e1ccf1235fbcf14a333cb92"
+      },
+      "result_configuration_identity_equal_to_ablation": true,
+      "warmups": 0,
+      "repeats": 1,
+      "profiled_wall_seconds_not_for_performance_comparison": [
+        175.93566058401484
+      ],
+      "profiled_cpu_seconds_not_for_performance_comparison": [
+        172.80996000000002
+      ],
+      "counter_capture_status": "Target completed and selfchecks/results matched; xctrace postprocessing exhausted temporary disk capacity and terminated with exit 134. No exported train counter metrics are used.",
+      "capture_error": "libc++abi: terminating due to uncaught exception of type std::__1::system_error: could not open spatial index temp file: No space left on device",
+      "cleanup": "Only PID93152-specific Instruments temporary ktrace and path_manager directory removed after process termination; approximately 48GB freed. Completed benchmark JSON preserved."
+    }
+  },
+  "unprofiled_throughput": {
+    "test": {
+      "source": "docs/observations/read_data_ablation_2026-12-04.json",
+      "source_sha256": "1fd443e1df6a32ede22ab34d1a50f1343fc8d294b6a49f41b6ea0651b097bb73",
+      "events_per_complete_run": 8070069,
+      "inline_pooled_wall_median_seconds": 0.5733864795183763,
+      "events_per_second": 14074397.092129838
+    },
+    "train": {
+      "source": "docs/observations/read_data_ablation_2026-12-04.json",
+      "source_sha256": "1fd443e1df6a32ede22ab34d1a50f1343fc8d294b6a49f41b6ea0651b097bb73",
+      "events_per_complete_run": 2497894296,
+      "inline_pooled_wall_median_seconds": 166.27776297845412,
+      "events_per_second": 15022419.42191435
+    }
+  },
+  "roofline": {
+    "host_retired_instructions": null,
+    "host_dram_bytes": null,
+    "single_core_bandwidth_bytes_per_second": null,
+    "matching_compute_ceiling": null,
+    "application_intensity_events_per_dram_byte": null
+  },
+  "limitations": [
+    "One exploratory test capture; whole main thread including setup, two warmups and five measured runs, not isolated machine.run.",
+    "Core types reported separately; incomplete counter intervals excluded and counted. Fractions are cycle-weighted, not renormalized.",
+    "Useful is retired micro-op bandwidth, not useful simulator work. Percentages cannot be converted to additive time savings or a predicted speedup.",
+    "No inference of DRAM saturation from processing fraction, logical traffic, guest misses, allocation bytes, or RSS.",
+    "Concurrent export of test XML occurred during train profiling; train timings are diagnostic only.",
+    "Mac capture was not pinned to a core; P/E migration is retained in separate core-type summaries. No fixed frequency or sustained compute peak was calibrated."
+  ],
+  "artifacts": {
+    "target/host-performance-research/roofline/counters-toc.xml": {
+      "sha256": "2e0ba326e87c6d135fb72a21207a6ba11c769f4f4127c88f373ca429b47aa8ef",
+      "bytes": 42183
+    },
+    "target/host-performance-research/roofline/metric-table.xml": {
+      "sha256": "1bb8a412bddd346951ca128dfb5385b05bb811720cb2043d49c2fd79f250d8ac",
+      "bytes": 22840559
+    },
+    "target/host-performance-research/roofline/thread-metrics.xml": {
+      "sha256": "f92d9ea783a68b13c786ae2cc217a4e71c44bc2f14e33f675ac177fbc1659418",
+      "bytes": 3508999
+    },
+    "target/host-performance-research/roofline/test-summary.json": {
+      "sha256": "6f28ebd6ec6ce9128c3ab411e590e5b9212c4ddacc89122caad8e5a826e7b942",
+      "bytes": 5972
+    },
+    "target/host-performance-research/roofline/counters-run.json": {
+      "sha256": "52508fbac0c5d942c6b46bde86bf84b2ea72fd572bf6582a60a0631e0ffa18e5",
+      "bytes": 143011
+    },
+    "target/host-performance-research/roofline/train-counters-run.json": {
+      "sha256": "5a4f3d274c98079506d438149ce8329467c65ca7704f097598c2cc765c8b2ca9",
+      "bytes": 147121
+    },
+    "target/host-performance-research/roofline/summarize.py": {
+      "sha256": "42bf090d3c4333157620055f4930e858aaa299b8521603eaacd606fd9cf55115",
+      "bytes": 4020
+    }
+  },
+  "test_trace_metadata": {
+    "start-date": "2026-12-04T13:00:48.621+08:00",
+    "end-date": "2026-12-04T13:00:53.878+08:00",
+    "duration": "5.257965",
+    "end-reason": "Target app exited",
+    "instruments-version": "26.0 (17B54)",
+    "template-name": "CPU Counters",
+    "recording-mode": "Deferred",
+    "time-limit": "15 seconds"
+  },
+  "reproduction": {
+    "record_template": "CPU Counters",
+    "test_launch": [
+      ".devenv/state/venv/bin/python",
+      "target/host-performance-research/inline-data/cpu_timed_p5.py",
+      "--input",
+      "test",
+      "--elf",
+      "tests/baselines/p2/microbench-test.elf",
+      "--warmups",
+      "2",
+      "--repeats",
+      "5",
+      "--output",
+      "target/host-performance-research/roofline/counters-run.json",
+      "--label",
+      "roofline-counters"
+    ],
+    "environment": {
+      "GEM5RS_REPO_ROOT": "target/host-performance-research/inline-source (resolve to absolute path)"
+    },
+    "export_xpath": "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"MetricTableForThread\"]",
+    "analysis": "Run embedded analysis_source on exported XML; argv[1] is XML input, argv[2] is summary JSON output."
+  }
+}
