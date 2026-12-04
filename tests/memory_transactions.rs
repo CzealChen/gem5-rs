@@ -135,7 +135,7 @@ fn untraced_delivery_transfers_the_targets_owned_response_buffer() {
         }
 
         fn complete(&mut self, _: u64, _: usize, _: &Request) -> TargetCompletion {
-            TargetCompletion::Respond(ResponseResult::ReadData(self.0.take().unwrap()))
+            TargetCompletion::Respond(ResponseResult::ReadData(self.0.take().unwrap().into()))
         }
     }
 
@@ -193,7 +193,7 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
                     ResponseResult::WriteAck
                 }
                 Operation::Read { size } | Operation::Fetch { size } => {
-                    ResponseResult::ReadData(self.0[offset..offset + size].to_vec())
+                    ResponseResult::ReadData(self.0[offset..offset + size].to_vec().into())
                 }
                 Operation::Atomic { .. }
                 | Operation::PageTableRead
@@ -248,7 +248,12 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
         );
         assert_eq!(
             reader.received,
-            [(read_at, 1, 0, ResponseResult::ReadData(b"Z!".to_vec()))]
+            [(
+                read_at,
+                1,
+                0,
+                ResponseResult::ReadData(b"Z!".to_vec().into())
+            )]
         );
     }
 }
@@ -293,7 +298,7 @@ fn two_sources_contend_at_zero_in_explicit_port_order() {
         assert_eq!(writer.received, [(10, 40, 0, ResponseResult::WriteAck)]);
         assert_eq!(
             reader.received,
-            [(20, 3, 0, ResponseResult::ReadData(b"A".to_vec()))]
+            [(20, 3, 0, ResponseResult::ReadData(b"A".to_vec().into()))]
         );
     }
 }
@@ -335,8 +340,8 @@ fn retry_can_lose_again_and_round_robin_rotates_between_ports() {
     assert_eq!(
         b.received,
         [
-            (20, 1, 0, ResponseResult::ReadData(b"A".to_vec())),
-            (40, 1, 1, ResponseResult::ReadData(b"B".to_vec())),
+            (20, 1, 0, ResponseResult::ReadData(b"A".to_vec().into())),
+            (40, 1, 1, ResponseResult::ReadData(b"B".to_vec().into())),
         ]
     );
 }
@@ -367,9 +372,9 @@ fn reads_sample_at_completion_even_when_admitted_before_the_write_completes() {
     assert_eq!(
         source.received,
         [
-            (10, 0, 0, ResponseResult::ReadData(b"A".to_vec())),
+            (10, 0, 0, ResponseResult::ReadData(b"A".to_vec().into())),
             (13, 0, 1, ResponseResult::WriteAck),
-            (14, 0, 2, ResponseResult::ReadData(b"X".to_vec())),
+            (14, 0, 2, ResponseResult::ReadData(b"X".to_vec().into())),
         ]
     );
 }
@@ -405,13 +410,23 @@ fn two_banks_keep_data_and_overlap_different_banks_only() {
         assert_eq!(
             a.received,
             [
-                (10, 0, 0, ResponseResult::ReadData(b"A".to_vec())),
-                (third_at, 0, 1, ResponseResult::ReadData(b"C".to_vec())),
+                (10, 0, 0, ResponseResult::ReadData(b"A".to_vec().into())),
+                (
+                    third_at,
+                    0,
+                    1,
+                    ResponseResult::ReadData(b"C".to_vec().into())
+                ),
             ]
         );
         assert_eq!(
             b.received,
-            [(second_at, 1, 0, ResponseResult::ReadData(b"B".to_vec()))]
+            [(
+                second_at,
+                1,
+                0,
+                ResponseResult::ReadData(b"B".to_vec().into())
+            )]
         );
     }
 }
@@ -459,8 +474,8 @@ fn invalid_accesses_return_faults_and_keep_both_routes_intact() {
             (1, 0, 2, ResponseResult::Fault(Fault::Unmapped)),
             (1, 0, 3, ResponseResult::Fault(Fault::Misaligned)),
             (1, 0, 4, ResponseResult::Fault(Fault::ZeroSize)),
-            (5, 0, 5, ResponseResult::ReadData(b"ABCD".to_vec())),
-            (5, 0, 6, ResponseResult::ReadData(b"EF".to_vec())),
+            (5, 0, 5, ResponseResult::ReadData(b"ABCD".to_vec().into())),
+            (5, 0, 6, ResponseResult::ReadData(b"EF".to_vec().into())),
         ]
     );
 }

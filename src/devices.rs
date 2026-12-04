@@ -260,7 +260,7 @@ impl MemoryTarget for Mmio<'_> {
         TargetCompletion::Respond(if write.is_some() {
             ResponseResult::WriteAck
         } else {
-            ResponseResult::ReadData(value.to_le_bytes()[..size].to_vec())
+            ResponseResult::ReadData((&value.to_le_bytes()[..size]).into())
         })
     }
 }

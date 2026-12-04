@@ -19,4 +19,5 @@ pyo3 = { version = "0.28.3", optional = true }
 riscv-isa = "=0.3.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+smallvec = { version = "1", features = ["union"] }
 snafu = "0.9"

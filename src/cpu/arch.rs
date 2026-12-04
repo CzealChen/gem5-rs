@@ -288,7 +288,7 @@ impl ArchState {
                     address: *address,
                     physical_address: physical.0,
                     write: false,
-                    data: data.clone(),
+                    data: data.to_vec(),
                 })
             }
             (Access::Write { address, data }, ResponseResult::WriteAck) => {
@@ -319,7 +319,7 @@ impl ArchState {
                     physical_address: physical.0,
                     write: stored.is_some(),
                     data: stored.map_or_else(
-                        || data.clone(),
+                        || data.to_vec(),
                         |v| v.to_le_bytes()[..width.bytes()].to_vec(),
                     ),
                 })

@@ -2,8 +2,8 @@
 
 ## 接口与校验入口
 
-- 领域类型：[时间](../src/clock.rs)、[虚拟与物理地址](../src/address.rs)。
-- 数据所有权验证：[真实事务交付](../tests/memory_transactions.rs)。
+- 领域类型：[时间](../src/clock.rs)、[虚拟与物理地址](../src/address.rs)、[读响应数据](../src/memory/data.rs)。
+- 数据所有权验证：[字节序列与缓冲区转移](../tests/memory_data.rs)、[真实事务交付](../tests/memory_transactions.rs)。
 - 执行接口：[事件队列](../src/sim.rs)、[内存事务](../src/memory.rs)。
 - 绑定验证：[Python 线程推进](../tests/e2e/concurrency.py)、[跨语言默认配置](../tests/e2e/configuration_defaults.py)。
 - Python 配置默认值由 [Rust 默认配置导出](../src/native.rs)生成；安装当前原生包后运行 `python tools/config_defaults.py python/gem5rs/_defaults.py`，使用 `--check` 校验生成物。[检查入口](../tools/check-mvp.sh)同时核验安装包和生成物。

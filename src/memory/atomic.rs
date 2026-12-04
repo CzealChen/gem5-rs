@@ -108,7 +108,7 @@ impl StorageDomain {
     ) -> (ResponseResult, bool) {
         match *operation {
             Operation::Fetch { .. } | Operation::Read { .. } | Operation::PageTableRead => {
-                (ResponseResult::ReadData(bytes.to_vec()), false)
+                (ResponseResult::ReadData((&*bytes).into()), false)
             }
             Operation::Write { ref data } => {
                 bytes.copy_from_slice(data);
@@ -121,7 +121,7 @@ impl StorageDomain {
                 expected,
                 replacement,
             } => {
-                let observed = bytes.to_vec();
+                let observed = super::ReadData::from(&*bytes);
                 let matched = bytes == expected.to_le_bytes();
                 if matched {
                     bytes.copy_from_slice(&replacement.to_le_bytes());
@@ -165,7 +165,7 @@ impl StorageDomain {
                     state.invalidate(address, width.bytes());
                 }
                 (
-                    ResponseResult::ReadData(returned.to_le_bytes()[..width.bytes()].to_vec()),
+                    ResponseResult::ReadData((&returned.to_le_bytes()[..width.bytes()]).into()),
                     written.is_some(),
                 )
             }

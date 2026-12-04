@@ -209,7 +209,7 @@ mod tests {
         }
         fn complete(&mut self, _: u64, _: usize, request: &Request) -> TargetCompletion {
             TargetCompletion::Respond(match request.operation {
-                Operation::Read { size } => ResponseResult::ReadData(vec![0; size]),
+                Operation::Read { size } => ResponseResult::ReadData(vec![0; size].into()),
                 _ => ResponseResult::Fault(Fault::Unmapped),
             })
         }

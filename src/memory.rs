@@ -2,8 +2,10 @@
 
 pub(crate) mod access;
 mod atomic;
+mod data;
 use atomic::StorageDomain;
 pub use atomic::{AtomicKind, AtomicWidth};
+pub use data::ReadData;
 pub mod bandwidth;
 pub mod cache;
 pub(crate) mod fabric;
@@ -85,7 +87,7 @@ pub enum Fault {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResponseResult {
-    ReadData(Vec<u8>),
+    ReadData(ReadData),
     WriteAck,
     Fault(Fault),
 }

@@ -222,7 +222,7 @@ mod tests {
             SourceEvent::Response(crate::memory::Response {
                 source: 0,
                 id: pending,
-                result: ResponseResult::ReadData(0x0bu64.to_le_bytes().to_vec()),
+                result: ResponseResult::ReadData(0x0bu64.to_le_bytes().to_vec().into()),
             }),
         );
         assert!(

@@ -70,7 +70,7 @@ fn pte(m: &mut Machine, step: Translation, address: u64, value: u64) -> Translat
     assert_eq!(actual, address);
     m.resume_walk(
         walk,
-        &ResponseResult::ReadData(value.to_le_bytes().to_vec()),
+        &ResponseResult::ReadData(value.to_le_bytes().to_vec().into()),
         10,
     )
 }
@@ -99,7 +99,7 @@ fn three_levels_ad_cas_retries_changed_pte_and_never_installs_an_obsolete_mappin
     let new: u64 = 0xc7 | (0x44 << 10);
     step = m.resume_walk(
         walk,
-        &ResponseResult::ReadData(new.to_le_bytes().to_vec()),
+        &ResponseResult::ReadData(new.to_le_bytes().to_vec().into()),
         20,
     );
     step = pte(&mut m, step, 0x1008, (2 << 10) | 1);
@@ -126,7 +126,7 @@ fn stale_ad_cas_counts_its_physical_write_without_installing_a_translation() {
         panic!()
     };
     m.mmu.as_mut().unwrap().fence(None, None);
-    let completed = ResponseResult::ReadData(expected.to_le_bytes().to_vec());
+    let completed = ResponseResult::ReadData(expected.to_le_bytes().to_vec().into());
     assert!(matches!(
         m.resume_walk(walk, &completed, 12),
         Translation::Stale
@@ -195,7 +195,7 @@ fn fence_asid_and_global_superpage_lifetime_and_stale_walk_completion() {
     assert!(matches!(
         m.resume_walk(
             walk,
-            &ResponseResult::ReadData(0x69u64.to_le_bytes().to_vec()),
+            &ResponseResult::ReadData(0x69u64.to_le_bytes().to_vec().into()),
             3
         ),
         Translation::Stale

@@ -494,7 +494,7 @@ impl Cache {
                 self.sequence += 1;
                 self.lines[miss.way] = Some(Line {
                     address: miss.base,
-                    data,
+                    data: data.into_vec(),
                     dirty: false,
                     last_used: self.sequence,
                 });
@@ -526,7 +526,7 @@ mod tests {
                 .lookup(0, Operation::Write { data: vec![9] }, true)
                 .unwrap();
             cache
-                .complete(ResponseResult::ReadData(vec![0; 4]))
+                .complete(ResponseResult::ReadData(vec![0; 4].into()))
                 .unwrap();
         }
         let stats = observed.stats.clone();
@@ -553,7 +553,7 @@ mod tests {
         );
         assert_eq!(
             cache
-                .complete(ResponseResult::ReadData(vec![0; 4]))
+                .complete(ResponseResult::ReadData(vec![0; 4].into()))
                 .unwrap(),
             Action::Respond(ResponseResult::WriteAck)
         );
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(cache.observe(4), None);
         assert_eq!(
             cache.lookup(1, read, true).unwrap(),
-            Action::Respond(ResponseResult::ReadData(vec![7]))
+            Action::Respond(ResponseResult::ReadData(vec![7].into()))
         );
         assert_eq!(cache.stats.writebacks, 1);
     }
@@ -655,7 +655,7 @@ mod transport_tests {
                 }
                 Operation::Write { .. } => ResponseResult::WriteAck,
                 _ if std::mem::take(&mut self.fail_fill) => ResponseResult::Fault(Fault::Unmapped),
-                _ => ResponseResult::ReadData(vec![0; r.operation.size()]),
+                _ => ResponseResult::ReadData(vec![0; r.operation.size()].into()),
             })
         }
     }
@@ -849,7 +849,9 @@ mod transport_tests {
                 .unwrap();
             assert_eq!(
                 transaction.result,
-                Some(ResponseResult::ReadData(value.to_le_bytes().to_vec()))
+                Some(ResponseResult::ReadData(
+                    value.to_le_bytes().to_vec().into()
+                ))
             );
         }
         assert_eq!(
@@ -906,7 +908,9 @@ mod transport_tests {
         for (tx, expected) in run.transactions[1..6].iter().zip([u32::MAX, 2, 0, 1, 9]) {
             assert_eq!(
                 tx.result,
-                Some(ResponseResult::ReadData(expected.to_le_bytes().to_vec()))
+                Some(ResponseResult::ReadData(
+                    expected.to_le_bytes().to_vec().into()
+                ))
             );
         }
         let counts = &run.layers["transactions"];
@@ -1036,7 +1040,7 @@ mod transport_tests {
         );
         assert_eq!(
             run.transactions[1].result,
-            Some(ResponseResult::ReadData(vec![0]))
+            Some(ResponseResult::ReadData(vec![0].into()))
         );
         assert_eq!(run.transactions[2].accepted_at, None);
         assert_eq!(run.caches["L1"].fill_bytes, 4);
@@ -1107,11 +1111,11 @@ mod transport_tests {
             .unwrap();
         assert_eq!(
             run.transactions[0].result,
-            Some(ResponseResult::ReadData(4u64.to_le_bytes().to_vec()))
+            Some(ResponseResult::ReadData(4u64.to_le_bytes().to_vec().into()))
         );
         assert_eq!(
             run.transactions[1].result,
-            Some(ResponseResult::ReadData(8u64.to_le_bytes().to_vec()))
+            Some(ResponseResult::ReadData(8u64.to_le_bytes().to_vec().into()))
         );
         let cache = &run.caches["L1"];
         assert_eq!(
@@ -1260,7 +1264,7 @@ mod transport_tests {
                 }
                 assert_eq!(
                     run.transactions[2].result,
-                    Some(ResponseResult::ReadData(vec![0]))
+                    Some(ResponseResult::ReadData(vec![0].into()))
                 );
             }
         }

@@ -566,7 +566,7 @@ impl FiveStageCore {
                     u64::from(from_pending),
                 );
                 self.metrics.store_forwarded();
-                let response = ResponseResult::ReadData(data);
+                let response = ResponseResult::ReadData(data.into());
                 let effect = self.arch.memory_effect(&pending, physical, &response);
                 let commit = pending
                     .complete(isa_response(&response).0)
@@ -1103,11 +1103,12 @@ mod tests {
                         let (delay, result) = match operation {
                             Operation::Fetch { .. } => (
                                 latency(address.0),
-                                words
-                                    .get((address.0 / 4) as usize)
-                                    .map_or(ResponseResult::Fault(TargetFault::Unmapped), |word| {
-                                        ResponseResult::ReadData(word.to_le_bytes().to_vec())
-                                    }),
+                                words.get((address.0 / 4) as usize).map_or(
+                                    ResponseResult::Fault(TargetFault::Unmapped),
+                                    |word| {
+                                        ResponseResult::ReadData(word.to_le_bytes().to_vec().into())
+                                    },
+                                ),
                             ),
                             Operation::Write { .. } => (7, ResponseResult::WriteAck),
                             _ => (7, data.clone()),
@@ -1139,7 +1140,7 @@ mod tests {
         let (cpu, requests) = drive(
             &[0x00100093, 0x00013183, 0x00118233, 0, 0x00313023],
             u64::MAX,
-            ResponseResult::ReadData(41u64.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
         );
         let data_at = requests
             .iter()
@@ -1178,7 +1179,7 @@ mod tests {
         let (cpu, requests) = drive(
             &[0x00013183, 0x00313023, 0],
             u64::MAX,
-            ResponseResult::ReadData(41u64.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
         );
         assert!(requests.iter().any(|(at, address, op)| *at == 10
             && *address == 256
@@ -1228,7 +1229,7 @@ mod tests {
             SourceEvent::Response(Response {
                 source: 0,
                 id: 0,
-                result: ResponseResult::ReadData(0x13u32.to_le_bytes().to_vec()),
+                result: ResponseResult::ReadData(0x13u32.to_le_bytes().to_vec().into()),
             }),
         );
         for at in 1..=5 {
@@ -1268,7 +1269,7 @@ mod tests {
             &mut cpu,
             1,
             0,
-            ResponseResult::ReadData(0x6fu32.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(0x6fu32.to_le_bytes().to_vec().into()),
         );
         wake(&mut cpu, 1);
         for at in 2..8 {

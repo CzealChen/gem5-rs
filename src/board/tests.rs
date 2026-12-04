@@ -424,7 +424,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
             assert_eq!(actual["kind"], kind);
             match &expected.result {
                 Some(crate::memory::ResponseResult::ReadData(data)) => {
-                    assert_eq!(actual["data"], json!(data))
+                    assert_eq!(actual["data"], json!(data.as_slice()))
                 }
                 Some(crate::memory::ResponseResult::WriteAck) => assert!(actual["data"].is_null()),
                 other => panic!("unexpected response {other:?}"),

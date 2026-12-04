@@ -148,7 +148,7 @@ impl MemoryTarget for Mmio {
                     timer.compare
                 })
                 .to_le_bytes()
-                .to_vec(),
+                .into(),
             ),
             Operation::Write { data } => {
                 timer.compare =
@@ -188,7 +188,7 @@ mod tests {
         else {
             panic!("read mtime");
         };
-        assert_eq!(u64::from_le_bytes(bytes.try_into().unwrap()), 12);
+        assert_eq!(u64::from_le_bytes(bytes.as_slice().try_into().unwrap()), 12);
         let write = request(Operation::Write {
             data: 15_u64.to_le_bytes().to_vec(),
         });

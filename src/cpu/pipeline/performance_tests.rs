@@ -18,7 +18,7 @@ fn partial_store_lookup_retries_count_each_waiting_edge_once() {
         let (cpu, _) = super::tests::drive_core(
             cpu,
             &[0x000100a3, 0x00013183, 0],
-            ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(99u64.to_le_bytes().to_vec().into()),
             |_| 1,
             |cpu| {
                 let current =
@@ -52,7 +52,7 @@ fn store_lookup_latency_delays_forwarding_and_dependent_execution() {
         let (cpu, requests) = super::tests::drive_core(
             cpu,
             &[0x00213023, 0x00013183, 0x00118213, 0],
-            ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(99u64.to_le_bytes().to_vec().into()),
             |_| 1,
             |_| {},
         );
@@ -91,7 +91,7 @@ fn nonoverlapping_load_waits_for_store_lookup_before_accessing_memory() {
         let (cpu, requests) = super::tests::drive_core(
             cpu,
             &[0x00213023, 0x00813183, 0],
-            ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(99u64.to_le_bytes().to_vec().into()),
             |_| 1,
             |_| {},
         );
@@ -168,7 +168,7 @@ fn load_forwarding_distinguishes_store_operands_and_memory_wait() {
         let (cpu, _) = drive(
             &[0x00013183, word, 0],
             u64::MAX,
-            ResponseResult::ReadData(256u64.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(256u64.to_le_bytes().to_vec().into()),
         );
         let c = cpu.cpu_counters(cpu.last_event);
         assert_eq!(c[&format!("pipeline.bypass.mem_load.{role}")], 1);
@@ -322,7 +322,7 @@ fn wb_load_path_and_load_to_x0_do_not_create_false_bypasses() {
     let (cpu, _) = drive(
         &[0x00013183, 0x00100093, 0x00118233, 0],
         u64::MAX,
-        ResponseResult::ReadData(41u64.to_le_bytes().to_vec()),
+        ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
     );
     let c = cpu.cpu_counters(cpu.last_event);
     assert_eq!(cpu.arch.registers[4], 42);
@@ -331,7 +331,7 @@ fn wb_load_path_and_load_to_x0_do_not_create_false_bypasses() {
     let (cpu, _) = drive(
         &[0x00013003, 0x00100093, 0],
         u64::MAX,
-        ResponseResult::ReadData(41u64.to_le_bytes().to_vec()),
+        ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
     );
     let c = cpu.cpu_counters(cpu.last_event);
     assert_eq!(cpu.arch.registers[0], 0);
@@ -376,7 +376,7 @@ fn newest_writer_supplies_both_store_operands_after_load_wait() {
     let (cpu, requests) = drive(
         &[0x00800193, 0x00013183, 0x0031b023, 0],
         u64::MAX,
-        ResponseResult::ReadData(64u64.to_le_bytes().to_vec()),
+        ResponseResult::ReadData(64u64.to_le_bytes().to_vec().into()),
     );
     let writes: Vec<_> = requests
         .iter()
@@ -397,7 +397,7 @@ fn illegal_load_encoding_does_not_consume_an_address_operand() {
     let (cpu, _) = drive(
         &[0x00013183, 0x0001f103],
         u64::MAX,
-        ResponseResult::ReadData(64u64.to_le_bytes().to_vec()),
+        ResponseResult::ReadData(64u64.to_le_bytes().to_vec().into()),
     );
     assert_eq!(cpu.report().fault.unwrap().pc, 4);
     assert_eq!(
@@ -444,7 +444,7 @@ fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
         SourceEvent::Response(crate::memory::Response {
             id: 0,
             source: 0,
-            result: ResponseResult::ReadData(19u32.to_le_bytes().to_vec()),
+            result: ResponseResult::ReadData(19u32.to_le_bytes().to_vec().into()),
         }),
     );
     assert_eq!(wake, [SourceAction::WakeAt(10)]);
@@ -622,7 +622,7 @@ fn buffered_store_allows_independent_execution_and_forwards_before_retirement() 
         let (cpu, requests) = super::tests::drive_core(
             cpu,
             &[0x00213023, next, 0],
-            ResponseResult::ReadData(0u64.to_le_bytes().to_vec()),
+            ResponseResult::ReadData(0u64.to_le_bytes().to_vec().into()),
             |_| 1,
             |_| {},
         );
@@ -657,7 +657,7 @@ fn pending_store_shadows_full_fifo_before_the_younger_load_executes() {
     let (cpu, requests) = super::tests::drive_core(
         cpu,
         &[0x00213023, 0x00013023, 0x00013183, 0],
-        ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+        ResponseResult::ReadData(99u64.to_le_bytes().to_vec().into()),
         |_| 1,
         |_| {},
     );
@@ -689,7 +689,7 @@ fn store_capacity_and_fence_order_retirement_after_full_fifo() {
     let (cpu, requests) = super::tests::drive_core(
         cpu,
         &words,
-        ResponseResult::ReadData(256u64.to_le_bytes().to_vec()),
+        ResponseResult::ReadData(256u64.to_le_bytes().to_vec().into()),
         |_| 1,
         |cpu| observations.push(cpu.stores.len()),
     );
