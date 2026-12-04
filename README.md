@@ -2,6 +2,8 @@
 
 用 Python 装配 Rust 仿真模型，观察同一份工作负载在不同内存配置下的结果与耗时。
 
+宿主性能的可选构建方式见 [PGO 备选方案](docs/pgo.md)。
+
 ```sh
 devenv shell -- just check-p2
 ```
