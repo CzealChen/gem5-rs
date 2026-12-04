@@ -1,0 +1,819 @@
+{
+  "started_utc": "2026-12-04T04:15:28.788371+00:00",
+  "platform": "macOS-26.0.1-arm64-arm-64bit-Mach-O",
+  "variable": "Owned read response representation only; both variants include identical transaction/cache table optimizations.",
+  "method": {
+    "test": "Six alternating AB/BA pairs; each process warms twice, measures five times.",
+    "train": "ABBA, four complete runs, one per process, no warmups.",
+    "timing": "Wall and process CPU time around machine.run, including result decoding; sequential local execution without builds/profilers."
+  },
+  "identity": {
+    "vec": {
+      "native_sha256": "eeee97686b38a8f4ca00d3b7974873e9b01b625c00593bc5f5d6de4093e6c4c9",
+      "workspace_sha256": {
+        "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+        "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+        "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+        "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+        "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+        "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+        "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+        "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+        "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+        "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+        "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+        "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+        "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+        "src/board/tests.rs": "4bf9b9f873f9ebbb1a7ea6ad59a55ba33b2e7211f07df53a218d6e9c41102d37",
+        "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+        "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+        "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+        "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+        "src/cpu/arch.rs": "a5a7e6d8e3cb498cd6db6873a185d65d0d54ec93d5b9ecc7987007f9789d7d67",
+        "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+        "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+        "src/cpu/pipeline/performance_tests.rs": "41f792d602a70d085819fe8b200f87e5d2c42432f9b4cd1eab67f78e8fc1a1cb",
+        "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+        "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+        "src/cpu/pipeline/translation.rs": "baafc7eda23930e4d2925afb748396e30612c2126b858dac16e7a1b327156b07",
+        "src/cpu/pipeline.rs": "0efdd0c7c24df1cd7c187cd5ed0405dd482b2d1a2a232dd545c728d79923bb81",
+        "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+        "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+        "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+        "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+        "src/devices.rs": "befe7d4592241d54dce4162ee09b4bb0fdf165c105d586e988b1918e292d3779",
+        "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+        "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+        "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+        "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+        "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+        "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+        "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+        "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+        "src/machine/sv39_tests.rs": "e345b444feee8067a41d305181a27eac2e613e5ceede526e8a6d9a0b09add20a",
+        "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+        "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+        "src/memory/atomic.rs": "0c0725484e23f3f36d15351f1bc977ca32f47b29dfebf8a49bf21a020cc2d28e",
+        "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+        "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+        "src/memory/cache.rs": "7bc1081742aecda880d46090eee4899f01eb333a7b71d460a3f1a4ce55f857ac",
+        "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+        "src/memory/system/cache_port.rs": "a175f4dde20c44a610f39579a8112e504e8b81e5e4fb1b838fee923876a635e2",
+        "src/memory/system/instructions.rs": "4ea4eb6d0b59eebae9411dd08baabc398a5bb1814aa98226b613701935f16d3d",
+        "src/memory/system.rs": "6e8a6511fbf082b66cb7495659740ffe1f1005dac0845e6e5498cc246cc019ba",
+        "src/memory.rs": "9ab679c5a35ba655af527a140b48647aa0c455058b4549cab9bd71a837582939",
+        "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+        "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+        "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+        "src/riscv/isa.rs": "3a585a7c61511b000e05a2f757af912d0f53effb7d0205cdeda21638c1db37b7",
+        "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+        "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+        "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+        "src/timer.rs": "6758c32f3328e9f80fb78b48223633d56e95ea22e4927fe7426a890f48f9772b"
+      }
+    },
+    "inline": {
+      "native_sha256": "20ab6c9ccf10408c9542be1369520b5e07b72a249fc856bfd340d6670c755d2e",
+      "workspace_sha256": {
+        "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+        "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+        "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+        "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+        "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+        "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+        "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+        "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+        "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+        "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+        "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+        "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+        "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+        "src/board/tests.rs": "3ae5b46acd39b6324af1bf9f17aa8cb7b6c20c34fbec3060e7bb5d4b0c0445ff",
+        "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+        "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+        "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+        "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+        "src/cpu/arch.rs": "8211b367127d6e8fbd4b3a477a41858231bc2ed76ea6ac07f25654fac6a58852",
+        "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+        "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+        "src/cpu/pipeline/performance_tests.rs": "8da74eec326d2a2ff62b321a561471b06ff639000e9b1ec022ef9b7021407e87",
+        "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+        "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+        "src/cpu/pipeline/translation.rs": "3e4b5d4cc675c6268e987911c3fddd7685acdda464a732b68d18a3ee0dd926f3",
+        "src/cpu/pipeline.rs": "df9d172574a8cb830f2d9f385b55b9c22d87c40e4ceafd57636a21cf1609135e",
+        "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+        "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+        "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+        "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+        "src/devices.rs": "da1537df74d3a4b220e6aade92354d3a23a2c2ad4df12bb9f2de4b18c52b8c21",
+        "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+        "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+        "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+        "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+        "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+        "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+        "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+        "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+        "src/machine/sv39_tests.rs": "e613dc97f4e624bda812ab43f26d0c9572b589699cef95920ee69ede12ea25fa",
+        "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+        "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+        "src/memory/atomic.rs": "d90aac3dc5183d9b41c6979743bcb55e114609e7c96764dc17b04cb6b85fbe6a",
+        "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+        "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+        "src/memory/cache.rs": "29cf86307798a94ed2e296a5c273db96ded8efc180f69c0c14d353fa057e35bf",
+        "src/memory/data.rs": "e77836f8bd7917a1c7620a2d984400f60f0b9a4c064c241e0fb048806a05957b",
+        "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+        "src/memory/system/cache_port.rs": "a175f4dde20c44a610f39579a8112e504e8b81e5e4fb1b838fee923876a635e2",
+        "src/memory/system/instructions.rs": "ef886c7ee8ec17eec151b3fd86c607d0a728a77c6853ae8127c80cfc7f60f926",
+        "src/memory/system.rs": "6e8a6511fbf082b66cb7495659740ffe1f1005dac0845e6e5498cc246cc019ba",
+        "src/memory.rs": "479abec97f5799aa2083ea0c483e30cacf372f088039a543426a02f5139591bc",
+        "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+        "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+        "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+        "src/riscv/isa.rs": "3a585a7c61511b000e05a2f757af912d0f53effb7d0205cdeda21638c1db37b7",
+        "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+        "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+        "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+        "src/timer.rs": "8425a3977c73ef6a539714a02fcad1441fb032c32e1ccf1235fbcf14a333cb92"
+      }
+    }
+  },
+  "runs": [
+    {
+      "input": "test",
+      "pair": 0,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:15:28.858831+00:00",
+      "wall_seconds": [
+        0.5652040839195251,
+        0.728799541015178,
+        0.6156642080750316,
+        0.7013875839766115,
+        0.5721654159715399
+      ],
+      "cpu_seconds": [
+        0.5566470000000001,
+        0.5909109999999997,
+        0.5714450000000002,
+        0.606169,
+        0.5623730000000005
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-0-vec.json",
+      "sha256": "dc0a13bb0ae04877726c01ca0d5cfd40996d7a344d05751e00f1c16c5ceb851b"
+    },
+    {
+      "input": "test",
+      "pair": 0,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:15:33.387536+00:00",
+      "wall_seconds": [
+        0.5750561250606552,
+        0.584404458058998,
+        0.5625589999835938,
+        0.601466208929196,
+        0.5847618749830872
+      ],
+      "cpu_seconds": [
+        0.558913,
+        0.5607009999999999,
+        0.5531479999999998,
+        0.556063,
+        0.5562819999999999
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-0-inline.json",
+      "sha256": "ce699d8d0bd47b1166fb323b1a310993880f733609ebe1432734fa4a1c17adf7"
+    },
+    {
+      "input": "test",
+      "pair": 1,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:15:37.626491+00:00",
+      "wall_seconds": [
+        0.5543676670640707,
+        0.5713630830869079,
+        0.5559117499506101,
+        0.6355780420126393,
+        0.550008499994874
+      ],
+      "cpu_seconds": [
+        0.547906,
+        0.5568419999999998,
+        0.548543,
+        0.551634,
+        0.5450620000000002
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-1-inline.json",
+      "sha256": "f1235c678968f966bcb18d63e42f4ab9993f8875b14c7b86120f544715fc73a8"
+    },
+    {
+      "input": "test",
+      "pair": 1,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:15:41.829371+00:00",
+      "wall_seconds": [
+        0.5631147919921204,
+        0.5774828749708831,
+        0.5704183330526575,
+        0.5654149169567972,
+        0.607549124979414
+      ],
+      "cpu_seconds": [
+        0.559223,
+        0.5632010000000001,
+        0.5631119999999998,
+        0.5608089999999999,
+        0.5825769999999997
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-1-vec.json",
+      "sha256": "f62c8a66cec3bf586f46564c5af35c2acc317f2e90e19c9843f7e283b7b1e4a7"
+    },
+    {
+      "input": "test",
+      "pair": 2,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:15:46.029061+00:00",
+      "wall_seconds": [
+        0.5884541249834001,
+        0.6836296250112355,
+        0.6670427919598296,
+        0.5826266250805929,
+        0.5785744580207393
+      ],
+      "cpu_seconds": [
+        0.583779,
+        0.6002439999999998,
+        0.6110840000000004,
+        0.577934,
+        0.5752950000000001
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-2-vec.json",
+      "sha256": "fb035994ff5a4f49bb94d77f0d1d23621dd1ecbdf790e18a29eda99a8e949cc3"
+    },
+    {
+      "input": "test",
+      "pair": 2,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:15:50.482808+00:00",
+      "wall_seconds": [
+        0.5552929169498384,
+        0.5466231669997796,
+        0.5493385839508846,
+        0.5785124589456245,
+        0.5670429170131683
+      ],
+      "cpu_seconds": [
+        0.5514859999999999,
+        0.5419419999999997,
+        0.547199,
+        0.5636369999999999,
+        0.5588379999999997
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-2-inline.json",
+      "sha256": "1526af8b33771aa92e7b4a2c6aee9c3d192fa54e0f012fdd78ecebe77a43d962"
+    },
+    {
+      "input": "test",
+      "pair": 3,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:15:54.517462+00:00",
+      "wall_seconds": [
+        0.5522581660188735,
+        0.5685772500000894,
+        0.5795337499585003,
+        0.5547113330103457,
+        0.5625602499349043
+      ],
+      "cpu_seconds": [
+        0.549129,
+        0.5579329999999998,
+        0.5568329999999997,
+        0.549518,
+        0.5587240000000002
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-3-inline.json",
+      "sha256": "2a1f36688b147bdd0ec05844e823601814cba933cc85a08405215e199db620e8"
+    },
+    {
+      "input": "test",
+      "pair": 3,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:15:58.606717+00:00",
+      "wall_seconds": [
+        0.60772241698578,
+        0.6166907079750672,
+        0.6298438749508932,
+        0.5765015420038253,
+        0.6042898329906166
+      ],
+      "cpu_seconds": [
+        0.5934949999999999,
+        0.5841039999999997,
+        0.590662,
+        0.571224,
+        0.5938850000000002
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-3-vec.json",
+      "sha256": "ba821d4f90e9de152d7116f4b2ab0118473356af86080f6ac6daaeb7d8511cea"
+    },
+    {
+      "input": "test",
+      "pair": 4,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:16:02.922607+00:00",
+      "wall_seconds": [
+        0.6022373340092599,
+        0.6299163330113515,
+        0.5933200409635901,
+        0.6562755000777543,
+        0.6265954170376062
+      ],
+      "cpu_seconds": [
+        0.5952220000000001,
+        0.602444,
+        0.5854159999999999,
+        0.5960990000000002,
+        0.5916099999999997
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-4-vec.json",
+      "sha256": "d4ada80f383bce7d8afacd09ab4eec643cf49987cd437e34e730a8a2115dc7e9"
+    },
+    {
+      "input": "test",
+      "pair": 4,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:16:07.399374+00:00",
+      "wall_seconds": [
+        0.5915693340357393,
+        0.5906573330285028,
+        0.5965450420044363,
+        0.614293250022456,
+        0.6395349159138277
+      ],
+      "cpu_seconds": [
+        0.588074,
+        0.580424,
+        0.580311,
+        0.5935450000000002,
+        0.5939310000000004
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-4-inline.json",
+      "sha256": "6b01e00b6c6a62ccc8ad2ffc18f987c0df679957cc97ac127e3eca8d358af34a"
+    },
+    {
+      "input": "test",
+      "pair": 5,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:16:11.850768+00:00",
+      "wall_seconds": [
+        0.5902054159669206,
+        0.5717168339760974,
+        0.5818527500377968,
+        0.6098823749925941,
+        0.5611230420181528
+      ],
+      "cpu_seconds": [
+        0.5858410000000001,
+        0.5679099999999999,
+        0.5770929999999996,
+        0.5987260000000001,
+        0.5567430000000004
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-5-inline.json",
+      "sha256": "d60672131366b2b14f7254f68d40e18c42db8605d346a44f3840bc3d9a0db56e"
+    },
+    {
+      "input": "test",
+      "pair": 5,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:16:16.062618+00:00",
+      "wall_seconds": [
+        0.6048324160510674,
+        0.5879902500892058,
+        0.5823142500594258,
+        0.6102695000590757,
+        0.5844067910220474
+      ],
+      "cpu_seconds": [
+        0.6001320000000001,
+        0.5842200000000002,
+        0.5760290000000001,
+        0.5930149999999998,
+        0.5786979999999997
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/test-5-vec.json",
+      "sha256": "ab5427a55d57533eb7d5dec648f9bd4272c13ca3036dea2972bfafa2919c83a8"
+    },
+    {
+      "input": "train",
+      "pair": 0,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:16:20.415193+00:00",
+      "wall_seconds": [
+        164.91832395805977
+      ],
+      "cpu_seconds": [
+        164.243611
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/train-0-vec.json",
+      "sha256": "4816e55b04ca3fbb26d309e36704126aea4b0287b2ed7575eb81ab8788ad19d2"
+    },
+    {
+      "input": "train",
+      "pair": 0,
+      "order": [
+        "vec",
+        "inline"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:19:05.443214+00:00",
+      "wall_seconds": [
+        163.4358925409615
+      ],
+      "cpu_seconds": [
+        162.91101700000002
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/train-0-inline.json",
+      "sha256": "a3a586db71b08445131cdf270fc27c454b478280773dcff7971e7f96cd940584"
+    },
+    {
+      "input": "train",
+      "pair": 1,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "inline",
+      "started_utc": "2026-12-04T04:21:48.988076+00:00",
+      "wall_seconds": [
+        169.11963341594674
+      ],
+      "cpu_seconds": [
+        168.532599
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/train-1-inline.json",
+      "sha256": "f4a14fe1b7aece9364b02e52509808b97b24d4960997674fc3dbb6467a91178b"
+    },
+    {
+      "input": "train",
+      "pair": 1,
+      "order": [
+        "inline",
+        "vec"
+      ],
+      "variant": "vec",
+      "started_utc": "2026-12-04T04:24:38.231934+00:00",
+      "wall_seconds": [
+        178.20843887503725
+      ],
+      "cpu_seconds": [
+        177.26644900000002
+      ],
+      "artifact": "target/host-performance-research/read-data-ablation/train-1-vec.json",
+      "sha256": "ff8d02c415795483a5bfe64cef5a92e09070572a0c0907e5552913d244506471"
+    }
+  ],
+  "harness": "import hashlib\nimport json\nimport os\nfrom pathlib import Path\nimport platform\nimport statistics\nimport subprocess\nimport sys\nfrom datetime import datetime, timezone\n\nroot = Path.cwd()\nbase = root / 'target/host-performance-research'\nout = base / 'read-data-ablation'\nout.mkdir(exist_ok=True)\nvariants = {'vec': ('fold-cache', 'final-source'), 'inline': ('inline-data', 'inline-source')}\nexpected = {}\nfor name, (package, source) in variants.items():\n    identity = json.loads((base / f'inline-block-0-{package}.json').read_text())\n    native = next((base / package / 'gem5rs').glob('_native*.so'))\n    assert hashlib.sha256(native.read_bytes()).hexdigest() == identity['native_sha256']\n    for path, digest in identity['workspace_sha256'].items():\n        assert hashlib.sha256((base / source / path).read_bytes()).hexdigest() == digest\n    expected[name] = identity\nassert (base / 'fold-cache/cpu_timed_p5.py').read_bytes() == (base / 'inline-data/cpu_timed_p5.py').read_bytes()\nexperiment = {'started_utc': datetime.now(timezone.utc).isoformat(), 'platform': platform.platform(), 'variable': 'Owned read response representation only; both variants include identical transaction/cache table optimizations.', 'method': {'test': 'Six alternating AB/BA pairs; each process warms twice, measures five times.', 'train': 'ABBA, four complete runs, one per process, no warmups.', 'timing': 'Wall and process CPU time around machine.run, including result decoding; sequential local execution without builds/profilers.'}, 'identity': {name: {key: r[key] for key in ['native_sha256', 'workspace_sha256']} for name, r in expected.items()}, 'runs': [], 'harness': Path(__file__).read_text()}\nfor size in ['test', 'train']:\n    reference = json.loads((base / ('microbench-test.json' if size == 'test' else 'train-baseline.json')).read_text())\n    elf = root / ('tests/baselines/p2/microbench-test.elf' if size == 'test' else 'tests/baselines/p5/microbench-train.elf')\n    orders = [(['vec', 'inline'] if pair % 2 == 0 else ['inline', 'vec']) for pair in range(6)] if size == 'test' else [['vec', 'inline'], ['inline', 'vec']]\n    for pair, order in enumerate(orders):\n        for name in order:\n            package, source = variants[name]\n            path = out / f'{size}-{pair}-{name}.json'\n            print('Starting', size, pair, name, flush=True)\n            started = datetime.now(timezone.utc).isoformat()\n            subprocess.run([sys.executable, str(base / package / 'cpu_timed_p5.py'), '--input', size, '--elf', str(elf), '--warmups', '2' if size == 'test' else '0', '--repeats', '5' if size == 'test' else '1', '--output', str(path), '--label', name], env=dict(os.environ, GEM5RS_REPO_ROOT=str(base / source)), check=True, stdout=subprocess.DEVNULL)\n            report = json.loads(path.read_text())\n            assert report['result'] == reference['result']\n            assert report['configuration'] == reference['configuration']\n            assert report['elf_sha256'] == reference['elf_sha256']\n            assert report['native_sha256'] == expected[name]['native_sha256']\n            assert report['workspace_sha256'] == expected[name]['workspace_sha256']\n            run = {'input': size, 'pair': pair, 'order': order, 'variant': name, 'started_utc': started, 'wall_seconds': report['host_seconds'], 'cpu_seconds': report['process_cpu_seconds'], 'artifact': str(path.relative_to(root)), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}\n            experiment['runs'].append(run)\n            (out / 'progress.json').write_text(json.dumps(experiment, indent=2) + '\\n')\n            print('Verified', size, pair, name, 'wall', statistics.median(run['wall_seconds']), 'cpu', statistics.median(run['cpu_seconds']), flush=True)\n    selected = [r for r in experiment['runs'] if r['input'] == size]\n    summary = {'same_result_configuration_and_elf': True, 'variants': {}, 'paired_reduction_fractions': []}\n    for name in variants:\n        summary['variants'][name] = {}\n        for clock in ['wall_seconds', 'cpu_seconds']:\n            samples = [v for r in selected if r['variant'] == name for v in r[clock]]\n            middle = statistics.median(samples)\n            summary['variants'][name][clock] = {'samples': samples, 'median': middle, 'mad': statistics.median(abs(v-middle) for v in samples), 'min': min(samples), 'max': max(samples)}\n    for pair in range(len(orders)):\n        runs = {r['variant']: r for r in selected if r['pair'] == pair}\n        summary['paired_reduction_fractions'].append({clock: 1 - statistics.median(runs['inline'][clock]) / statistics.median(runs['vec'][clock]) for clock in ['wall_seconds', 'cpu_seconds']})\n    summary['median_reduction_fractions'] = {clock: 1 - summary['variants']['inline'][clock]['median'] / summary['variants']['vec'][clock]['median'] for clock in ['wall_seconds', 'cpu_seconds']}\n    experiment[size] = summary\n    (out / 'progress.json').write_text(json.dumps(experiment, indent=2) + '\\n')\n    print('Summary', size, json.dumps(summary['median_reduction_fractions']), json.dumps(summary['paired_reduction_fractions']), flush=True)\nexperiment['finished_utc'] = datetime.now(timezone.utc).isoformat()\n(out / 'result.json').write_text(json.dumps(experiment, indent=2) + '\\n')\nprint('Ablation complete', flush=True)\n",
+  "test": {
+    "same_result_configuration_and_elf": true,
+    "variants": {
+      "vec": {
+        "wall_seconds": {
+          "samples": [
+            0.5652040839195251,
+            0.728799541015178,
+            0.6156642080750316,
+            0.7013875839766115,
+            0.5721654159715399,
+            0.5631147919921204,
+            0.5774828749708831,
+            0.5704183330526575,
+            0.5654149169567972,
+            0.607549124979414,
+            0.5884541249834001,
+            0.6836296250112355,
+            0.6670427919598296,
+            0.5826266250805929,
+            0.5785744580207393,
+            0.60772241698578,
+            0.6166907079750672,
+            0.6298438749508932,
+            0.5765015420038253,
+            0.6042898329906166,
+            0.6022373340092599,
+            0.6299163330113515,
+            0.5933200409635901,
+            0.6562755000777543,
+            0.6265954170376062,
+            0.6048324160510674,
+            0.5879902500892058,
+            0.5823142500594258,
+            0.6102695000590757,
+            0.5844067910220474
+          ],
+          "median": 0.6032635834999382,
+          "mad": 0.02401047950843349,
+          "min": 0.5631147919921204,
+          "max": 0.728799541015178
+        },
+        "cpu_seconds": {
+          "samples": [
+            0.5566470000000001,
+            0.5909109999999997,
+            0.5714450000000002,
+            0.606169,
+            0.5623730000000005,
+            0.559223,
+            0.5632010000000001,
+            0.5631119999999998,
+            0.5608089999999999,
+            0.5825769999999997,
+            0.583779,
+            0.6002439999999998,
+            0.6110840000000004,
+            0.577934,
+            0.5752950000000001,
+            0.5934949999999999,
+            0.5841039999999997,
+            0.590662,
+            0.571224,
+            0.5938850000000002,
+            0.5952220000000001,
+            0.602444,
+            0.5854159999999999,
+            0.5960990000000002,
+            0.5916099999999997,
+            0.6001320000000001,
+            0.5842200000000002,
+            0.5760290000000001,
+            0.5930149999999998,
+            0.5786979999999997
+          ],
+          "median": 0.584162,
+          "mad": 0.01039150000000022,
+          "min": 0.5566470000000001,
+          "max": 0.6110840000000004
+        }
+      },
+      "inline": {
+        "wall_seconds": {
+          "samples": [
+            0.5750561250606552,
+            0.584404458058998,
+            0.5625589999835938,
+            0.601466208929196,
+            0.5847618749830872,
+            0.5543676670640707,
+            0.5713630830869079,
+            0.5559117499506101,
+            0.6355780420126393,
+            0.550008499994874,
+            0.5552929169498384,
+            0.5466231669997796,
+            0.5493385839508846,
+            0.5785124589456245,
+            0.5670429170131683,
+            0.5522581660188735,
+            0.5685772500000894,
+            0.5795337499585003,
+            0.5547113330103457,
+            0.5625602499349043,
+            0.5915693340357393,
+            0.5906573330285028,
+            0.5965450420044363,
+            0.614293250022456,
+            0.6395349159138277,
+            0.5902054159669206,
+            0.5717168339760974,
+            0.5818527500377968,
+            0.6098823749925941,
+            0.5611230420181528
+          ],
+          "median": 0.5733864795183763,
+          "mad": 0.01737279153894633,
+          "min": 0.5466231669997796,
+          "max": 0.6395349159138277
+        },
+        "cpu_seconds": {
+          "samples": [
+            0.558913,
+            0.5607009999999999,
+            0.5531479999999998,
+            0.556063,
+            0.5562819999999999,
+            0.547906,
+            0.5568419999999998,
+            0.548543,
+            0.551634,
+            0.5450620000000002,
+            0.5514859999999999,
+            0.5419419999999997,
+            0.547199,
+            0.5636369999999999,
+            0.5588379999999997,
+            0.549129,
+            0.5579329999999998,
+            0.5568329999999997,
+            0.549518,
+            0.5587240000000002,
+            0.588074,
+            0.580424,
+            0.580311,
+            0.5935450000000002,
+            0.5939310000000004,
+            0.5858410000000001,
+            0.5679099999999999,
+            0.5770929999999996,
+            0.5987260000000001,
+            0.5567430000000004
+          ],
+          "median": 0.5573874999999998,
+          "mad": 0.008063999999999849,
+          "min": 0.5419419999999997,
+          "max": 0.5987260000000001
+        }
+      }
+    },
+    "paired_reduction_fractions": [
+      {
+        "wall_seconds": 0.05077402520080232,
+        "cpu_seconds": 0.026534487133495377
+      },
+      {
+        "wall_seconds": 0.025431481180511528,
+        "cpu_seconds": 0.025872295387063038
+      },
+      {
+        "wall_seconds": 0.05635308960489849,
+        "cpu_seconds": 0.05531716625640892
+      },
+      {
+        "wall_seconds": 0.07431380806203247,
+        "cpu_seconds": 0.05727302585912131
+      },
+      {
+        "wall_seconds": 0.04795817878024222,
+        "cpu_seconds": 0.012008964722406312
+      },
+      {
+        "wall_seconds": 0.0104380983366269,
+        "cpu_seconds": 0.012199171544966858
+      }
+    ],
+    "median_reduction_fractions": {
+      "wall_seconds": 0.04952578739831226,
+      "cpu_seconds": 0.04583403234034422
+    },
+    "paired_median_reduction_fractions": {
+      "wall_seconds": 0.04936610199052227,
+      "cpu_seconds": 0.026203391260279207
+    }
+  },
+  "train": {
+    "same_result_configuration_and_elf": true,
+    "variants": {
+      "vec": {
+        "wall_seconds": {
+          "samples": [
+            164.91832395805977,
+            178.20843887503725
+          ],
+          "median": 171.5633814165485,
+          "mad": 6.645057458488736,
+          "min": 164.91832395805977,
+          "max": 178.20843887503725
+        },
+        "cpu_seconds": {
+          "samples": [
+            164.243611,
+            177.26644900000002
+          ],
+          "median": 170.75503,
+          "mad": 6.511419000000018,
+          "min": 164.243611,
+          "max": 177.26644900000002
+        }
+      },
+      "inline": {
+        "wall_seconds": {
+          "samples": [
+            163.4358925409615,
+            169.11963341594674
+          ],
+          "median": 166.27776297845412,
+          "mad": 2.8418704374926165,
+          "min": 163.4358925409615,
+          "max": 169.11963341594674
+        },
+        "cpu_seconds": {
+          "samples": [
+            162.91101700000002,
+            168.532599
+          ],
+          "median": 165.721808,
+          "mad": 2.8107909999999947,
+          "min": 162.91101700000002,
+          "max": 168.532599
+        }
+      }
+    },
+    "paired_reduction_fractions": [
+      {
+        "wall_seconds": 0.008988882384441843,
+        "cpu_seconds": 0.008113521079367692
+      },
+      {
+        "wall_seconds": 0.05100098242521345,
+        "cpu_seconds": 0.04926961672256447
+      }
+    ],
+    "median_reduction_fractions": {
+      "wall_seconds": 0.03080854664003818,
+      "cpu_seconds": 0.029476273700399847
+    },
+    "paired_median_reduction_fractions": {
+      "wall_seconds": 0.029994932404827646,
+      "cpu_seconds": 0.02869156890096608
+    }
+  },
+  "finished_utc": "2026-12-04T04:43:01.468914+00:00",
+  "host_cpu": "Apple M4",
+  "source_audit": {
+    "unchanged": [
+      "src/sim.rs",
+      "src/memory/system.rs",
+      "src/memory/system/cache_port.rs"
+    ],
+    "scope": "Both variants include the same fast transaction and cache-access maps. Treatment includes read-payload representation, its layout change and necessary consumers; this measures net effect, not allocation cost alone."
+  },
+  "interpretation": {
+    "test": "All six paired medians favor inline storage for both clocks; approximately 5% pooled wall-median reduction replicated.",
+    "train": "Both pairs favor inline storage for both clocks; approximately 3.1% pooled wall-median reduction, but pair effects differ (0.9% and 5.1%). Two samples per variant do not establish a precise stable long-input effect.",
+    "scope": "MicroBench only. No new Linux-performance claim. No simulator implementation changes during this ablation."
+  },
+  "artifacts": {
+    "result.json": {
+      "path": "target/host-performance-research/read-data-ablation/result.json",
+      "sha256": "22ba9878c0a6af3624363b1c324e784b41e68bc819cd65b088229e2204b27ebc"
+    },
+    "read-data-ablation.py": {
+      "path": "target/host-performance-research/read-data-ablation.py",
+      "sha256": "78641d24c736d6f5c9621350442add77fadfd897fbe3beada019badd917d91be"
+    },
+    "read-data-ablation.log": {
+      "path": "target/host-performance-research/read-data-ablation.log",
+      "sha256": "98c06f058ae24bf6cf71fe54e150e14c65b87bf18e8a6ece20cce097f6dff9ed"
+    }
+  }
+}

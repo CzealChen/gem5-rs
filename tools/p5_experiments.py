@@ -6,7 +6,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
 from statistics import median
-from time import perf_counter
+from time import perf_counter, process_time
 
 import gem5rs._native as native
 from am_benchmark import ROOT, build_guest, input_size, prepare_guest, validate
@@ -71,6 +71,7 @@ def main() -> None:
         )
     first: dict[str, object] | None = None
     samples: list[float] = []
+    cpu_samples: list[float] = []
     snapshot: object = None
     for repetition in range(args.repeats + args.warmups):
         machine, limit = prepare_guest(
@@ -89,9 +90,11 @@ def main() -> None:
             bus_bandwidth=model.bus_bandwidth,
             memory_bus_bandwidth=model.memory_bus_bandwidth,
         )
+        cpu_start = process_time()
         start = perf_counter()
         result = machine.run(limit)
         seconds = perf_counter() - start
+        cpu_seconds = process_time() - cpu_start
         validate(result, "microbench")
         assert result.failure is None and result.drain_complete
         output = bytes(byte.value for byte in result.console).decode("ascii")
@@ -116,6 +119,7 @@ def main() -> None:
             assert record == first, "nondeterministic replay"
         if repetition >= args.warmups:
             samples.append(seconds)
+            cpu_samples.append(cpu_seconds)
         print(
             f"{args.label} run={repetition} roi={roi_ticks} tick "
             f"total={result.measurement_end} tick committed={committed} host={seconds:.6f} s",
@@ -134,6 +138,7 @@ def main() -> None:
         "tick_femtoseconds": platform.tick_femtoseconds,
         "configuration": snapshot,
         "host_seconds": samples,
+        "process_cpu_seconds": cpu_samples,
         "host_median_seconds": median(samples),
         "warmups": args.warmups,
         "measured_repeats": args.repeats,

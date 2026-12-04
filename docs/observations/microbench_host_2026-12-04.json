@@ -1,0 +1,4653 @@
+{
+  "date": "2026-12-04",
+  "branch": "research/local-host-performance",
+  "base_commit": "be658fcdd9d86c415a5039bcf508cf58a7744080",
+  "source_state": "uncommitted working tree; exact Rust source identities in baseline artifact; base commit alone is insufficient",
+  "host": {
+    "cpu": "Apple M4",
+    "os": "macOS-26.0.1-arm64-arm-64bit-Mach-O"
+  },
+  "baseline": {
+    "input": "test",
+    "label": "host-baseline",
+    "elf_sha256": "89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e",
+    "native_sha256": "bfabd910986b61ba2c1b18e35762d896af5a1b3fd4bec4f2f58490038976859e",
+    "workspace_sha256": {
+      "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+      "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+      "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+      "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+      "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+      "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+      "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+      "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+      "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+      "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+      "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+      "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+      "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+      "src/board/tests.rs": "4bf9b9f873f9ebbb1a7ea6ad59a55ba33b2e7211f07df53a218d6e9c41102d37",
+      "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+      "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+      "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+      "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+      "src/cpu/arch.rs": "a5a7e6d8e3cb498cd6db6873a185d65d0d54ec93d5b9ecc7987007f9789d7d67",
+      "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+      "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+      "src/cpu/pipeline/performance_tests.rs": "41f792d602a70d085819fe8b200f87e5d2c42432f9b4cd1eab67f78e8fc1a1cb",
+      "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+      "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+      "src/cpu/pipeline/translation.rs": "baafc7eda23930e4d2925afb748396e30612c2126b858dac16e7a1b327156b07",
+      "src/cpu/pipeline.rs": "0efdd0c7c24df1cd7c187cd5ed0405dd482b2d1a2a232dd545c728d79923bb81",
+      "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+      "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+      "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+      "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+      "src/devices.rs": "befe7d4592241d54dce4162ee09b4bb0fdf165c105d586e988b1918e292d3779",
+      "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+      "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+      "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+      "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+      "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+      "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+      "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+      "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+      "src/machine/sv39_tests.rs": "e345b444feee8067a41d305181a27eac2e613e5ceede526e8a6d9a0b09add20a",
+      "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+      "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+      "src/memory/atomic.rs": "0c0725484e23f3f36d15351f1bc977ca32f47b29dfebf8a49bf21a020cc2d28e",
+      "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+      "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+      "src/memory/cache.rs": "2be1bcabaa58b68b5ad66bb946198fea6d977588072dad13ad09b12e98cd9be4",
+      "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+      "src/memory/system/cache_port.rs": "a175f4dde20c44a610f39579a8112e504e8b81e5e4fb1b838fee923876a635e2",
+      "src/memory/system/instructions.rs": "4ea4eb6d0b59eebae9411dd08baabc398a5bb1814aa98226b613701935f16d3d",
+      "src/memory/system.rs": "58fde0d297553acdaf140ffa8d4907c57c88b64175cf8fc7c0586c80ce04e943",
+      "src/memory.rs": "9ab679c5a35ba655af527a140b48647aa0c455058b4549cab9bd71a837582939",
+      "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+      "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+      "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+      "src/riscv/isa.rs": "3a585a7c61511b000e05a2f757af912d0f53effb7d0205cdeda21638c1db37b7",
+      "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+      "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+      "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+      "src/timer.rs": "6758c32f3328e9f80fb78b48223633d56e95ea22e4927fe7426a890f48f9772b"
+    },
+    "cpu_period_ticks": 1000,
+    "tick_femtoseconds": 1000,
+    "configuration": {
+      "address_windows": {
+        "console.input": {
+          "size_bytes": 4096,
+          "start": 268435456
+        },
+        "ram.input": {
+          "size_bytes": 16777216,
+          "start": 2147483648
+        }
+      },
+      "connections": [
+        {
+          "source": {
+            "instance": "bus",
+            "port": 0
+          },
+          "target": {
+            "instance": "l2",
+            "port": 0
+          }
+        },
+        {
+          "source": {
+            "instance": "bus",
+            "port": 1
+          },
+          "target": {
+            "instance": "console",
+            "port": 0
+          }
+        },
+        {
+          "source": {
+            "instance": "cpu",
+            "port": 0
+          },
+          "target": {
+            "instance": "icache",
+            "port": 0
+          }
+        },
+        {
+          "source": {
+            "instance": "cpu",
+            "port": 1
+          },
+          "target": {
+            "instance": "dcache",
+            "port": 0
+          }
+        },
+        {
+          "source": {
+            "instance": "dcache",
+            "port": 0
+          },
+          "target": {
+            "instance": "bus",
+            "port": 1
+          }
+        },
+        {
+          "source": {
+            "instance": "icache",
+            "port": 0
+          },
+          "target": {
+            "instance": "bus",
+            "port": 0
+          }
+        },
+        {
+          "source": {
+            "instance": "l2",
+            "port": 0
+          },
+          "target": {
+            "instance": "memory_bus",
+            "port": 0
+          }
+        },
+        {
+          "source": {
+            "instance": "memory_bus",
+            "port": 0
+          },
+          "target": {
+            "instance": "ram",
+            "port": 0
+          }
+        }
+      ],
+      "instances": {
+        "bus": {
+          "bandwidth": {
+            "bytes_per_cycle": 16,
+            "period": 1000
+          },
+          "capacity": 16,
+          "forward_latency": 0,
+          "inputs": 2,
+          "kind": "interconnect",
+          "priority": [
+            0,
+            1
+          ],
+          "ranges": [
+            {
+              "size_bytes": 16777216,
+              "start": 2147483648
+            },
+            {
+              "size_bytes": 4096,
+              "start": 268435456
+            }
+          ],
+          "response_latency": 0
+        },
+        "console": {
+          "addr": 268435456,
+          "kind": "simple_uart",
+          "latency": 1000,
+          "size_bytes": 4096
+        },
+        "cpu": {
+          "cycle": 1000,
+          "difftest": null,
+          "experiment": {
+            "instruction_budget": 18446744073709551615,
+            "tick_femtoseconds": 1000
+          },
+          "five_stage": true,
+          "kind": "core",
+          "machine_mode": false,
+          "pipeline_config": {
+            "btb_entries": 64,
+            "direction_entries": 0,
+            "divide_cycles": 16,
+            "fetch_buffer_entries": null,
+            "fetch_depth": 4,
+            "history_bits": 0,
+            "lookup_cycles": 0,
+            "multiply_cycles": 3,
+            "return_stack_entries": 0,
+            "store_capacity": 4,
+            "store_lookup_cycles": 0,
+            "suspend_idle": false
+          },
+          "stack_bytes": 65536,
+          "stack_pointer": 2164260864
+        },
+        "dcache": {
+          "capacity_bytes": 16384,
+          "config": {
+            "bypass_latency": 0,
+            "data_latency": 500,
+            "data_ports": {
+              "issue_interval": 1000,
+              "ports": 1
+            },
+            "demand_slots": 4,
+            "install_latency": 0,
+            "line_bytes": 32,
+            "lookup_latency": 500,
+            "mshrs": 2,
+            "observe": [],
+            "read_only": false,
+            "response_latency": 0,
+            "sets": 512,
+            "size_bytes": 16777216,
+            "start": 2147483648,
+            "tag_ports": {
+              "issue_interval": 1000,
+              "ports": 1
+            },
+            "targets_per_mshr": 4,
+            "ways": 1,
+            "writeback_slots": 2
+          },
+          "kind": "cache",
+          "replacement": "lru"
+        },
+        "icache": {
+          "capacity_bytes": 16384,
+          "config": {
+            "bypass_latency": 0,
+            "data_latency": 500,
+            "data_ports": {
+              "issue_interval": 1000,
+              "ports": 1
+            },
+            "demand_slots": 4,
+            "install_latency": 0,
+            "line_bytes": 32,
+            "lookup_latency": 500,
+            "mshrs": 2,
+            "observe": [],
+            "read_only": true,
+            "response_latency": 0,
+            "sets": 512,
+            "size_bytes": 16777216,
+            "start": 2147483648,
+            "tag_ports": {
+              "issue_interval": 1000,
+              "ports": 1
+            },
+            "targets_per_mshr": 4,
+            "ways": 1,
+            "writeback_slots": 2
+          },
+          "kind": "cache",
+          "replacement": "lru"
+        },
+        "l2": {
+          "capacity_bytes": 131072,
+          "config": {
+            "bypass_latency": 0,
+            "data_latency": 6000,
+            "data_ports": {
+              "issue_interval": 1000,
+              "ports": 1
+            },
+            "demand_slots": 8,
+            "install_latency": 0,
+            "line_bytes": 32,
+            "lookup_latency": 4000,
+            "mshrs": 4,
+            "observe": [],
+            "read_only": false,
+            "response_latency": 0,
+            "sets": 1024,
+            "size_bytes": 16777216,
+            "start": 2147483648,
+            "tag_ports": {
+              "issue_interval": 1000,
+              "ports": 1
+            },
+            "targets_per_mshr": 4,
+            "ways": 4,
+            "writeback_slots": 4
+          },
+          "kind": "cache",
+          "replacement": "lru"
+        },
+        "memory_bus": {
+          "bandwidth": {
+            "bytes_per_cycle": 8,
+            "period": 1000
+          },
+          "capacity": 16,
+          "forward_latency": 0,
+          "inputs": 1,
+          "kind": "interconnect",
+          "priority": [
+            0
+          ],
+          "ranges": [
+            {
+              "size_bytes": 16777216,
+              "start": 2147483648
+            }
+          ],
+          "response_latency": 0
+        },
+        "ram": {
+          "bandwidth": {
+            "bytes_per_cycle": 8,
+            "period": 1000
+          },
+          "capacity": 4,
+          "issue_interval": 0,
+          "kind": "fixed_ram",
+          "latency": 50000,
+          "size_bytes": 16777216
+        }
+      },
+      "interrupt_connections": [],
+      "port_order": [
+        "cpu.ifetch",
+        "cpu.daccess",
+        "dcache.requests",
+        "icache.requests",
+        "l2.requests"
+      ],
+      "version": 1
+    },
+    "host_seconds": [
+      0.6652878329623491,
+      0.6731122090714052,
+      0.7852560840547085,
+      0.6718192090047523,
+      0.6751492089824751,
+      0.6771548750111833,
+      0.6666723750531673,
+      0.6617590829264373,
+      0.6843379999045283
+    ],
+    "host_median_seconds": 0.6731122090714052,
+    "warmups": 2,
+    "measured_repeats": 9,
+    "host_scope": "machine.run including result decoding",
+    "result": {
+      "measurement_end": 1427979000,
+      "roi_ticks": 795316000,
+      "roi_committed": 711905,
+      "single_issue_floor_ticks": 711905000,
+      "events": 8070069,
+      "regions": [
+        {
+          "id": 1,
+          "begin_tick": 17518000,
+          "end_tick": 27056000,
+          "committed": 7630
+        },
+        {
+          "id": 2,
+          "begin_tick": 39721000,
+          "end_tick": 132842000,
+          "committed": 88903
+        },
+        {
+          "id": 3,
+          "begin_tick": 217681000,
+          "end_tick": 372213000,
+          "committed": 122514
+        },
+        {
+          "id": 4,
+          "begin_tick": 378249000,
+          "end_tick": 534562000,
+          "committed": 147844
+        },
+        {
+          "id": 5,
+          "begin_tick": 540049000,
+          "end_tick": 544874000,
+          "committed": 3584
+        },
+        {
+          "id": 6,
+          "begin_tick": 550014000,
+          "end_tick": 585145000,
+          "committed": 24221
+        },
+        {
+          "id": 7,
+          "begin_tick": 704786000,
+          "end_tick": 721967000,
+          "committed": 13486
+        },
+        {
+          "id": 8,
+          "begin_tick": 970341000,
+          "end_tick": 982276000,
+          "committed": 6551
+        },
+        {
+          "id": 9,
+          "begin_tick": 1077568000,
+          "end_tick": 1382640000,
+          "committed": 292237
+        },
+        {
+          "id": 10,
+          "begin_tick": 1397935000,
+          "end_tick": 1405603000,
+          "committed": 4935
+        }
+      ],
+      "layers": {
+        "cpus": {
+          "cpu": {
+            "fetch_stall_ticks": 23333000,
+            "data_stall_ticks": 49819000,
+            "load_use_stall_ticks": 26992000,
+            "control_stall_ticks": 98243000,
+            "arithmetic_stall_ticks": 0,
+            "branches": 191824,
+            "redirects": 17339,
+            "discarded_fetches": 71652,
+            "instruction_syncs": 0,
+            "instruction_sync_completed": 0,
+            "instruction_sync_ticks": 0,
+            "wfi_wait_ticks": 0,
+            "wfi_wakeups": 0,
+            "pipeline": {
+              "predictions": 191824,
+              "btb_hits": 188718,
+              "ras_predictions": 0,
+              "ras_errors": 0,
+              "direction_errors": 11245,
+              "target_errors": 6094,
+              "store_retired": 45819,
+              "store_completed": 45819,
+              "wrong_path_fetches": 71653,
+              "fetch_request_full_cycles": 34080,
+              "fetch_buffer_full_cycles": 911739,
+              "fetch_stale_cycles": 35762,
+              "fetch_empty_cycles": 70007,
+              "execution_serialized_cycles": 97,
+              "store_pending_forwarded": 0,
+              "fetch_requests": {
+                "0": 488569,
+                "1": 5741,
+                "2": 313195,
+                "3": 586395,
+                "4": 34080,
+                "5_plus": 0
+              },
+              "fetch_slots": {
+                "0": 4312,
+                "1": 237508,
+                "2": 21913,
+                "3": 252508,
+                "4": 911739,
+                "5_plus": 0
+              },
+              "fetch_stale": {
+                "0": 1392218,
+                "1": 16444,
+                "2": 13338,
+                "3": 1741,
+                "4": 4239,
+                "5_plus": 0
+              },
+              "commit_slots": {
+                "retired": 1131206,
+                "terminal": 0,
+                "store_full": 177395,
+                "data_wait": 12668,
+                "synchronizing": 0,
+                "frontend": 42637,
+                "pipeline": 64074
+              },
+              "store_full_cycles": 177395,
+              "store_forwarded": 944,
+              "store_partial_wait_cycles": 0,
+              "store_lookup_started": 2891,
+              "store_lookup_wait_cycles": 0,
+              "store_order_wait_cycles": 306,
+              "store_completion_ticks": 868636000,
+              "store_completion": {
+                "buckets": {
+                  "1": 32840,
+                  "2": 155,
+                  "3": 5,
+                  "4": 86,
+                  "5_8": 40,
+                  "9_16": 230,
+                  "17_32": 3730,
+                  "33_64": 123,
+                  "65_plus": 8610
+                },
+                "total_cycles": 868636
+              },
+              "load_completion": {
+                "buckets": {
+                  "1": 59740,
+                  "2": 1198,
+                  "3": 4,
+                  "4": 0,
+                  "5_8": 0,
+                  "9_16": 7,
+                  "17_32": 185,
+                  "33_64": 3,
+                  "65_plus": 85
+                },
+                "total_cycles": 74609
+              },
+              "load_completed": 61222,
+              "load_completion_ticks": 74609000,
+              "store_occupancy": {
+                "0": 1206836,
+                "1": 5332,
+                "2": 14113,
+                "3": 17537,
+                "4": 184162,
+                "5_plus": 0
+              },
+              "edges": 1427980,
+              "stages": {
+                "if": {
+                  "valid": 1427979,
+                  "idle": 1,
+                  "advanced": 1148503,
+                  "blocked": 192214,
+                  "waiting": 70006,
+                  "flushed": 17256
+                },
+                "id": {
+                  "valid": 1340813,
+                  "idle": 87167,
+                  "advanced": 1131207,
+                  "blocked": 192310,
+                  "waiting": 0,
+                  "flushed": 17296
+                },
+                "ex": {
+                  "valid": 1323639,
+                  "idle": 104341,
+                  "advanced": 1131206,
+                  "blocked": 192432,
+                  "waiting": 0,
+                  "flushed": 1
+                },
+                "mem": {
+                  "valid": 1323707,
+                  "idle": 104273,
+                  "advanced": 1131206,
+                  "blocked": 177646,
+                  "waiting": 14855,
+                  "flushed": 0
+                },
+                "wb": {
+                  "valid": 1308656,
+                  "idle": 119324,
+                  "advanced": 1131206,
+                  "blocked": 177450,
+                  "waiting": 0,
+                  "flushed": 0
+                }
+              },
+              "bypass": {
+                "mem_alu": {
+                  "alu_rs1": 234494,
+                  "alu_rs2": 16619,
+                  "load_address": 28439,
+                  "store_address": 7836,
+                  "store_data": 3164,
+                  "branch_rs1": 2120,
+                  "branch_rs2": 14591,
+                  "jalr_target": 12334
+                },
+                "mem_load": {
+                  "alu_rs1": 11152,
+                  "alu_rs2": 235,
+                  "load_address": 21,
+                  "store_address": 0,
+                  "store_data": 44,
+                  "branch_rs1": 11625,
+                  "branch_rs2": 322,
+                  "jalr_target": 10
+                },
+                "wb_alu": {
+                  "alu_rs1": 104617,
+                  "alu_rs2": 121011,
+                  "load_address": 2781,
+                  "store_address": 20129,
+                  "store_data": 715,
+                  "branch_rs1": 13930,
+                  "branch_rs2": 775,
+                  "jalr_target": 1
+                },
+                "wb_load": {
+                  "alu_rs1": 4735,
+                  "alu_rs2": 960,
+                  "load_address": 133,
+                  "store_address": 2,
+                  "store_data": 246,
+                  "branch_rs1": 2869,
+                  "branch_rs2": 3382,
+                  "jalr_target": 0
+                }
+              },
+              "commit_gap": {
+                "buckets": {
+                  "1": 1108030,
+                  "2": 1290,
+                  "3": 5211,
+                  "4": 275,
+                  "5_8": 12505,
+                  "9_16": 105,
+                  "17_32": 1053,
+                  "33_64": 41,
+                  "65_plus": 2655
+                },
+                "total_cycles": 1427664
+              },
+              "recovery": {
+                "buckets": {
+                  "1": 0,
+                  "2": 0,
+                  "3": 0,
+                  "4": 0,
+                  "5_8": 17155,
+                  "9_16": 5,
+                  "17_32": 24,
+                  "33_64": 8,
+                  "65_plus": 147
+                },
+                "total_cycles": 134025
+              },
+              "load_ready_blocked": 71,
+              "load_dependency_wait": 3695,
+              "conditional_branches": 170071,
+              "conditional_redirects": 10045,
+              "jal": 4320,
+              "jalr": 17433,
+              "recovery_started": 17339,
+              "recovery_completed": 17339
+            },
+            "translation": null
+          }
+        },
+        "caches": {
+          "dcache": {
+            "accepted": 107775,
+            "rejected": 0,
+            "occupied_ticks": 328371000,
+            "hits": 103486,
+            "misses": 3555,
+            "bypasses": 734,
+            "write_allocations": 3275,
+            "writebacks": 2937,
+            "fill_bytes": 113728,
+            "writeback_bytes": 93984,
+            "responses": 107775,
+            "retries": 0,
+            "merged": 1,
+            "mshr_full": 0,
+            "target_list_full": 0,
+            "reserved_way_stalls": 52,
+            "writeback_full": 0,
+            "writeback_conflicts": 10,
+            "tag_accesses": 107103,
+            "data_accesses": 113532,
+            "tag_wait_ticks": 1355500,
+            "data_wait_ticks": 1799000
+          },
+          "icache": {
+            "accepted": 1202863,
+            "rejected": 0,
+            "occupied_ticks": 1239202000,
+            "hits": 1200478,
+            "misses": 2385,
+            "bypasses": 0,
+            "write_allocations": 0,
+            "writebacks": 0,
+            "fill_bytes": 21568,
+            "writeback_bytes": 0,
+            "responses": 1202862,
+            "retries": 0,
+            "merged": 1710,
+            "mshr_full": 2,
+            "target_list_full": 0,
+            "reserved_way_stalls": 0,
+            "writeback_full": 0,
+            "writeback_conflicts": 0,
+            "tag_accesses": 1202865,
+            "data_accesses": 1203536,
+            "tag_wait_ticks": 0,
+            "data_wait_ticks": 1930481000
+          },
+          "l2": {
+            "accepted": 7166,
+            "rejected": 0,
+            "occupied_ticks": 244986000,
+            "hits": 4306,
+            "misses": 2860,
+            "bypasses": 0,
+            "write_allocations": 0,
+            "writebacks": 0,
+            "fill_bytes": 91488,
+            "writeback_bytes": 0,
+            "responses": 7165,
+            "retries": 0,
+            "merged": 0,
+            "mshr_full": 0,
+            "target_list_full": 0,
+            "reserved_way_stalls": 0,
+            "writeback_full": 0,
+            "writeback_conflicts": 0,
+            "tag_accesses": 7166,
+            "data_accesses": 10024,
+            "tag_wait_ticks": 0,
+            "data_wait_ticks": 6000
+          }
+        },
+        "interconnects": {
+          "bus": {
+            "accepted": 7900,
+            "rejected": 0,
+            "retries": 0,
+            "forwarded": 7900,
+            "responses": 7899,
+            "request_bytes": 94718,
+            "response_bytes": 135296,
+            "forward_ticks": 0,
+            "round_trip_ticks": 251711500
+          },
+          "memory_bus": {
+            "accepted": 2860,
+            "rejected": 0,
+            "retries": 0,
+            "forwarded": 2860,
+            "responses": 2859,
+            "request_bytes": 0,
+            "response_bytes": 91488,
+            "forward_ticks": 0,
+            "round_trip_ticks": 143074000
+          }
+        },
+        "targets": {
+          "console.input": {
+            "accepted": 734,
+            "rejected": 0,
+            "retries": 0,
+            "completed": 734,
+            "service_ticks": 734000,
+            "completion_latency_ticks": 1835000
+          },
+          "ram.input": {
+            "accepted": 2860,
+            "rejected": 3,
+            "retries": 3,
+            "completed": 2859,
+            "service_ticks": 143000000,
+            "completion_latency_ticks": 143032000
+          }
+        },
+        "transactions": {
+          "accepted": 1310638,
+          "atomic_rmw": 0,
+          "fetches": 1202863,
+          "load_reserved": 0,
+          "reads": 61222,
+          "rejected": 3,
+          "reservation_write_invalidations": 0,
+          "retries": 3,
+          "store_conditional_failure": 0,
+          "store_conditional_success": 0,
+          "writes": 46553
+        }
+      },
+      "region_layers": [
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 287000,
+              "data_stall_ticks": 898000,
+              "load_use_stall_ticks": 708000,
+              "control_stall_ticks": 1678000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 1848,
+              "redirects": 423,
+              "discarded_fetches": 996,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 1848,
+                "btb_hits": 1836,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 422,
+                "target_errors": 1,
+                "store_retired": 1066,
+                "store_completed": 1066,
+                "wrong_path_fetches": 997,
+                "fetch_request_full_cycles": 557,
+                "fetch_buffer_full_cycles": 1979,
+                "fetch_stale_cycles": 385,
+                "fetch_empty_cycles": 702,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 7484,
+                  "1": 6,
+                  "2": 17,
+                  "3": 1474,
+                  "4": 557,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 70,
+                  "1": 7233,
+                  "2": 50,
+                  "3": 206,
+                  "4": 1979,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 9153,
+                  "1": 198,
+                  "2": 46,
+                  "3": 72,
+                  "4": 69,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 7631,
+                  "terminal": 0,
+                  "store_full": 361,
+                  "data_wait": 0,
+                  "synchronizing": 0,
+                  "frontend": 582,
+                  "pipeline": 964
+                },
+                "store_full_cycles": 361,
+                "store_forwarded": 0,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 1,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 2567000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 1047,
+                    "2": 0,
+                    "3": 0,
+                    "4": 3,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 16
+                  },
+                  "total_cycles": 2567
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 1604,
+                    "2": 1,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 1606
+                },
+                "load_completed": 1605,
+                "load_completion_ticks": 1606000,
+                "store_occupancy": {
+                  "0": 9152,
+                  "1": 6,
+                  "2": 6,
+                  "3": 13,
+                  "4": 361,
+                  "5_plus": 0
+                },
+                "edges": 9538,
+                "stages": {
+                  "if": {
+                    "valid": 9538,
+                    "idle": 0,
+                    "advanced": 8053,
+                    "blocked": 362,
+                    "waiting": 702,
+                    "flushed": 421
+                  },
+                  "id": {
+                    "valid": 8415,
+                    "idle": 1123,
+                    "advanced": 7631,
+                    "blocked": 362,
+                    "waiting": 0,
+                    "flushed": 422
+                  },
+                  "ex": {
+                    "valid": 7994,
+                    "idle": 1544,
+                    "advanced": 7631,
+                    "blocked": 363,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 7993,
+                    "idle": 1545,
+                    "advanced": 7631,
+                    "blocked": 361,
+                    "waiting": 1,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 7992,
+                    "idle": 1546,
+                    "advanced": 7631,
+                    "blocked": 361,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 301,
+                    "alu_rs2": 236,
+                    "load_address": 303,
+                    "store_address": 67,
+                    "store_data": 0,
+                    "branch_rs1": 871,
+                    "branch_rs2": 0,
+                    "jalr_target": 67
+                  },
+                  "mem_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 706,
+                    "branch_rs2": 0,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 301,
+                    "alu_rs2": 194,
+                    "load_address": 755,
+                    "store_address": 367,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 100,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 236,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 7194,
+                    "2": 3,
+                    "3": 374,
+                    "4": 1,
+                    "5_8": 45,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 1,
+                    "65_plus": 11
+                  },
+                  "total_cycles": 9533
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 420,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 1,
+                    "65_plus": 2
+                  },
+                  "total_cycles": 2524
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 0,
+                "conditional_branches": 1678,
+                "conditional_redirects": 415,
+                "jal": 35,
+                "jalr": 135,
+                "recovery_started": 423,
+                "recovery_completed": 423
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 2671,
+              "rejected": 0,
+              "occupied_ticks": 3041000,
+              "hits": 2666,
+              "misses": 5,
+              "bypasses": 0,
+              "write_allocations": 5,
+              "writebacks": 0,
+              "fill_bytes": 160,
+              "writeback_bytes": 0,
+              "responses": 2671,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 2671,
+              "data_accesses": 2676,
+              "tag_wait_ticks": 1000,
+              "data_wait_ticks": 2500
+            },
+            "icache": {
+              "accepted": 8626,
+              "rejected": 0,
+              "occupied_ticks": 9186000,
+              "hits": 8590,
+              "misses": 36,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 320,
+              "writeback_bytes": 0,
+              "responses": 8627,
+              "retries": 0,
+              "merged": 25,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 8626,
+              "data_accesses": 8635,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 3584000
+            },
+            "l2": {
+              "accepted": 16,
+              "rejected": 0,
+              "occupied_ticks": 1018000,
+              "hits": 0,
+              "misses": 16,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 480,
+              "writeback_bytes": 0,
+              "responses": 15,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 16,
+              "data_accesses": 30,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 16,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 16,
+              "responses": 15,
+              "request_bytes": 0,
+              "response_bytes": 480,
+              "forward_ticks": 0,
+              "round_trip_ticks": 1060500
+            },
+            "memory_bus": {
+              "accepted": 16,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 16,
+              "responses": 15,
+              "request_bytes": 0,
+              "response_bytes": 480,
+              "forward_ticks": 0,
+              "round_trip_ticks": 753000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 16,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 15,
+              "service_ticks": 800000,
+              "completion_latency_ticks": 752000
+            }
+          },
+          "transactions": {
+            "accepted": 11297,
+            "atomic_rmw": 0,
+            "fetches": 8626,
+            "load_reserved": 0,
+            "reads": 1605,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 1066
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 361000,
+              "data_stall_ticks": 16084000,
+              "load_use_stall_ticks": 2000,
+              "control_stall_ticks": 5551000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 10193,
+              "redirects": 1842,
+              "discarded_fetches": 3719,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 10193,
+                "btb_hits": 10184,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 1826,
+                "target_errors": 16,
+                "store_retired": 14029,
+                "store_completed": 14029,
+                "wrong_path_fetches": 3721,
+                "fetch_request_full_cycles": 356,
+                "fetch_buffer_full_cycles": 787,
+                "fetch_stale_cycles": 171,
+                "fetch_empty_cycles": 387,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 92340,
+                  "1": 2,
+                  "2": 21,
+                  "3": 402,
+                  "4": 356,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 0,
+                  "1": 92161,
+                  "2": 157,
+                  "3": 16,
+                  "4": 787,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 92950,
+                  "1": 10,
+                  "2": 161,
+                  "3": 0,
+                  "4": 0,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 88904,
+                  "terminal": 0,
+                  "store_full": 144,
+                  "data_wait": 0,
+                  "synchronizing": 0,
+                  "frontend": 345,
+                  "pipeline": 3728
+                },
+                "store_full_cycles": 144,
+                "store_forwarded": 3,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 29,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 14854000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 14017,
+                    "2": 0,
+                    "3": 0,
+                    "4": 2,
+                    "5_8": 1,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 9
+                  },
+                  "total_cycles": 14854
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 16082,
+                    "2": 2,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 16086
+                },
+                "load_completed": 16084,
+                "load_completion_ticks": 16086000,
+                "store_occupancy": {
+                  "0": 92888,
+                  "1": 4,
+                  "2": 10,
+                  "3": 75,
+                  "4": 144,
+                  "5_plus": 0
+                },
+                "edges": 93121,
+                "stages": {
+                  "if": {
+                    "valid": 93121,
+                    "idle": 0,
+                    "advanced": 90746,
+                    "blocked": 147,
+                    "waiting": 387,
+                    "flushed": 1841
+                  },
+                  "id": {
+                    "valid": 90893,
+                    "idle": 2228,
+                    "advanced": 88904,
+                    "blocked": 147,
+                    "waiting": 0,
+                    "flushed": 1842
+                  },
+                  "ex": {
+                    "valid": 89051,
+                    "idle": 4070,
+                    "advanced": 88904,
+                    "blocked": 147,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 89050,
+                    "idle": 4071,
+                    "advanced": 88904,
+                    "blocked": 144,
+                    "waiting": 2,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 89048,
+                    "idle": 4073,
+                    "advanced": 88904,
+                    "blocked": 144,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 8038,
+                    "alu_rs2": 0,
+                    "load_address": 2057,
+                    "store_address": 2058,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 2057
+                  },
+                  "mem_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 4102,
+                    "alu_rs2": 2048,
+                    "load_address": 0,
+                    "store_address": 2057,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 2056,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 87048,
+                    "2": 3,
+                    "3": 1833,
+                    "4": 2,
+                    "5_8": 9,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 1,
+                    "65_plus": 6
+                  },
+                  "total_cycles": 93118
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 1842,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 9235
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 0,
+                "conditional_branches": 6077,
+                "conditional_redirects": 1822,
+                "jal": 0,
+                "jalr": 4116,
+                "recovery_started": 1842,
+                "recovery_completed": 1842
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 30113,
+              "rejected": 0,
+              "occupied_ticks": 30312000,
+              "hits": 30110,
+              "misses": 3,
+              "bypasses": 0,
+              "write_allocations": 3,
+              "writebacks": 0,
+              "fill_bytes": 96,
+              "writeback_bytes": 0,
+              "responses": 30113,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 30113,
+              "data_accesses": 30116,
+              "tag_wait_ticks": 3000,
+              "data_wait_ticks": 1500
+            },
+            "icache": {
+              "accepted": 92623,
+              "rejected": 0,
+              "occupied_ticks": 92982000,
+              "hits": 92597,
+              "misses": 26,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 224,
+              "writeback_bytes": 0,
+              "responses": 92623,
+              "retries": 0,
+              "merged": 18,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 92623,
+              "data_accesses": 92628,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 845000
+            },
+            "l2": {
+              "accepted": 11,
+              "rejected": 0,
+              "occupied_ticks": 671000,
+              "hits": 0,
+              "misses": 11,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 320,
+              "writeback_bytes": 0,
+              "responses": 10,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 11,
+              "data_accesses": 20,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 11,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 11,
+              "responses": 10,
+              "request_bytes": 0,
+              "response_bytes": 320,
+              "forward_ticks": 0,
+              "round_trip_ticks": 705000
+            },
+            "memory_bus": {
+              "accepted": 11,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 11,
+              "responses": 10,
+              "request_bytes": 0,
+              "response_bytes": 320,
+              "forward_ticks": 0,
+              "round_trip_ticks": 500000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 11,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 10,
+              "service_ticks": 550000,
+              "completion_latency_ticks": 500000
+            }
+          },
+          "transactions": {
+            "accepted": 122736,
+            "atomic_rmw": 0,
+            "fetches": 92623,
+            "load_reserved": 0,
+            "reads": 16084,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 14029
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 763000,
+              "data_stall_ticks": 3918000,
+              "load_use_stall_ticks": 18823000,
+              "control_stall_ticks": 36037000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 31820,
+              "redirects": 5880,
+              "discarded_fetches": 29050,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 31820,
+                "btb_hits": 31786,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 290,
+                "target_errors": 5590,
+                "store_retired": 1670,
+                "store_completed": 1670,
+                "wrong_path_fetches": 29050,
+                "fetch_request_full_cycles": 1616,
+                "fetch_buffer_full_cycles": 132801,
+                "fetch_stale_cycles": 11771,
+                "fetch_empty_cycles": 19167,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 5006,
+                  "1": 317,
+                  "2": 323,
+                  "3": 147270,
+                  "4": 1616,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 70,
+                  "1": 9716,
+                  "2": 5942,
+                  "3": 6003,
+                  "4": 132801,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 142761,
+                  "1": 5818,
+                  "2": 5811,
+                  "3": 73,
+                  "4": 69,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 122515,
+                  "terminal": 0,
+                  "store_full": 0,
+                  "data_wait": 1076,
+                  "synchronizing": 0,
+                  "frontend": 7602,
+                  "pipeline": 23339
+                },
+                "store_full_cycles": 0,
+                "store_forwarded": 0,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 61,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 2528000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 1625,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 14,
+                    "9_16": 0,
+                    "17_32": 31,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 2528
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 21633,
+                    "2": 0,
+                    "3": 3,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 2,
+                    "33_64": 0,
+                    "65_plus": 12
+                  },
+                  "total_cycles": 22741
+                },
+                "load_completed": 21650,
+                "load_completion_ticks": 22741000,
+                "store_occupancy": {
+                  "0": 153884,
+                  "1": 482,
+                  "2": 122,
+                  "3": 44,
+                  "4": 0,
+                  "5_plus": 0
+                },
+                "edges": 154532,
+                "stages": {
+                  "if": {
+                    "valid": 154532,
+                    "idle": 0,
+                    "advanced": 128394,
+                    "blocked": 1092,
+                    "waiting": 19167,
+                    "flushed": 5879
+                  },
+                  "id": {
+                    "valid": 129486,
+                    "idle": 25046,
+                    "advanced": 122515,
+                    "blocked": 1092,
+                    "waiting": 0,
+                    "flushed": 5879
+                  },
+                  "ex": {
+                    "valid": 123607,
+                    "idle": 30925,
+                    "advanced": 122515,
+                    "blocked": 1092,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 123606,
+                    "idle": 30926,
+                    "advanced": 122515,
+                    "blocked": 0,
+                    "waiting": 1091,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 122515,
+                    "idle": 32017,
+                    "advanced": 122515,
+                    "blocked": 0,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 21866,
+                    "alu_rs2": 10337,
+                    "load_address": 20693,
+                    "store_address": 33,
+                    "store_data": 1398,
+                    "branch_rs1": 0,
+                    "branch_rs2": 177,
+                    "jalr_target": 7317
+                  },
+                  "mem_load": {
+                    "alu_rs1": 9325,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 8841,
+                    "branch_rs2": 0,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 508,
+                    "alu_rs2": 133,
+                    "load_address": 0,
+                    "store_address": 204,
+                    "store_data": 3,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 3248,
+                    "alu_rs2": 2,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 178,
+                    "branch_rs2": 3102,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 116603,
+                    "2": 1,
+                    "3": 126,
+                    "4": 5,
+                    "5_8": 5739,
+                    "9_16": 0,
+                    "17_32": 1,
+                    "33_64": 1,
+                    "65_plus": 37
+                  },
+                  "total_cycles": 154529
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 5864,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 16
+                  },
+                  "total_cycles": 47909
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 655,
+                "conditional_branches": 20596,
+                "conditional_redirects": 272,
+                "jal": 3904,
+                "jalr": 7320,
+                "recovery_started": 5880,
+                "recovery_completed": 5880
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 23320,
+              "rejected": 0,
+              "occupied_ticks": 24971000,
+              "hits": 23282,
+              "misses": 38,
+              "bypasses": 0,
+              "write_allocations": 24,
+              "writebacks": 38,
+              "fill_bytes": 1216,
+              "writeback_bytes": 1216,
+              "responses": 23320,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 23320,
+              "data_accesses": 23396,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 25000
+            },
+            "icache": {
+              "accepted": 151565,
+              "rejected": 0,
+              "occupied_ticks": 153692000,
+              "hits": 151449,
+              "misses": 116,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 1088,
+              "writeback_bytes": 0,
+              "responses": 151563,
+              "retries": 0,
+              "merged": 82,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 151565,
+              "data_accesses": 151599,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 367831500
+            },
+            "l2": {
+              "accepted": 110,
+              "rejected": 0,
+              "occupied_ticks": 3585000,
+              "hits": 64,
+              "misses": 46,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 1472,
+              "writeback_bytes": 0,
+              "responses": 110,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 110,
+              "data_accesses": 156,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 110,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 110,
+              "responses": 110,
+              "request_bytes": 1216,
+              "response_bytes": 2304,
+              "forward_ticks": 0,
+              "round_trip_ticks": 3962000
+            },
+            "memory_bus": {
+              "accepted": 46,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 46,
+              "responses": 46,
+              "request_bytes": 0,
+              "response_bytes": 1472,
+              "forward_ticks": 0,
+              "round_trip_ticks": 2307000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 46,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 46,
+              "service_ticks": 2300000,
+              "completion_latency_ticks": 2304000
+            }
+          },
+          "transactions": {
+            "accepted": 174885,
+            "atomic_rmw": 0,
+            "fetches": 151565,
+            "load_reserved": 0,
+            "reads": 21650,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 1670
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 935000,
+              "data_stall_ticks": 2261000,
+              "load_use_stall_ticks": 92000,
+              "control_stall_ticks": 9281000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 21324,
+              "redirects": 1781,
+              "discarded_fetches": 7207,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 21324,
+                "btb_hits": 20687,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 1723,
+                "target_errors": 58,
+                "store_retired": 2153,
+                "store_completed": 2153,
+                "wrong_path_fetches": 7207,
+                "fetch_request_full_cycles": 1259,
+                "fetch_buffer_full_cycles": 10287,
+                "fetch_stale_cycles": 2558,
+                "fetch_empty_cycles": 4884,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 0,
+                  "1": 0,
+                  "2": 153097,
+                  "3": 1957,
+                  "4": 1259,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 255,
+                  "1": 1885,
+                  "2": 2012,
+                  "3": 141874,
+                  "4": 10287,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 153755,
+                  "1": 1851,
+                  "2": 343,
+                  "3": 114,
+                  "4": 250,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 147845,
+                  "terminal": 0,
+                  "store_full": 0,
+                  "data_wait": 0,
+                  "synchronizing": 0,
+                  "frontend": 1278,
+                  "pipeline": 7190
+                },
+                "store_full_cycles": 0,
+                "store_forwarded": 0,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 30,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 2153000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 2153,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 2153
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 2293,
+                    "2": 30,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 2353
+                },
+                "load_completed": 2323,
+                "load_completion_ticks": 2353000,
+                "store_occupancy": {
+                  "0": 156313,
+                  "1": 0,
+                  "2": 0,
+                  "3": 0,
+                  "4": 0,
+                  "5_plus": 0
+                },
+                "edges": 156313,
+                "stages": {
+                  "if": {
+                    "valid": 156313,
+                    "idle": 0,
+                    "advanced": 149623,
+                    "blocked": 30,
+                    "waiting": 4884,
+                    "flushed": 1776
+                  },
+                  "id": {
+                    "valid": 149654,
+                    "idle": 6659,
+                    "advanced": 147845,
+                    "blocked": 31,
+                    "waiting": 0,
+                    "flushed": 1778
+                  },
+                  "ex": {
+                    "valid": 147876,
+                    "idle": 8437,
+                    "advanced": 147845,
+                    "blocked": 31,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 147875,
+                    "idle": 8438,
+                    "advanced": 147845,
+                    "blocked": 0,
+                    "waiting": 30,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 147845,
+                    "idle": 8468,
+                    "advanced": 147845,
+                    "blocked": 0,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 37668,
+                    "alu_rs2": 591,
+                    "load_address": 241,
+                    "store_address": 713,
+                    "store_data": 657,
+                    "branch_rs1": 270,
+                    "branch_rs2": 0,
+                    "jalr_target": 473
+                  },
+                  "mem_load": {
+                    "alu_rs1": 61,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 327,
+                    "alu_rs2": 19596,
+                    "load_address": 944,
+                    "store_address": 716,
+                    "store_data": 4,
+                    "branch_rs1": 384,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 146015,
+                    "2": 31,
+                    "3": 6,
+                    "4": 16,
+                    "5_8": 1755,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 5,
+                    "65_plus": 15
+                  },
+                  "total_cycles": 156310
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 1775,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 3,
+                    "65_plus": 3
+                  },
+                  "total_cycles": 12843
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 29,
+                "conditional_branches": 20373,
+                "conditional_redirects": 1717,
+                "jal": 3,
+                "jalr": 948,
+                "recovery_started": 1781,
+                "recovery_completed": 1781
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 4476,
+              "rejected": 0,
+              "occupied_ticks": 4476000,
+              "hits": 4476,
+              "misses": 0,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 0,
+              "writeback_bytes": 0,
+              "responses": 4476,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 4476,
+              "data_accesses": 4476,
+              "tag_wait_ticks": 30000,
+              "data_wait_ticks": 0
+            },
+            "icache": {
+              "accepted": 155052,
+              "rejected": 0,
+              "occupied_ticks": 156313000,
+              "hits": 154965,
+              "misses": 87,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 736,
+              "writeback_bytes": 0,
+              "responses": 155052,
+              "retries": 0,
+              "merged": 64,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 155052,
+              "data_accesses": 155075,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 233812000
+            },
+            "l2": {
+              "accepted": 23,
+              "rejected": 0,
+              "occupied_ticks": 1656000,
+              "hits": 0,
+              "misses": 23,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 736,
+              "writeback_bytes": 0,
+              "responses": 23,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 23,
+              "data_accesses": 46,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 23,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 23,
+              "responses": 23,
+              "request_bytes": 0,
+              "response_bytes": 736,
+              "forward_ticks": 0,
+              "round_trip_ticks": 1621500
+            },
+            "memory_bus": {
+              "accepted": 23,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 23,
+              "responses": 23,
+              "request_bytes": 0,
+              "response_bytes": 736,
+              "forward_ticks": 0,
+              "round_trip_ticks": 1150000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 23,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 23,
+              "service_ticks": 1150000,
+              "completion_latency_ticks": 1150000
+            }
+          },
+          "transactions": {
+            "accepted": 159528,
+            "atomic_rmw": 0,
+            "fetches": 155052,
+            "load_reserved": 0,
+            "reads": 2323,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 2153
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 499000,
+              "data_stall_ticks": 141000,
+              "load_use_stall_ticks": 210000,
+              "control_stall_ticks": 804000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 599,
+              "redirects": 64,
+              "discarded_fetches": 316,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 599,
+                "btb_hits": 579,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 58,
+                "target_errors": 6,
+                "store_retired": 140,
+                "store_completed": 140,
+                "wrong_path_fetches": 316,
+                "fetch_request_full_cycles": 923,
+                "fetch_buffer_full_cycles": 4201,
+                "fetch_stale_cycles": 548,
+                "fetch_empty_cycles": 1120,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 0,
+                  "1": 0,
+                  "2": 16,
+                  "3": 3886,
+                  "4": 923,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 422,
+                  "1": 64,
+                  "2": 64,
+                  "3": 74,
+                  "4": 4201,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 4277,
+                  "1": 64,
+                  "2": 62,
+                  "3": 6,
+                  "4": 416,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 3585,
+                  "terminal": 0,
+                  "store_full": 0,
+                  "data_wait": 0,
+                  "synchronizing": 0,
+                  "frontend": 956,
+                  "pipeline": 284
+                },
+                "store_full_cycles": 0,
+                "store_forwarded": 0,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 2,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 140000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 140,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 140
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 349,
+                    "2": 1,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 351
+                },
+                "load_completed": 350,
+                "load_completion_ticks": 351000,
+                "store_occupancy": {
+                  "0": 4825,
+                  "1": 0,
+                  "2": 0,
+                  "3": 0,
+                  "4": 0,
+                  "5_plus": 0
+                },
+                "edges": 4825,
+                "stages": {
+                  "if": {
+                    "valid": 4825,
+                    "idle": 0,
+                    "advanced": 3646,
+                    "blocked": 1,
+                    "waiting": 1120,
+                    "flushed": 58
+                  },
+                  "id": {
+                    "valid": 3648,
+                    "idle": 1177,
+                    "advanced": 3585,
+                    "blocked": 2,
+                    "waiting": 0,
+                    "flushed": 61
+                  },
+                  "ex": {
+                    "valid": 3587,
+                    "idle": 1238,
+                    "advanced": 3585,
+                    "blocked": 2,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 3586,
+                    "idle": 1239,
+                    "advanced": 3585,
+                    "blocked": 0,
+                    "waiting": 1,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 3585,
+                    "idle": 1240,
+                    "advanced": 3585,
+                    "blocked": 0,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 824,
+                    "alu_rs2": 434,
+                    "load_address": 322,
+                    "store_address": 12,
+                    "store_data": 112,
+                    "branch_rs1": 10,
+                    "branch_rs2": 113,
+                    "jalr_target": 10
+                  },
+                  "mem_load": {
+                    "alu_rs1": 207,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 1,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 120,
+                    "alu_rs2": 30,
+                    "load_address": 0,
+                    "store_address": 10,
+                    "store_data": 0,
+                    "branch_rs1": 199,
+                    "branch_rs2": 178,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 3511,
+                    "2": 1,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 58,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 13
+                  },
+                  "total_cycles": 4822
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 58,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 6
+                  },
+                  "total_cycles": 932
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 0,
+                "conditional_branches": 575,
+                "conditional_redirects": 51,
+                "jal": 2,
+                "jalr": 22,
+                "recovery_started": 64,
+                "recovery_completed": 64
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 490,
+              "rejected": 0,
+              "occupied_ticks": 490000,
+              "hits": 490,
+              "misses": 0,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 0,
+              "writeback_bytes": 0,
+              "responses": 490,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 490,
+              "data_accesses": 490,
+              "tag_wait_ticks": 1000,
+              "data_wait_ticks": 0
+            },
+            "icache": {
+              "accepted": 3901,
+              "rejected": 0,
+              "occupied_ticks": 4825000,
+              "hits": 3849,
+              "misses": 52,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 416,
+              "writeback_bytes": 0,
+              "responses": 3901,
+              "retries": 0,
+              "merged": 39,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 3901,
+              "data_accesses": 3914,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 9713500
+            },
+            "l2": {
+              "accepted": 13,
+              "rejected": 0,
+              "occupied_ticks": 936000,
+              "hits": 0,
+              "misses": 13,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 416,
+              "writeback_bytes": 0,
+              "responses": 13,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 13,
+              "data_accesses": 26,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 13,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 13,
+              "responses": 13,
+              "request_bytes": 0,
+              "response_bytes": 416,
+              "forward_ticks": 0,
+              "round_trip_ticks": 916500
+            },
+            "memory_bus": {
+              "accepted": 13,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 13,
+              "responses": 13,
+              "request_bytes": 0,
+              "response_bytes": 416,
+              "forward_ticks": 0,
+              "round_trip_ticks": 650000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 13,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 13,
+              "service_ticks": 650000,
+              "completion_latency_ticks": 650000
+            }
+          },
+          "transactions": {
+            "accepted": 4391,
+            "atomic_rmw": 0,
+            "fetches": 3901,
+            "load_reserved": 0,
+            "reads": 350,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 140
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 5951000,
+              "data_stall_ticks": 1343000,
+              "load_use_stall_ticks": 648000,
+              "control_stall_ticks": 5216000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 3989,
+              "redirects": 598,
+              "discarded_fetches": 2489,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 3989,
+                "btb_hits": 3660,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 579,
+                "target_errors": 19,
+                "store_retired": 950,
+                "store_completed": 950,
+                "wrong_path_fetches": 2489,
+                "fetch_request_full_cycles": 8103,
+                "fetch_buffer_full_cycles": 25382,
+                "fetch_stale_cycles": 3525,
+                "fetch_empty_cycles": 9428,
+                "execution_serialized_cycles": 0,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 3269,
+                  "1": 1906,
+                  "2": 1970,
+                  "3": 19883,
+                  "4": 8103,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 888,
+                  "1": 3502,
+                  "2": 3029,
+                  "3": 2330,
+                  "4": 25382,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 31606,
+                  "1": 1055,
+                  "2": 1248,
+                  "3": 349,
+                  "4": 873,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 24222,
+                  "terminal": 0,
+                  "store_full": 19,
+                  "data_wait": 170,
+                  "synchronizing": 0,
+                  "frontend": 8170,
+                  "pipeline": 2550
+                },
+                "store_full_cycles": 19,
+                "store_forwarded": 6,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 171,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 1431000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 912,
+                    "2": 19,
+                    "3": 0,
+                    "4": 2,
+                    "5_8": 1,
+                    "9_16": 1,
+                    "17_32": 12,
+                    "33_64": 3,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 1431
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 1569,
+                    "2": 124,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 2
+                  },
+                  "total_cycles": 1991
+                },
+                "load_completed": 1695,
+                "load_completion_ticks": 1991000,
+                "store_occupancy": {
+                  "0": 34941,
+                  "1": 40,
+                  "2": 57,
+                  "3": 45,
+                  "4": 48,
+                  "5_plus": 0
+                },
+                "edges": 35131,
+                "stages": {
+                  "if": {
+                    "valid": 35131,
+                    "idle": 0,
+                    "advanced": 24812,
+                    "blocked": 309,
+                    "waiting": 9428,
+                    "flushed": 582
+                  },
+                  "id": {
+                    "valid": 25123,
+                    "idle": 10008,
+                    "advanced": 24221,
+                    "blocked": 311,
+                    "waiting": 0,
+                    "flushed": 591
+                  },
+                  "ex": {
+                    "valid": 24535,
+                    "idle": 10596,
+                    "advanced": 24222,
+                    "blocked": 313,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 24537,
+                    "idle": 10594,
+                    "advanced": 24222,
+                    "blocked": 19,
+                    "waiting": 296,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 24241,
+                    "idle": 10890,
+                    "advanced": 24222,
+                    "blocked": 19,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 5272,
+                    "alu_rs2": 307,
+                    "load_address": 203,
+                    "store_address": 188,
+                    "store_data": 97,
+                    "branch_rs1": 143,
+                    "branch_rs2": 308,
+                    "jalr_target": 79
+                  },
+                  "mem_load": {
+                    "alu_rs1": 79,
+                    "alu_rs2": 55,
+                    "load_address": 9,
+                    "store_address": 0,
+                    "store_data": 14,
+                    "branch_rs1": 215,
+                    "branch_rs2": 77,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 2874,
+                    "alu_rs2": 2419,
+                    "load_address": 461,
+                    "store_address": 326,
+                    "store_data": 12,
+                    "branch_rs1": 394,
+                    "branch_rs2": 58,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 109,
+                    "alu_rs2": 15,
+                    "load_address": 38,
+                    "store_address": 2,
+                    "store_data": 7,
+                    "branch_rs1": 127,
+                    "branch_rs2": 151,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 23383,
+                    "2": 140,
+                    "3": 129,
+                    "4": 86,
+                    "5_8": 360,
+                    "9_16": 6,
+                    "17_32": 1,
+                    "33_64": 6,
+                    "65_plus": 109
+                  },
+                  "total_cycles": 35112
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 567,
+                    "9_16": 0,
+                    "17_32": 2,
+                    "33_64": 1,
+                    "65_plus": 28
+                  },
+                  "total_cycles": 6412
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 198,
+                "conditional_branches": 3780,
+                "conditional_redirects": 476,
+                "jal": 43,
+                "jalr": 166,
+                "recovery_started": 598,
+                "recovery_completed": 598
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 2645,
+              "rejected": 0,
+              "occupied_ticks": 2973000,
+              "hits": 2637,
+              "misses": 8,
+              "bypasses": 0,
+              "write_allocations": 6,
+              "writebacks": 8,
+              "fill_bytes": 256,
+              "writeback_bytes": 256,
+              "responses": 2645,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 2645,
+              "data_accesses": 2661,
+              "tag_wait_ticks": 143000,
+              "data_wait_ticks": 4000
+            },
+            "icache": {
+              "accepted": 26710,
+              "rejected": 0,
+              "occupied_ticks": 35018000,
+              "hits": 26185,
+              "misses": 525,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 4608,
+              "writeback_bytes": 0,
+              "responses": 26709,
+              "retries": 0,
+              "merged": 381,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 26710,
+              "data_accesses": 26854,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 51220000
+            },
+            "l2": {
+              "accepted": 160,
+              "rejected": 0,
+              "occupied_ticks": 9704000,
+              "hits": 20,
+              "misses": 140,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 4480,
+              "writeback_bytes": 0,
+              "responses": 160,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 160,
+              "data_accesses": 300,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 1000
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 160,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 160,
+              "responses": 160,
+              "request_bytes": 256,
+              "response_bytes": 4864,
+              "forward_ticks": 0,
+              "round_trip_ticks": 10101000
+            },
+            "memory_bus": {
+              "accepted": 140,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 140,
+              "responses": 140,
+              "request_bytes": 0,
+              "response_bytes": 4480,
+              "forward_ticks": 0,
+              "round_trip_ticks": 7009000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 140,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 140,
+              "service_ticks": 7000000,
+              "completion_latency_ticks": 7006000
+            }
+          },
+          "transactions": {
+            "accepted": 29355,
+            "atomic_rmw": 0,
+            "fetches": 26710,
+            "load_reserved": 0,
+            "reads": 1695,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 950
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 2050000,
+              "data_stall_ticks": 2823000,
+              "load_use_stall_ticks": 1388000,
+              "control_stall_ticks": 984000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 2327,
+              "redirects": 98,
+              "discarded_fetches": 383,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 2327,
+                "btb_hits": 2092,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 98,
+                "target_errors": 0,
+                "store_retired": 1035,
+                "store_completed": 1035,
+                "wrong_path_fetches": 385,
+                "fetch_request_full_cycles": 2651,
+                "fetch_buffer_full_cycles": 10900,
+                "fetch_stale_cycles": 661,
+                "fetch_empty_cycles": 2787,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 11589,
+                  "1": 251,
+                  "2": 200,
+                  "3": 2490,
+                  "4": 2651,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 283,
+                  "1": 3889,
+                  "2": 914,
+                  "3": 1195,
+                  "4": 10900,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 16520,
+                  "1": 183,
+                  "2": 195,
+                  "3": 4,
+                  "4": 279,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 13487,
+                  "terminal": 0,
+                  "store_full": 33,
+                  "data_wait": 579,
+                  "synchronizing": 0,
+                  "frontend": 2556,
+                  "pipeline": 526
+                },
+                "store_full_cycles": 33,
+                "store_forwarded": 0,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 205,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 1695000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 1007,
+                    "2": 0,
+                    "3": 0,
+                    "4": 1,
+                    "5_8": 0,
+                    "9_16": 6,
+                    "17_32": 16,
+                    "33_64": 5,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 1695
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 3371,
+                    "2": 107,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 2,
+                    "17_32": 22,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 4211
+                },
+                "load_completed": 3502,
+                "load_completion_ticks": 4211000,
+                "store_occupancy": {
+                  "0": 16933,
+                  "1": 71,
+                  "2": 47,
+                  "3": 25,
+                  "4": 105,
+                  "5_plus": 0
+                },
+                "edges": 17181,
+                "stages": {
+                  "if": {
+                    "valid": 17181,
+                    "idle": 0,
+                    "advanced": 13584,
+                    "blocked": 716,
+                    "waiting": 2787,
+                    "flushed": 94
+                  },
+                  "id": {
+                    "valid": 14300,
+                    "idle": 2881,
+                    "advanced": 13487,
+                    "blocked": 716,
+                    "waiting": 0,
+                    "flushed": 97
+                  },
+                  "ex": {
+                    "valid": 14229,
+                    "idle": 2952,
+                    "advanced": 13487,
+                    "blocked": 742,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 14229,
+                    "idle": 2952,
+                    "advanced": 13487,
+                    "blocked": 33,
+                    "waiting": 709,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 13520,
+                    "idle": 3661,
+                    "advanced": 13487,
+                    "blocked": 33,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 369,
+                    "alu_rs2": 1385,
+                    "load_address": 1498,
+                    "store_address": 7,
+                    "store_data": 398,
+                    "branch_rs1": 10,
+                    "branch_rs2": 44,
+                    "jalr_target": 1
+                  },
+                  "mem_load": {
+                    "alu_rs1": 185,
+                    "alu_rs2": 178,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 30,
+                    "branch_rs1": 807,
+                    "branch_rs2": 186,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 88,
+                    "alu_rs2": 230,
+                    "load_address": 0,
+                    "store_address": 40,
+                    "store_data": 1,
+                    "branch_rs1": 0,
+                    "branch_rs2": 270,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 808,
+                    "alu_rs2": 10,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 87,
+                    "branch_rs2": 32,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 13223,
+                    "2": 108,
+                    "3": 56,
+                    "4": 2,
+                    "5_8": 34,
+                    "9_16": 2,
+                    "17_32": 24,
+                    "33_64": 1,
+                    "65_plus": 35
+                  },
+                  "total_cycles": 17176
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 90,
+                    "9_16": 0,
+                    "17_32": 1,
+                    "33_64": 0,
+                    "65_plus": 7
+                  },
+                  "total_cycles": 1206
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 0,
+                "conditional_branches": 2137,
+                "conditional_redirects": 89,
+                "jal": 186,
+                "jalr": 4,
+                "recovery_started": 98,
+                "recovery_completed": 98
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 4537,
+              "rejected": 0,
+              "occupied_ticks": 5354000,
+              "hits": 4502,
+              "misses": 35,
+              "bypasses": 0,
+              "write_allocations": 11,
+              "writebacks": 28,
+              "fill_bytes": 1120,
+              "writeback_bytes": 896,
+              "responses": 4537,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 4537,
+              "data_accesses": 4600,
+              "tag_wait_ticks": 106000,
+              "data_wait_ticks": 18500
+            },
+            "icache": {
+              "accepted": 13870,
+              "rejected": 0,
+              "occupied_ticks": 16599000,
+              "hits": 13713,
+              "misses": 157,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 1280,
+              "writeback_bytes": 0,
+              "responses": 13868,
+              "retries": 0,
+              "merged": 116,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 13870,
+              "data_accesses": 13908,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 6379500
+            },
+            "l2": {
+              "accepted": 104,
+              "rejected": 0,
+              "occupied_ticks": 3364000,
+              "hits": 63,
+              "misses": 41,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 1280,
+              "writeback_bytes": 0,
+              "responses": 103,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 104,
+              "data_accesses": 143,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 104,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 104,
+              "responses": 103,
+              "request_bytes": 896,
+              "response_bytes": 2400,
+              "forward_ticks": 0,
+              "round_trip_ticks": 3517500
+            },
+            "memory_bus": {
+              "accepted": 41,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 41,
+              "responses": 40,
+              "request_bytes": 0,
+              "response_bytes": 1280,
+              "forward_ticks": 0,
+              "round_trip_ticks": 2004000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 41,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 40,
+              "service_ticks": 2050000,
+              "completion_latency_ticks": 2003000
+            }
+          },
+          "transactions": {
+            "accepted": 18407,
+            "atomic_rmw": 0,
+            "fetches": 13870,
+            "load_reserved": 0,
+            "reads": 3502,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 1035
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 1092000,
+              "data_stall_ticks": 3885000,
+              "load_use_stall_ticks": 31000,
+              "control_stall_ticks": 1090000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 972,
+              "redirects": 29,
+              "discarded_fetches": 129,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 972,
+                "btb_hits": 948,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 28,
+                "target_errors": 1,
+                "store_retired": 977,
+                "store_completed": 977,
+                "wrong_path_fetches": 129,
+                "fetch_request_full_cycles": 1970,
+                "fetch_buffer_full_cycles": 11319,
+                "fetch_stale_cycles": 485,
+                "fetch_empty_cycles": 2101,
+                "execution_serialized_cycles": 19,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 8557,
+                  "1": 35,
+                  "2": 147,
+                  "3": 1226,
+                  "4": 1970,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 240,
+                  "1": 206,
+                  "2": 26,
+                  "3": 144,
+                  "4": 11319,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 11450,
+                  "1": 158,
+                  "2": 87,
+                  "3": 4,
+                  "4": 236,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 6552,
+                  "terminal": 0,
+                  "store_full": 45,
+                  "data_wait": 2870,
+                  "synchronizing": 0,
+                  "frontend": 1968,
+                  "pipeline": 500
+                },
+                "store_full_cycles": 45,
+                "store_forwarded": 2,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 257,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 18,
+                "store_completion_ticks": 3263000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 899,
+                    "2": 0,
+                    "3": 0,
+                    "4": 2,
+                    "5_8": 3,
+                    "9_16": 18,
+                    "17_32": 27,
+                    "33_64": 28,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 3263
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 402,
+                    "2": 209,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 4,
+                    "17_32": 109,
+                    "33_64": 1,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 3916
+                },
+                "load_completed": 725,
+                "load_completion_ticks": 3916000,
+                "store_occupancy": {
+                  "0": 11017,
+                  "1": 192,
+                  "2": 229,
+                  "3": 352,
+                  "4": 145,
+                  "5_plus": 0
+                },
+                "edges": 11935,
+                "stages": {
+                  "if": {
+                    "valid": 11935,
+                    "idle": 0,
+                    "advanced": 6577,
+                    "blocked": 3232,
+                    "waiting": 2101,
+                    "flushed": 25
+                  },
+                  "id": {
+                    "valid": 9809,
+                    "idle": 2126,
+                    "advanced": 6552,
+                    "blocked": 3232,
+                    "waiting": 0,
+                    "flushed": 25
+                  },
+                  "ex": {
+                    "valid": 9807,
+                    "idle": 2128,
+                    "advanced": 6552,
+                    "blocked": 3255,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 9788,
+                    "idle": 2147,
+                    "advanced": 6552,
+                    "blocked": 45,
+                    "waiting": 3191,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 6615,
+                    "idle": 5320,
+                    "advanced": 6552,
+                    "blocked": 63,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 839,
+                    "alu_rs2": 285,
+                    "load_address": 6,
+                    "store_address": 231,
+                    "store_data": 3,
+                    "branch_rs1": 105,
+                    "branch_rs2": 351,
+                    "jalr_target": 2
+                  },
+                  "mem_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 3,
+                    "branch_rs2": 0,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 285,
+                    "alu_rs2": 557,
+                    "load_address": 177,
+                    "store_address": 257,
+                    "store_data": 93,
+                    "branch_rs1": 96,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 1,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 6180,
+                    "2": 209,
+                    "3": 10,
+                    "4": 1,
+                    "5_8": 7,
+                    "9_16": 5,
+                    "17_32": 110,
+                    "33_64": 5,
+                    "65_plus": 23
+                  },
+                  "total_cycles": 11914
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 17,
+                    "9_16": 0,
+                    "17_32": 1,
+                    "33_64": 1,
+                    "65_plus": 10
+                  },
+                  "total_cycles": 1188
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 26,
+                "conditional_branches": 962,
+                "conditional_redirects": 21,
+                "jal": 4,
+                "jalr": 6,
+                "recovery_started": 29,
+                "recovery_completed": 29
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 1702,
+              "rejected": 0,
+              "occupied_ticks": 5173000,
+              "hits": 1555,
+              "misses": 147,
+              "bypasses": 0,
+              "write_allocations": 33,
+              "writebacks": 125,
+              "fill_bytes": 4704,
+              "writeback_bytes": 4000,
+              "responses": 1702,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 44,
+              "writeback_full": 0,
+              "writeback_conflicts": 8,
+              "tag_accesses": 1754,
+              "data_accesses": 1974,
+              "tag_wait_ticks": 214000,
+              "data_wait_ticks": 81000
+            },
+            "icache": {
+              "accepted": 6681,
+              "rejected": 0,
+              "occupied_ticks": 8874000,
+              "hits": 6557,
+              "misses": 124,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 1056,
+              "writeback_bytes": 0,
+              "responses": 6681,
+              "retries": 0,
+              "merged": 91,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 6681,
+              "data_accesses": 6714,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 2721000
+            },
+            "l2": {
+              "accepted": 305,
+              "rejected": 0,
+              "occupied_ticks": 5003000,
+              "hits": 272,
+              "misses": 33,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 1056,
+              "writeback_bytes": 0,
+              "responses": 305,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 305,
+              "data_accesses": 338,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 305,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 305,
+              "responses": 305,
+              "request_bytes": 4000,
+              "response_bytes": 5760,
+              "forward_ticks": 0,
+              "round_trip_ticks": 5316500
+            },
+            "memory_bus": {
+              "accepted": 33,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 33,
+              "responses": 33,
+              "request_bytes": 0,
+              "response_bytes": 1056,
+              "forward_ticks": 0,
+              "round_trip_ticks": 1651000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 33,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 33,
+              "service_ticks": 1650000,
+              "completion_latency_ticks": 1650000
+            }
+          },
+          "transactions": {
+            "accepted": 8383,
+            "atomic_rmw": 0,
+            "fetches": 6681,
+            "load_reserved": 0,
+            "reads": 725,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 977
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 2318000,
+              "data_stall_ticks": 3779000,
+              "load_use_stall_ticks": 1113000,
+              "control_stall_ticks": 10828000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 45897,
+              "redirects": 1742,
+              "discarded_fetches": 8252,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 45897,
+                "btb_hits": 45673,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 1733,
+                "target_errors": 9,
+                "store_retired": 2775,
+                "store_completed": 2775,
+                "wrong_path_fetches": 8252,
+                "fetch_request_full_cycles": 3297,
+                "fetch_buffer_full_cycles": 271161,
+                "fetch_stale_cycles": 4569,
+                "fetch_empty_cycles": 7937,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 8883,
+                  "1": 168,
+                  "2": 85540,
+                  "3": 207184,
+                  "4": 3297,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 565,
+                  "1": 3019,
+                  "2": 2235,
+                  "3": 28092,
+                  "4": 271161,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 300503,
+                  "1": 2145,
+                  "2": 1787,
+                  "3": 80,
+                  "4": 557,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 292238,
+                  "terminal": 0,
+                  "store_full": 604,
+                  "data_wait": 255,
+                  "synchronizing": 0,
+                  "frontend": 4461,
+                  "pipeline": 7514
+                },
+                "store_full_cycles": 604,
+                "store_forwarded": 0,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 612,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 7444000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 2588,
+                    "2": 0,
+                    "3": 3,
+                    "4": 4,
+                    "5_8": 4,
+                    "9_16": 7,
+                    "17_32": 162,
+                    "33_64": 4,
+                    "65_plus": 3
+                  },
+                  "total_cycles": 7444
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 3500,
+                    "2": 561,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 7,
+                    "33_64": 2,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 4892
+                },
+                "load_completed": 4070,
+                "load_completion_ticks": 4892000,
+                "store_occupancy": {
+                  "0": 303590,
+                  "1": 119,
+                  "2": 298,
+                  "3": 306,
+                  "4": 759,
+                  "5_plus": 0
+                },
+                "edges": 305072,
+                "stages": {
+                  "if": {
+                    "valid": 305072,
+                    "idle": 0,
+                    "advanced": 293976,
+                    "blocked": 1426,
+                    "waiting": 7937,
+                    "flushed": 1733
+                  },
+                  "id": {
+                    "valid": 295403,
+                    "idle": 9669,
+                    "advanced": 292238,
+                    "blocked": 1427,
+                    "waiting": 0,
+                    "flushed": 1738
+                  },
+                  "ex": {
+                    "valid": 293665,
+                    "idle": 11407,
+                    "advanced": 292238,
+                    "blocked": 1427,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 293664,
+                    "idle": 11408,
+                    "advanced": 292238,
+                    "blocked": 604,
+                    "waiting": 822,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 292842,
+                    "idle": 12230,
+                    "advanced": 292238,
+                    "blocked": 604,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 65032,
+                    "alu_rs2": 1615,
+                    "load_address": 1439,
+                    "store_address": 638,
+                    "store_data": 235,
+                    "branch_rs1": 219,
+                    "branch_rs2": 402,
+                    "jalr_target": 345
+                  },
+                  "mem_load": {
+                    "alu_rs1": 946,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 101,
+                    "branch_rs2": 31,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 43428,
+                    "alu_rs2": 43398,
+                    "load_address": 335,
+                    "store_address": 678,
+                    "store_data": 330,
+                    "branch_rs1": 10225,
+                    "branch_rs2": 109,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 539,
+                    "alu_rs2": 0,
+                    "load_address": 8,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 43,
+                    "branch_rs2": 94,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 289836,
+                    "2": 576,
+                    "3": 47,
+                    "4": 8,
+                    "5_8": 1680,
+                    "9_16": 7,
+                    "17_32": 34,
+                    "33_64": 2,
+                    "65_plus": 46
+                  },
+                  "total_cycles": 305066
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 1724,
+                    "9_16": 1,
+                    "17_32": 2,
+                    "33_64": 1,
+                    "65_plus": 14
+                  },
+                  "total_cycles": 14395
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 33,
+                "conditional_branches": 45188,
+                "conditional_redirects": 1701,
+                "jal": 16,
+                "jalr": 693,
+                "recovery_started": 1742,
+                "recovery_completed": 1742
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 6845,
+              "rejected": 0,
+              "occupied_ticks": 8266000,
+              "hits": 6786,
+              "misses": 59,
+              "bypasses": 0,
+              "write_allocations": 50,
+              "writebacks": 55,
+              "fill_bytes": 1888,
+              "writeback_bytes": 1760,
+              "responses": 6845,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 8,
+              "writeback_full": 0,
+              "writeback_conflicts": 2,
+              "tag_accesses": 6855,
+              "data_accesses": 6959,
+              "tag_wait_ticks": 563500,
+              "data_wait_ticks": 30000
+            },
+            "icache": {
+              "accepted": 300489,
+              "rejected": 0,
+              "occupied_ticks": 303915000,
+              "hits": 300268,
+              "misses": 221,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 2112,
+              "writeback_bytes": 0,
+              "responses": 300490,
+              "retries": 0,
+              "merged": 155,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 300489,
+              "data_accesses": 300555,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 646659500
+            },
+            "l2": {
+              "accepted": 180,
+              "rejected": 0,
+              "occupied_ticks": 5315000,
+              "hits": 116,
+              "misses": 64,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 2048,
+              "writeback_bytes": 0,
+              "responses": 180,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 180,
+              "data_accesses": 244,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 1000
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 180,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 180,
+              "responses": 180,
+              "request_bytes": 1760,
+              "response_bytes": 4000,
+              "forward_ticks": 0,
+              "round_trip_ticks": 5801000
+            },
+            "memory_bus": {
+              "accepted": 64,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 64,
+              "responses": 64,
+              "request_bytes": 0,
+              "response_bytes": 2048,
+              "forward_ticks": 0,
+              "round_trip_ticks": 3210000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 64,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 64,
+              "service_ticks": 3200000,
+              "completion_latency_ticks": 3206000
+            }
+          },
+          "transactions": {
+            "accepted": 307334,
+            "atomic_rmw": 0,
+            "fetches": 300489,
+            "load_reserved": 0,
+            "reads": 4070,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 2775
+          }
+        },
+        {
+          "cpus": {
+            "cpu": {
+              "fetch_stall_ticks": 1101000,
+              "data_stall_ticks": 1845000,
+              "load_use_stall_ticks": 2000,
+              "control_stall_ticks": 344000,
+              "arithmetic_stall_ticks": 0,
+              "branches": 558,
+              "redirects": 35,
+              "discarded_fetches": 106,
+              "instruction_syncs": 0,
+              "instruction_sync_completed": 0,
+              "instruction_sync_ticks": 0,
+              "wfi_wait_ticks": 0,
+              "wfi_wakeups": 0,
+              "pipeline": {
+                "predictions": 558,
+                "btb_hits": 544,
+                "ras_predictions": 0,
+                "ras_errors": 0,
+                "direction_errors": 34,
+                "target_errors": 1,
+                "store_retired": 89,
+                "store_completed": 89,
+                "wrong_path_fetches": 106,
+                "fetch_request_full_cycles": 1315,
+                "fetch_buffer_full_cycles": 4508,
+                "fetch_stale_cycles": 373,
+                "fetch_empty_cycles": 1347,
+                "execution_serialized_cycles": 1,
+                "store_pending_forwarded": 0,
+                "fetch_requests": {
+                  "0": 5464,
+                  "1": 78,
+                  "2": 106,
+                  "3": 705,
+                  "4": 1315,
+                  "5_plus": 0
+                },
+                "fetch_slots": {
+                  "0": 70,
+                  "1": 2906,
+                  "2": 83,
+                  "3": 101,
+                  "4": 4508,
+                  "5_plus": 0
+                },
+                "fetch_stale": {
+                  "0": 7295,
+                  "1": 82,
+                  "2": 78,
+                  "3": 144,
+                  "4": 69,
+                  "5_plus": 0
+                },
+                "commit_slots": {
+                  "retired": 4936,
+                  "terminal": 0,
+                  "store_full": 0,
+                  "data_wait": 1301,
+                  "synchronizing": 0,
+                  "frontend": 1257,
+                  "pipeline": 174
+                },
+                "store_full_cycles": 0,
+                "store_forwarded": 0,
+                "store_partial_wait_cycles": 0,
+                "store_lookup_started": 2,
+                "store_lookup_wait_cycles": 0,
+                "store_order_wait_cycles": 0,
+                "store_completion_ticks": 89000,
+                "store_completion": {
+                  "buckets": {
+                    "1": 89,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 0
+                  },
+                  "total_cycles": 89
+                },
+                "load_completion": {
+                  "buckets": {
+                    "1": 513,
+                    "2": 1,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 0,
+                    "9_16": 0,
+                    "17_32": 1,
+                    "33_64": 0,
+                    "65_plus": 15
+                  },
+                  "total_cycles": 1847
+                },
+                "load_completed": 530,
+                "load_completion_ticks": 1847000,
+                "store_occupancy": {
+                  "0": 7668,
+                  "1": 0,
+                  "2": 0,
+                  "3": 0,
+                  "4": 0,
+                  "5_plus": 0
+                },
+                "edges": 7668,
+                "stages": {
+                  "if": {
+                    "valid": 7668,
+                    "idle": 0,
+                    "advanced": 4970,
+                    "blocked": 1318,
+                    "waiting": 1347,
+                    "flushed": 33
+                  },
+                  "id": {
+                    "valid": 6288,
+                    "idle": 1380,
+                    "advanced": 4936,
+                    "blocked": 1318,
+                    "waiting": 0,
+                    "flushed": 34
+                  },
+                  "ex": {
+                    "valid": 6254,
+                    "idle": 1414,
+                    "advanced": 4936,
+                    "blocked": 1318,
+                    "waiting": 0,
+                    "flushed": 0
+                  },
+                  "mem": {
+                    "valid": 6253,
+                    "idle": 1415,
+                    "advanced": 4936,
+                    "blocked": 0,
+                    "waiting": 1317,
+                    "flushed": 0
+                  },
+                  "wb": {
+                    "valid": 4936,
+                    "idle": 2732,
+                    "advanced": 4936,
+                    "blocked": 0,
+                    "waiting": 0,
+                    "flushed": 0
+                  }
+                },
+                "bypass": {
+                  "mem_alu": {
+                    "alu_rs1": 566,
+                    "alu_rs2": 256,
+                    "load_address": 131,
+                    "store_address": 1,
+                    "store_data": 35,
+                    "branch_rs1": 19,
+                    "branch_rs2": 19,
+                    "jalr_target": 1
+                  },
+                  "mem_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 1,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 1
+                  },
+                  "wb_alu": {
+                    "alu_rs1": 411,
+                    "alu_rs2": 311,
+                    "load_address": 31,
+                    "store_address": 19,
+                    "store_data": 2,
+                    "branch_rs1": 0,
+                    "branch_rs2": 32,
+                    "jalr_target": 0
+                  },
+                  "wb_load": {
+                    "alu_rs1": 0,
+                    "alu_rs2": 0,
+                    "load_address": 0,
+                    "store_address": 0,
+                    "store_data": 0,
+                    "branch_rs1": 0,
+                    "branch_rs2": 0,
+                    "jalr_target": 0
+                  }
+                },
+                "commit_gap": {
+                  "buckets": {
+                    "1": 4861,
+                    "2": 4,
+                    "3": 29,
+                    "4": 3,
+                    "5_8": 2,
+                    "9_16": 1,
+                    "17_32": 2,
+                    "33_64": 0,
+                    "65_plus": 32
+                  },
+                  "total_cycles": 7665
+                },
+                "recovery": {
+                  "buckets": {
+                    "1": 0,
+                    "2": 0,
+                    "3": 0,
+                    "4": 0,
+                    "5_8": 32,
+                    "9_16": 0,
+                    "17_32": 0,
+                    "33_64": 0,
+                    "65_plus": 3
+                  },
+                  "total_cycles": 500
+                },
+                "load_ready_blocked": 0,
+                "load_dependency_wait": 0,
+                "conditional_branches": 490,
+                "conditional_redirects": 31,
+                "jal": 64,
+                "jalr": 4,
+                "recovery_started": 35,
+                "recovery_completed": 35
+              },
+              "translation": null
+            }
+          },
+          "caches": {
+            "dcache": {
+              "accepted": 619,
+              "rejected": 0,
+              "occupied_ticks": 1935000,
+              "hits": 603,
+              "misses": 16,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 16,
+              "fill_bytes": 512,
+              "writeback_bytes": 512,
+              "responses": 619,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 619,
+              "data_accesses": 651,
+              "tag_wait_ticks": 1000,
+              "data_wait_ticks": 8000
+            },
+            "icache": {
+              "accepted": 5042,
+              "rejected": 0,
+              "occupied_ticks": 6438000,
+              "hits": 4948,
+              "misses": 94,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 800,
+              "writeback_bytes": 0,
+              "responses": 5042,
+              "retries": 0,
+              "merged": 69,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 5042,
+              "data_accesses": 5067,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 1393000
+            },
+            "l2": {
+              "accepted": 57,
+              "rejected": 0,
+              "occupied_ticks": 2857000,
+              "hits": 18,
+              "misses": 39,
+              "bypasses": 0,
+              "write_allocations": 0,
+              "writebacks": 0,
+              "fill_bytes": 1248,
+              "writeback_bytes": 0,
+              "responses": 57,
+              "retries": 0,
+              "merged": 0,
+              "mshr_full": 0,
+              "target_list_full": 0,
+              "reserved_way_stalls": 0,
+              "writeback_full": 0,
+              "writeback_conflicts": 0,
+              "tag_accesses": 57,
+              "data_accesses": 96,
+              "tag_wait_ticks": 0,
+              "data_wait_ticks": 0
+            }
+          },
+          "interconnects": {
+            "bus": {
+              "accepted": 57,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 57,
+              "responses": 57,
+              "request_bytes": 512,
+              "response_bytes": 1312,
+              "forward_ticks": 0,
+              "round_trip_ticks": 2956500
+            },
+            "memory_bus": {
+              "accepted": 39,
+              "rejected": 0,
+              "retries": 0,
+              "forwarded": 39,
+              "responses": 39,
+              "request_bytes": 0,
+              "response_bytes": 1248,
+              "forward_ticks": 0,
+              "round_trip_ticks": 1952000
+            }
+          },
+          "targets": {
+            "console.input": {
+              "accepted": 0,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 0,
+              "service_ticks": 0,
+              "completion_latency_ticks": 0
+            },
+            "ram.input": {
+              "accepted": 39,
+              "rejected": 0,
+              "retries": 0,
+              "completed": 39,
+              "service_ticks": 1950000,
+              "completion_latency_ticks": 1951000
+            }
+          },
+          "transactions": {
+            "accepted": 5661,
+            "atomic_rmw": 0,
+            "fetches": 5042,
+            "load_reserved": 0,
+            "reads": 530,
+            "rejected": 0,
+            "reservation_write_invalidations": 0,
+            "retries": 0,
+            "store_conditional_failure": 0,
+            "store_conditional_success": 0,
+            "writes": 89
+          }
+        }
+      ],
+      "console": "======= Running MicroBench [input *test*] =======\n[qsort] Quick sort: * Passed.\nAM_RESULT qsort passed\n[queen] Queen placement: * Passed.\nAM_RESULT queen passed\n[bf] Brainf**k interpreter: * Passed.\nAM_RESULT bf passed\n[fib] Fibonacci number: * Passed.\nAM_RESULT fib passed\n[sieve] Eratosthenes sieve: * Passed.\nAM_RESULT sieve passed\n[15pz] A* 15-puzzle search: * Passed.\nAM_RESULT 15pz passed\n[dinic] Dinic's maxflow algorithm: * Passed.\nAM_RESULT dinic passed\n[lzip] Lzip compression: * Passed.\nAM_RESULT lzip passed\n[ssort] Suffix sort: * Passed.\nAM_RESULT ssort passed\n[md5] MD5 digest: * Passed.\nAM_RESULT md5 passed\n==================================================\nMicroBench PASS\nScored time: 0.804 ms\nTotal  time: 1.406 ms\n"
+    },
+    "harness": "from __future__ import annotations\n\nimport argparse\nimport json\nfrom dataclasses import asdict, replace\nfrom hashlib import sha256\nfrom pathlib import Path\nfrom statistics import median\nfrom time import perf_counter\n\nimport gem5rs._native as native\nfrom am_benchmark import ROOT, build_guest, input_size, prepare_guest, validate\nfrom gem5rs import PipelineConfig, am_test_platform\nfrom p3_experiments import reference_models\n\n\ndef main() -> None:\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--elf\", type=Path)\n    parser.add_argument(\"--input\", choices=(\"test\", \"train\"), default=\"train\")\n    parser.add_argument(\"--output\", type=Path, required=True)\n    parser.add_argument(\"--label\", default=\"five-stage\")\n    parser.add_argument(\"--fetch-depth\", type=int, default=4)\n    parser.add_argument(\"--fetch-buffer-entries\", type=int)\n    parser.add_argument(\"--store-capacity\", type=int, default=4)\n    parser.add_argument(\n        \"--store-lookup-cycles\", type=int, default=PipelineConfig().store_lookup_cycles\n    )\n    parser.add_argument(\"--btb-entries\", type=int, default=64)\n    parser.add_argument(\"--return-stack-entries\", type=int)\n    parser.add_argument(\"--direction-entries\", type=int)\n    parser.add_argument(\"--history-bits\", type=int)\n    parser.add_argument(\"--lookup-cycles\", type=int, default=0)\n    parser.add_argument(\"--suspend-idle\", action=\"store_true\")\n    parser.add_argument(\"--repeats\", type=int, default=2)\n    parser.add_argument(\"--warmups\", type=int, default=1)\n    args = parser.parse_args()\n    if args.warmups < 0:\n        parser.error(\"warmups must be nonnegative\")\n    if args.repeats < 1:\n        parser.error(\"repeats must be positive\")\n    if args.history_bits is not None and args.direction_entries is None:\n        parser.error(\"--history-bits requires --direction-entries\")\n    mainargs = input_size(args.input)\n    platform = replace(\n        am_test_platform(),\n        instruction_budget=None,\n        event_budget=None,\n        tick_budget=None,\n    )\n    model = reference_models(platform)[\"five-stage\"]\n    elf_path = args.elf or build_guest(platform, \"microbench\", mainargs).elf\n    elf = elf_path.read_bytes()\n    config = PipelineConfig(\n        fetch_depth=args.fetch_depth,\n        store_capacity=args.store_capacity,\n        store_lookup_cycles=args.store_lookup_cycles,\n        btb_entries=args.btb_entries,\n        lookup_cycles=args.lookup_cycles,\n        suspend_idle=args.suspend_idle,\n    )\n    if args.fetch_buffer_entries is not None:\n        config = replace(config, fetch_buffer_entries=args.fetch_buffer_entries)\n    if args.return_stack_entries is not None:\n        config = replace(config, return_stack_entries=args.return_stack_entries)\n    if args.direction_entries is not None:\n        config = replace(\n            config,\n            direction_entries=args.direction_entries,\n            history_bits=args.history_bits or 0,\n        )\n    first: dict[str, object] | None = None\n    samples: list[float] = []\n    snapshot: object = None\n    for repetition in range(args.repeats + args.warmups):\n        machine, limit = prepare_guest(\n            elf,\n            replace(platform, cpu_period=model.period),\n            five_stage=True,\n            pipeline=config,\n            resources=model.resources,\n            l1=model.l1,\n            l2=model.l2,\n            ram_latency=model.ram_latency,\n            cache_latency=model.cache_latency,\n            cache_sets=model.cache_sets,\n            cache_line_bytes=model.cache_line_bytes,\n            interconnect_capacity=model.interconnect_capacity,\n            bus_bandwidth=model.bus_bandwidth,\n            memory_bus_bandwidth=model.memory_bus_bandwidth,\n        )\n        start = perf_counter()\n        result = machine.run(limit)\n        seconds = perf_counter() - start\n        validate(result, \"microbench\")\n        assert result.failure is None and result.drain_complete\n        output = bytes(byte.value for byte in result.console).decode(\"ascii\")\n        assert f\"[input *{mainargs}*]\" in output\n        roi_ticks = sum(r.end_tick - r.begin_tick for r in result.regions)\n        committed = sum(r.committed for r in result.regions)\n        record: dict[str, object] = {\n            \"measurement_end\": result.measurement_end,\n            \"roi_ticks\": roi_ticks,\n            \"roi_committed\": committed,\n            \"single_issue_floor_ticks\": committed * model.period,\n            \"events\": result.stats.events,\n            \"regions\": [asdict(r) for r in result.regions],\n            \"layers\": asdict(result.layers),\n            \"region_layers\": [asdict(layers) for layers in result.region_layers],\n            \"console\": output,\n        }\n        if first is None:\n            first = record\n            snapshot = machine.snapshot()\n        else:\n            assert record == first, \"nondeterministic replay\"\n        if repetition >= args.warmups:\n            samples.append(seconds)\n        print(\n            f\"{args.label} run={repetition} roi={roi_ticks} tick \"\n            f\"total={result.measurement_end} tick committed={committed} host={seconds:.6f} s\",\n            flush=True,\n        )\n    artifact = {\n        \"input\": mainargs,\n        \"label\": args.label,\n        \"elf_sha256\": sha256(elf).hexdigest(),\n        \"native_sha256\": sha256(Path(native.__file__).read_bytes()).hexdigest(),\n        \"workspace_sha256\": {\n            str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()\n            for path in sorted(ROOT.glob(\"src/**/*.rs\"))\n        },\n        \"cpu_period_ticks\": model.period,\n        \"tick_femtoseconds\": platform.tick_femtoseconds,\n        \"configuration\": snapshot,\n        \"host_seconds\": samples,\n        \"host_median_seconds\": median(samples),\n        \"warmups\": args.warmups,\n        \"measured_repeats\": args.repeats,\n        \"host_scope\": \"machine.run including result decoding\",\n        \"result\": first,\n        \"harness\": Path(__file__).read_text(),\n    }\n    args.output.parent.mkdir(parents=True, exist_ok=True)\n    args.output.write_text(json.dumps(artifact, indent=2) + \"\\n\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  },
+  "derived": {
+    "median_absolute_deviation_seconds": 0.006439834018237889,
+    "min_seconds": 0.6617590829264373,
+    "max_seconds": 0.7852560840547085,
+    "whole_run_events_per_second": 11989188.267930984
+  },
+  "profile": {
+    "duration_seconds": 12,
+    "sampling_interval_ms": 1,
+    "thread_samples": 10135,
+    "scope": "entire Python evaluator, including preparation and validation outside timed machine.run; separate from baseline timings",
+    "result_matches_baseline": true,
+    "self_samples": [
+      {
+        "symbol": "_platform_memmove",
+        "image": "libsystem_platform.dylib",
+        "self_samples": 783
+      },
+      {
+        "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System3run",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 754
+      },
+      {
+        "symbol": "_RNvXs4_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCoreNtNtB9_6memory6Source8on_event",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 610
+      },
+      {
+        "symbol": "_xzm_free",
+        "image": "libsystem_malloc.dylib",
+        "self_samples": 596
+      },
+      {
+        "symbol": "_xzm_xzone_malloc_tiny",
+        "image": "libsystem_malloc.dylib",
+        "self_samples": 471
+      },
+      {
+        "symbol": "_RNvMs9_NtNtCs6eGy9mWPo3p_5alloc11collections11binary_heapINtB5_10BinaryHeapINtNtCs6Ioa3a9JSq2_6gem5rs3sim5EntryNtNtNtB1g_6memory6system5EventEE3popB1g_",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 438
+      },
+      {
+        "symbol": "_RNvMs3_NtCs6Ioa3a9JSq2_6gem5rs3simINtB5_5QueueNtNtNtB7_6memory6system5EventE14schedule_phaseB7_",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 417
+      },
+      {
+        "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System6notify",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 278
+      },
+      {
+        "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_lookup",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 233
+      },
+      {
+        "symbol": "_RNvMs2_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCore13execute_stage",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 204
+      },
+      {
+        "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_action",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 186
+      },
+      {
+        "symbol": "_free",
+        "image": "libsystem_malloc.dylib",
+        "self_samples": 165
+      },
+      {
+        "symbol": "_RINvMsN_NtNtNtCs6eGy9mWPo3p_5alloc11collections5btree4nodeINtB6_6HandleINtB6_7NodeRefNtNtB6_6marker3MutjNtNtCs6Ioa3a9JSq2_6gem5rs6memory11TransactionNtB1n_4LeafENtB1n_4EdgeE16insert_recursingNtNtBc_5alloc6GlobalNCNvMs4_NtNtB8_3map5entryINtB3v_11VacantEntryjB1E_E12insert_entry0EB1I_",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 163
+      },
+      {
+        "symbol": "_malloc_zone_malloc",
+        "image": "libsystem_malloc.dylib",
+        "self_samples": 161
+      },
+      {
+        "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System7reserve",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 155
+      },
+      {
+        "symbol": "_RINvMNtNtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipeline8frontendNtB3_8Frontend8completeNCNvMs2_B5_NtB5_13FiveStageCore8response0EB9_",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 151
+      },
+      {
+        "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System11start_cache",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 142
+      },
+      {
+        "symbol": "_RNvMs5_NtNtNtNtCs6eGy9mWPo3p_5alloc11collections5btree3map5entryINtB5_13OccupiedEntryjTjNtNtNtCs6Ioa3a9JSq2_6gem5rs6memory5cache6DemandEE9remove_kvB1u_",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 142
+      },
+      {
+        "symbol": "<deduplicated_symbol>",
+        "image": "libsystem_malloc.dylib",
+        "self_samples": 139
+      },
+      {
+        "symbol": "_xzm_xzone_malloc",
+        "image": "libsystem_malloc.dylib",
+        "self_samples": 131
+      },
+      {
+        "symbol": "_RNvMNtNtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipeline9predictorNtB2_9Predictor6lookup",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 130
+      },
+      {
+        "symbol": "<deduplicated_symbol>",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 127
+      },
+      {
+        "symbol": "_RNvMs0_NtNtCs6Ioa3a9JSq2_6gem5rs6memory5cacheNtB5_5Cache10lookup_for",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 121
+      },
+      {
+        "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System17schedule_delivery",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 116
+      },
+      {
+        "symbol": "__bzero",
+        "image": "libsystem_platform.dylib",
+        "self_samples": 114
+      },
+      {
+        "symbol": "DYLD-STUB$$memmove",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 109
+      },
+      {
+        "symbol": "_RNvMNtNtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipeline7metricsNtB2_7Metrics6sample",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 107
+      },
+      {
+        "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System11retry_cache",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 106
+      },
+      {
+        "symbol": "_RNvMs0_NtCs6Ioa3a9JSq2_6gem5rs5riscvNtNtB5_6decode7Decoded7execute",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 104
+      },
+      {
+        "symbol": "_RNvMs2_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCore11stage_state",
+        "image": "_native.cpython-313-darwin.so",
+        "self_samples": 104
+      }
+    ]
+  },
+  "artifacts": {
+    "microbench-test.json": {
+      "path": "target/host-performance-research/microbench-test.json",
+      "sha256": "6710d211c6d25df4d4d459d35c35e861bc5dba5add02e8879b618b3bd0d4e326"
+    },
+    "microbench-profile.json": {
+      "path": "target/host-performance-research/microbench-profile.json",
+      "sha256": "6ac8eca5ccf3c8b492799f17754e7c745a8223bf9f10a81e6c7e5b33211bee62"
+    },
+    "microbench.sample.txt": {
+      "path": "target/host-performance-research/microbench.sample.txt",
+      "sha256": "c0c694c5c390216c89c459fb56e2c5b13a78f821c0009840490f94606a88810d"
+    },
+    "build.log": {
+      "path": "target/host-performance-research/build.log",
+      "sha256": "a66200a409debb8913533fe7d99e837292da3de56abd334cd2142a09652c917c"
+    }
+  },
+  "excluded": "No train run, no gem5 execution/comparison, no optimization implementation or new A/B speedup claim in this research run"
+}

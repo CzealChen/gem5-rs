@@ -4,6 +4,7 @@
 
 ## 数据与复现
 
+- [当前宿主性能研究](research/local-host-performance.md)：本机 MicroBench 基线、采样与保持模型语义的优化设计；与本页的历史模拟性能分开记录。
 - [完整原始报告快照](observations/five_stage_2026-12-01.json)：23 个配置的完整生效配置、measurement、ROI、CPU/cache/interconnect/target/transaction 计数、排空结果及宿主时间。`reports` 按配置名称索引。
 - 配置与扫描唯一实现：[reference_models / sweep_models](../tools/p3_experiments.py)；执行与安装检查：[check-p3.sh](../tools/check-p3.sh)。
 - 原始 ELF：[冻结 MicroBench](../tests/baselines/p2/microbench-test.elf)，SHA256：`89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e`。

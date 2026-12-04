@@ -1,0 +1,617 @@
+{
+  "windows": [
+    {
+      "offset_seconds": 5,
+      "duration_seconds": 8,
+      "main_thread_samples": 6751,
+      "memmove_by_ancestor": {
+        "other": 154,
+        "transaction_btree": 344,
+        "cache_demand_btree": 45
+      },
+      "top_self_samples": [
+        {
+          "symbol": "_platform_memmove",
+          "image": "libsystem_platform.dylib",
+          "self_samples": 543
+        },
+        {
+          "symbol": "_xzm_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 490
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System3run",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 470
+        },
+        {
+          "symbol": "_RNvXs4_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCoreNtNtB9_6memory6Source8on_event",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 418
+        },
+        {
+          "symbol": "_xzm_xzone_malloc_tiny",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 326
+        },
+        {
+          "symbol": "_RNvMs9_NtNtCs6eGy9mWPo3p_5alloc11collections11binary_heapINtB5_10BinaryHeapINtNtCs6Ioa3a9JSq2_6gem5rs3sim5EntryNtNtNtB1g_6memory6system5EventEE3popB1g_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 289
+        },
+        {
+          "symbol": "_RNvMs3_NtCs6Ioa3a9JSq2_6gem5rs3simINtB5_5QueueNtNtNtB7_6memory6system5EventE14schedule_phaseB7_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 276
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System6notify",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 199
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_lookup",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 159
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_action",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 151
+        },
+        {
+          "symbol": "_RNvMs2_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCore13execute_stage",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 134
+        },
+        {
+          "symbol": "_malloc_zone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 119
+        },
+        {
+          "symbol": "_RNvMs5_NtNtNtNtCs6eGy9mWPo3p_5alloc11collections5btree3map5entryINtB5_13OccupiedEntryjTjNtNtNtCs6Ioa3a9JSq2_6gem5rs6memory5cache6DemandEE9remove_kvB1u_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 106
+        },
+        {
+          "symbol": "<deduplicated_symbol>",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 97
+        },
+        {
+          "symbol": "_RINvMsN_NtNtNtCs6eGy9mWPo3p_5alloc11collections5btree4nodeINtB6_6HandleINtB6_7NodeRefNtNtB6_6marker3MutjNtNtCs6Ioa3a9JSq2_6gem5rs6memory11TransactionNtB1n_4LeafENtB1n_4EdgeE16insert_recursingNtNtBc_5alloc6GlobalNCNvMs4_NtNtB8_3map5entryINtB3v_11VacantEntryjB1E_E12insert_entry0EB1I_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 97
+        },
+        {
+          "symbol": "_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 97
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System7reserve",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 96
+        },
+        {
+          "symbol": "<deduplicated_symbol>",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 91
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System11start_cache",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 91
+        },
+        {
+          "symbol": "_RNvMNtNtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipeline9predictorNtB2_9Predictor6lookup",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 87
+        }
+      ],
+      "path": "target/host-performance-research/train-window-5.sample.txt",
+      "sha256": "7133a35ba6fc8317c0c3c56416750b569e65f86035d8286e217f5b96f6a7a68c",
+      "allocator_subtrees_by_ancestor": {
+        "source_on_event": 254,
+        "other": 968,
+        "storage_access": 117
+      }
+    },
+    {
+      "offset_seconds": 40,
+      "duration_seconds": 8,
+      "main_thread_samples": 6788,
+      "memmove_by_ancestor": {
+        "transaction_btree": 392,
+        "cache_demand_btree": 41,
+        "other": 148
+      },
+      "top_self_samples": [
+        {
+          "symbol": "_platform_memmove",
+          "image": "libsystem_platform.dylib",
+          "self_samples": 581
+        },
+        {
+          "symbol": "_RNvXs4_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCoreNtNtB9_6memory6Source8on_event",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 503
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System3run",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 442
+        },
+        {
+          "symbol": "_xzm_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 357
+        },
+        {
+          "symbol": "_RNvMs3_NtCs6Ioa3a9JSq2_6gem5rs3simINtB5_5QueueNtNtNtB7_6memory6system5EventE14schedule_phaseB7_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 320
+        },
+        {
+          "symbol": "_RNvMs9_NtNtCs6eGy9mWPo3p_5alloc11collections11binary_heapINtB5_10BinaryHeapINtNtCs6Ioa3a9JSq2_6gem5rs3sim5EntryNtNtNtB1g_6memory6system5EventEE3popB1g_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 300
+        },
+        {
+          "symbol": "_xzm_xzone_malloc_tiny",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 293
+        },
+        {
+          "symbol": "_RNvMs2_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCore13execute_stage",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 189
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System6notify",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 187
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_lookup",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 167
+        },
+        {
+          "symbol": "_malloc_zone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 126
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_action",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 123
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System7reserve",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 110
+        },
+        {
+          "symbol": "<deduplicated_symbol>",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 108
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System11start_cache",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 101
+        },
+        {
+          "symbol": "_xzm_xzone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 96
+        },
+        {
+          "symbol": "_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 95
+        },
+        {
+          "symbol": "_RINvMsN_NtNtNtCs6eGy9mWPo3p_5alloc11collections5btree4nodeINtB6_6HandleINtB6_7NodeRefNtNtB6_6marker3MutjNtNtCs6Ioa3a9JSq2_6gem5rs6memory11TransactionNtB1n_4LeafENtB1n_4EdgeE16insert_recursingNtNtBc_5alloc6GlobalNCNvMs4_NtNtB8_3map5entryINtB3v_11VacantEntryjB1E_E12insert_entry0EB1I_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 94
+        },
+        {
+          "symbol": "_RNvMs0_NtNtCs6Ioa3a9JSq2_6gem5rs6memory5cacheNtB5_5Cache10lookup_for",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 89
+        },
+        {
+          "symbol": "<deduplicated_symbol>",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 88
+        }
+      ],
+      "path": "target/host-performance-research/train-window-40.sample.txt",
+      "sha256": "ca4a47cf5cbaced846c0780171bc4fd253297fccf99236c6eb2b11d8339cea40",
+      "allocator_subtrees_by_ancestor": {
+        "source_on_event": 174,
+        "other": 859,
+        "storage_access": 130
+      }
+    },
+    {
+      "offset_seconds": 75,
+      "duration_seconds": 8,
+      "main_thread_samples": 6813,
+      "memmove_by_ancestor": {
+        "transaction_btree": 404,
+        "other": 170,
+        "cache_demand_btree": 38
+      },
+      "top_self_samples": [
+        {
+          "symbol": "_platform_memmove",
+          "image": "libsystem_platform.dylib",
+          "self_samples": 612
+        },
+        {
+          "symbol": "_RNvXs4_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCoreNtNtB9_6memory6Source8on_event",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 464
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System3run",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 398
+        },
+        {
+          "symbol": "_xzm_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 359
+        },
+        {
+          "symbol": "_RNvMs3_NtCs6Ioa3a9JSq2_6gem5rs3simINtB5_5QueueNtNtNtB7_6memory6system5EventE14schedule_phaseB7_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 335
+        },
+        {
+          "symbol": "_RNvMs9_NtNtCs6eGy9mWPo3p_5alloc11collections11binary_heapINtB5_10BinaryHeapINtNtCs6Ioa3a9JSq2_6gem5rs3sim5EntryNtNtNtB1g_6memory6system5EventEE3popB1g_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 313
+        },
+        {
+          "symbol": "_xzm_xzone_malloc_tiny",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 297
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System6notify",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 199
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_lookup",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 186
+        },
+        {
+          "symbol": "_RNvMs2_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCore13execute_stage",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 174
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System7reserve",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 130
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_action",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 125
+        },
+        {
+          "symbol": "_malloc_zone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 116
+        },
+        {
+          "symbol": "_RINvMsN_NtNtNtCs6eGy9mWPo3p_5alloc11collections5btree4nodeINtB6_6HandleINtB6_7NodeRefNtNtB6_6marker3MutjNtNtCs6Ioa3a9JSq2_6gem5rs6memory11TransactionNtB1n_4LeafENtB1n_4EdgeE16insert_recursingNtNtBc_5alloc6GlobalNCNvMs4_NtNtB8_3map5entryINtB3v_11VacantEntryjB1E_E12insert_entry0EB1I_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 115
+        },
+        {
+          "symbol": "_xzm_xzone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 111
+        },
+        {
+          "symbol": "_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 104
+        },
+        {
+          "symbol": "_RNvMs0_NtCs6Ioa3a9JSq2_6gem5rs5riscvNtNtB5_6decode7Decoded7execute",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 100
+        },
+        {
+          "symbol": "<deduplicated_symbol>",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 98
+        },
+        {
+          "symbol": "_RNvMs5_NtNtNtNtCs6eGy9mWPo3p_5alloc11collections5btree3map5entryINtB5_13OccupiedEntryjTjNtNtNtCs6Ioa3a9JSq2_6gem5rs6memory5cache6DemandEE9remove_kvB1u_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 98
+        },
+        {
+          "symbol": "_RINvMNtNtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipeline8frontendNtB3_8Frontend8completeNCNvMs2_B5_NtB5_13FiveStageCore8response0EB9_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 93
+        }
+      ],
+      "path": "target/host-performance-research/train-window-75.sample.txt",
+      "sha256": "eaec22bf78918bf48e4bc89e89a3fa65d86919b1f505bc348ba5b7df01ef7127",
+      "allocator_subtrees_by_ancestor": {
+        "source_on_event": 186,
+        "other": 837,
+        "storage_access": 120
+      }
+    },
+    {
+      "offset_seconds": 110,
+      "duration_seconds": 8,
+      "main_thread_samples": 6793,
+      "memmove_by_ancestor": {
+        "transaction_btree": 398,
+        "cache_demand_btree": 41,
+        "other": 155
+      },
+      "top_self_samples": [
+        {
+          "symbol": "_platform_memmove",
+          "image": "libsystem_platform.dylib",
+          "self_samples": 594
+        },
+        {
+          "symbol": "_RNvXs4_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCoreNtNtB9_6memory6Source8on_event",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 491
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System3run",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 456
+        },
+        {
+          "symbol": "_xzm_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 387
+        },
+        {
+          "symbol": "_RNvMs3_NtCs6Ioa3a9JSq2_6gem5rs3simINtB5_5QueueNtNtNtB7_6memory6system5EventE14schedule_phaseB7_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 315
+        },
+        {
+          "symbol": "_RNvMs9_NtNtCs6eGy9mWPo3p_5alloc11collections11binary_heapINtB5_10BinaryHeapINtNtCs6Ioa3a9JSq2_6gem5rs3sim5EntryNtNtNtB1g_6memory6system5EventEE3popB1g_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 301
+        },
+        {
+          "symbol": "_xzm_xzone_malloc_tiny",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 269
+        },
+        {
+          "symbol": "_RNvMs2_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCore13execute_stage",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 215
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System6notify",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 180
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_lookup",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 162
+        },
+        {
+          "symbol": "_RINvMsN_NtNtNtCs6eGy9mWPo3p_5alloc11collections5btree4nodeINtB6_6HandleINtB6_7NodeRefNtNtB6_6marker3MutjNtNtCs6Ioa3a9JSq2_6gem5rs6memory11TransactionNtB1n_4LeafENtB1n_4EdgeE16insert_recursingNtNtBc_5alloc6GlobalNCNvMs4_NtNtB8_3map5entryINtB3v_11VacantEntryjB1E_E12insert_entry0EB1I_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 127
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System7reserve",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 109
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System11start_cache",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 108
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_action",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 106
+        },
+        {
+          "symbol": "_RNvMs5_NtNtNtNtCs6eGy9mWPo3p_5alloc11collections5btree3map5entryINtB5_13OccupiedEntryjTjNtNtNtCs6Ioa3a9JSq2_6gem5rs6memory5cache6DemandEE9remove_kvB1u_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 103
+        },
+        {
+          "symbol": "_xzm_xzone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 103
+        },
+        {
+          "symbol": "_malloc_zone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 101
+        },
+        {
+          "symbol": "_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 99
+        },
+        {
+          "symbol": "_RINvMNtNtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipeline8frontendNtB3_8Frontend8completeNCNvMs2_B5_NtB5_13FiveStageCore8response0EB9_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 96
+        },
+        {
+          "symbol": "_RNvMs0_NtCs6Ioa3a9JSq2_6gem5rs5riscvNtNtB5_6decode7Decoded7execute",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 91
+        }
+      ],
+      "path": "target/host-performance-research/train-window-110.sample.txt",
+      "sha256": "a35e31d88a021dfcf9a0e246f9fb7e3a7f611b9b2d5e86633c3e9b706f274d12",
+      "allocator_subtrees_by_ancestor": {
+        "source_on_event": 209,
+        "other": 826,
+        "storage_access": 102
+      }
+    },
+    {
+      "offset_seconds": 145,
+      "duration_seconds": 8,
+      "main_thread_samples": 6768,
+      "memmove_by_ancestor": {
+        "other": 113,
+        "transaction_btree": 283,
+        "cache_demand_btree": 26
+      },
+      "top_self_samples": [
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System3run",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 461
+        },
+        {
+          "symbol": "_RNvXs4_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCoreNtNtB9_6memory6Source8on_event",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 457
+        },
+        {
+          "symbol": "_platform_memmove",
+          "image": "libsystem_platform.dylib",
+          "self_samples": 422
+        },
+        {
+          "symbol": "_xzm_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 363
+        },
+        {
+          "symbol": "_RNvMs3_NtCs6Ioa3a9JSq2_6gem5rs3simINtB5_5QueueNtNtNtB7_6memory6system5EventE14schedule_phaseB7_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 320
+        },
+        {
+          "symbol": "_xzm_xzone_malloc_tiny",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 305
+        },
+        {
+          "symbol": "_RNvMs9_NtNtCs6eGy9mWPo3p_5alloc11collections11binary_heapINtB5_10BinaryHeapINtNtCs6Ioa3a9JSq2_6gem5rs3sim5EntryNtNtNtB1g_6memory6system5EventEE3popB1g_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 212
+        },
+        {
+          "symbol": "_RNvMs2_NtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipelineNtB5_13FiveStageCore13execute_stage",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 210
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System6notify",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 202
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_lookup",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 146
+        },
+        {
+          "symbol": "_RNvMs1_NtNtNtCs6Ioa3a9JSq2_6gem5rs6memory6system10cache_portNtB7_6System12cache_action",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 135
+        },
+        {
+          "symbol": "_RNvMs5_NtNtNtNtCs6eGy9mWPo3p_5alloc11collections5btree3map5entryINtB5_13OccupiedEntryjTjNtNtNtCs6Ioa3a9JSq2_6gem5rs6memory5cache6DemandEE9remove_kvB1u_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 134
+        },
+        {
+          "symbol": "_free",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 123
+        },
+        {
+          "symbol": "_RINvMsN_NtNtNtCs6eGy9mWPo3p_5alloc11collections5btree4nodeINtB6_6HandleINtB6_7NodeRefNtNtB6_6marker3MutjNtNtCs6Ioa3a9JSq2_6gem5rs6memory11TransactionNtB1n_4LeafENtB1n_4EdgeE16insert_recursingNtNtBc_5alloc6GlobalNCNvMs4_NtNtB8_3map5entryINtB3v_11VacantEntryjB1E_E12insert_entry0EB1I_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 119
+        },
+        {
+          "symbol": "_xzm_xzone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 117
+        },
+        {
+          "symbol": "_malloc_zone_malloc",
+          "image": "libsystem_malloc.dylib",
+          "self_samples": 116
+        },
+        {
+          "symbol": "<deduplicated_symbol>",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 111
+        },
+        {
+          "symbol": "_RNvMs0_NtCs6Ioa3a9JSq2_6gem5rs5riscvNtNtB5_6decode7Decoded7execute",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 110
+        },
+        {
+          "symbol": "_RINvMNtNtNtCs6Ioa3a9JSq2_6gem5rs3cpu8pipeline8frontendNtB3_8Frontend8completeNCNvMs2_B5_NtB5_13FiveStageCore8response0EB9_",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 108
+        },
+        {
+          "symbol": "_RNvMs_NtNtCs6Ioa3a9JSq2_6gem5rs6memory6systemNtB4_6System7reserve",
+          "image": "_native.cpython-313-darwin.so",
+          "self_samples": 95
+        }
+      ],
+      "path": "target/host-performance-research/train-window-145.sample.txt",
+      "sha256": "9a56043d59d5e63cea36151cf3fbfe998ec2bb9ca5bfdf4192739e58417cb2bd",
+      "allocator_subtrees_by_ancestor": {
+        "source_on_event": 210,
+        "other": 894,
+        "storage_access": 123
+      }
+    }
+  ],
+  "native_sha256": "bfabd910986b61ba2c1b18e35762d896af5a1b3fd4bec4f2f58490038976859e",
+  "elf_sha256": "86c50a0b5a4ca80ce4dc152a5b418b38fbb4f32c20b6464d11b52191a412035a",
+  "same_result": true,
+  "same_configuration": true,
+  "timing_excluded": true,
+  "scope": "Five wall-time windows of the full baseline train evaluator; not ROI-aligned, not full-run time fractions. memmove ancestor categories are disjoint; top symbols are self samples.",
+  "total_main_thread_samples": 33913,
+  "memmove_by_ancestor": {
+    "other": 740,
+    "transaction_btree": 1821,
+    "cache_demand_btree": 191
+  },
+  "allocator_subtrees_by_ancestor": {
+    "source_on_event": 1033,
+    "other": 4384,
+    "storage_access": 592
+  },
+  "allocator_scope": "Outermost libsystem_malloc subtree counts, inclusive only within allocator; disjoint by stack ancestry, includes allocation and deallocation. Other is not attributable to a particular object type."
+}

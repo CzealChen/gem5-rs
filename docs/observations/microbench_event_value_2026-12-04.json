@@ -1,0 +1,968 @@
+{
+  "date": "2026-12-04",
+  "experiment": "value-owned private cache and instruction-sync events",
+  "comparison": {
+    "samples": {
+      "baseline": [
+        0.7171975410310552,
+        0.7526249579386786,
+        0.7213306670309976,
+        0.8087400000076741,
+        0.7689974999520928,
+        0.7878815840231255,
+        0.8120965419802815,
+        0.8302882499992847,
+        0.8670154999708757,
+        0.814147041994147,
+        0.788016541977413,
+        0.8097058749990538,
+        0.7951932910364121,
+        0.8669666670029983,
+        0.7902920000487939
+      ],
+      "event-value": [
+        0.6965416669845581,
+        0.7268306670011953,
+        0.6835333750350401,
+        0.7197755419183522,
+        0.7270437499973923,
+        0.7288800829555839,
+        0.7253189170733094,
+        0.7118913340382278,
+        0.7176042079227045,
+        0.7550364170456305,
+        0.7328649999108166,
+        0.7203238339861855,
+        0.7181827910244465,
+        0.7719692499376833,
+        0.7463783329585567
+      ]
+    },
+    "median_seconds": {
+      "baseline": 0.7951932910364121,
+      "event-value": 0.7253189170733094
+    },
+    "speedup": 1.0963360699939395,
+    "reduction_fraction": 0.08787092993708767,
+    "same_results": true,
+    "same_configuration": true,
+    "method": "Five alternating AB/BA pairs, each subprocess warms once and measures three times; no concurrent build or profiler",
+    "artifacts": [
+      "target/host-performance-research/clean-0-baseline.json",
+      "target/host-performance-research/clean-0-event-value.json",
+      "target/host-performance-research/clean-1-event-value.json",
+      "target/host-performance-research/clean-1-baseline.json",
+      "target/host-performance-research/clean-2-baseline.json",
+      "target/host-performance-research/clean-2-event-value.json",
+      "target/host-performance-research/clean-3-event-value.json",
+      "target/host-performance-research/clean-3-baseline.json",
+      "target/host-performance-research/clean-4-baseline.json",
+      "target/host-performance-research/clean-4-event-value.json"
+    ]
+  },
+  "pairs": [
+    {
+      "pair": 0,
+      "order": [
+        "baseline",
+        "event-value"
+      ],
+      "median_seconds": {
+        "baseline": 0.7213306670309976,
+        "event-value": 0.6965416669845581
+      }
+    },
+    {
+      "pair": 1,
+      "order": [
+        "event-value",
+        "baseline"
+      ],
+      "median_seconds": {
+        "baseline": 0.7878815840231255,
+        "event-value": 0.7270437499973923
+      }
+    },
+    {
+      "pair": 2,
+      "order": [
+        "baseline",
+        "event-value"
+      ],
+      "median_seconds": {
+        "baseline": 0.8302882499992847,
+        "event-value": 0.7176042079227045
+      }
+    },
+    {
+      "pair": 3,
+      "order": [
+        "event-value",
+        "baseline"
+      ],
+      "median_seconds": {
+        "baseline": 0.8097058749990538,
+        "event-value": 0.7328649999108166
+      }
+    },
+    {
+      "pair": 4,
+      "order": [
+        "baseline",
+        "event-value"
+      ],
+      "median_seconds": {
+        "baseline": 0.7951932910364121,
+        "event-value": 0.7463783329585567
+      }
+    }
+  ],
+  "identity": {
+    "baseline": {
+      "native_sha256": "bfabd910986b61ba2c1b18e35762d896af5a1b3fd4bec4f2f58490038976859e",
+      "elf_sha256": "89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e",
+      "workspace_sha256": {
+        "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+        "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+        "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+        "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+        "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+        "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+        "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+        "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+        "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+        "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+        "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+        "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+        "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+        "src/board/tests.rs": "4bf9b9f873f9ebbb1a7ea6ad59a55ba33b2e7211f07df53a218d6e9c41102d37",
+        "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+        "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+        "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+        "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+        "src/cpu/arch.rs": "a5a7e6d8e3cb498cd6db6873a185d65d0d54ec93d5b9ecc7987007f9789d7d67",
+        "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+        "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+        "src/cpu/pipeline/performance_tests.rs": "41f792d602a70d085819fe8b200f87e5d2c42432f9b4cd1eab67f78e8fc1a1cb",
+        "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+        "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+        "src/cpu/pipeline/translation.rs": "baafc7eda23930e4d2925afb748396e30612c2126b858dac16e7a1b327156b07",
+        "src/cpu/pipeline.rs": "0efdd0c7c24df1cd7c187cd5ed0405dd482b2d1a2a232dd545c728d79923bb81",
+        "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+        "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+        "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+        "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+        "src/devices.rs": "befe7d4592241d54dce4162ee09b4bb0fdf165c105d586e988b1918e292d3779",
+        "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+        "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+        "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+        "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+        "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+        "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+        "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+        "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+        "src/machine/sv39_tests.rs": "e345b444feee8067a41d305181a27eac2e613e5ceede526e8a6d9a0b09add20a",
+        "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+        "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+        "src/memory/atomic.rs": "0c0725484e23f3f36d15351f1bc977ca32f47b29dfebf8a49bf21a020cc2d28e",
+        "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+        "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+        "src/memory/cache.rs": "2be1bcabaa58b68b5ad66bb946198fea6d977588072dad13ad09b12e98cd9be4",
+        "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+        "src/memory/system/cache_port.rs": "a175f4dde20c44a610f39579a8112e504e8b81e5e4fb1b838fee923876a635e2",
+        "src/memory/system/instructions.rs": "4ea4eb6d0b59eebae9411dd08baabc398a5bb1814aa98226b613701935f16d3d",
+        "src/memory/system.rs": "58fde0d297553acdaf140ffa8d4907c57c88b64175cf8fc7c0586c80ce04e943",
+        "src/memory.rs": "9ab679c5a35ba655af527a140b48647aa0c455058b4549cab9bd71a837582939",
+        "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+        "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+        "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+        "src/riscv/isa.rs": "3a585a7c61511b000e05a2f757af912d0f53effb7d0205cdeda21638c1db37b7",
+        "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+        "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+        "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+        "src/timer.rs": "6758c32f3328e9f80fb78b48223633d56e95ea22e4927fe7426a890f48f9772b"
+      },
+      "configuration": {
+        "address_windows": {
+          "console.input": {
+            "size_bytes": 4096,
+            "start": 268435456
+          },
+          "ram.input": {
+            "size_bytes": 16777216,
+            "start": 2147483648
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "bus",
+              "port": 0
+            },
+            "target": {
+              "instance": "l2",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "bus",
+              "port": 1
+            },
+            "target": {
+              "instance": "console",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "cpu",
+              "port": 0
+            },
+            "target": {
+              "instance": "icache",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "cpu",
+              "port": 1
+            },
+            "target": {
+              "instance": "dcache",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "dcache",
+              "port": 0
+            },
+            "target": {
+              "instance": "bus",
+              "port": 1
+            }
+          },
+          {
+            "source": {
+              "instance": "icache",
+              "port": 0
+            },
+            "target": {
+              "instance": "bus",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "l2",
+              "port": 0
+            },
+            "target": {
+              "instance": "memory_bus",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "memory_bus",
+              "port": 0
+            },
+            "target": {
+              "instance": "ram",
+              "port": 0
+            }
+          }
+        ],
+        "instances": {
+          "bus": {
+            "bandwidth": {
+              "bytes_per_cycle": 16,
+              "period": 1000
+            },
+            "capacity": 16,
+            "forward_latency": 0,
+            "inputs": 2,
+            "kind": "interconnect",
+            "priority": [
+              0,
+              1
+            ],
+            "ranges": [
+              {
+                "size_bytes": 16777216,
+                "start": 2147483648
+              },
+              {
+                "size_bytes": 4096,
+                "start": 268435456
+              }
+            ],
+            "response_latency": 0
+          },
+          "console": {
+            "addr": 268435456,
+            "kind": "simple_uart",
+            "latency": 1000,
+            "size_bytes": 4096
+          },
+          "cpu": {
+            "cycle": 1000,
+            "difftest": null,
+            "experiment": {
+              "instruction_budget": 18446744073709551615,
+              "tick_femtoseconds": 1000
+            },
+            "five_stage": true,
+            "kind": "core",
+            "machine_mode": false,
+            "pipeline_config": {
+              "btb_entries": 64,
+              "direction_entries": 0,
+              "divide_cycles": 16,
+              "fetch_buffer_entries": null,
+              "fetch_depth": 4,
+              "history_bits": 0,
+              "lookup_cycles": 0,
+              "multiply_cycles": 3,
+              "return_stack_entries": 0,
+              "store_capacity": 4,
+              "store_lookup_cycles": 0,
+              "suspend_idle": false
+            },
+            "stack_bytes": 65536,
+            "stack_pointer": 2164260864
+          },
+          "dcache": {
+            "capacity_bytes": 16384,
+            "config": {
+              "bypass_latency": 0,
+              "data_latency": 500,
+              "data_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "demand_slots": 4,
+              "install_latency": 0,
+              "line_bytes": 32,
+              "lookup_latency": 500,
+              "mshrs": 2,
+              "observe": [],
+              "read_only": false,
+              "response_latency": 0,
+              "sets": 512,
+              "size_bytes": 16777216,
+              "start": 2147483648,
+              "tag_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "targets_per_mshr": 4,
+              "ways": 1,
+              "writeback_slots": 2
+            },
+            "kind": "cache",
+            "replacement": "lru"
+          },
+          "icache": {
+            "capacity_bytes": 16384,
+            "config": {
+              "bypass_latency": 0,
+              "data_latency": 500,
+              "data_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "demand_slots": 4,
+              "install_latency": 0,
+              "line_bytes": 32,
+              "lookup_latency": 500,
+              "mshrs": 2,
+              "observe": [],
+              "read_only": true,
+              "response_latency": 0,
+              "sets": 512,
+              "size_bytes": 16777216,
+              "start": 2147483648,
+              "tag_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "targets_per_mshr": 4,
+              "ways": 1,
+              "writeback_slots": 2
+            },
+            "kind": "cache",
+            "replacement": "lru"
+          },
+          "l2": {
+            "capacity_bytes": 131072,
+            "config": {
+              "bypass_latency": 0,
+              "data_latency": 6000,
+              "data_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "demand_slots": 8,
+              "install_latency": 0,
+              "line_bytes": 32,
+              "lookup_latency": 4000,
+              "mshrs": 4,
+              "observe": [],
+              "read_only": false,
+              "response_latency": 0,
+              "sets": 1024,
+              "size_bytes": 16777216,
+              "start": 2147483648,
+              "tag_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "targets_per_mshr": 4,
+              "ways": 4,
+              "writeback_slots": 4
+            },
+            "kind": "cache",
+            "replacement": "lru"
+          },
+          "memory_bus": {
+            "bandwidth": {
+              "bytes_per_cycle": 8,
+              "period": 1000
+            },
+            "capacity": 16,
+            "forward_latency": 0,
+            "inputs": 1,
+            "kind": "interconnect",
+            "priority": [
+              0
+            ],
+            "ranges": [
+              {
+                "size_bytes": 16777216,
+                "start": 2147483648
+              }
+            ],
+            "response_latency": 0
+          },
+          "ram": {
+            "bandwidth": {
+              "bytes_per_cycle": 8,
+              "period": 1000
+            },
+            "capacity": 4,
+            "issue_interval": 0,
+            "kind": "fixed_ram",
+            "latency": 50000,
+            "size_bytes": 16777216
+          }
+        },
+        "interrupt_connections": [],
+        "port_order": [
+          "cpu.ifetch",
+          "cpu.daccess",
+          "dcache.requests",
+          "icache.requests",
+          "l2.requests"
+        ],
+        "version": 1
+      }
+    },
+    "candidate": {
+      "native_sha256": "61c932739be44103ae47cf69da4d11c15f6b2743a3847e036e9f46109a813989",
+      "elf_sha256": "89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e",
+      "workspace_sha256": {
+        "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+        "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+        "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+        "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+        "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+        "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+        "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+        "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+        "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+        "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+        "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+        "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+        "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+        "src/board/tests.rs": "4bf9b9f873f9ebbb1a7ea6ad59a55ba33b2e7211f07df53a218d6e9c41102d37",
+        "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+        "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+        "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+        "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+        "src/cpu/arch.rs": "a5a7e6d8e3cb498cd6db6873a185d65d0d54ec93d5b9ecc7987007f9789d7d67",
+        "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+        "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+        "src/cpu/pipeline/performance_tests.rs": "41f792d602a70d085819fe8b200f87e5d2c42432f9b4cd1eab67f78e8fc1a1cb",
+        "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+        "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+        "src/cpu/pipeline/translation.rs": "baafc7eda23930e4d2925afb748396e30612c2126b858dac16e7a1b327156b07",
+        "src/cpu/pipeline.rs": "0efdd0c7c24df1cd7c187cd5ed0405dd482b2d1a2a232dd545c728d79923bb81",
+        "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+        "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+        "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+        "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+        "src/devices.rs": "befe7d4592241d54dce4162ee09b4bb0fdf165c105d586e988b1918e292d3779",
+        "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+        "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+        "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+        "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+        "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+        "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+        "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+        "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+        "src/machine/sv39_tests.rs": "e345b444feee8067a41d305181a27eac2e613e5ceede526e8a6d9a0b09add20a",
+        "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+        "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+        "src/memory/atomic.rs": "0c0725484e23f3f36d15351f1bc977ca32f47b29dfebf8a49bf21a020cc2d28e",
+        "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+        "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+        "src/memory/cache.rs": "2be1bcabaa58b68b5ad66bb946198fea6d977588072dad13ad09b12e98cd9be4",
+        "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+        "src/memory/system/cache_port.rs": "3ceebe477737ee2c8997aa2cbf1c97f3cdca550d10f1931ab6f2c080d5fca794",
+        "src/memory/system/instructions.rs": "f79dbf1ac4f2775b4e4a62bec3dfaea58c672c30c06261f9909642022c4d8706",
+        "src/memory/system.rs": "8544c893b23a85dba19b4f849a6a755ded6b0b7dfcfff17beeb8dfb43e674929",
+        "src/memory.rs": "9ab679c5a35ba655af527a140b48647aa0c455058b4549cab9bd71a837582939",
+        "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+        "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+        "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+        "src/riscv/isa.rs": "3a585a7c61511b000e05a2f757af912d0f53effb7d0205cdeda21638c1db37b7",
+        "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+        "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+        "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+        "src/timer.rs": "6758c32f3328e9f80fb78b48223633d56e95ea22e4927fe7426a890f48f9772b"
+      },
+      "configuration": {
+        "address_windows": {
+          "console.input": {
+            "size_bytes": 4096,
+            "start": 268435456
+          },
+          "ram.input": {
+            "size_bytes": 16777216,
+            "start": 2147483648
+          }
+        },
+        "connections": [
+          {
+            "source": {
+              "instance": "bus",
+              "port": 0
+            },
+            "target": {
+              "instance": "l2",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "bus",
+              "port": 1
+            },
+            "target": {
+              "instance": "console",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "cpu",
+              "port": 0
+            },
+            "target": {
+              "instance": "icache",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "cpu",
+              "port": 1
+            },
+            "target": {
+              "instance": "dcache",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "dcache",
+              "port": 0
+            },
+            "target": {
+              "instance": "bus",
+              "port": 1
+            }
+          },
+          {
+            "source": {
+              "instance": "icache",
+              "port": 0
+            },
+            "target": {
+              "instance": "bus",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "l2",
+              "port": 0
+            },
+            "target": {
+              "instance": "memory_bus",
+              "port": 0
+            }
+          },
+          {
+            "source": {
+              "instance": "memory_bus",
+              "port": 0
+            },
+            "target": {
+              "instance": "ram",
+              "port": 0
+            }
+          }
+        ],
+        "instances": {
+          "bus": {
+            "bandwidth": {
+              "bytes_per_cycle": 16,
+              "period": 1000
+            },
+            "capacity": 16,
+            "forward_latency": 0,
+            "inputs": 2,
+            "kind": "interconnect",
+            "priority": [
+              0,
+              1
+            ],
+            "ranges": [
+              {
+                "size_bytes": 16777216,
+                "start": 2147483648
+              },
+              {
+                "size_bytes": 4096,
+                "start": 268435456
+              }
+            ],
+            "response_latency": 0
+          },
+          "console": {
+            "addr": 268435456,
+            "kind": "simple_uart",
+            "latency": 1000,
+            "size_bytes": 4096
+          },
+          "cpu": {
+            "cycle": 1000,
+            "difftest": null,
+            "experiment": {
+              "instruction_budget": 18446744073709551615,
+              "tick_femtoseconds": 1000
+            },
+            "five_stage": true,
+            "kind": "core",
+            "machine_mode": false,
+            "pipeline_config": {
+              "btb_entries": 64,
+              "direction_entries": 0,
+              "divide_cycles": 16,
+              "fetch_buffer_entries": null,
+              "fetch_depth": 4,
+              "history_bits": 0,
+              "lookup_cycles": 0,
+              "multiply_cycles": 3,
+              "return_stack_entries": 0,
+              "store_capacity": 4,
+              "store_lookup_cycles": 0,
+              "suspend_idle": false
+            },
+            "stack_bytes": 65536,
+            "stack_pointer": 2164260864
+          },
+          "dcache": {
+            "capacity_bytes": 16384,
+            "config": {
+              "bypass_latency": 0,
+              "data_latency": 500,
+              "data_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "demand_slots": 4,
+              "install_latency": 0,
+              "line_bytes": 32,
+              "lookup_latency": 500,
+              "mshrs": 2,
+              "observe": [],
+              "read_only": false,
+              "response_latency": 0,
+              "sets": 512,
+              "size_bytes": 16777216,
+              "start": 2147483648,
+              "tag_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "targets_per_mshr": 4,
+              "ways": 1,
+              "writeback_slots": 2
+            },
+            "kind": "cache",
+            "replacement": "lru"
+          },
+          "icache": {
+            "capacity_bytes": 16384,
+            "config": {
+              "bypass_latency": 0,
+              "data_latency": 500,
+              "data_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "demand_slots": 4,
+              "install_latency": 0,
+              "line_bytes": 32,
+              "lookup_latency": 500,
+              "mshrs": 2,
+              "observe": [],
+              "read_only": true,
+              "response_latency": 0,
+              "sets": 512,
+              "size_bytes": 16777216,
+              "start": 2147483648,
+              "tag_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "targets_per_mshr": 4,
+              "ways": 1,
+              "writeback_slots": 2
+            },
+            "kind": "cache",
+            "replacement": "lru"
+          },
+          "l2": {
+            "capacity_bytes": 131072,
+            "config": {
+              "bypass_latency": 0,
+              "data_latency": 6000,
+              "data_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "demand_slots": 8,
+              "install_latency": 0,
+              "line_bytes": 32,
+              "lookup_latency": 4000,
+              "mshrs": 4,
+              "observe": [],
+              "read_only": false,
+              "response_latency": 0,
+              "sets": 1024,
+              "size_bytes": 16777216,
+              "start": 2147483648,
+              "tag_ports": {
+                "issue_interval": 1000,
+                "ports": 1
+              },
+              "targets_per_mshr": 4,
+              "ways": 4,
+              "writeback_slots": 4
+            },
+            "kind": "cache",
+            "replacement": "lru"
+          },
+          "memory_bus": {
+            "bandwidth": {
+              "bytes_per_cycle": 8,
+              "period": 1000
+            },
+            "capacity": 16,
+            "forward_latency": 0,
+            "inputs": 1,
+            "kind": "interconnect",
+            "priority": [
+              0
+            ],
+            "ranges": [
+              {
+                "size_bytes": 16777216,
+                "start": 2147483648
+              }
+            ],
+            "response_latency": 0
+          },
+          "ram": {
+            "bandwidth": {
+              "bytes_per_cycle": 8,
+              "period": 1000
+            },
+            "capacity": 4,
+            "issue_interval": 0,
+            "kind": "fixed_ram",
+            "latency": 50000,
+            "size_bytes": 16777216
+          }
+        },
+        "interrupt_connections": [],
+        "port_order": [
+          "cpu.ifetch",
+          "cpu.daccess",
+          "dcache.requests",
+          "icache.requests",
+          "l2.requests"
+        ],
+        "version": 1
+      }
+    }
+  },
+  "layout_bytes": {
+    "baseline": {
+      "event": 40,
+      "entry": 64,
+      "cache_event": 32,
+      "instruction_event": 1,
+      "transaction": 280
+    },
+    "candidate": {
+      "event": 40,
+      "entry": 64
+    }
+  },
+  "validation": {
+    "targeted_test_log": "target/host-performance-research/event-value-tests.log",
+    "baseline_test_log": "target/host-performance-research/pre-change-tests.log",
+    "scope": "board, cache arrays, instruction synchronization, event ordering and memory transactions; exact MicroBench result/configuration equality",
+    "train": {
+      "pairs": [
+        {
+          "same_result": true,
+          "same_configuration": true,
+          "samples": {
+            "baseline": [
+              195.10703354200814
+            ],
+            "event-value": [
+              203.7294286249671
+            ]
+          },
+          "scope": "One sequential pair, no warmups; functional holdout only, not a stable speedup estimate",
+          "order": [
+            "baseline",
+            "event-value"
+          ],
+          "slowdown_fraction": 0.044193153503625515
+        },
+        {
+          "same_result": true,
+          "same_configuration": true,
+          "samples": {
+            "event-value": [
+              241.24748587503564
+            ],
+            "baseline": [
+              212.1204114999855
+            ]
+          },
+          "scope": "One sequential pair, no warmups; functional holdout only, not a stable speedup estimate",
+          "order": [
+            "event-value",
+            "baseline"
+          ],
+          "slowdown_fraction": 0.13731386889682762
+        }
+      ],
+      "reverse_process_cpu_seconds": {
+        "baseline": 207.03081,
+        "event-value": 239.754425
+      },
+      "cpu_scope": "Whole evaluator child process, not machine.run only",
+      "limitation": "Two un-warmed pairs; host drift prevents a precise causal slowdown estimate. Both orders disfavor the candidate."
+    },
+    "after_revert": {
+      "memory_transactions": "21 passed",
+      "cargo_fmt": "passed",
+      "git_diff_check": "passed",
+      "rust_source_identity": "All recorded baseline Rust hashes match"
+    }
+  },
+  "artifacts": {
+    "event-value-clean-comparison.json": {
+      "path": "target/host-performance-research/event-value-clean-comparison.json",
+      "sha256": "2f2ece9d411b8476e8ec26295f93011cffac7c4df36651f8d326bc310b813aa0"
+    },
+    "compare.py": {
+      "path": "target/host-performance-research/compare.py",
+      "sha256": "9e8572bea9365289508b731e1ee82f649f9bc91b66eb39bb0d78f150ed1b77a9"
+    },
+    "type-layout.log": {
+      "path": "target/host-performance-research/type-layout.log",
+      "sha256": "1579b91c5dddac10a8bb65e087331c9725836e9a8b156f4b6ee6b18ab521fd02"
+    },
+    "event-value-layout.log": {
+      "path": "target/host-performance-research/event-value-layout.log",
+      "sha256": "8dbf7f746da25a57a6a6213dd8f3267fdd57f42a5ffa78fb25fecd0bc4fb7027"
+    },
+    "event-value-tests.log": {
+      "path": "target/host-performance-research/event-value-tests.log",
+      "sha256": "be71cf3fadf7c2873be48782b1e01452ea46c9aacf50e590f939a24838c59488"
+    },
+    "train-holdout.json": {
+      "path": "target/host-performance-research/train-holdout.json",
+      "sha256": "a76b934a385b3633c5d9988dbc92cd245594958010b6a784835c93aa3c84dad0"
+    },
+    "train-reverse-holdout.json": {
+      "path": "target/host-performance-research/train-reverse-holdout.json",
+      "sha256": "7e167263a8a3396e8a947ea79503966cd262497fd32710453b94973ba8b0adef"
+    },
+    "train-baseline.json": {
+      "path": "target/host-performance-research/train-baseline.json",
+      "sha256": "e856780cd3ae382894123604f6784d21186a93a325ab58a3f77afd7f54bf8c60"
+    },
+    "train-event-value.json": {
+      "path": "target/host-performance-research/train-event-value.json",
+      "sha256": "703c0f6290ed8926951c2582956b806ba6861117402411fce96b88d289c9ee57"
+    },
+    "train-reverse-baseline.json": {
+      "path": "target/host-performance-research/train-reverse-baseline.json",
+      "sha256": "6948354dfcfd948dd6a10b02ef0b5e4ecb45bfa6b2cd54d629c87c6954d08e78"
+    },
+    "train-reverse-event-value.json": {
+      "path": "target/host-performance-research/train-reverse-event-value.json",
+      "sha256": "d2f923c464854d0970ed3ead82232705d06a3c239d5e3bf92b530a8c1d6769c6"
+    },
+    "holdout.log": {
+      "path": "target/host-performance-research/holdout.log",
+      "sha256": "c5705df739b28ef13a14802377e7722d873bab6e10d1d4e77fa6fc9343bc1954"
+    },
+    "holdout-reverse.log": {
+      "path": "target/host-performance-research/holdout-reverse.log",
+      "sha256": "cd707efa4082e056a4161c42a0c73ba78dc96608cd7d3dcca57324e822fe2c18"
+    },
+    "event-value.patch": {
+      "path": "target/host-performance-research/event-value.patch",
+      "sha256": "1573a1a433ba67820d4286e80b5f3e0a8f1d910d1aa473f45ac4cc64f5f2f925"
+    },
+    "code-size.json": {
+      "path": "target/host-performance-research/code-size.json",
+      "sha256": "289a9db49e3275ebf5e6e8471f9617eabafa2bbc642f1b2033b1227fb6b385a0"
+    },
+    "reverted-tests.log": {
+      "path": "target/host-performance-research/reverted-tests.log",
+      "sha256": "f1e068dbc48547cceb933531f8e75694b9608d09d1a8ea8711e8ff205ce13fea"
+    }
+  },
+  "excluded": "Initial A/B overlapped with diagnostic compilation; only clean-* runs are used. Earlier unpaired baseline and compiler-flag experiments are not comparisons for this change.",
+  "disposition": {
+    "status": "rejected",
+    "source": "Experiment reversed; pre-experiment Rust source hashes verified",
+    "reason": "Small-input improvement did not generalize to train; slowdown root cause remains unestablished."
+  }
+}
