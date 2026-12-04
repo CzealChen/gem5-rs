@@ -2,12 +2,12 @@
   "date": "2026-12-04",
   "host": "Apple M4, MacBook Air, macOS 26.0.1 (25A362)",
   "tool": "xctrace 26.0 (17B54), CPU Counters standard template, bottleneck mode",
-  "status": "Partial Roofline evidence: valid test bottleneck counters; host DRAM bytes and matching compute ceiling unavailable. No empirical DRAM Roofline point.",
+  "status": "Partial Roofline evidence: valid test bottleneck counters and two train sampling windows; host DRAM bytes and matching compute ceiling unavailable. No empirical DRAM Roofline point.",
   "variant": "Frozen inline-data native with inline-source; before store-wait accounting review fix.",
   "test_counters": {
     "source": "target/host-performance-research/roofline/metric-table.xml",
     "sha256": "1bb8a412bddd346951ca128dfb5385b05bb811720cb2043d49c2fd79f250d8ac",
-    "scope": "Main Thread, entire profiled process, including setup, warmups, validation and serialization; not machine.run-only",
+    "scope": "Main Thread over the exported trace interval; process or attached-window boundaries come from capture metadata. Not isolated machine.run. window-N keys are trace-relative 10-second buckets, not process-launch or guest ROI offsets.",
     "aggregation": "Cycle-weighted mean of Apple MetricTableForThread fractions, separated by core type. Exclude any interval containing sentinel/missing values; do not renormalize fractions to sum to one.",
     "groups": {
       "Performance": {
@@ -20,6 +20,8 @@
         "discarded": 0.0993853621383594,
         "processing": 0.08922526484689594,
         "useful": 0.6154580078699031,
+        "first_timestamp_ns": 839141083.0,
+        "last_end_ns": 5020331541.0,
         "fraction_sum": 0.9932986004679095
       },
       "Performance/window-0": {
@@ -32,6 +34,8 @@
         "discarded": 0.0993853621383594,
         "processing": 0.08922526484689594,
         "useful": 0.6154580078699031,
+        "first_timestamp_ns": 839141083.0,
+        "last_end_ns": 5020331541.0,
         "fraction_sum": 0.9932986004679095
       },
       "Efficiency": {
@@ -44,6 +48,8 @@
         "discarded": 0.08351532239516316,
         "processing": 0.21384568014360225,
         "useful": 0.5154849819238407,
+        "first_timestamp_ns": 840816458.0,
+        "last_end_ns": 5018066875.0,
         "fraction_sum": 0.9989285764225978
       },
       "Efficiency/window-0": {
@@ -56,6 +62,8 @@
         "discarded": 0.08351532239516316,
         "processing": 0.21384568014360225,
         "useful": 0.5154849819238407,
+        "first_timestamp_ns": 840816458.0,
+        "last_end_ns": 5018066875.0,
         "fraction_sum": 0.9989285764225978
       }
     },
@@ -64,9 +72,10 @@
       "processing": "Instruction Processing Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Processing component is executing instructions at a rate lower than the sustainable bandwidth.\n\nMore specifically, this component maintains a forward-looking set of \u00b5ops, called the instruction window, that the CPU collects from along a predicted instruction path and executes those \u00b5ops as they become ready. This fraction represents \u00b5op bandwidth lost when the instruction window becomes full due to slow processing. A high fraction indicates insufficient instruction-level parallelism in the code, and that the Instruction Delivery component is inserting instructions into the instruction window faster than they are completed.\n\nTo improve performance, reduce memory delays and improve available instruction-level parallelism. For example, make data structure locality improvements, prefetch data from other cache lines, and unroll loops to create additional parallel computational sequences.",
       "delivery": "Instruction Delivery Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Delivery component did not deliver instructions at an adequate rate for the Instruction Processing component.\n\nMore specifically, the Instruction Delivery component reads bytes from memory, decodes them into instructions, and delivers them as \u00b5ops into the Instruction Processing component's instruction window. This fraction represents lost bandwidth when the processing component has room in the instruction window, but new \u00b5ops are not available from the predicted instruction stream. A high fraction indicates a higher Instruction Processing bandwidth might be possible if the Instruction Delivery component delivers new instructions faster.\n\nTo improve performance, reduce instruction memory delays by improving the locality of hot functions, and inline, unroll, and straighten common code sequences to create longer streams of sequentially fetched instructions. For less common code, optimize for smaller code size to improve cache performance using `-Os` with C-based languages or `-Osize` for Swift.",
       "useful": "Useful\nThe fraction of sustainable instruction bandwidth that retired, meaning it was on the correct path through the code, and therefore contributed to forward progress of the application.\n\nMore specifically, this fraction directly relates to \u00b5ops per cycle (\u00b5PC) and largely to instructions per cycle (IPC). Rather than presenting the measured \u00b5PC directly, this category shows the measured \u00b5PC divided by the maximum \u00b5PC for the particular core in order to provide a fraction of achievable \u00b5PC. A high fraction indicates that the code is executing in the CPU at a high rate.\n\nTo improve performance, improve the efficiency of the algorithm or the instruction sequences you use to implement the algorithm."
-    }
+    },
+    "capture_scope": "Complete launched test process main thread, including setup, two warmups, five measured repetitions, validation and serialization."
   },
-  "analysis_source": "from __future__ import annotations\n\nimport hashlib\nimport json\nimport sys\nimport xml.etree.ElementTree as ET\nfrom pathlib import Path\n\npath = Path(sys.argv[1])\nvalues: dict[str, tuple[str, str | None, str]] = {}\npending: dict[tuple[str, str, str], dict[str, float | None]] = {}\nmetrics = (\"delivery\", \"discarded\", \"processing\", \"useful\")\nsummary: dict[str, dict[str, float]] = {}\ndocumentation: dict[str, str] = {}\nfor _, element in ET.iterparse(path, events=(\"end\",)):\n    if \"id\" in element.attrib:\n        values[element.attrib[\"id\"]] = (\n            element.tag,\n            element.text,\n            element.attrib.get(\"fmt\", \"\"),\n        )\n    if element.tag != \"row\":\n        continue\n    columns = [\n        values[child.attrib[\"ref\"]]\n        if \"ref\" in child.attrib\n        else (child.tag, child.text, child.attrib.get(\"fmt\", \"\"))\n        for child in element\n    ]\n    assert len(columns) == 10\n    if columns[9][0] == \"markdown-text\":\n        doc = element[9]\n        if \"ref\" not in doc.attrib:\n            documentation[str(columns[6][1])] = \"\\n\".join(\n                values[child.attrib[\"ref\"]][1] or \"\"\n                if \"ref\" in child.attrib\n                else child.text or \"\"\n                for child in doc\n            )\n    if not columns[2][2].startswith(\"Main Thread\"):\n        element.clear()\n        continue\n    timestamp = columns[0][1]\n    core = columns[8][1]\n    metric = columns[6][1]\n    assert timestamp is not None and core is not None and metric is not None\n    assert metric in (*metrics, \"cycle\")\n    key = (timestamp, columns[2][2], core)\n    interval = pending.setdefault(key, {})\n    assert metric not in interval\n    raw_value = columns[4 if metric == \"cycle\" else 5][1]\n    interval[metric] = float(raw_value) if raw_value is not None else None\n    if len(interval) == 5:\n        duration = float(columns[1][1] or \"0\")\n        for group in (core, f\"{core}/window-{int(timestamp) // 10_000_000_000}\"):\n            total = summary.setdefault(\n                group,\n                dict.fromkeys(\n                    [\n                        \"complete_intervals\",\n                        \"excluded_intervals\",\n                        \"cycles\",\n                        \"duration_ns\",\n                        \"excluded_cycles\",\n                        *metrics,\n                    ],\n                    0.0,\n                ),\n            )\n            if any(value is None for value in interval.values()):\n                total[\"excluded_intervals\"] += 1\n                total[\"excluded_cycles\"] += interval[\"cycle\"] or 0\n                continue\n            cycles = interval[\"cycle\"]\n            assert cycles is not None\n            total[\"complete_intervals\"] += 1\n            total[\"cycles\"] += cycles\n            total[\"duration_ns\"] += duration\n            for metric_name in metrics:\n                fraction = interval[metric_name]\n                assert fraction is not None and 0 <= fraction <= 1\n                total[metric_name] += cycles * fraction\n        del pending[key]\n    element.clear()\nassert not pending\nfor total in summary.values():\n    for metric_name in metrics:\n        total[metric_name] = (\n            total[metric_name] / total[\"cycles\"] if total[\"cycles\"] else 0.0\n        )\n    total[\"fraction_sum\"] = sum(total[name] for name in metrics)\nresult = {\n    \"source\": str(path),\n    \"sha256\": hashlib.file_digest(path.open(\"rb\"), \"sha256\").hexdigest(),\n    \"scope\": \"Main Thread, entire profiled process, including setup, warmups, validation and serialization; not machine.run-only\",\n    \"aggregation\": \"Cycle-weighted mean of Apple MetricTableForThread fractions, separated by core type. Exclude any interval containing sentinel/missing values; do not renormalize fractions to sum to one.\",\n    \"groups\": summary,\n    \"metric_documentation\": documentation,\n}\nPath(sys.argv[2]).write_text(json.dumps(result, indent=2) + \"\\n\")\nprint(\n    json.dumps(\n        {key: value for key, value in summary.items() if \"/\" not in key}, indent=2\n    )\n)\n",
+  "analysis_source": "from __future__ import annotations\n\nimport hashlib\nimport json\nimport sys\nimport xml.etree.ElementTree as ET\nfrom pathlib import Path\n\npath = Path(sys.argv[1])\nvalues: dict[str, tuple[str, str | None, str]] = {}\npending: dict[tuple[str, str, str], dict[str, float | None]] = {}\nmetrics = (\"delivery\", \"discarded\", \"processing\", \"useful\")\nsummary: dict[str, dict[str, float]] = {}\ndocumentation: dict[str, str] = {}\nfor _, element in ET.iterparse(path, events=(\"end\",)):\n    if \"id\" in element.attrib:\n        values[element.attrib[\"id\"]] = (\n            element.tag,\n            element.text,\n            element.attrib.get(\"fmt\", \"\"),\n        )\n    if element.tag != \"row\":\n        continue\n    columns = [\n        values[child.attrib[\"ref\"]]\n        if \"ref\" in child.attrib\n        else (child.tag, child.text, child.attrib.get(\"fmt\", \"\"))\n        for child in element\n    ]\n    assert len(columns) == 10\n    if columns[9][0] == \"markdown-text\":\n        doc = element[9]\n        if \"ref\" not in doc.attrib:\n            documentation[str(columns[6][1])] = \"\\n\".join(\n                values[child.attrib[\"ref\"]][1] or \"\"\n                if \"ref\" in child.attrib\n                else child.text or \"\"\n                for child in doc\n            )\n    if not columns[2][2].startswith(\"Main Thread\"):\n        element.clear()\n        continue\n    timestamp = columns[0][1]\n    core = columns[8][1]\n    metric = columns[6][1]\n    assert timestamp is not None and core is not None and metric is not None\n    assert metric in (*metrics, \"cycle\")\n    key = (timestamp, columns[2][2], core)\n    interval = pending.setdefault(key, {})\n    assert metric not in interval\n    raw_value = columns[4 if metric == \"cycle\" else 5][1]\n    interval[metric] = float(raw_value) if raw_value is not None else None\n    if len(interval) == 5:\n        duration = float(columns[1][1] or \"0\")\n        for group in (core, f\"{core}/window-{int(timestamp) // 10_000_000_000}\"):\n            total = summary.setdefault(\n                group,\n                dict.fromkeys(\n                    [\n                        \"complete_intervals\",\n                        \"excluded_intervals\",\n                        \"cycles\",\n                        \"duration_ns\",\n                        \"excluded_cycles\",\n                        *metrics,\n                    ],\n                    0.0,\n                ),\n            )\n            total[\"first_timestamp_ns\"] = min(\n                total.get(\"first_timestamp_ns\", float(timestamp)), float(timestamp)\n            )\n            total[\"last_end_ns\"] = max(\n                total.get(\"last_end_ns\", 0.0), float(timestamp) + duration\n            )\n            if any(value is None for value in interval.values()):\n                total[\"excluded_intervals\"] += 1\n                total[\"excluded_cycles\"] += interval[\"cycle\"] or 0\n                continue\n            cycles = interval[\"cycle\"]\n            assert cycles is not None\n            total[\"complete_intervals\"] += 1\n            total[\"cycles\"] += cycles\n            total[\"duration_ns\"] += duration\n            for metric_name in metrics:\n                fraction = interval[metric_name]\n                assert fraction is not None and 0 <= fraction <= 1\n                total[metric_name] += cycles * fraction\n        del pending[key]\n    element.clear()\nassert not pending\nfor total in summary.values():\n    for metric_name in metrics:\n        total[metric_name] = (\n            total[metric_name] / total[\"cycles\"] if total[\"cycles\"] else 0.0\n        )\n    total[\"fraction_sum\"] = sum(total[name] for name in metrics)\nresult = {\n    \"source\": str(path),\n    \"sha256\": hashlib.file_digest(path.open(\"rb\"), \"sha256\").hexdigest(),\n    \"scope\": \"Main Thread over the exported trace interval; process or attached-window boundaries come from capture metadata. Not isolated machine.run. window-N keys are trace-relative 10-second buckets, not process-launch or guest ROI offsets.\",\n    \"aggregation\": \"Cycle-weighted mean of Apple MetricTableForThread fractions, separated by core type. Exclude any interval containing sentinel/missing values; do not renormalize fractions to sum to one.\",\n    \"groups\": summary,\n    \"metric_documentation\": documentation,\n}\nPath(sys.argv[2]).write_text(json.dumps(result, indent=2) + \"\\n\")\nprint(\n    json.dumps(\n        {key: value for key, value in summary.items() if \"/\" not in key}, indent=2\n    )\n)\n",
   "profiles": {
     "test": {
       "report_path": "target/host-performance-research/roofline/counters-run.json",
@@ -261,7 +270,8 @@
     "Useful is retired micro-op bandwidth, not useful simulator work. Percentages cannot be converted to additive time savings or a predicted speedup.",
     "No inference of DRAM saturation from processing fraction, logical traffic, guest misses, allocation bytes, or RSS.",
     "Concurrent export of test XML occurred during train profiling; train timings are diagnostic only.",
-    "Mac capture was not pinned to a core; P/E migration is retained in separate core-type summaries. No fixed frequency or sustained compute peak was calibrated."
+    "Mac capture was not pinned to a core; P/E migration is retained in separate core-type summaries. No fixed frequency or sustained compute peak was calibrated.",
+    "The short-window train run overlaps xctrace export/postprocessing between captures. Its elapsed time is not an unprofiled benchmark. Windows have core migration and do not identify guest sub-benchmark boundaries."
   ],
   "artifacts": {
     "target/host-performance-research/roofline/counters-toc.xml": {
@@ -277,8 +287,8 @@
       "bytes": 3508999
     },
     "target/host-performance-research/roofline/test-summary.json": {
-      "sha256": "6f28ebd6ec6ce9128c3ab411e590e5b9212c4ddacc89122caad8e5a826e7b942",
-      "bytes": 5972
+      "sha256": "cb91e7f3e7bb76d6cdea4e65be8d529874d4147168bd5787f333a80413188423",
+      "bytes": 6392
     },
     "target/host-performance-research/roofline/counters-run.json": {
       "sha256": "52508fbac0c5d942c6b46bde86bf84b2ea72fd572bf6582a60a0631e0ffa18e5",
@@ -289,8 +299,44 @@
       "bytes": 147121
     },
     "target/host-performance-research/roofline/summarize.py": {
-      "sha256": "42bf090d3c4333157620055f4930e858aaa299b8521603eaacd606fd9cf55115",
-      "bytes": 4020
+      "sha256": "b04228b81727d2b9deab476ed95f6900d36ab2afe78180b595c023aba7060564",
+      "bytes": 4410
+    },
+    "target/host-performance-research/roofline/train-windows.py": {
+      "sha256": "1529fc7bfe26fe1de8fb9c3d8293ef4c774a104dc56908c5e9de281aee7ce03d",
+      "bytes": 2226
+    },
+    "target/host-performance-research/roofline/train-windows-captures.json": {
+      "sha256": "5cda78f0d9698d6833b5f920f129e2b017f2bac61d7fc074020311c4ee1f9232",
+      "bytes": 1038
+    },
+    "target/host-performance-research/roofline/train-windows-run.json": {
+      "sha256": "02c88f7dac6b1c9c7de9cc484a6cb9ae4b64fb0360c5670c7ff17912c188da30",
+      "bytes": 147119
+    },
+    "target/host-performance-research/roofline/train-window-10-metrics.xml": {
+      "sha256": "32a89248f110a3a8446ccc8756c1d0c42ab9711f0677b6fa9932671327218811",
+      "bytes": 11998933
+    },
+    "target/host-performance-research/roofline/train-window-10-summary.json": {
+      "sha256": "00dfd04d963ca9284297766183c8c5d2945c4297855dc83222ef6de1cfb9fce4",
+      "bytes": 6393
+    },
+    "target/host-performance-research/roofline/train-window-10-toc.xml": {
+      "sha256": "88f2a78bd48848b7c9e39a024c20daa4a598e0b37b506ad8ccc83efb4daf24be",
+      "bytes": 53047
+    },
+    "target/host-performance-research/roofline/train-window-100-metrics.xml": {
+      "sha256": "edaefa29381e703d27c13a05256cbca86b72aaeafe8ad548778f23323dd6775c",
+      "bytes": 12078022
+    },
+    "target/host-performance-research/roofline/train-window-100-summary.json": {
+      "sha256": "3027177c4ef16061cc2bce13e2d4ba445baaa85e6efc11d4f6474b243daedd1d",
+      "bytes": 6398
+    },
+    "target/host-performance-research/roofline/train-window-100-toc.xml": {
+      "sha256": "7a37ca77fda9b9445cf4ce950ae9ca65fe15de8af85c24a183c81064eb99ad9c",
+      "bytes": 53047
     }
   },
   "test_trace_metadata": {
@@ -326,5 +372,204 @@
     },
     "export_xpath": "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"MetricTableForThread\"]",
     "analysis": "Run embedded analysis_source on exported XML; argv[1] is XML input, argv[2] is summary JSON output."
+  },
+  "train_windows": {
+    "driver_source": "from __future__ import annotations\n\nimport json\nimport os\nimport subprocess\nimport sys\nimport time\nfrom pathlib import Path\n\nroot = Path.cwd()\nbase = root / 'target/host-performance-research'\nout = base / 'roofline'\nstarted = time.monotonic()\nwith (out / 'train-windows.log').open('w') as log:\n    process = subprocess.Popen([\n        sys.executable, str(base / 'inline-data/cpu_timed_p5.py'), '--input', 'train',\n        '--elf', str(root / 'tests/baselines/p5/microbench-train.elf'), '--warmups', '0',\n        '--repeats', '1', '--output', str(out / 'train-windows-run.json'), '--label', 'roofline-window-profile',\n    ], env=dict(os.environ, GEM5RS_REPO_ROOT=str(base / 'inline-source')), stdout=log, stderr=subprocess.STDOUT)\n    windows: list[dict[str, object]] = []\n    for offset in (10, 100):\n        remaining = started + offset - time.monotonic()\n        if remaining > 0:\n            time.sleep(remaining)\n        if process.poll() is not None:\n            break\n        print('Recording window', offset, 'pid', process.pid, flush=True)\n        trace = out / f'train-window-{offset}.trace'\n        capture_start = time.monotonic() - started\n        result = subprocess.run([\n            'xctrace', 'record', '--template', 'CPU Counters', '--output', str(trace),\n            '--time-limit', '3s', '--attach', str(process.pid),\n        ], capture_output=True, text=True)\n        windows.append({'requested_offset_seconds': offset, 'capture_command_start_offset_seconds': capture_start, 'returncode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr, 'trace': str(trace.relative_to(root))})\n        (out / 'train-windows-captures.json').write_text(json.dumps(windows, indent=2)+'\\n')\n        print('Window finished', offset, result.returncode, result.stdout, result.stderr, flush=True)\n    assert process.wait() == 0\nreport = json.loads((out / 'train-windows-run.json').read_text())\nreference = json.loads((base / 'read-data-ablation/train-0-inline.json').read_text())\nfor key in ('configuration', 'result', 'native_sha256', 'workspace_sha256', 'elf_sha256'):\n    assert report[key] == reference[key], key\nprint('Full train selfchecks and result/configuration/identity equality passed', flush=True)\n",
+    "full_run_selfchecks_result_configuration_and_identity_equal_to_ablation": true,
+    "native_sha256": "20ab6c9ccf10408c9542be1369520b5e07b72a249fc856bfd340d6670c755d2e",
+    "elf_sha256": "86c50a0b5a4ca80ce4dc152a5b418b38fbb4f32c20b6464d11b52191a412035a",
+    "profiled_wall_seconds_not_for_comparison": [
+      162.91204075003043
+    ],
+    "profiled_cpu_seconds_not_for_comparison": [
+      160.962903
+    ],
+    "windows": [
+      {
+        "capture": {
+          "requested_offset_seconds": 10,
+          "capture_command_start_offset_seconds": 10.005285250023007,
+          "returncode": 0,
+          "stdout": "Starting recording with the CPU Counters template. Attaching to: python3.13 (960). Time limit: 3.0 s\nCtrl-C to stop the recording\nReached specified time limit, ending recording...\nRecording completed. Saving output file...\nOutput file saved as: train-window-10.trace\n",
+          "stderr": "",
+          "trace": "target/host-performance-research/roofline/train-window-10.trace"
+        },
+        "trace_metadata": {
+          "start-date": "2026-12-04T14:54:54.916+08:00",
+          "end-date": "2026-12-04T14:54:58.621+08:00",
+          "duration": "3.704713",
+          "end-reason": "Time limit reached",
+          "instruments-version": "26.0 (17B54)",
+          "template-name": "CPU Counters",
+          "recording-mode": "Deferred",
+          "time-limit": "3 seconds"
+        },
+        "counters": {
+          "source": "target/host-performance-research/roofline/train-window-10-metrics.xml",
+          "sha256": "32a89248f110a3a8446ccc8756c1d0c42ab9711f0677b6fa9932671327218811",
+          "scope": "Main Thread over the exported trace interval; process or attached-window boundaries come from capture metadata. Not isolated machine.run. window-N keys are trace-relative 10-second buckets, not process-launch or guest ROI offsets.",
+          "aggregation": "Cycle-weighted mean of Apple MetricTableForThread fractions, separated by core type. Exclude any interval containing sentinel/missing values; do not renormalize fractions to sum to one.",
+          "groups": {
+            "Performance": {
+              "complete_intervals": 8318.0,
+              "excluded_intervals": 6.0,
+              "cycles": 12548028056.0,
+              "duration_ns": 3203979916.0,
+              "excluded_cycles": 132.0,
+              "delivery": 0.18254167823222395,
+              "discarded": 0.09599631672853377,
+              "processing": 0.08545104544586629,
+              "useful": 0.6293761134593839,
+              "first_timestamp_ns": 360971291.0,
+              "last_end_ns": 3704599041.0,
+              "fraction_sum": 0.993365153866008
+            },
+            "Performance/window-0": {
+              "complete_intervals": 8318.0,
+              "excluded_intervals": 6.0,
+              "cycles": 12548028056.0,
+              "duration_ns": 3203979916.0,
+              "excluded_cycles": 132.0,
+              "delivery": 0.18254167823222395,
+              "discarded": 0.09599631672853377,
+              "processing": 0.08545104544586629,
+              "useful": 0.6293761134593839,
+              "first_timestamp_ns": 360971291.0,
+              "last_end_ns": 3704599041.0,
+              "fraction_sum": 0.993365153866008
+            },
+            "Efficiency": {
+              "complete_intervals": 1237.0,
+              "excluded_intervals": 9.0,
+              "cycles": 227760439.0,
+              "duration_ns": 89049537.0,
+              "excluded_cycles": 207.0,
+              "delivery": 0.07896385766613036,
+              "discarded": 0.065027171330603,
+              "processing": 0.2070611915576907,
+              "useful": 0.6479273456656018,
+              "first_timestamp_ns": 362043958.0,
+              "last_end_ns": 3690329958.0,
+              "fraction_sum": 0.9989795662200259
+            },
+            "Efficiency/window-0": {
+              "complete_intervals": 1237.0,
+              "excluded_intervals": 9.0,
+              "cycles": 227760439.0,
+              "duration_ns": 89049537.0,
+              "excluded_cycles": 207.0,
+              "delivery": 0.07896385766613036,
+              "discarded": 0.065027171330603,
+              "processing": 0.2070611915576907,
+              "useful": 0.6479273456656018,
+              "first_timestamp_ns": 362043958.0,
+              "last_end_ns": 3690329958.0,
+              "fraction_sum": 0.9989795662200259
+            }
+          },
+          "metric_documentation": {
+            "discarded": "Discarded Bottleneck\nThe fraction of sustainable instruction bandwidth wasted due to the effects of a branch misprediction or a pipeline restart.\n\nMore specifically, this fraction represents \u00b5op bandwidth wasted while processing down the wrong predicted path, as well as lost bandwidth required to recover from the misprediction. A high fraction indicates that the control flow or memory dependencies or both are difficult to predict and the CPU is throwing away a significant amount of predicted work.\n\nBecause the instruction window and overall speculative execution capability of the CPU tends to increase from family to family, the amount of discarded work due to similar misprediction rates may also increase.\n\nTo improve performance, focus on removing branches through conditional moves or altering data structures and decision trees for a more stable path through the code.",
+            "useful": "Useful\nThe fraction of sustainable instruction bandwidth that retired, meaning it was on the correct path through the code, and therefore contributed to forward progress of the application.\n\nMore specifically, this fraction directly relates to \u00b5ops per cycle (\u00b5PC) and largely to instructions per cycle (IPC). Rather than presenting the measured \u00b5PC directly, this category shows the measured \u00b5PC divided by the maximum \u00b5PC for the particular core in order to provide a fraction of achievable \u00b5PC. A high fraction indicates that the code is executing in the CPU at a high rate.\n\nTo improve performance, improve the efficiency of the algorithm or the instruction sequences you use to implement the algorithm.",
+            "processing": "Instruction Processing Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Processing component is executing instructions at a rate lower than the sustainable bandwidth.\n\nMore specifically, this component maintains a forward-looking set of \u00b5ops, called the instruction window, that the CPU collects from along a predicted instruction path and executes those \u00b5ops as they become ready. This fraction represents \u00b5op bandwidth lost when the instruction window becomes full due to slow processing. A high fraction indicates insufficient instruction-level parallelism in the code, and that the Instruction Delivery component is inserting instructions into the instruction window faster than they are completed.\n\nTo improve performance, reduce memory delays and improve available instruction-level parallelism. For example, make data structure locality improvements, prefetch data from other cache lines, and unroll loops to create additional parallel computational sequences.",
+            "delivery": "Instruction Delivery Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Delivery component did not deliver instructions at an adequate rate for the Instruction Processing component.\n\nMore specifically, the Instruction Delivery component reads bytes from memory, decodes them into instructions, and delivers them as \u00b5ops into the Instruction Processing component's instruction window. This fraction represents lost bandwidth when the processing component has room in the instruction window, but new \u00b5ops are not available from the predicted instruction stream. A high fraction indicates a higher Instruction Processing bandwidth might be possible if the Instruction Delivery component delivers new instructions faster.\n\nTo improve performance, reduce instruction memory delays by improving the locality of hot functions, and inline, unroll, and straighten common code sequences to create longer streams of sequentially fetched instructions. For less common code, optimize for smaller code size to improve cache performance using `-Os` with C-based languages or `-Osize` for Swift."
+          }
+        },
+        "capture_scope": "Attached train window; requested time limit 3s, actual timestamps from exported metrics. Command launch offset is not guest ROI.",
+        "observed_main_thread_span_seconds": 3.34362775
+      },
+      {
+        "capture": {
+          "requested_offset_seconds": 100,
+          "capture_command_start_offset_seconds": 100.004458624986,
+          "returncode": 0,
+          "stdout": "Starting recording with the CPU Counters template. Attaching to: python3.13 (960). Time limit: 3.0 s\nCtrl-C to stop the recording\nReached specified time limit, ending recording...\nRecording completed. Saving output file...\nOutput file saved as: train-window-100.trace\n",
+          "stderr": "",
+          "trace": "target/host-performance-research/roofline/train-window-100.trace"
+        },
+        "trace_metadata": {
+          "start-date": "2026-12-04T14:56:24.265+08:00",
+          "end-date": "2026-12-04T14:56:27.852+08:00",
+          "duration": "3.586801",
+          "end-reason": "Time limit reached",
+          "instruments-version": "26.0 (17B54)",
+          "template-name": "CPU Counters",
+          "recording-mode": "Deferred",
+          "time-limit": "3 seconds"
+        },
+        "counters": {
+          "source": "target/host-performance-research/roofline/train-window-100-metrics.xml",
+          "sha256": "edaefa29381e703d27c13a05256cbca86b72aaeafe8ad548778f23323dd6775c",
+          "scope": "Main Thread over the exported trace interval; process or attached-window boundaries come from capture metadata. Not isolated machine.run. window-N keys are trace-relative 10-second buckets, not process-launch or guest ROI offsets.",
+          "aggregation": "Cycle-weighted mean of Apple MetricTableForThread fractions, separated by core type. Exclude any interval containing sentinel/missing values; do not renormalize fractions to sum to one.",
+          "groups": {
+            "Performance": {
+              "complete_intervals": 8207.0,
+              "excluded_intervals": 7.0,
+              "cycles": 12241842917.0,
+              "duration_ns": 3123866973.0,
+              "excluded_cycles": 154.0,
+              "delivery": 0.1653262465088556,
+              "discarded": 0.10267745460019234,
+              "processing": 0.09877651437702618,
+              "useful": 0.6269059011386634,
+              "first_timestamp_ns": 260156666.0,
+              "last_end_ns": 3586473125.0,
+              "fraction_sum": 0.9936861166247375
+            },
+            "Performance/window-0": {
+              "complete_intervals": 8207.0,
+              "excluded_intervals": 7.0,
+              "cycles": 12241842917.0,
+              "duration_ns": 3123866973.0,
+              "excluded_cycles": 154.0,
+              "delivery": 0.1653262465088556,
+              "discarded": 0.10267745460019234,
+              "processing": 0.09877651437702618,
+              "useful": 0.6269059011386634,
+              "first_timestamp_ns": 260156666.0,
+              "last_end_ns": 3586473125.0,
+              "fraction_sum": 0.9936861166247375
+            },
+            "Efficiency": {
+              "complete_intervals": 1412.0,
+              "excluded_intervals": 8.0,
+              "cycles": 267185853.0,
+              "duration_ns": 103665462.0,
+              "excluded_cycles": 184.0,
+              "delivery": 0.07512817554852826,
+              "discarded": 0.0627195050827572,
+              "processing": 0.20966074452740185,
+              "useful": 0.651190438841266,
+              "first_timestamp_ns": 260324750.0,
+              "last_end_ns": 3556612166.0,
+              "fraction_sum": 0.9986988639999533
+            },
+            "Efficiency/window-0": {
+              "complete_intervals": 1412.0,
+              "excluded_intervals": 8.0,
+              "cycles": 267185853.0,
+              "duration_ns": 103665462.0,
+              "excluded_cycles": 184.0,
+              "delivery": 0.07512817554852826,
+              "discarded": 0.0627195050827572,
+              "processing": 0.20966074452740185,
+              "useful": 0.651190438841266,
+              "first_timestamp_ns": 260324750.0,
+              "last_end_ns": 3556612166.0,
+              "fraction_sum": 0.9986988639999533
+            }
+          },
+          "metric_documentation": {
+            "delivery": "Instruction Delivery Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Delivery component did not deliver instructions at an adequate rate for the Instruction Processing component.\n\nMore specifically, the Instruction Delivery component reads bytes from memory, decodes them into instructions, and delivers them as \u00b5ops into the Instruction Processing component's instruction window. This fraction represents lost bandwidth when the processing component has room in the instruction window, but new \u00b5ops are not available from the predicted instruction stream. A high fraction indicates a higher Instruction Processing bandwidth might be possible if the Instruction Delivery component delivers new instructions faster.\n\nTo improve performance, reduce instruction memory delays by improving the locality of hot functions, and inline, unroll, and straighten common code sequences to create longer streams of sequentially fetched instructions. For less common code, optimize for smaller code size to improve cache performance using `-Os` with C-based languages or `-Osize` for Swift.",
+            "discarded": "Discarded Bottleneck\nThe fraction of sustainable instruction bandwidth wasted due to the effects of a branch misprediction or a pipeline restart.\n\nMore specifically, this fraction represents \u00b5op bandwidth wasted while processing down the wrong predicted path, as well as lost bandwidth required to recover from the misprediction. A high fraction indicates that the control flow or memory dependencies or both are difficult to predict and the CPU is throwing away a significant amount of predicted work.\n\nBecause the instruction window and overall speculative execution capability of the CPU tends to increase from family to family, the amount of discarded work due to similar misprediction rates may also increase.\n\nTo improve performance, focus on removing branches through conditional moves or altering data structures and decision trees for a more stable path through the code.",
+            "processing": "Instruction Processing Bottleneck\nThe fraction of instruction bandwidth lost because the Instruction Processing component is executing instructions at a rate lower than the sustainable bandwidth.\n\nMore specifically, this component maintains a forward-looking set of \u00b5ops, called the instruction window, that the CPU collects from along a predicted instruction path and executes those \u00b5ops as they become ready. This fraction represents \u00b5op bandwidth lost when the instruction window becomes full due to slow processing. A high fraction indicates insufficient instruction-level parallelism in the code, and that the Instruction Delivery component is inserting instructions into the instruction window faster than they are completed.\n\nTo improve performance, reduce memory delays and improve available instruction-level parallelism. For example, make data structure locality improvements, prefetch data from other cache lines, and unroll loops to create additional parallel computational sequences.",
+            "useful": "Useful\nThe fraction of sustainable instruction bandwidth that retired, meaning it was on the correct path through the code, and therefore contributed to forward progress of the application.\n\nMore specifically, this fraction directly relates to \u00b5ops per cycle (\u00b5PC) and largely to instructions per cycle (IPC). Rather than presenting the measured \u00b5PC directly, this category shows the measured \u00b5PC divided by the maximum \u00b5PC for the particular core in order to provide a fraction of achievable \u00b5PC. A high fraction indicates that the code is executing in the CPU at a high rate.\n\nTo improve performance, improve the efficiency of the algorithm or the instruction sequences you use to implement the algorithm."
+          }
+        },
+        "capture_scope": "Attached train window; requested time limit 3s, actual timestamps from exported metrics. Command launch offset is not guest ROI.",
+        "observed_main_thread_span_seconds": 3.326316459
+      }
+    ],
+    "interpretation": "Two short host-time windows of a separate complete train run. No full-train bottleneck average or confidence interval is inferred; target ran to completion after profiling detached."
   }
 }
