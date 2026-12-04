@@ -76,6 +76,52 @@ fn record(run: &RunResult, source: SourceId, id: u64) -> &Transaction {
 }
 
 #[test]
+fn stopped_transactions_and_boot_diagnostics_preserve_issue_order() {
+    for trace in [false, true] {
+        let ports = [usize::MAX - 1, 3];
+        let mut first = Probe {
+            actions: (0..24).rev().map(|id| read(100 + id, id, 0, 1)).collect(),
+            ..Probe::default()
+        };
+        let mut second = Probe {
+            actions: (0..24).rev().map(|id| read(100 + id, id, 0, 1)).collect(),
+            ..Probe::default()
+        };
+        let boot = gem5rs::boot_stats::BootStats::new(0, 0);
+        let mut system = System::new(ports.to_vec())
+            .unwrap()
+            .with_trace(trace)
+            .with_boot_stats(boot.clone());
+        system.add_source(ports[0], 0, &mut first).unwrap();
+        system.add_source(ports[1], 0, &mut second).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 2,
+                ticks: 200,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::EventLimit);
+        let expected: Vec<_> = ports
+            .into_iter()
+            .flat_map(|port| (0..24).rev().map(move |id| (port, id)))
+            .collect();
+        let actual: Vec<_> = run
+            .transactions
+            .iter()
+            .map(|tx| (tx.request.source, tx.request.id))
+            .collect();
+        assert_eq!(actual, expected);
+        let report = serde_json::to_value(boot.finish(run.tick, &run.layers)).unwrap();
+        let pending = report["in_flight"].as_array().unwrap();
+        assert_eq!(pending.len(), 16);
+        for (entry, (port, id)) in pending.iter().zip(expected) {
+            assert_eq!(entry["source"].as_u64(), Some(port as u64));
+            assert_eq!(entry["id"].as_u64(), Some(id));
+        }
+    }
+}
+
+#[test]
 fn untraced_delivery_transfers_the_targets_owned_response_buffer() {
     struct BufferedTarget(Option<Vec<u8>>);
 

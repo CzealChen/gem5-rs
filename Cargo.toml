@@ -12,6 +12,7 @@ python = ["dep:pyo3"]
 
 [dependencies]
 device_tree = "1.1.0"
+foldhash = "0.2"
 memchr = "2"
 object = { version = "0.38", default-features = false, features = ["read_core", "elf", "std", "unaligned"] }
 pyo3 = { version = "0.28.3", optional = true }

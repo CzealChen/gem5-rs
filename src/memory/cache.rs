@@ -1,6 +1,7 @@
 pub mod arrays;
 
 use super::{Fault, Operation, ResponseResult};
+use foldhash::HashMap;
 use std::collections::BTreeMap;
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -152,7 +153,7 @@ pub struct Cache {
     mshr_limit: usize,
     target_limit: usize,
     writeback_limit: usize,
-    accesses: BTreeMap<usize, (usize, Demand)>,
+    accesses: HashMap<usize, (usize, Demand)>,
     misses: BTreeMap<usize, Miss>,
     writebacks: BTreeMap<usize, Line>,
     pub(super) bypass: Option<usize>,
@@ -222,7 +223,7 @@ impl Cache {
             mshr_limit: 1,
             target_limit: 1,
             writeback_limit: 1,
-            accesses: BTreeMap::new(),
+            accesses: HashMap::default(),
             misses: BTreeMap::new(),
             writebacks: BTreeMap::new(),
             bypass: None,

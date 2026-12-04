@@ -1,6 +1,7 @@
 use super::*;
 use crate::clock::Tick;
 use crate::sim::Queue;
+use foldhash::HashMap;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 struct Lane {
@@ -140,7 +141,7 @@ pub struct System<'a> {
     sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
     interrupt_waiters: BTreeSet<SourceId>,
     routes: BTreeMap<u64, Mounted<'a>>,
-    transactions: BTreeMap<usize, Transaction>,
+    transactions: HashMap<usize, Transaction>,
     caches: BTreeMap<SourceId, PortCache>,
     cache_receivers: BTreeMap<usize, SourceId>,
     completed_transfers: Vec<Transaction>,
@@ -192,7 +193,7 @@ impl<'a> System<'a> {
             sources: BTreeMap::new(),
             interrupt_waiters: BTreeSet::new(),
             routes: BTreeMap::new(),
-            transactions: BTreeMap::new(),
+            transactions: HashMap::default(),
             caches: BTreeMap::new(),
             cache_receivers: BTreeMap::new(),
             completed_transfers: Vec::new(),
@@ -822,10 +823,12 @@ impl<'a> System<'a> {
             })
             .sum::<usize>();
         let outstanding = buffered + live_other + usize::from(self.instruction_sync.is_some());
+        let mut transactions: Vec<_> = self.transactions.into_iter().collect();
+        transactions.sort_unstable_by_key(|(id, _)| *id);
         if let Some(boot) = &self.boot
             && !matches!(stop, StopReason::Exit(0))
         {
-            boot.stopped_requests(self.transactions.values());
+            boot.stopped_requests(transactions.iter().map(|(_, transaction)| transaction));
         }
         Ok(RunResult {
             failure: self.failure,
@@ -854,7 +857,10 @@ impl<'a> System<'a> {
             tick,
             events,
             stats: self.stats,
-            transactions: self.transactions.into_values().collect(),
+            transactions: transactions
+                .into_iter()
+                .map(|(_, transaction)| transaction)
+                .collect(),
             cache_transfers: self.completed_transfers,
         })
     }
