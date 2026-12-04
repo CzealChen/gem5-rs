@@ -8,6 +8,7 @@ pub struct Queue<E> {
     phase: usize,
     next_sequence: u64,
     pending: BinaryHeap<Entry<E>>,
+    front: Option<Entry<E>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,6 +56,7 @@ impl<E> Queue<E> {
             phase: 0,
             next_sequence: 0,
             pending: BinaryHeap::new(),
+            front: None,
         }
     }
 
@@ -86,10 +88,20 @@ impl<E> Queue<E> {
         }
         let sequence = self.next_sequence;
         self.next_sequence = sequence.checked_add(1).ok_or("event sequence exhausted")?;
-        self.pending.push(Entry {
+        let entry = Entry {
             key: (at, phase, sequence),
             event,
-        });
+        };
+        let entry = match self.front.as_mut() {
+            Some(front) if entry.key < front.key => std::mem::replace(front, entry),
+            Some(_) => entry,
+            None if self.pending.peek().is_none_or(|next| entry.key < next.key) => {
+                self.front = Some(entry);
+                return Ok(());
+            }
+            None => entry,
+        };
+        self.pending.push(entry);
         Ok(())
     }
 
@@ -103,18 +115,21 @@ impl<E> Queue<E> {
     }
 
     pub fn pop(&mut self) -> Option<(Tick, E)> {
-        let entry = self.pending.pop()?;
+        let entry = self.front.take().or_else(|| self.pending.pop())?;
         self.now = entry.key.0;
         self.phase = entry.key.1;
         Some((self.now, entry.event))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.pending.is_empty()
+        self.front.is_none() && self.pending.is_empty()
     }
 
     pub(crate) fn next_tick(&self) -> Option<Tick> {
-        self.pending.peek().map(|entry| entry.key.0)
+        self.front
+            .as_ref()
+            .or_else(|| self.pending.peek())
+            .map(|entry| entry.key.0)
     }
 
     /// Dispatch up to `max_events` events through the inclusive tick `max_tick`.
@@ -127,8 +142,8 @@ impl<E> Queue<E> {
         mut dispatch: impl FnMut(&mut Self, Tick, E) -> Result<(), String>,
     ) -> Result<StopReason, String> {
         let mut remaining = max_events;
-        while let Some(next) = self.pending.peek() {
-            if next.key.0 > max_tick {
+        while let Some(next) = self.next_tick() {
+            if next > max_tick {
                 return Ok(StopReason::TickLimit);
             }
             if remaining == 0 {
