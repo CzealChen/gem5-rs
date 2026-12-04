@@ -2,6 +2,115 @@ use super::tests::drive;
 use super::*;
 
 #[test]
+fn partial_store_lookup_retries_count_each_waiting_edge_once() {
+    for cycles in [0, 1, 3, 12] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            1,
+            PipelineConfig {
+                store_capacity: 4,
+                store_lookup_cycles: cycles,
+                ..Default::default()
+            },
+        )
+        .with_access(ram_access(256..272));
+        let mut previous = 0;
+        let (cpu, _) = super::tests::drive_core(
+            cpu,
+            &[0x000100a3, 0x00013183, 0],
+            ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+            |_| 1,
+            |cpu| {
+                let current =
+                    cpu.cpu_counters(cpu.last_event)["pipeline.store_partial_wait_cycles"];
+                assert!(
+                    current - previous <= 1,
+                    "more than one sample at {}",
+                    cpu.last_event
+                );
+                previous = current;
+            },
+        );
+        assert_eq!(cpu.arch.registers[3], 99);
+        assert!(previous > 0);
+    }
+}
+
+#[test]
+fn store_lookup_latency_delays_forwarding_and_dependent_execution() {
+    for cycles in [0, 1, 3, 12] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            1,
+            PipelineConfig {
+                store_capacity: 4,
+                store_lookup_cycles: cycles,
+                ..Default::default()
+            },
+        )
+        .with_access(ram_access(256..272));
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[0x00213023, 0x00013183, 0x00118213, 0],
+            ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+            |_| 1,
+            |_| {},
+        );
+        assert_eq!(cpu.arch.registers[3], 256);
+        assert_eq!(cpu.arch.registers[4], 257);
+        assert_eq!(cpu.arch.commits[1].at, 6 + u64::from(cycles));
+        assert_eq!(cpu.arch.commits[2].at, 7 + u64::from(cycles));
+        assert!(
+            !requests
+                .iter()
+                .any(|(_, _, op)| matches!(op, Operation::Read { .. }))
+        );
+        let counts = cpu.cpu_counters(cpu.last_event);
+        assert_eq!(counts["pipeline.store_lookup_started"], 1);
+        assert_eq!(
+            counts["pipeline.store_lookup_wait_cycles"],
+            u64::from(cycles)
+        );
+        assert_eq!(counts["pipeline.load_dependency_wait"], u64::from(cycles));
+    }
+}
+
+#[test]
+fn nonoverlapping_load_waits_for_store_lookup_before_accessing_memory() {
+    for cycles in [0, 1, 3, 12] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            1,
+            PipelineConfig {
+                store_capacity: 4,
+                store_lookup_cycles: cycles,
+                ..Default::default()
+            },
+        )
+        .with_access(ram_access(256..272));
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[0x00213023, 0x00813183, 0],
+            ResponseResult::ReadData(99u64.to_le_bytes().to_vec()),
+            |_| 1,
+            |_| {},
+        );
+        let reads: Vec<_> = requests
+            .iter()
+            .filter(|(_, _, op)| matches!(op, Operation::Read { .. }))
+            .collect();
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].0, 4 + u64::from(cycles));
+        assert_eq!(reads[0].1, 264);
+        assert_eq!(cpu.arch.registers[3], 99);
+        assert_eq!(
+            cpu.cpu_counters(cpu.last_event)["pipeline.store_forwarded"],
+            0
+        );
+    }
+}
+
+#[test]
 fn configured_multiply_and_divide_occupy_execute_for_their_full_latency() {
     for (multiply, divide) in [(1, 1), (3, 9)] {
         let config = PipelineConfig {
@@ -359,7 +468,7 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
                 vec![SourceAction::Send {
                     at,
                     id: 0,
-                    address: 256,
+                    address: crate::address::PhysicalAddress(256),
                     operation: Operation::Read { size: 8 },
                 }]
             } else {
@@ -449,7 +558,8 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
                 result
                     .transactions
                     .iter()
-                    .any(|tx| tx.request.id == failure.id && tx.request.address == 256)
+                    .any(|tx| tx.request.id == failure.id
+                        && tx.request.address == crate::address::PhysicalAddress(256))
             );
         } else {
             assert!(result.failure.is_none());

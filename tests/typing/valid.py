@@ -125,7 +125,9 @@ def timer_assembly(elf: bytes, five_stage: bool) -> None:
             elf,
             Address(0x80010000),
             machine_mode=True,
-            pipeline=PipelineConfig(multiply_cycles=3, divide_cycles=16),
+            pipeline=PipelineConfig(
+                multiply_cycles=3, divide_cycles=16, store_lookup_cycles=2
+            ),
         )
         if five_stage
         else BlockingCore(elf, Address(0x80010000), machine_mode=True)

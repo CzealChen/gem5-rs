@@ -410,7 +410,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
         assert_eq!(transactions.len(), direct.transactions.len());
         for (actual, expected) in transactions.iter().zip(&direct.transactions) {
             assert_eq!(actual["id"], expected.request.id);
-            assert_eq!(actual["addr"], expected.request.address);
+            assert_eq!(actual["addr"], expected.request.address.0);
             assert_eq!(actual["accepted_at"], json!(expected.accepted_at));
             assert_eq!(actual["completed_at"], json!(expected.completed_at));
             assert_eq!(actual["delivered_at"], json!(expected.delivered_at));

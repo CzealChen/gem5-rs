@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Load {
     Read,
-    Forward(Vec<u8>),
+    Forward { data: Vec<u8>, pending: bool },
     Wait,
 }
 
@@ -54,16 +54,28 @@ impl Stores {
             })
     }
     pub fn load(&self, address: u64, size: usize, pending: Option<(u64, &[u8])>) -> Load {
-        let bytes: Vec<_> = (0..size)
-            .filter_map(|offset| self.byte(address + offset as u64, pending))
-            .collect();
-        if bytes.is_empty() {
-            Load::Read
-        } else if bytes.len() == size {
-            Load::Forward(bytes)
-        } else {
-            Load::Wait
+        let start = u128::from(address);
+        let end = start + size as u128;
+        for (store_address, data, pending) in pending.into_iter().map(|(a, d)| (a, d, true)).chain(
+            self.entries
+                .iter()
+                .rev()
+                .map(|store| (store.address, store.data.as_slice(), false)),
+        ) {
+            let store_start = u128::from(store_address);
+            let store_end = store_start + data.len() as u128;
+            if start < store_end && store_start < end {
+                if store_start <= start && end <= store_end {
+                    let offset = (start - store_start) as usize;
+                    return Load::Forward {
+                        data: data[offset..offset + size].to_vec(),
+                        pending,
+                    };
+                }
+                return Load::Wait;
+            }
         }
+        Load::Read
     }
 }
 
@@ -72,13 +84,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn youngest_bytes_forward_and_partial_overlap_waits_for_ack() {
+    fn youngest_partial_store_blocks_older_full_coverage() {
         let mut stores = Stores::default();
         stores.push(0, 8, vec![1, 2, 3, 4]);
         stores.push(0, 10, vec![9, 8]);
-        assert_eq!(stores.load(8, 4, None), Load::Forward(vec![1, 2, 9, 8]));
+        assert_eq!(stores.load(8, 4, None), Load::Wait);
         assert_eq!(stores.load(8, 8, None), Load::Wait);
         assert_eq!(stores.load(32, 8, None), Load::Read);
         assert_eq!(stores.byte(10, None), Some(9));
+    }
+
+    #[test]
+    fn separate_stores_cannot_merge_into_a_forwarded_load() {
+        let mut stores = Stores::default();
+        stores.push(0, 8, vec![1, 2]);
+        stores.push(0, 10, vec![3, 4]);
+        assert_eq!(stores.load(8, 4, None), Load::Wait);
+        assert_eq!(stores.load(8, 4, Some((9, &[5, 6]))), Load::Wait);
+    }
+
+    #[test]
+    fn youngest_complete_store_wins_over_older_partial_stores() {
+        let mut stores = Stores::default();
+        stores.push(0, 9, vec![1, 2]);
+        stores.push(0, 8, vec![3, 4, 5, 6]);
+        assert_eq!(
+            stores.load(9, 2, None),
+            Load::Forward {
+                data: vec![4, 5],
+                pending: false
+            }
+        );
+        assert_eq!(stores.load(8, 4, Some((9, &[7]))), Load::Wait);
+        assert_eq!(
+            stores.load(8, 4, Some((0, &[7]))),
+            Load::Forward {
+                data: vec![3, 4, 5, 6],
+                pending: false
+            }
+        );
     }
 }

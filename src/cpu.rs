@@ -1,4 +1,5 @@
-use crate::machine::{PhysicalAddress, Translation, TranslationRequest, VirtualAddress, Walk};
+use crate::address::{PhysicalAddress, VirtualAddress};
+use crate::machine::{Translation, TranslationRequest, Walk};
 use crate::memory::{Operation, ResponseResult, Source, SourceAction, SourceEvent};
 use crate::riscv::{self, Access, Pending, Step};
 
@@ -75,7 +76,7 @@ impl Requests {
         }
     }
 
-    fn send(&mut self, at: u64, address: u64, operation: Operation) -> SourceAction {
+    fn send(&mut self, at: u64, address: PhysicalAddress, operation: Operation) -> SourceAction {
         SourceAction::Send {
             at,
             id: self.allocate(),
@@ -99,7 +100,7 @@ impl Requests {
             Access::Read { size, .. } => Operation::Read { size: *size },
             Access::Write { data, .. } => Operation::Write { data: data.clone() },
         };
-        self.send(at, physical.0, operation)
+        self.send(at, physical, operation)
     }
 }
 
@@ -234,12 +235,12 @@ impl BlockingCore {
             Translation::Physical(address) => {
                 self.phase = Phase::Fetch(self.requests.next_id);
                 self.requests
-                    .send(at, address.0, Operation::Fetch { size: 4 })
+                    .send(at, address, Operation::Fetch { size: 4 })
             }
             Translation::Fault(fault) => self.latch_fetch(at, Err(isa_fault(fault, None))),
             Translation::Walk(walk, address, op) => {
                 self.phase = Phase::FetchWalk(self.requests.next_id, walk);
-                self.requests.send(at, address.0, op)
+                self.requests.send(at, address, op)
             }
             Translation::Busy | Translation::Stale => unreachable!("single blocking walk"),
         }
@@ -260,7 +261,7 @@ impl BlockingCore {
             }
             Translation::Walk(walk, address, op) => {
                 self.phase = Phase::DataWalk(self.requests.next_id, walk, pending);
-                Ok(self.requests.send(at, address.0, op))
+                Ok(self.requests.send(at, address, op))
             }
             Translation::Fault(fault) => Err(isa_fault(fault, None)),
             Translation::Busy | Translation::Stale => unreachable!("single blocking walk"),
@@ -614,7 +615,7 @@ mod tests {
             .map(|tx| {
                 (
                     tx.request.id,
-                    tx.request.address,
+                    tx.request.address.0,
                     &tx.request.operation,
                     tx.arrived_at,
                     tx.completed_at.unwrap(),

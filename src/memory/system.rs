@@ -1,4 +1,5 @@
 use super::*;
+use crate::clock::Tick;
 use crate::sim::Queue;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -61,7 +62,7 @@ struct Slot {
 
 /// A component owns its event state. Its next callback must advance simulation time.
 pub trait PrivateComponent {
-    fn on_wake(&mut self, at: crate::clock::Tick) -> Result<Option<NonZeroU64>, String>;
+    fn on_wake(&mut self, at: Tick) -> Result<Option<NonZeroU64>, String>;
 }
 
 mod cache_port;
@@ -214,7 +215,7 @@ impl<'a> System<'a> {
     }
 
     /// Response transit time across the board's shared router.
-    pub fn with_response_latency(mut self, latency: crate::clock::Tick) -> Self {
+    pub fn with_response_latency(mut self, latency: Tick) -> Self {
         self.response_latency = latency.0;
         self
     }
@@ -258,7 +259,7 @@ impl<'a> System<'a> {
     }
 
     fn grant_hop(&mut self, hop: usize) -> Result<(), String> {
-        let at = self.queue.now();
+        let at = self.queue.now().0;
         let grants =
             self.arbiters[hop].arbitrate(self.awakened.remove(&hop), |tx, retry, accepted| {
                 let record = self.transactions.get_mut(&tx).expect("live transaction");
@@ -288,7 +289,7 @@ impl<'a> System<'a> {
                 let output = stage
                     .links
                     .iter()
-                    .position(|link| link.range.contains(&record.request.address))
+                    .position(|link| link.range.contains(&record.request.address.0))
                     .unwrap_or(stage.links.len());
                 let bytes = record.request.operation.payload_bytes();
                 let payload = self.payloads.entry(tx).or_default();
@@ -302,7 +303,7 @@ impl<'a> System<'a> {
                 .checked_add(stage.forward)
                 .ok_or("interconnect forwarding tick overflow")?;
             self.queue.schedule_phase(
-                send_at,
+                Tick(send_at),
                 usize::from(ARBITRATE) + 2 * stage.depth + 1,
                 Event::Forward { hop, tx },
             )?;
@@ -312,19 +313,16 @@ impl<'a> System<'a> {
 
     fn forward(&mut self, hop: usize, tx: usize) -> Result<(), String> {
         let req = &self.transactions[&tx].request;
-        let next = super::access::AccessSpan::new(
-            super::access::Address(req.address),
-            req.operation.size(),
-        )
-        .and_then(|span| {
-            let link = self.network.hops[hop]
-                .links
-                .iter()
-                .find(|l| l.range.contains(&req.address))
-                .ok_or(Fault::Unmapped)?;
-            span.within(&link.range)?;
-            Ok(link.receiver)
-        });
+        let next =
+            super::access::AccessSpan::new(req.address, req.operation.size()).and_then(|span| {
+                let link = self.network.hops[hop]
+                    .links
+                    .iter()
+                    .find(|l| l.range.contains(&req.address.0))
+                    .ok_or(Fault::Unmapped)?;
+                span.within(&link.range)?;
+                Ok(link.receiver)
+            });
         let stats = &mut self.arbiters[hop].stats;
         stats.forward_ticks = stats
             .forward_ticks
@@ -353,7 +351,7 @@ impl<'a> System<'a> {
         }) = self.paths.get_mut(&tx).and_then(Vec::pop)
         {
             let stage = &self.network.hops[hop];
-            let mut start = self.queue.now();
+            let mut start = self.queue.now().0;
             if let Some(rate) = stage.bandwidth {
                 let bytes = match &self.transactions[&tx].result {
                     Some(ResponseResult::ReadData(data)) => data.len() as u64,
@@ -370,7 +368,7 @@ impl<'a> System<'a> {
                 .checked_add(stage.response)
                 .ok_or("response header overflow")?;
             self.queue.schedule(
-                at,
+                Tick(at),
                 RESPOND,
                 Event::Return {
                     hop,
@@ -381,7 +379,7 @@ impl<'a> System<'a> {
             )
         } else {
             self.paths.remove(&tx);
-            self.schedule_delivery(self.queue.now(), tx, exit)
+            self.schedule_delivery(self.queue.now().0, tx, exit)
         }
     }
 
@@ -398,7 +396,7 @@ impl<'a> System<'a> {
     pub fn add_component(
         &mut self,
         name: &str,
-        first: crate::clock::Tick,
+        first: Tick,
         component: impl PrivateComponent + 'a,
     ) -> Result<(), String> {
         if self.starts.contains_key(name) {
@@ -629,13 +627,14 @@ impl<'a> System<'a> {
             return Err(format!("request port for source {id} is unbound"));
         }
         for (_, (first, id)) in std::mem::take(&mut self.source_starts) {
-            self.queue.schedule(first, SOURCE, Event::Wake(id))?;
+            self.queue.schedule(Tick(first), SOURCE, Event::Wake(id))?;
         }
         for (_, (first, id)) in std::mem::take(&mut self.starts) {
-            self.queue.schedule(first, SOURCE, Event::Private(id))?;
+            self.queue
+                .schedule(Tick(first), SOURCE, Event::Private(id))?;
         }
         let mut events = 0;
-        let mut tick = self.queue.now();
+        let mut tick = self.queue.now().0;
         let mut measurement_end = None;
         let mut drain_start = 0;
         let mut measured_layers = None;
@@ -707,10 +706,15 @@ impl<'a> System<'a> {
                     .iter()
                     .filter_map(|id| Some((self.sources[id].next_interrupt_wake(tick)?, *id)))
                     .min()
-                && self.queue.next_tick().is_none_or(|next| deadline <= next)
+                && self
+                    .queue
+                    .next_tick()
+                    .map(|tick| tick.0)
+                    .is_none_or(|next| deadline <= next)
             {
                 self.interrupt_waiters.remove(&id);
-                self.queue.schedule(deadline, SOURCE, Event::Wake(id))?;
+                self.queue
+                    .schedule(Tick(deadline), SOURCE, Event::Wake(id))?;
             }
             if self.queue.is_empty() {
                 debug_assert!(self.live.values().all(BTreeMap::is_empty));
@@ -719,7 +723,7 @@ impl<'a> System<'a> {
             if events == limits.events {
                 break self.stopping.take().unwrap_or(StopReason::EventLimit);
             }
-            let (at, event) = self.queue.pop().unwrap();
+            let (Tick(at), event) = self.queue.pop().unwrap();
             if at > limits.ticks {
                 tick = limits.ticks;
                 break self.stopping.take().unwrap_or(StopReason::TickLimit);
@@ -755,9 +759,9 @@ impl<'a> System<'a> {
                 Event::Respond { tx, exit } => self.respond(tx, exit)?,
                 Event::Private(_) | Event::Wake(_) if self.stopping.is_some() => {}
                 Event::Private(id) => {
-                    if let Some(delay) = self.private[id].on_wake(crate::clock::Tick(at))? {
+                    if let Some(delay) = self.private[id].on_wake(Tick(at))? {
                         self.queue
-                            .schedule_after(delay.get(), SOURCE, Event::Private(id))?;
+                            .schedule_after(Tick(delay.get()), SOURCE, Event::Private(id))?;
                     }
                 }
                 Event::Wake(id) => self.notify(id, SourceEvent::Wake)?,
@@ -872,12 +876,12 @@ impl<'a> System<'a> {
     }
 
     fn slot(&self, request: &Request) -> Result<Slot, Fault> {
-        let base = self.route(request.address, request.operation.size())?;
+        let base = self.route(request.address.0, request.operation.size())?;
         self.target_slot(base, request)
     }
 
     fn target_slot(&self, base: u64, request: &Request) -> Result<Slot, Fault> {
-        let offset = (request.address - base) as usize;
+        let offset = (request.address.0 - base) as usize;
         let route = &self.routes[&base];
         if matches!(
             request.operation,
@@ -938,14 +942,14 @@ impl<'a> System<'a> {
             .sources
             .get_mut(&id)
             .unwrap()
-            .on_event(self.queue.now(), event);
+            .on_event(self.queue.now().0, event);
         if let Some(boot) = &self.boot
             && boot.pending()
         {
-            boot.capture(self.queue.now(), &self.snapshot(self.queue.now()));
+            boot.capture(self.queue.now().0, &self.snapshot(self.queue.now().0));
         }
         if let Some((begin, cpu)) = self.sources.get_mut(&id).unwrap().take_roi_boundary() {
-            let mut snapshot = self.snapshot(self.queue.now());
+            let mut snapshot = self.snapshot(self.queue.now().0);
             if !cpu.is_empty() {
                 snapshot.insert(format!("cpu/{}", self.cpu_name), cpu);
             }
@@ -1007,10 +1011,10 @@ impl<'a> System<'a> {
                     self.interrupt_waiters.insert(id);
                 }
                 SourceAction::WakeAt(at) => {
-                    if at < self.queue.now() || (at == self.queue.now() && !responding) {
+                    if at < self.queue.now().0 || (at == self.queue.now().0 && !responding) {
                         return Err("source wake must advance time".into());
                     }
-                    self.queue.schedule(at, SOURCE, Event::Wake(id))?;
+                    self.queue.schedule(Tick(at), SOURCE, Event::Wake(id))?;
                 }
                 SourceAction::WriteFailure {
                     id: request,
@@ -1046,7 +1050,7 @@ impl<'a> System<'a> {
         id: SourceId,
         at: u64,
         tx: u64,
-        address: u64,
+        address: PhysicalAddress,
         operation: Operation,
     ) -> Result<(), String> {
         let index = self.sources[&id].output(&operation);
@@ -1068,7 +1072,7 @@ impl<'a> System<'a> {
             },
             at,
         )?;
-        self.queue.schedule(at, SOURCE, Event::Arrival(tx))?;
+        self.queue.schedule(Tick(at), SOURCE, Event::Arrival(tx))?;
         Ok(())
     }
 
@@ -1143,7 +1147,7 @@ impl<'a> System<'a> {
         if record.accepted_at.is_some() {
             return Err("cannot withdraw an accepted request".into());
         }
-        record.withdrawn_at = Some(self.queue.now());
+        record.withdrawn_at = Some(self.queue.now().0);
         self.live.get_mut(&port).unwrap().remove(&id);
         self.ram_waiters.remove(&tx);
         for route in self.routes.values_mut() {
@@ -1176,9 +1180,11 @@ impl<'a> System<'a> {
         if !matches!(receiver, Receiver::Router(_))
             && let Some(delay) = self.payloads.remove(&tx).filter(|d| *d > 0)
         {
-            return self
-                .queue
-                .schedule_after(delay, ARBITRATE, Event::Receive { receiver, tx });
+            return self.queue.schedule_after(
+                Tick(delay),
+                ARBITRATE,
+                Event::Receive { receiver, tx },
+            );
         }
         let request = &self.transactions[&tx].request;
         match receiver {
@@ -1186,7 +1192,7 @@ impl<'a> System<'a> {
             Receiver::Cache(id) => self.start_cache(tx, id),
             Receiver::DirectRouter | Receiver::Target(_) => {
                 let slot = self
-                    .route(request.address, request.operation.size())
+                    .route(request.address.0, request.operation.size())
                     .and_then(|base| {
                         let connected = match receiver {
                             Receiver::Target(target) => target == base,
@@ -1221,7 +1227,7 @@ impl<'a> System<'a> {
                         .get_mut(&tx)
                         .expect("live transaction")
                         .attempts
-                        .push(self.queue.now());
+                        .push(self.queue.now().0);
                 }
                 self.accept(tx, Err(fault), 1)
             }
@@ -1233,19 +1239,19 @@ impl<'a> System<'a> {
     }
 
     fn schedule_arbitration(&mut self, slot: Slot) -> Result<(), String> {
-        let now = self.queue.now();
+        let now = self.queue.now().0;
         let lane = self.lane_mut(slot);
         if !lane.scheduled && !lane.pending.is_empty() {
             lane.scheduled = true;
             let at = now.max(lane.next_issue.ok_or("RAM issue tick overflow")?);
             self.queue
-                .schedule_phase(at, self.target_phase, Event::Arbitrate(slot))?;
+                .schedule_phase(Tick(at), self.target_phase, Event::Arbitrate(slot))?;
         }
         Ok(())
     }
 
     fn arbitrate(&mut self, slot: Slot) -> Result<(), String> {
-        let at = self.queue.now();
+        let at = self.queue.now().0;
         let route = self.routes.get_mut(&slot.base).unwrap();
         let lane = &mut route.lanes[slot.lane];
         lane.scheduled = false;
@@ -1340,7 +1346,7 @@ impl<'a> System<'a> {
                     .pop();
             }
             let request = &self.transactions[&tx].request;
-            let offset = (request.address - slot.base) as usize;
+            let offset = (request.address.0 - slot.base) as usize;
             let latency = self.routes[&slot.base]
                 .target
                 .service_latency(at, offset, request);
@@ -1362,12 +1368,12 @@ impl<'a> System<'a> {
 
     fn accept(&mut self, tx: usize, slot: Result<Slot, Fault>, latency: u64) -> Result<(), String> {
         self.payloads.remove(&tx);
-        let at = self.queue.now();
+        let at = self.queue.now().0;
         let complete_at = at
             .checked_add(latency)
             .ok_or_else(|| format!("completion tick overflow at {at}"))?;
         self.queue
-            .schedule(complete_at, COMPLETE, Event::Complete { tx, slot })?;
+            .schedule(Tick(complete_at), COMPLETE, Event::Complete { tx, slot })?;
         self.record_acceptance(tx, at);
         if self
             .network
@@ -1389,13 +1395,13 @@ impl<'a> System<'a> {
                 .ok_or("target service tick counter overflow")?;
             route
                 .target
-                .accepted(at, (request.address - slot.base) as usize, request);
+                .accepted(at, (request.address.0 - slot.base) as usize, request);
         }
         Ok(())
     }
 
     fn complete(&mut self, tx: usize, slot: Result<Slot, Fault>) -> Result<(), String> {
-        let at = self.queue.now();
+        let at = self.queue.now().0;
         let record = self.transactions.get_mut(&tx).expect("live transaction");
         let mut exit = None;
         let result = match slot {
@@ -1409,7 +1415,7 @@ impl<'a> System<'a> {
                     .checked_add(at - record.arrived_at)
                     .ok_or("target latency counter overflow")?;
                 route.lanes[slot.lane].occupied -= 1;
-                let offset = (record.request.address - slot.base) as usize;
+                let offset = (record.request.address.0 - slot.base) as usize;
                 match route.target.complete(at, offset, &record.request) {
                     TargetCompletion::Respond(result) => result,
                     TargetCompletion::Exit(_) if self.exit_latched => {
@@ -1436,7 +1442,7 @@ impl<'a> System<'a> {
             self.direct_response(at, tx, exit)?;
         } else {
             self.queue.schedule_after(
-                self.response_latency,
+                Tick(self.response_latency),
                 RESPOND,
                 Event::RouterResponse { tx, exit },
             )?;
@@ -1470,7 +1476,7 @@ impl<'a> System<'a> {
         if let Some(delay) = self.payloads.remove(&tx).filter(|d| *d > 0) {
             return self
                 .queue
-                .schedule_after(delay, RESPOND, Event::Deliver { tx, exit });
+                .schedule_after(Tick(delay), RESPOND, Event::Deliver { tx, exit });
         }
         let port = self.transactions[&tx].request.source;
         if self
@@ -1486,25 +1492,30 @@ impl<'a> System<'a> {
         let owner = self.owners.get(&port).copied().unwrap_or(port);
         let delivery = if let Some(clock) = self.clocks.get(&owner) {
             clock
-                .edge_at_or_after(crate::clock::Tick(at))
+                .edge_at_or_after(Tick(at))
                 .ok_or("response edge tick overflow")?
                 .0
         } else {
             at
         };
         self.queue
-            .schedule(delivery, RESPOND, Event::Respond { tx, exit })
+            .schedule(Tick(delivery), RESPOND, Event::Respond { tx, exit })
     }
 
     fn respond(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
         let record = self.transactions.get_mut(&tx).unwrap();
-        record.delivered_at = Some(self.queue.now());
+        record.delivered_at = Some(self.queue.now().0);
         record.delivery_order = Some(self.deliveries);
         self.deliveries += 1;
         let response = Response {
             source: record.request.source,
             id: record.request.id,
-            result: record.result.clone().unwrap(),
+            result: if self.trace {
+                record.result.clone()
+            } else {
+                record.result.take()
+            }
+            .expect("completed transaction has a response"),
         };
         let owner = self
             .owners
@@ -1525,7 +1536,7 @@ impl<'a> System<'a> {
             self.sources
                 .get_mut(&owner)
                 .unwrap()
-                .on_event(self.queue.now(), SourceEvent::Response(response));
+                .on_event(self.queue.now().0, SourceEvent::Response(response));
             self.stopping = Some(StopReason::Exit(code));
         } else {
             self.notify(owner, SourceEvent::Response(response))?;
@@ -1538,13 +1549,13 @@ impl<'a> System<'a> {
 }
 
 fn range_end(address: u64, size: usize) -> Result<u64, Fault> {
-    super::access::AccessSpan::new(super::access::Address(address), size).map(|span| span.last.0)
+    super::access::AccessSpan::new(PhysicalAddress(address), size).map(|span| span.last.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock::Tick;
+    use Tick;
     use std::cell::RefCell;
 
     struct Countdown<'a> {
@@ -1576,7 +1587,7 @@ mod tests {
                     .map(|id| SourceAction::Send {
                         at: 0,
                         id: id as u64,
-                        address: 0,
+                        address: crate::address::PhysicalAddress(0),
                         operation: Operation::Read { size: 1 },
                     })
                     .collect()

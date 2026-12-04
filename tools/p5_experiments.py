@@ -23,6 +23,9 @@ def main() -> None:
     parser.add_argument("--fetch-depth", type=int, default=4)
     parser.add_argument("--fetch-buffer-entries", type=int)
     parser.add_argument("--store-capacity", type=int, default=4)
+    parser.add_argument(
+        "--store-lookup-cycles", type=int, default=PipelineConfig().store_lookup_cycles
+    )
     parser.add_argument("--btb-entries", type=int, default=64)
     parser.add_argument("--return-stack-entries", type=int)
     parser.add_argument("--direction-entries", type=int)
@@ -51,6 +54,7 @@ def main() -> None:
     config = PipelineConfig(
         fetch_depth=args.fetch_depth,
         store_capacity=args.store_capacity,
+        store_lookup_cycles=args.store_lookup_cycles,
         btb_entries=args.btb_entries,
         lookup_cycles=args.lookup_cycles,
         suspend_idle=args.suspend_idle,

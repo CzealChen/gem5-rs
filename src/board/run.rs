@@ -63,7 +63,7 @@ impl memory::Source for Traffic {
                 .map(|op| memory::SourceAction::Send {
                     at: op.at,
                     id: op.id,
-                    address: op.address,
+                    address: crate::address::PhysicalAddress(op.address),
                     operation: op.operation,
                 })
                 .collect(),
@@ -439,7 +439,7 @@ fn encode(
             withdrawn_at: tx.withdrawn_at,
             id: tx.request.id,
             source: names[&tx.request.source],
-            addr: tx.request.address,
+            addr: tx.request.address.0,
             kind,
             size_bytes,
             state: tx.state(),

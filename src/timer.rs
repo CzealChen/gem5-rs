@@ -169,7 +169,7 @@ mod tests {
             source: 0,
             initiator: Some(0),
             id: 0,
-            address: 0,
+            address: crate::address::PhysicalAddress(0),
             operation,
         }
     }

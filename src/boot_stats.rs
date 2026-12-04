@@ -213,7 +213,7 @@ impl BootStats {
             .map(|r| InFlight {
                 source: r.request.source,
                 id: r.request.id,
-                address: r.request.address,
+                address: r.request.address.0,
                 state: r.state(),
             })
             .collect();

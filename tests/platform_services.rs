@@ -107,7 +107,7 @@ impl Source for Writes {
             .map(|(id, value)| SourceAction::Send {
                 at: 0,
                 id: id as u64,
-                address: 0x1000,
+                address: gem5rs::address::PhysicalAddress(0x1000),
                 operation: Operation::Write { data: vec![value] },
             })
             .collect()
@@ -260,7 +260,7 @@ fn console_rejects_read_fetch_wide_and_nonregister_accesses() {
                     source: 0,
                     initiator: Some(0),
                     id: 0,
-                    address: 4096 + offset as u64,
+                    address: gem5rs::address::PhysicalAddress(4096 + offset as u64),
                     operation
                 }
             ),

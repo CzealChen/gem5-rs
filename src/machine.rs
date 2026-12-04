@@ -2,8 +2,9 @@ use crate::riscv::{AccessKind, Commit, Fault, FaultReason};
 
 mod pmp;
 mod sv39;
+use crate::address::VirtualAddress;
 pub use sv39::Sv39Config;
-pub(crate) use sv39::{PhysicalAddress, Translation, TranslationRequest, VirtualAddress, Walk};
+pub(crate) use sv39::{Translation, TranslationRequest, Walk};
 #[cfg(test)]
 mod privilege_tests;
 #[cfg(test)]

@@ -14,7 +14,9 @@ MMIO 取指在设备副作用前拒绝；错误路径故障不触发架构异常
 
 ## 性能与扩展
 
-统计定义唯一入口为 [性能观测口径](pipeline_statistics.md)。静态资格查询不代表已模拟 TLB/PMP/PMA 的硬件延迟；当前不增加这些硬件模块。普通 load 的 FIFO 查询与全覆盖前递在 EX 内完成，部分覆盖等待写入完成后重试，不额外叠加查找周期。
+统计定义唯一入口为 [性能观测口径](pipeline_statistics.md)。静态访问资格与地址翻译独立，翻译实现见 [Sv39](../src/machine/sv39.rs)。
+
+Store 查询采用 [gem5 源码研究](research/gem5-store-forwarding.md) 的单条完整覆盖规则，实现见 [Stores](../src/cpu/pipeline/stores.rs)。`PipelineConfig.store_lookup_cycles` 指定额外 CPU 查询周期，默认值由 [Rust 配置](../src/cpu/pipeline.rs) 派生；容量不自动决定延迟。当前顺序核只允许一个查询在途，查询结果在发起时捕获，期间 store 排空不改变已捕获的数据。无重叠时也须等待查询完成才能发出内存请求；空 buffer 不查询。逐周期契约见 [流水线探针](../src/cpu/pipeline/performance_tests.rs)，真实 RAM 与挂起等价性见 [板级测试](../src/board/tests/access.rs)。
 
 未来投机 load 的副作用与排序属性归内存访问契约，指令失效和事务收尾归 LSU。读取转发资格不等于投机发出资格。当前保持顺序 EX，不实现越过未解决分支的 load。
 

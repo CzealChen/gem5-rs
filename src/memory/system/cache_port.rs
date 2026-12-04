@@ -105,7 +105,7 @@ impl System<'_> {
     }
 
     pub(super) fn start_cache(&mut self, tx: usize, receiver: SourceId) -> Result<(), String> {
-        let now = self.queue.now();
+        let now = self.queue.now().0;
         let record = self.transactions.get_mut(&tx).unwrap();
         let cache = self.caches.get_mut(&receiver).unwrap();
         if self.trace {
@@ -126,7 +126,7 @@ impl System<'_> {
         cache.lookup_order.push_back(tx);
         cache.model.stats.accepted += 1;
         let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
-            .contains(&record.request.address)
+            .contains(&record.request.address.0)
         {
             cache.tag_ready(now, false)?
         } else {
@@ -135,17 +135,17 @@ impl System<'_> {
         };
         self.record_acceptance(tx, now);
         self.queue
-            .schedule(at, COMPLETE, CacheEvent::Lookup(tx).into())
+            .schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())
     }
 
     fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
         let req = &self.transactions[&tx].request;
         let cache = self.caches.get_mut(&self.cache_receivers[&tx]).unwrap();
         let cfg = &cache.config;
-        let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&req.address);
+        let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&req.address.0);
         let coverage = cfg.start..cfg.start + cfg.size_bytes;
         let crosses = |end: u64| {
-            req.address < coverage.end
+            req.address.0 < coverage.end
                 && end >= coverage.start
                 && !(cached && coverage.contains(&end))
         };
@@ -155,21 +155,21 @@ impl System<'_> {
             .take_while(|&&older| older != tx)
             .any(|older| {
                 let previous = self.transactions[older].request.address;
-                !coverage.contains(&previous)
+                !coverage.contains(&previous.0)
                     || !cached
-                    || previous / cfg.line_bytes as u64 == req.address / cfg.line_bytes as u64
+                    || previous.0 / cfg.line_bytes as u64 == req.address.0 / cfg.line_bytes as u64
             });
         let action = if blocked_by_older {
             cache::Action::Blocked
-        } else if let Err(fault) = range_end(req.address, req.operation.size()) {
+        } else if let Err(fault) = range_end(req.address.0, req.operation.size()) {
             cache::Action::Respond(ResponseResult::Fault(fault))
-        } else if crosses(req.address + (req.operation.size() - 1) as u64) {
+        } else if crosses(req.address.0 + (req.operation.size() - 1) as u64) {
             cache::Action::Respond(ResponseResult::Fault(Fault::CrossesRoute))
         } else {
             cache.model.lookup_for(
                 tx,
                 req.initiator,
-                req.address,
+                req.address.0,
                 req.operation.clone(),
                 cached,
             )
@@ -198,7 +198,7 @@ impl System<'_> {
         let port = self.cache_receivers[&tx];
         match action {
             cache::Action::Access => {
-                let now = self.queue.now();
+                let now = self.queue.now().0;
                 let at = self.caches.get_mut(&port).unwrap().data_ready(now)?;
                 if at == now {
                     let action = self
@@ -210,7 +210,7 @@ impl System<'_> {
                     return self.cache_action(tx, action, 0, exit);
                 }
                 self.queue
-                    .schedule(at, COMPLETE, CacheEvent::Access(tx).into())
+                    .schedule(Tick(at), COMPLETE, CacheEvent::Access(tx).into())
             }
             cache::Action::Merged(leader) => {
                 let primary = &self.transactions[&leader].request;
@@ -234,7 +234,7 @@ impl System<'_> {
                 } else {
                     None
                 };
-                let now = self.queue.now();
+                let now = self.queue.now().0;
                 let ready = if cache.model.writing_back(tx) {
                     cache.data_ready(now)?
                 } else {
@@ -253,7 +253,7 @@ impl System<'_> {
                             source: port,
                             initiator,
                             id: child as u64,
-                            address,
+                            address: crate::address::PhysicalAddress(address),
                             operation,
                         },
                         arrived_at: now,
@@ -268,7 +268,7 @@ impl System<'_> {
                     },
                 );
                 self.queue
-                    .schedule(issue_at, SOURCE, CacheEvent::Issue(child).into())
+                    .schedule(Tick(issue_at), SOURCE, CacheEvent::Issue(child).into())
             }
             cache::Action::Respond(result) => {
                 self.transactions.get_mut(&tx).unwrap().result = Some(result);
@@ -277,14 +277,17 @@ impl System<'_> {
                     .response_latency
                     .checked_add(delay)
                     .ok_or("cache response time overflow")?;
-                self.queue
-                    .schedule_after(latency, RESPOND, CacheEvent::Response(tx, exit).into())
+                self.queue.schedule_after(
+                    Tick(latency),
+                    RESPOND,
+                    CacheEvent::Response(tx, exit).into(),
+                )
             }
         }
     }
 
     fn cache_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let now = self.queue.now();
+        let now = self.queue.now().0;
         let record = self.transactions.get_mut(&tx).unwrap();
         record.completed_at = Some(now);
         if self.paths.contains_key(&tx) {
@@ -295,7 +298,7 @@ impl System<'_> {
     }
 
     pub(super) fn release_cache(&mut self, port: SourceId) -> Result<(), String> {
-        let now = self.queue.now();
+        let now = self.queue.now().0;
         let cache = self.caches.get_mut(&port).unwrap();
         cache.model.stats.responses += 1;
         cache.active -= 1;
@@ -338,7 +341,7 @@ impl System<'_> {
                     component: cache.name.clone(),
                     source: demand.source,
                     id: demand.id,
-                    address: demand.address,
+                    address: demand.address.0,
                     writeback_address: error.writeback_address,
                     message: error.message,
                 });
@@ -370,10 +373,10 @@ impl System<'_> {
         let stalled = std::mem::take(&mut self.caches.get_mut(&port).unwrap().stalled);
         for tx in stalled {
             let cache = self.caches.get_mut(&port).unwrap();
-            let now = self.queue.now();
+            let now = self.queue.now().0;
             let address = self.transactions[&tx].request.address;
             let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
-                .contains(&address)
+                .contains(&address.0)
             {
                 cache.tag_ready(now, true)?
             } else {
@@ -381,7 +384,7 @@ impl System<'_> {
             };
             if at > now {
                 self.queue
-                    .schedule(at, COMPLETE, CacheEvent::Lookup(tx).into())?;
+                    .schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())?;
             } else {
                 self.cache_lookup(tx)?;
             }
@@ -409,19 +412,19 @@ impl System<'_> {
             );
         let ready = if install {
             cache
-                .data_ready(self.queue.now())?
+                .data_ready(self.queue.now().0)?
                 .checked_add(cache.config.install_latency)
                 .ok_or("cache install tick overflow")?
         } else {
-            self.queue.now()
+            self.queue.now().0
         };
-        self.transactions.get_mut(&tx).unwrap().delivered_at = Some(self.queue.now());
+        self.transactions.get_mut(&tx).unwrap().delivered_at = Some(self.queue.now().0);
         if let Some(receiver) = self.cache_receivers.remove(&tx) {
             self.release_cache(receiver)?;
         }
-        if ready > self.queue.now() {
+        if ready > self.queue.now().0 {
             self.queue.schedule(
-                ready,
+                Tick(ready),
                 COMPLETE,
                 CacheEvent::Install {
                     child: tx,

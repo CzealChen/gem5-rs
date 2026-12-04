@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal, NewType
 
+from . import _defaults
+
 Address = NewType("Address", int)
 Tick = NewType("Tick", int)
 
@@ -97,11 +99,11 @@ class DifftestConfig:
 
 @dataclass(frozen=True, slots=True)
 class Sv39Config:
-    instruction_entries: int = 32
-    data_entries: int = 32
-    instruction_lookup_cycles: int = 1
-    data_lookup_cycles: int = 1
-    walkers: int = 2
+    instruction_entries: int = _defaults.SV39_INSTRUCTION_ENTRIES
+    data_entries: int = _defaults.SV39_DATA_ENTRIES
+    instruction_lookup_cycles: int = _defaults.SV39_INSTRUCTION_LOOKUP_CYCLES
+    data_lookup_cycles: int = _defaults.SV39_DATA_LOOKUP_CYCLES
+    walkers: int = _defaults.SV39_WALKERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,17 +125,18 @@ class BlockingCore(_CoreConfig):
 
 @dataclass(frozen=True, slots=True)
 class PipelineConfig:
-    fetch_depth: int = 1
-    fetch_buffer_entries: int | None = None
-    btb_entries: int = 0
-    direction_entries: int = 0
-    return_stack_entries: int = 0
-    history_bits: int = 0
-    lookup_cycles: int = 0
-    store_capacity: int = 0
-    suspend_idle: bool = False
-    multiply_cycles: int = 3
-    divide_cycles: int = 16
+    fetch_depth: int = _defaults.PIPELINE_FETCH_DEPTH
+    fetch_buffer_entries: int | None = _defaults.PIPELINE_FETCH_BUFFER_ENTRIES
+    btb_entries: int = _defaults.PIPELINE_BTB_ENTRIES
+    direction_entries: int = _defaults.PIPELINE_DIRECTION_ENTRIES
+    return_stack_entries: int = _defaults.PIPELINE_RETURN_STACK_ENTRIES
+    history_bits: int = _defaults.PIPELINE_HISTORY_BITS
+    lookup_cycles: int = _defaults.PIPELINE_LOOKUP_CYCLES
+    store_capacity: int = _defaults.PIPELINE_STORE_CAPACITY
+    store_lookup_cycles: int = _defaults.PIPELINE_STORE_LOOKUP_CYCLES
+    suspend_idle: bool = _defaults.PIPELINE_SUSPEND_IDLE
+    multiply_cycles: int = _defaults.PIPELINE_MULTIPLY_CYCLES
+    divide_cycles: int = _defaults.PIPELINE_DIVIDE_CYCLES
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,6 +462,8 @@ class PipelineStatistics:
     store_full_cycles: int
     store_forwarded: int
     store_partial_wait_cycles: int
+    store_lookup_started: int
+    store_lookup_wait_cycles: int
     store_order_wait_cycles: int
     store_completion_ticks: Tick
     store_completion: CycleHistogram

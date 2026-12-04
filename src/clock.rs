@@ -4,6 +4,12 @@ use std::num::NonZeroU64;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Tick(pub u64);
 
+impl std::fmt::Display for Tick {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CpuClock {
     period: NonZeroU64,

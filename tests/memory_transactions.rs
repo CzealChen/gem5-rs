@@ -48,7 +48,7 @@ fn send(at: u64, id: u64, address: u64, operation: Operation) -> SourceAction {
     SourceAction::Send {
         at,
         id,
-        address,
+        address: gem5rs::address::PhysicalAddress(address),
         operation,
     }
 }
@@ -73,6 +73,54 @@ fn record(run: &RunResult, source: SourceId, id: u64) -> &Transaction {
         .iter()
         .find(|tx| tx.request.source == source && tx.request.id == id)
         .unwrap()
+}
+
+#[test]
+fn untraced_delivery_transfers_the_targets_owned_response_buffer() {
+    struct BufferedTarget(Option<Vec<u8>>);
+
+    impl MemoryTarget for BufferedTarget {
+        fn select_lane(&self, _: usize, _: &Request) -> Result<usize, Fault> {
+            Ok(0)
+        }
+
+        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+            NonZeroU64::new(7).unwrap()
+        }
+
+        fn complete(&mut self, _: u64, _: usize, _: &Request) -> TargetCompletion {
+            TargetCompletion::Respond(ResponseResult::ReadData(self.0.take().unwrap()))
+        }
+    }
+
+    for trace in [false, true] {
+        let data = vec![0xa5; 4096];
+        let allocation = data.as_ptr();
+        let mut source = Probe {
+            actions: vec![read(0, 0, 0, data.len())],
+            ..Probe::default()
+        };
+        let mut system = System::new(vec![0]).unwrap().with_trace(trace);
+        system
+            .add_target(0, data.len(), &[1], BufferedTarget(Some(data)))
+            .unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        let run = system.run(LIMITS).unwrap();
+        let [(at, _, _, ResponseResult::ReadData(received))] = source.received.as_slice() else {
+            panic!("expected one read response");
+        };
+        assert_eq!(*at, 7);
+        assert_eq!(received.as_slice(), &[0xa5; 4096]);
+        if trace {
+            assert_eq!(
+                record(&run, 0, 0).result,
+                Some(ResponseResult::ReadData(received.clone()))
+            );
+        } else {
+            assert_eq!(received.as_ptr(), allocation);
+            assert!(run.transactions.is_empty());
+        }
+    }
 }
 
 #[test]
@@ -707,7 +755,10 @@ fn dependent_ram_reads_follow_response_data_and_service_latency() {
     machine.add_source(0, 0, Chase).unwrap();
     let run = machine.run(LIMITS).unwrap();
     for (i, tx) in run.transactions.iter().enumerate() {
-        assert_eq!(tx.request.address, 2 * i as u64);
+        assert_eq!(
+            tx.request.address,
+            gem5rs::address::PhysicalAddress(2 * i as u64)
+        );
         assert_eq!(tx.accepted_at, Some(10 * i as u64));
         assert_eq!(tx.completed_at, Some(10 * (i as u64 + 1)));
     }

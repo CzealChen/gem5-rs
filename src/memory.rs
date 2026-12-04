@@ -7,6 +7,7 @@ pub use atomic::{AtomicKind, AtomicWidth};
 pub mod bandwidth;
 pub mod cache;
 pub(crate) mod fabric;
+use crate::address::PhysicalAddress;
 pub use fabric::InterconnectStats;
 use std::num::NonZeroU64;
 
@@ -67,7 +68,7 @@ pub struct Request {
     pub source: SourceId,
     pub initiator: Option<SourceId>,
     pub id: u64,
-    pub address: u64,
+    pub address: PhysicalAddress,
     pub operation: Operation,
 }
 
@@ -115,7 +116,7 @@ pub enum SourceAction {
     Send {
         at: u64,
         id: u64,
-        address: u64,
+        address: PhysicalAddress,
         operation: Operation,
     },
     WakeAt(u64),
@@ -403,6 +404,7 @@ impl MemoryTarget for Ram {
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         if !request
             .address
+            .0
             .is_multiple_of(request.operation.size() as u64)
         {
             return Err(Fault::Misaligned);
@@ -418,7 +420,12 @@ impl MemoryTarget for Ram {
         let area = &mut self.bytes[offset..offset + request.operation.size()];
         TargetCompletion::Respond(
             self.domain
-                .access(request.initiator, request.address, &request.operation, area)
+                .access(
+                    request.initiator,
+                    request.address.0,
+                    &request.operation,
+                    area,
+                )
                 .0,
         )
     }

@@ -1,5 +1,13 @@
 # P2 M0 时序与事务契约
 
+## 接口与校验入口
+
+- 领域类型：[时间](../src/clock.rs)、[虚拟与物理地址](../src/address.rs)。
+- 数据所有权验证：[真实事务交付](../tests/memory_transactions.rs)。
+- 执行接口：[事件队列](../src/sim.rs)、[内存事务](../src/memory.rs)。
+- 绑定验证：[Python 线程推进](../tests/e2e/concurrency.py)、[跨语言默认配置](../tests/e2e/configuration_defaults.py)。
+- Python 配置默认值由 [Rust 默认配置导出](../src/native.rs)生成；安装当前原生包后运行 `python tools/config_defaults.py python/gem5rs/_defaults.py`，使用 `--check` 校验生成物。[检查入口](../tools/check-mvp.sh)同时核验安装包和生成物。
+
 本记录约束新模型。现有阻塞核和内存路径的可执行参考分别在
 tests/e2e/bare_metal.py::check_timing 和 tests/e2e/traffic.py::check_traffic。
 参考实现包含 c7fbb74 引入的机器态 CSR、trap 比较和外部 MTIP 注入。

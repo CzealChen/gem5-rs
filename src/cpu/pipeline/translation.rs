@@ -71,7 +71,7 @@ impl FiveStageCore {
             Translation::Physical(pa) => actions.push(SourceAction::Send {
                 at,
                 id: token,
-                address: pa.0,
+                address: pa,
                 operation: Operation::Fetch { size: 4 },
             }),
             Translation::Fault(fault) => {
@@ -82,7 +82,7 @@ impl FiveStageCore {
                 self.fetch_translations
                     .walks
                     .insert(self.requests.next_id, (token, walk));
-                actions.push(self.requests.send(at, pa.0, op));
+                actions.push(self.requests.send(at, pa, op));
             }
             Translation::Busy => return false,
             Translation::Stale => {
@@ -118,7 +118,7 @@ impl FiveStageCore {
             Translation::Physical(pa) => self.issue_memory(at, pending, pa, actions),
             Translation::Walk(walk, pa, op) => {
                 let id = self.requests.next_id;
-                actions.push(self.requests.send(at, pa.0, op));
+                actions.push(self.requests.send(at, pa, op));
                 Mem::Walk(id, walk, pending)
             }
             Translation::Fault(fault) => Mem::Ready(ResultSlot::Fault(isa_fault(fault, None))),

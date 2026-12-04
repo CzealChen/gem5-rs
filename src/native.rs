@@ -33,9 +33,11 @@ impl Configuration {
         trace: bool,
         drain_events: u64,
     ) -> PyResult<String> {
-        self.0
-            .run_with_drain_budget(events, ticks, trace, drain_events)
-            .map_err(|e| chain(py, &e, SimulationError::new_err))
+        py.detach(|| {
+            self.0
+                .run_with_drain_budget(events, ticks, trace, drain_events)
+        })
+        .map_err(|e| chain(py, &e, SimulationError::new_err))
     }
 }
 
@@ -52,6 +54,15 @@ fn p6_boot(py: Python<'_>, config: &str) -> PyResult<String> {
         .map_err(|e| chain(py, e.as_ref(), SimulationError::new_err))
 }
 
+#[pyfunction]
+fn configuration_defaults() -> String {
+    serde_json::json!({
+        "pipeline": crate::cpu::PipelineConfig::default(),
+        "sv39": crate::machine::Sv39Config::default(),
+    })
+    .to_string()
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add(
@@ -62,5 +73,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Configuration>()?;
     module.add_function(wrap_pyfunction!(build, module)?)?;
     module.add_function(wrap_pyfunction!(p6_boot, module)?)?;
+    module.add_function(wrap_pyfunction!(configuration_defaults, module)?)?;
     Ok(())
 }

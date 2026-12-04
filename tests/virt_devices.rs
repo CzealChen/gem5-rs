@@ -194,7 +194,7 @@ fn access(target: &mut impl MemoryTarget, at: u64, offset: usize, op: Operation)
         source: 0,
         initiator: Some(0),
         id: 1,
-        address: offset as u64,
+        address: gem5rs::address::PhysicalAddress(offset as u64),
         operation: op,
     };
     assert_eq!(target.select_lane(offset, &request), Ok(0));

@@ -31,7 +31,7 @@ impl Source for Doorbell {
             .map(|at| SourceAction::Send {
                 at,
                 id: 0,
-                address: 0x10000,
+                address: crate::address::PhysicalAddress(0x10000),
                 operation: Operation::Write {
                     data: 1u32.to_le_bytes().to_vec(),
                 },

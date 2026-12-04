@@ -1,6 +1,69 @@
 use super::*;
 
 #[test]
+fn store_lookup_observes_real_ram_and_keeps_captured_data_after_drain() {
+    for partial in [false, true] {
+        let mut words = vec![0x30000093, 0x02a00193, 0x0030a023];
+        if partial {
+            words.extend([0x00700313, 0x006080a3]);
+        }
+        words.extend([0x0000a203, 0x20000293, 0x0042b023]);
+        let mut baseline_load = None;
+        for cycles in [0, 1, 4, 40] {
+            for capacity in [1, 4, 32] {
+                for suspend in [false, true] {
+                    let board = graph(
+                        vec![
+                            json!({"kind":"core","name":"cpu","elf":rv64_elf(&words),"stack_pointer":0x180,"cycle":2,"five_stage":true,
+                                "pipeline_config":{"store_capacity":capacity,"store_lookup_cycles":cycles,"fetch_depth":4,"suspend_idle":suspend}}),
+                            json!({"kind":"interconnect","name":"bus","inputs":2,"ranges":[{"start":0x100,"size_bytes":128},{"start":0x300,"size_bytes":64},{"start":0x200,"size_bytes":8}],"priority":[0,1]}),
+                            json!({"kind":"fixed_ram","name":"code","size_bytes":128,"latency":1,"capacity":2}),
+                            json!({"kind":"fixed_ram","name":"data","size_bytes":64,"latency":60,"capacity":1}),
+                            json!({"kind":"exit","name":"shutdown","addr":0x200,"width_bytes":8}),
+                        ],
+                        vec![
+                            edge(0, 0, 1, 0),
+                            edge(0, 1, 1, 1),
+                            edge(1, 0, 2, 0),
+                            edge(1, 1, 3, 0),
+                            edge(1, 2, 4, 0),
+                        ],
+                    );
+                    let result = run_board(&board, 10000);
+                    assert_eq!(result["stop_reason"], "exit", "{result}");
+                    assert_eq!(result["exit_code"], if partial { 1834 } else { 42 });
+                    assert_eq!(result["drain_complete"], true);
+                    let counts = &result["layers"]["cpu/cpu"];
+                    assert_eq!(
+                        counts["pipeline.store_lookup_wait_cycles"]
+                            .as_u64()
+                            .unwrap(),
+                        counts["pipeline.store_lookup_started"].as_u64().unwrap() * cycles
+                    );
+                    if partial {
+                        assert!(
+                            counts["pipeline.store_partial_wait_cycles"]
+                                .as_u64()
+                                .unwrap()
+                                > 0
+                        );
+                        assert_eq!(counts["pipeline.store_forwarded"], 0);
+                    } else {
+                        assert_eq!(counts["pipeline.store_lookup_started"], 1);
+                        assert_eq!(counts["pipeline.store_lookup_wait_cycles"], cycles);
+                        assert_eq!(counts["pipeline.store_forwarded"], 1);
+                        let load = result["commits"].as_array().unwrap()[3]["at"]
+                            .as_u64()
+                            .unwrap();
+                        assert_eq!(load, *baseline_load.get_or_insert(load) + 2 * cycles);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn unreachable_data_ram_faults_before_store_retirement() {
     for (five_stage, capacity, suspend) in [
         (false, 0, false),

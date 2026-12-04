@@ -620,7 +620,7 @@ mod transport_tests {
                     .map(|(i, (address, operation))| SourceAction::Send {
                         at,
                         id: i as u64,
-                        address,
+                        address: crate::address::PhysicalAddress(address),
                         operation,
                     })
                     .collect(),
@@ -801,7 +801,7 @@ mod transport_tests {
         let send = |at, id, address, operation| SourceAction::Send {
             at,
             id,
-            address,
+            address: crate::address::PhysicalAddress(address),
             operation,
         };
         system
@@ -1000,7 +1000,10 @@ mod transport_tests {
             if budget == 0 {
                 assert_eq!(run.transactions.len(), 2);
                 assert_eq!(run.transactions[1].parent_id, Some(0));
-                assert_eq!(run.transactions[1].request.address, 0);
+                assert_eq!(
+                    run.transactions[1].request.address,
+                    crate::address::PhysicalAddress(0)
+                );
             }
         }
     }

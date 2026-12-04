@@ -18,6 +18,7 @@ pub(crate) struct PipelineConfig {
     pub fetch_buffer_entries: Option<std::num::NonZeroUsize>,
     pub suspend_idle: bool,
     pub store_capacity: usize,
+    pub store_lookup_cycles: u32,
     pub btb_entries: usize,
     pub direction_entries: usize,
     pub return_stack_entries: usize,
@@ -36,6 +37,7 @@ impl Default for PipelineConfig {
             return_stack_entries: 0,
             history_bits: 0,
             store_capacity: 0,
+            store_lookup_cycles: 0,
             suspend_idle: false,
             lookup_cycles: 0,
             multiply_cycles: std::num::NonZeroU32::new(3).unwrap(),
@@ -126,10 +128,19 @@ enum ResultSlot {
     Service(u64, crate::m5::Operation),
     Fault(Fault),
 }
+
+struct StoreLookup {
+    pending: Pending,
+    physical: PhysicalAddress,
+    ready: u64,
+    result: stores::Load,
+}
+
 enum Mem {
     Synchronizing(u64, riscv::Commit),
     Deferred(Pending, PhysicalAddress),
     Lookup(Pending, u64),
+    StoreLookup(StoreLookup),
     Walk(u64, Walk, Pending),
     Ready(ResultSlot),
     Waiting(u64, Pending, PhysicalAddress, u64),
@@ -474,8 +485,8 @@ impl FiveStageCore {
     ) -> Mem {
         let address = physical.0;
         let (_, size, _) = pending.location();
-        use crate::memory::access::{AccessSpan, Address, ReadPolicy, WritePolicy};
-        let policy = AccessSpan::new(Address(address), size)
+        use crate::memory::access::{AccessSpan, ReadPolicy, WritePolicy};
+        let policy = AccessSpan::new(physical, size)
             .map(|span| self.access.policy(span))
             .unwrap_or_default();
         if self.config.store_capacity != 0
@@ -498,35 +509,76 @@ impl FiveStageCore {
                 self.metrics.add(metrics::Counter::StoreOrderWait, 1);
                 return Mem::Deferred(pending, physical);
             }
-            match self.stores.load(address, size, retiring) {
-                stores::Load::Wait => {
-                    self.metrics.add(metrics::Counter::StorePartialWait, 1);
-                    return Mem::Deferred(pending, physical);
-                }
-                stores::Load::Forward(bytes) => {
-                    self.metrics.add(
-                        metrics::Counter::StorePendingForwarded,
-                        u64::from(retiring.is_some_and(|(start, data)| {
-                            address < start + data.len() as u64 && start < address + size as u64
-                        })),
-                    );
-                    self.metrics.store_forwarded();
-                    let effect = self.arch.memory_effect(
-                        &pending,
-                        physical,
-                        &ResponseResult::ReadData(bytes.clone()),
-                    );
-                    let c = pending
-                        .complete(riscv::Response::ReadData(&bytes))
-                        .expect("complete forwarded load");
-                    return Mem::Ready(ResultSlot::Plain(c, effect, ValueKind::Load, None));
-                }
-                stores::Load::Read => (),
+            let Some(ready) = u64::from(self.config.store_lookup_cycles)
+                .checked_mul(self.cycle)
+                .and_then(|ticks| at.checked_add(ticks))
+            else {
+                return Mem::Ready(ResultSlot::Fault(Fault {
+                    reason: "store lookup tick overflow".into(),
+                    pc: pending.pc(),
+                    addr: Some(address),
+                    architectural: None,
+                }));
+            };
+            self.metrics.add(metrics::Counter::StoreLookupStarted, 1);
+            let lookup = StoreLookup {
+                result: self.stores.load(address, size, retiring),
+                pending,
+                physical,
+                ready,
+            };
+            if ready == at {
+                return self.finish_store_lookup(at, lookup, actions);
             }
+            if matches!(lookup.result, stores::Load::Wait) {
+                self.metrics.add(metrics::Counter::StorePartialWait, 1);
+            }
+            return Mem::StoreLookup(lookup);
         }
         let id = self.requests.next_id;
         actions.push(self.requests.send_data(at, physical, &pending));
         Mem::Waiting(id, pending, physical, at)
+    }
+
+    fn finish_store_lookup(
+        &mut self,
+        at: u64,
+        lookup: StoreLookup,
+        actions: &mut Vec<SourceAction>,
+    ) -> Mem {
+        let StoreLookup {
+            pending,
+            physical,
+            result,
+            ..
+        } = lookup;
+        match result {
+            stores::Load::Wait => {
+                self.metrics.add(metrics::Counter::StorePartialWait, 1);
+                Mem::Deferred(pending, physical)
+            }
+            stores::Load::Forward {
+                data,
+                pending: from_pending,
+            } => {
+                self.metrics.add(
+                    metrics::Counter::StorePendingForwarded,
+                    u64::from(from_pending),
+                );
+                self.metrics.store_forwarded();
+                let response = ResponseResult::ReadData(data);
+                let effect = self.arch.memory_effect(&pending, physical, &response);
+                let commit = pending
+                    .complete(isa_response(&response).0)
+                    .expect("complete forwarded load");
+                Mem::Ready(ResultSlot::Plain(commit, effect, ValueKind::Load, None))
+            }
+            stores::Load::Read => {
+                let id = self.requests.next_id;
+                actions.push(self.requests.send_data(at, physical, &pending));
+                Mem::Waiting(id, pending, physical, at)
+            }
+        }
     }
 
     fn depends_on(&self, destination: Option<usize>) -> bool {
@@ -550,11 +602,11 @@ impl FiveStageCore {
             false,
             matches!(
                 self.memory,
-                Some(Mem::Waiting(..) | Mem::Lookup(..) | Mem::Walk(..))
+                Some(Mem::Waiting(..) | Mem::Lookup(..) | Mem::Walk(..) | Mem::StoreLookup(_))
             ),
             false,
         ];
-        let dependency = matches!(&self.memory, Some(Mem::Waiting(_,p, ..)) if self.depends_on(p.load_destination()));
+        let dependency = matches!(&self.memory, Some(Mem::Waiting(_, p, ..) | Mem::StoreLookup(StoreLookup { pending: p, .. })) if self.depends_on(p.load_destination()));
         IdleSpan {
             valid,
             waiting,
@@ -638,19 +690,32 @@ impl FiveStageCore {
         if let Some(write) = self.drain_store(at) {
             actions.push(write);
         }
-        if matches!(self.memory, Some(Mem::Deferred(..) | Mem::Lookup(..))) {
-            self.memory = Some(match self.memory.take().unwrap() {
-                Mem::Deferred(p, pa) => self.issue_memory(at, p, pa, actions),
-                Mem::Lookup(p, ready) => self.translate_data(at, p, ready, actions),
-                _ => unreachable!(),
-            });
-        }
-        if self.wb.is_none()
-            && matches!(self.memory, Some(Mem::Ready(_)))
-            && let Some(Mem::Ready(result)) = self.memory.take()
-        {
-            self.metrics.advanced[3] = true;
-            self.wb = Some(result);
+        match self.memory.take() {
+            Some(Mem::StoreLookup(lookup)) => {
+                self.metrics.add(metrics::Counter::StoreLookupWait, 1);
+                self.memory = Some(if at >= lookup.ready {
+                    self.finish_store_lookup(at, lookup, actions)
+                } else {
+                    if matches!(lookup.result, stores::Load::Wait) {
+                        self.metrics.add(metrics::Counter::StorePartialWait, 1);
+                    }
+                    Mem::StoreLookup(lookup)
+                });
+            }
+            memory => {
+                self.memory = match memory {
+                    Some(Mem::Deferred(p, pa)) => Some(self.issue_memory(at, p, pa, actions)),
+                    Some(Mem::Lookup(p, ready)) => Some(self.translate_data(at, p, ready, actions)),
+                    other => other,
+                };
+                if self.wb.is_none()
+                    && matches!(self.memory, Some(Mem::Ready(_)))
+                    && let Some(Mem::Ready(result)) = self.memory.take()
+                {
+                    self.metrics.advanced[3] = true;
+                    self.wb = Some(result);
+                }
+            }
         }
         if self.memory.is_none() {
             let serialized = matches!(
@@ -760,7 +825,10 @@ impl FiveStageCore {
             self.start_fetch(at, pc, prediction, actions);
         }
         self.advance_fetch_lookups(at, actions);
-        self.stall = if let Some(Mem::Waiting(_, pending, ..)) = &self.memory {
+        self.stall = if let Some(
+            Mem::Waiting(_, pending, ..) | Mem::StoreLookup(StoreLookup { pending, .. }),
+        ) = &self.memory
+        {
             if self.depends_on(pending.load_destination()) {
                 Stall::LoadUse
             } else {
@@ -882,10 +950,11 @@ impl Source for FiveStageCore {
         }
         let store = self.stores.front()?.clone();
         self.stores.inflight = Some(self.requests.next_id);
-        Some(
-            self.requests
-                .send(at, store.address, Operation::Write { data: store.data }),
-        )
+        Some(self.requests.send(
+            at,
+            PhysicalAddress(store.address),
+            Operation::Write { data: store.data },
+        ))
     }
 
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
@@ -1033,9 +1102,9 @@ mod tests {
                     } => {
                         let (delay, result) = match operation {
                             Operation::Fetch { .. } => (
-                                latency(address),
+                                latency(address.0),
                                 words
-                                    .get((address / 4) as usize)
+                                    .get((address.0 / 4) as usize)
                                     .map_or(ResponseResult::Fault(TargetFault::Unmapped), |word| {
                                         ResponseResult::ReadData(word.to_le_bytes().to_vec())
                                     }),
@@ -1043,7 +1112,7 @@ mod tests {
                             Operation::Write { .. } => (7, ResponseResult::WriteAck),
                             _ => (7, data.clone()),
                         };
-                        requests.push((at, address, operation));
+                        requests.push((at, address.0, operation));
                         deliveries.entry(at + delay).or_default().push(Response {
                             source: 0,
                             id,
@@ -1215,7 +1284,7 @@ mod tests {
             a,
             SourceAction::Send {
                 id: 2,
-                address: 0,
+                address: PhysicalAddress(0),
                 ..
             }
         )));

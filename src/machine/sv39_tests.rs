@@ -1,4 +1,5 @@
 use super::*;
+use crate::address::PhysicalAddress;
 use crate::memory::{Operation, ResponseResult};
 
 fn configured() -> Machine {

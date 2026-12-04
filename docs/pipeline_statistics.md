@@ -11,7 +11,7 @@
 | valid | 边沿推进前该级有指令或在途工作 |
 | idle | 推进前无工作，即使该边沿后来接入新工作仍记 idle |
 | advanced | 边沿开始时的工作成功交给下一级；WB 为成功提交 |
-| waiting | IF 队首尚未就绪且有取指请求在途，或 MEM 等待数据响应；仅当工作未推进/冲刷时计入 |
+| waiting | IF 队首尚未就绪且有取指请求在途，或 MEM 等待数据响应、地址翻译或 store 查询；仅当工作未推进/冲刷时计入 |
 | blocked | 有工作但既未推进/冲刷，也非本级响应等待；包括下游占用、服务序列化与预算边界阻塞 |
 | flushed | 缓冲中的指令被重定向丢弃，或终止边沿未推进的工作被结束 |
 
@@ -36,7 +36,7 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 
 消费者区分 ALU rs1/rs2、load 地址、store 地址/数据、条件分支 rs1/rs2 和 JALR 目标。MEM 结果优先于 WB 的同名目的寄存器；x0 不产生前递，在 EX 判为故障的指令不记录成功的操作数消费；稍后收到访存故障的请求仍保留已经发生的消费计数。
 
-`load_dependency_wait` 是边沿开始时 load 响应未完成且 EX 依赖该 load 的样本数。`load_ready_blocked` 是 load 已在 MEM 就绪、相关 EX 仍未推进的非终止边沿数，用于识别数据就绪后的额外阻塞。它不涵盖将来所有可能的气泡原因，也不与旧的 `load_use_stall_ticks` 等同：后者累计边沿之间的时间，响应在下一边沿前到达时，两种口径不同。固定数据延迟 7 周期的探针可以有 7 周期旧等待时间、6 次未就绪样本、0 次就绪后阻塞。
+`load_dependency_wait` 是边沿开始时 load 数据响应或 store 查询未完成且 EX 依赖该 load 的样本数。`load_ready_blocked` 是 load 已在 MEM 就绪、相关 EX 仍未推进的非终止边沿数，用于识别数据就绪后的额外阻塞。它不涵盖将来所有可能的气泡原因，也不与旧的 `load_use_stall_ticks` 等同：后者累计边沿之间的时间，响应在下一边沿前到达时，两种口径不同。固定数据延迟 7 周期的探针可以有 7 周期旧等待时间、6 次未就绪样本、0 次就绪后阻塞。
 
 ## 控制流与恢复
 
@@ -61,12 +61,14 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 每条在 EX 成功解析的控制流指令给 `predictions` 加一。方向错误率和 BTB 命中率以此为分母。`target_errors` 统计预测与实际都跳转而目标不同的次数；方向与目标错误互斥。冲刷由实际与预测 next PC 的比较决定，跳转到顺序地址时仍可出现方向错误。`wrong_path_fetches` 在重定向时累计失效的年轻取指请求，包含已返回和仍在途的请求。迟到响应的回收口径见阶段边沿采样。
 
-`store_retired` 计进入 CPU FIFO 的已退休写，`store_completed` 计收到写确认的条目，`store_forwarded` 计全部字节由 FIFO 提供的 load。`store_full_cycles` 计 WB 的 store 因 FIFO 已满而等待的边沿。来源见 [FiveStage 统计](../src/cpu/pipeline/metrics.rs)。
+`store_retired` 计进入 CPU FIFO 的已退休写，`store_completed` 计收到写确认的条目，`store_forwarded` 计由单条更老 store 完整前递的 load。`store_full_cycles` 计 WB 的 store 因 FIFO 已满而等待的边沿。来源见 [FiveStage 统计](../src/cpu/pipeline/metrics.rs)。
 
 
 ## Store buffer 等待与指令同步
 
-`store_partial_wait_cycles` 计 load 因 FIFO 仅覆盖部分字节而等待的 CPU 边沿；`store_order_wait_cycles` 计访存、屏障或退休因更老 buffered store 未完成而等待的边沿。它们与其他阶段阻塞计数可以重叠，不能相加为总执行时间。
+`store_lookup_started` 计查询发起次数，包含部分覆盖后的重试；`store_lookup_wait_cycles` 计边沿开始时查询在途的 CPU 边沿，包含完成边沿，不含发起边沿，零周期查询不增加该值。配置与时序契约见 [访问模型](p4_access_plan.md)。
+
+`store_partial_wait_cycles` 计 load 因最新重叠 store 未完整覆盖而等待的 CPU 边沿，包含判定边沿、延迟查询与重试等待，每个边沿至多计一次；`store_order_wait_cycles` 计访存、屏障或退休因更老 buffered store 未完成而等待的边沿。它们与其他阶段阻塞计数可以重叠，不能相加为总执行时间。
 
 `store_occupancy` 在 CPU 边沿推进前采样 FIFO 条目数，桶为 0、1、2、3、4、≥5；桶总和等于 `edges`，挂起补样本归入零占用。它是边沿样本，不是按 tick 加权的时间分布。
 
@@ -87,6 +89,6 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 `load_completed`、`load_completion_ticks`、`load_completion` 记录真正发出数据请求的 load 从 CPU 发出到收到响应的次数、累计 tick 和周期直方图；包括故障响应，包含接收前排队与重试，不包含发出前依赖等待。完全由 store 前递的 load 不进入该分布。非整周期向上取整，按完成时刻归属 ROI。
 
-`store_forwarded` 包含已提交 FIFO 与 WB 老 store 的完全字节覆盖；`store_pending_forwarded` 是其中实际使用 WB 老 store 字节的子集。部分覆盖仍等待，不凭空拼接缓存旧数据。
+`store_forwarded` 包含来自已提交 FIFO 或 WB 老 store 的单条完整覆盖；`store_pending_forwarded` 是来源为 WB 老 store 的子集。部分覆盖等待，不合并多个 store 或缓存旧数据。
 
 `ras_predictions` 是成功到 EX 解析的控制流指令中，预测目标来自 RAS 的次数；`ras_errors` 记录其中预测 next PC 不同于实际 next PC 的次数。方向表的索引随取指记录传递，使用取指时的已提交历史；方向历史、BTB 和 RAS 在退休时更新，FENCE.I 重置。RAS 查找不投机 push/pop，因此无错误路径栈修改，但短调用或连续返回可能看到尚未更新的退休栈。参数与实现见 [PipelineConfig](../python/gem5rs/_types.py) 和 [预测器](../src/cpu/pipeline/predictor.rs)。

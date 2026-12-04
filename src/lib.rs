@@ -1,3 +1,4 @@
+pub mod address;
 pub mod board;
 pub mod boot_stats;
 pub mod clock;

@@ -1,24 +1,22 @@
 use super::{Fault, SourceId, Target, cache, fabric::Network, fabric::Receiver};
+use crate::address::PhysicalAddress;
 use std::{collections::BTreeMap, ops::Range};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Address(pub u64);
 
 #[derive(Clone, Copy)]
 pub(crate) struct AccessSpan {
-    pub start: Address,
-    pub last: Address,
+    pub start: PhysicalAddress,
+    pub last: PhysicalAddress,
     size: usize,
 }
 
 impl AccessSpan {
-    pub fn new(start: Address, size: usize) -> Result<Self, Fault> {
+    pub fn new(start: PhysicalAddress, size: usize) -> Result<Self, Fault> {
         let width = size.checked_sub(1).ok_or(Fault::ZeroSize)?;
         let width = u64::try_from(width).map_err(|_| Fault::AddressOverflow)?;
         let last = start.0.checked_add(width).ok_or(Fault::AddressOverflow)?;
         Ok(Self {
             start,
-            last: Address(last),
+            last: PhysicalAddress(last),
             size,
         })
     }

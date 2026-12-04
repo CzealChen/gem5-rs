@@ -46,35 +46,37 @@ from ._types import (
 def _cache(value: object) -> CacheStatistics:
     r = _record(value)
     return CacheStatistics(
-        _uint(r["accepted"]),
-        _uint(r["rejected"]),
-        _uint(r["occupied_ticks"]),
-        _uint(r["hits"]),
-        _uint(r["misses"]),
-        _uint(r["bypasses"]),
-        _uint(r["write_allocations"]),
-        _uint(r["writebacks"]),
-        _uint(r["fill_bytes"]),
-        _uint(r["writeback_bytes"]),
-        _uint(r["responses"]),
-        _uint(r["retries"]),
-        _uint(r["merged"]),
-        _uint(r["mshr_full"]),
-        _uint(r["target_list_full"]),
-        _uint(r["reserved_way_stalls"]),
-        _uint(r["writeback_full"]),
-        _uint(r["writeback_conflicts"]),
-        _uint(r["tag_accesses"]),
-        _uint(r["data_accesses"]),
-        _uint(r["tag_wait_ticks"]),
-        _uint(r["data_wait_ticks"]),
+        accepted=_uint(r["accepted"]),
+        rejected=_uint(r["rejected"]),
+        occupied_ticks=_uint(r["occupied_ticks"]),
+        hits=_uint(r["hits"]),
+        misses=_uint(r["misses"]),
+        bypasses=_uint(r["bypasses"]),
+        write_allocations=_uint(r["write_allocations"]),
+        writebacks=_uint(r["writebacks"]),
+        fill_bytes=_uint(r["fill_bytes"]),
+        writeback_bytes=_uint(r["writeback_bytes"]),
+        responses=_uint(r["responses"]),
+        retries=_uint(r["retries"]),
+        merged=_uint(r["merged"]),
+        mshr_full=_uint(r["mshr_full"]),
+        target_list_full=_uint(r["target_list_full"]),
+        reserved_way_stalls=_uint(r["reserved_way_stalls"]),
+        writeback_full=_uint(r["writeback_full"]),
+        writeback_conflicts=_uint(r["writeback_conflicts"]),
+        tag_accesses=_uint(r["tag_accesses"]),
+        data_accesses=_uint(r["data_accesses"]),
+        tag_wait_ticks=_uint(r["tag_wait_ticks"]),
+        data_wait_ticks=_uint(r["data_wait_ticks"]),
     )
 
 
 def _observed(value: object) -> ObservedByte:
     address, backing, coherent = _items(value)
     return ObservedByte(
-        Address(_uint(address)), _uint(backing, 255), _uint(coherent, 255)
+        address=Address(_uint(address)),
+        backing=_uint(backing, 255),
+        coherent=_uint(coherent, 255),
     )
 
 
@@ -261,7 +263,7 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
         )
     histograms = {
         name: CycleHistogram(
-            {
+            buckets={
                 bucket: stats[f"pipeline.{name}.{bucket}"]
                 for bucket in (
                     "1",
@@ -275,7 +277,7 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
                     "65_plus",
                 )
             },
-            stats[f"pipeline.{name}_cycles"],
+            total_cycles=stats[f"pipeline.{name}_cycles"],
         )
         for name in ("commit_gap", "recovery", "store_completion", "load_completion")
     }
@@ -325,6 +327,8 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
                 "store_forwarded",
                 "store_full_cycles",
                 "store_partial_wait_cycles",
+                "store_lookup_started",
+                "store_lookup_wait_cycles",
                 "store_order_wait_cycles",
                 "wrong_path_fetches",
                 "fetch_request_full_cycles",
@@ -353,36 +357,36 @@ def _layers(value: object) -> LayerStatistics:
         stats = {_text(k): _uint(v) for k, v in _record(raw_stats).items()}
         if kind == "cpu":
             layers.cpus[name] = CpuStatistics(
-                Tick(stats["fetch_stall_ticks"]),
-                Tick(stats["data_stall_ticks"]),
-                Tick(stats["load_use_stall_ticks"]),
-                Tick(stats["control_stall_ticks"]),
-                Tick(stats["arithmetic_stall_ticks"]),
-                stats["branches"],
-                stats["redirects"],
-                stats["discarded_fetches"],
-                stats["instruction_syncs"],
-                stats["instruction_sync_completed"],
-                Tick(stats["instruction_sync_ticks"]),
-                Tick(stats.get("wfi_wait_ticks", 0)),
-                stats.get("wfi_wakeups", 0),
-                _pipeline(stats),
-                TranslationStatistics(
-                    stats["itlb_hits"],
-                    stats["itlb_misses"],
-                    stats["itlb_invalidations"],
-                    stats["dtlb_hits"],
-                    stats["dtlb_misses"],
-                    stats["dtlb_invalidations"],
-                    stats["ptw_started"],
-                    stats["ptw_pte_reads"],
-                    stats["ptw_4k_leaves"],
-                    stats["ptw_2m_leaves"],
-                    stats["ptw_1g_leaves"],
-                    stats["ptw_ad_updates"],
-                    stats["ptw_cas_retries"],
-                    stats["ptw_stale"],
-                    Tick(stats["ptw_ticks"]),
+                fetch_stall_ticks=Tick(stats["fetch_stall_ticks"]),
+                data_stall_ticks=Tick(stats["data_stall_ticks"]),
+                load_use_stall_ticks=Tick(stats["load_use_stall_ticks"]),
+                control_stall_ticks=Tick(stats["control_stall_ticks"]),
+                arithmetic_stall_ticks=Tick(stats["arithmetic_stall_ticks"]),
+                branches=stats["branches"],
+                redirects=stats["redirects"],
+                discarded_fetches=stats["discarded_fetches"],
+                instruction_syncs=stats["instruction_syncs"],
+                instruction_sync_completed=stats["instruction_sync_completed"],
+                instruction_sync_ticks=Tick(stats["instruction_sync_ticks"]),
+                wfi_wait_ticks=Tick(stats.get("wfi_wait_ticks", 0)),
+                wfi_wakeups=stats.get("wfi_wakeups", 0),
+                pipeline=_pipeline(stats),
+                translation=TranslationStatistics(
+                    itlb_hits=stats["itlb_hits"],
+                    itlb_misses=stats["itlb_misses"],
+                    itlb_invalidations=stats["itlb_invalidations"],
+                    dtlb_hits=stats["dtlb_hits"],
+                    dtlb_misses=stats["dtlb_misses"],
+                    dtlb_invalidations=stats["dtlb_invalidations"],
+                    ptw_started=stats["ptw_started"],
+                    ptw_pte_reads=stats["ptw_pte_reads"],
+                    ptw_4k_leaves=stats["ptw_4k_leaves"],
+                    ptw_2m_leaves=stats["ptw_2m_leaves"],
+                    ptw_1g_leaves=stats["ptw_1g_leaves"],
+                    ptw_ad_updates=stats["ptw_ad_updates"],
+                    ptw_cas_retries=stats["ptw_cas_retries"],
+                    ptw_stale=stats["ptw_stale"],
+                    ptw_ticks=Tick(stats["ptw_ticks"]),
                 )
                 if "ptw_started" in stats
                 else None,
@@ -393,12 +397,12 @@ def _layers(value: object) -> LayerStatistics:
             layers.interconnects[name] = InterconnectCounters(**stats)
         elif kind == "target":
             layers.targets[name] = TargetStatistics(
-                stats["accepted"],
-                stats["rejected"],
-                stats["retries"],
-                stats["completed"],
-                Tick(stats["service_ticks"]),
-                Tick(stats["completion_latency_ticks"]),
+                accepted=stats["accepted"],
+                rejected=stats["rejected"],
+                retries=stats["retries"],
+                completed=stats["completed"],
+                service_ticks=Tick(stats["service_ticks"]),
+                completion_latency_ticks=Tick(stats["completion_latency_ticks"]),
             )
         elif kind == "transactions":
             layers.transactions.update(stats)
@@ -415,18 +419,18 @@ def _boot(value: object) -> BootStatistics | None:
     for name, raw in _record(boot["milestones"]).items():
         boundary = _record(raw)
         milestones[_text(name)] = BootBoundary(
-            Tick(_uint(boundary["tick"])),
-            _uint(boundary["retired"]),
-            _layers(boundary["layers"]),
+            tick=Tick(_uint(boundary["tick"])),
+            retired=_uint(boundary["retired"]),
+            layers=_layers(boundary["layers"]),
         )
     recent_traps = tuple(
         BootTrap(
-            Address(_uint(t["pc"])),
-            Address(_uint(t["handler"])),
-            Privilege(_text(t["from"])),
-            Privilege(_text(t["to"])),
-            _uint(t["cause"]),
-            _uint(t["tval"]),
+            pc=Address(_uint(t["pc"])),
+            handler=Address(_uint(t["handler"])),
+            from_mode=Privilege(_text(t["from"])),
+            to_mode=Privilege(_text(t["to"])),
+            cause=_uint(t["cause"]),
+            tval=_uint(t["tval"]),
         )
         for t in map(_record, _items(boot["recent_traps"]))
     )
@@ -439,32 +443,36 @@ def _boot(value: object) -> BootStatistics | None:
         csrs = CsrSnapshot(
             **{_text(k): _uint(v) for k, v in _record(hart["csrs"]).items()}
         )
-        stopped_hart = HartSnapshot(Address(_uint(hart["pc"])), registers, csrs)
+        stopped_hart = HartSnapshot(
+            pc=Address(_uint(hart["pc"])), registers=registers, csrs=csrs
+        )
     return BootStatistics(
-        milestones,
-        {Privilege(_text(k)): _uint(v) for k, v in _record(boot["retired"]).items()},
-        {
+        milestones=milestones,
+        retired={
+            Privilege(_text(k)): _uint(v) for k, v in _record(boot["retired"]).items()
+        },
+        traps={
             Privilege(_text(k)): {
                 int(_text(cause)): _uint(count) for cause, count in _record(v).items()
             }
             for k, v in _record(boot["traps"]).items()
         },
-        _uint(boot["returns"]),
-        _uint(boot["csr"]),
-        Tick(_uint(boot["csr_serialization_ticks"])),
-        _uint(boot["wfi"]),
-        tuple(
+        returns=_uint(boot["returns"]),
+        csr=_uint(boot["csr"]),
+        csr_serialization_ticks=Tick(_uint(boot["csr_serialization_ticks"])),
+        wfi=_uint(boot["wfi"]),
+        recent_instructions=tuple(
             (Address(_uint(pc)), _uint(word))
             for pc, word in map(_items, _items(boot["recent_instructions"]))
         ),
-        recent_traps,
-        stopped_hart,
-        tuple(
+        recent_traps=recent_traps,
+        stopped_hart=stopped_hart,
+        in_flight=tuple(
             BootRequest(
-                _uint(r["source"]),
-                _uint(r["id"]),
-                Address(_uint(r["address"])),
-                TransactionState(_text(r["state"])),
+                source=_uint(r["source"]),
+                id=_uint(r["id"]),
+                address=Address(_uint(r["address"])),
+                state=TransactionState(_text(r["state"])),
             )
             for r in map(_record, _items(boot.get("in_flight", [])))
         ),
@@ -486,7 +494,7 @@ def decode_result(payload: str) -> RunResult:
         end = _uint(span["end"])
         if end <= start:
             raise ValueError("invalid initramfs range")
-        initramfs = AddressRange(start, end - start)
+        initramfs = AddressRange(start=start, size_bytes=end - start)
     return RunResult(
         boot=_boot(result.get("boot")),
         initramfs=initramfs,
@@ -525,7 +533,7 @@ def decode_result(payload: str) -> RunResult:
 
 def _console(value: object) -> ConsoleByte:
     byte = _record(value)
-    return ConsoleByte(Tick(_uint(byte["at"])), _uint(byte["value"], 255))
+    return ConsoleByte(at=Tick(_uint(byte["at"])), value=_uint(byte["value"], 255))
 
 
 def _difftest(value: object) -> DifftestStatistics | None:
@@ -539,26 +547,26 @@ def _difftest(value: object) -> DifftestStatistics | None:
     if not isinstance(bounded, bool):
         raise ValueError("difftest bounded must be a boolean")
     return DifftestStatistics(
-        _uint(stats["protocol_version"]),
-        _text(stats["reference_commit"]),
-        _uint(stats["compared"]),
-        _uint(stats["synced_m5"]),
-        _uint(stats["synced_console"]),
-        _uint(stats["synced_exit"]),
-        passed,
-        _uint(stats.get("synced_mmio", 0)),
-        _uint(stats.get("traps", 0)),
-        _uint(stats.get("interrupts", 0)),
-        _uint(stats.get("csr_compared", 0)),
-        bounded,
+        protocol_version=_uint(stats["protocol_version"]),
+        reference_commit=_text(stats["reference_commit"]),
+        compared=_uint(stats["compared"]),
+        synced_m5=_uint(stats["synced_m5"]),
+        synced_console=_uint(stats["synced_console"]),
+        synced_exit=_uint(stats["synced_exit"]),
+        passed=passed,
+        synced_mmio=_uint(stats.get("synced_mmio", 0)),
+        traps=_uint(stats.get("traps", 0)),
+        interrupts=_uint(stats.get("interrupts", 0)),
+        csr_compared=_uint(stats.get("csr_compared", 0)),
+        bounded=bounded,
     )
 
 
 def _region(value: object) -> Region:
     region = _record(value)
     return Region(
-        _uint(region["id"]),
-        Tick(_uint(region["begin_tick"])),
-        Tick(_uint(region["end_tick"])),
-        _uint(region["committed"]),
+        id=_uint(region["id"]),
+        begin_tick=Tick(_uint(region["begin_tick"])),
+        end_tick=Tick(_uint(region["end_tick"])),
+        committed=_uint(region["committed"]),
     )

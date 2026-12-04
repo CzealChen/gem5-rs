@@ -1,9 +1,10 @@
+use crate::clock::Tick;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 /// Pending events ordered by tick, then ascending phase, then insertion order.
 pub struct Queue<E> {
-    now: u64,
+    now: Tick,
     phase: usize,
     next_sequence: u64,
     pending: BinaryHeap<Entry<E>>,
@@ -17,7 +18,7 @@ pub enum StopReason {
 }
 
 struct Entry<E> {
-    key: (u64, usize, u64),
+    key: (Tick, usize, u64),
     event: E,
 }
 
@@ -50,22 +51,27 @@ impl<E> Default for Queue<E> {
 impl<E> Queue<E> {
     pub fn new() -> Self {
         Self {
-            now: 0,
+            now: Tick(0),
             phase: 0,
             next_sequence: 0,
             pending: BinaryHeap::new(),
         }
     }
 
-    pub fn now(&self) -> u64 {
+    pub fn now(&self) -> Tick {
         self.now
     }
 
-    pub fn schedule(&mut self, at: u64, phase: u8, event: E) -> Result<(), String> {
+    pub fn schedule(&mut self, at: Tick, phase: u8, event: E) -> Result<(), String> {
         self.schedule_phase(at, usize::from(phase), event)
     }
 
-    pub(crate) fn schedule_phase(&mut self, at: u64, phase: usize, event: E) -> Result<(), String> {
+    pub(crate) fn schedule_phase(
+        &mut self,
+        at: Tick,
+        phase: usize,
+        event: E,
+    ) -> Result<(), String> {
         if at < self.now {
             return Err(format!(
                 "event tick {at} precedes current tick {}",
@@ -87,15 +93,16 @@ impl<E> Queue<E> {
         Ok(())
     }
 
-    pub fn schedule_after(&mut self, delay: u64, phase: u8, event: E) -> Result<(), String> {
+    pub fn schedule_after(&mut self, delay: Tick, phase: u8, event: E) -> Result<(), String> {
         let at = self
             .now
-            .checked_add(delay)
+            .0
+            .checked_add(delay.0)
             .ok_or_else(|| format!("event tick overflow: {} + {delay}", self.now))?;
-        self.schedule(at, phase, event)
+        self.schedule(Tick(at), phase, event)
     }
 
-    pub fn pop(&mut self) -> Option<(u64, E)> {
+    pub fn pop(&mut self) -> Option<(Tick, E)> {
         let entry = self.pending.pop()?;
         self.now = entry.key.0;
         self.phase = entry.key.1;
@@ -106,7 +113,7 @@ impl<E> Queue<E> {
         self.pending.is_empty()
     }
 
-    pub(crate) fn next_tick(&self) -> Option<u64> {
+    pub(crate) fn next_tick(&self) -> Option<Tick> {
         self.pending.peek().map(|entry| entry.key.0)
     }
 
@@ -115,9 +122,9 @@ impl<E> Queue<E> {
     /// tick, and pending events remain queued for the next call.
     pub fn run(
         &mut self,
-        max_tick: u64,
+        max_tick: Tick,
         max_events: u64,
-        mut dispatch: impl FnMut(&mut Self, u64, E) -> Result<(), String>,
+        mut dispatch: impl FnMut(&mut Self, Tick, E) -> Result<(), String>,
     ) -> Result<StopReason, String> {
         let mut remaining = max_events;
         while let Some(next) = self.pending.peek() {
@@ -142,11 +149,11 @@ mod tests {
     #[test]
     fn finished_phases_cannot_be_reentered() {
         let mut queue = Queue::new();
-        queue.schedule(3, 2, ()).unwrap();
+        queue.schedule(Tick(3), 2, ()).unwrap();
         queue.pop().unwrap();
-        assert!(queue.schedule(3, 1, ()).is_err());
-        queue.schedule(3, 2, ()).unwrap();
-        queue.schedule(4, 0, ()).unwrap();
+        assert!(queue.schedule(Tick(3), 1, ()).is_err());
+        queue.schedule(Tick(3), 2, ()).unwrap();
+        queue.schedule(Tick(4), 0, ()).unwrap();
     }
 
     #[test]
@@ -155,20 +162,20 @@ mod tests {
 
         fn trace() -> Vec<(u64, &'static str)> {
             let mut queue = Queue::new();
-            assert_eq!(queue.now(), 0);
-            queue.schedule(9, 0, Event("late")).unwrap();
-            queue.schedule(3, 2, Event("first tie")).unwrap();
-            queue.schedule(3, 2, Event("second tie")).unwrap();
-            queue.schedule(3, 1, Event("early phase")).unwrap();
+            assert_eq!(queue.now(), Tick(0));
+            queue.schedule(Tick(9), 0, Event("late")).unwrap();
+            queue.schedule(Tick(3), 2, Event("first tie")).unwrap();
+            queue.schedule(Tick(3), 2, Event("second tie")).unwrap();
+            queue.schedule(Tick(3), 1, Event("early phase")).unwrap();
             assert!(!queue.is_empty());
 
             let mut trace = Vec::new();
             while let Some((tick, Event(name))) = queue.pop() {
                 assert_eq!(queue.now(), tick);
-                trace.push((tick, name));
+                trace.push((tick.0, name));
             }
             assert!(queue.is_empty());
-            assert_eq!(queue.now(), 9);
+            assert_eq!(queue.now(), Tick(9));
             trace
         }
 
@@ -185,62 +192,71 @@ mod tests {
     #[test]
     fn scheduling_preserves_monotonic_time() {
         let mut queue = Queue::new();
-        queue.schedule(7, 0, "advance").unwrap();
-        assert_eq!(queue.pop(), Some((7, "advance")));
-        assert!(queue.schedule(6, 0, "past").is_err());
-        queue.schedule(7, 1, "same tick").unwrap();
-        assert_eq!(queue.pop(), Some((7, "same tick")));
+        queue.schedule(Tick(7), 0, "advance").unwrap();
+        assert_eq!(queue.pop(), Some((Tick(7), "advance")));
+        assert!(queue.schedule(Tick(6), 0, "past").is_err());
+        queue.schedule(Tick(7), 1, "same tick").unwrap();
+        assert_eq!(queue.pop(), Some((Tick(7), "same tick")));
         assert!(queue.is_empty());
     }
 
     #[test]
     fn relative_scheduling_reaches_the_last_tick() {
         let mut queue = Queue::new();
-        queue.schedule(u64::MAX - 2, 0, "advance").unwrap();
-        assert_eq!(queue.pop(), Some((u64::MAX - 2, "advance")));
-        assert!(queue.schedule_after(3, 0, "overflow").is_err());
-        queue.schedule_after(2, 0, "last tick").unwrap();
-        assert_eq!(queue.pop(), Some((u64::MAX, "last tick")));
+        queue.schedule(Tick(u64::MAX - 2), 0, "advance").unwrap();
+        assert_eq!(queue.pop(), Some((Tick(u64::MAX - 2), "advance")));
+        assert!(queue.schedule_after(Tick(3), 0, "overflow").is_err());
+        queue.schedule_after(Tick(2), 0, "last tick").unwrap();
+        assert_eq!(queue.pop(), Some((Tick(u64::MAX), "last tick")));
         assert!(queue.is_empty());
     }
 
     #[test]
     fn run_applies_a_fresh_budget_to_each_batch() {
         let mut queue = Queue::new();
-        queue.schedule(4, 0, 0).unwrap();
+        queue.schedule(Tick(4), 0, 0).unwrap();
         let mut trace = Vec::new();
-        let mut dispatch = |queue: &mut Queue<_>, tick, n| {
-            trace.push((tick, n));
-            queue.schedule_after(0, 0, n + 1)
+        let mut dispatch = |queue: &mut Queue<_>, tick: Tick, n| {
+            trace.push((tick.0, n));
+            queue.schedule_after(Tick(0), 0, n + 1)
         };
 
-        assert_eq!(queue.run(4, 0, &mut dispatch), Ok(StopReason::EventLimit));
-        assert_eq!(queue.now(), 0);
-        assert_eq!(queue.run(4, 3, &mut dispatch), Ok(StopReason::EventLimit));
-        assert_eq!(queue.now(), 4);
-        assert_eq!(queue.run(4, 1, dispatch), Ok(StopReason::EventLimit));
+        assert_eq!(
+            queue.run(Tick(4), 0, &mut dispatch),
+            Ok(StopReason::EventLimit)
+        );
+        assert_eq!(queue.now(), Tick(0));
+        assert_eq!(
+            queue.run(Tick(4), 3, &mut dispatch),
+            Ok(StopReason::EventLimit)
+        );
+        assert_eq!(queue.now(), Tick(4));
+        assert_eq!(queue.run(Tick(4), 1, dispatch), Ok(StopReason::EventLimit));
         assert_eq!(trace, [(4, 0), (4, 1), (4, 2), (4, 3)]);
-        assert_eq!(queue.pop(), Some((4, 4)));
+        assert_eq!(queue.pop(), Some((Tick(4), 4)));
     }
 
     #[test]
     fn run_dispatches_through_the_inclusive_tick_limit() {
         let mut queue = Queue::new();
-        queue.schedule(8, 0, "late").unwrap();
-        queue.schedule(3, 0, "timer").unwrap();
+        queue.schedule(Tick(8), 0, "late").unwrap();
+        queue.schedule(Tick(3), 0, "timer").unwrap();
         let mut trace = Vec::new();
-        let mut dispatch = |queue: &mut Queue<_>, tick, event| {
-            trace.push((tick, event));
+        let mut dispatch = |queue: &mut Queue<_>, tick: Tick, event| {
+            trace.push((tick.0, event));
             if event == "timer" {
-                queue.schedule_after(2, 0, "follow-up")?;
+                queue.schedule_after(Tick(2), 0, "follow-up")?;
             }
             Ok(())
         };
 
-        assert_eq!(queue.run(5, 10, &mut dispatch), Ok(StopReason::TickLimit));
-        assert_eq!(queue.now(), 5);
-        assert_eq!(queue.run(8, 1, dispatch), Ok(StopReason::Empty));
+        assert_eq!(
+            queue.run(Tick(5), 10, &mut dispatch),
+            Ok(StopReason::TickLimit)
+        );
+        assert_eq!(queue.now(), Tick(5));
+        assert_eq!(queue.run(Tick(8), 1, dispatch), Ok(StopReason::Empty));
         assert_eq!(trace, [(3, "timer"), (5, "follow-up"), (8, "late")]);
-        assert_eq!(queue.now(), 8);
+        assert_eq!(queue.now(), Tick(8));
     }
 }

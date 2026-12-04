@@ -76,7 +76,7 @@ impl System<'_> {
         let Some(sync) = self.instruction_sync.as_mut().filter(|s| !s.scheduled) else {
             return Ok(());
         };
-        let now = self.queue.now();
+        let now = self.queue.now().0;
         if let Some(port) = sync.current {
             let cache = self.caches.get_mut(&port).unwrap();
             if let Some((address, data)) = cache.model.dirty_line() {
@@ -90,7 +90,7 @@ impl System<'_> {
                         source: port,
                         initiator: None,
                         id,
-                        address,
+                        address: crate::address::PhysicalAddress(address),
                         operation: Operation::Write { data },
                     },
                     at,
@@ -98,7 +98,7 @@ impl System<'_> {
                 let sync = self.instruction_sync.as_mut().unwrap();
                 sync.write = Some(tx);
                 sync.scheduled = true;
-                self.queue.schedule(at, SOURCE, Event::Arrival(tx))?;
+                self.queue.schedule(Tick(at), SOURCE, Event::Arrival(tx))?;
                 return Ok(());
             }
             cache.model.invalidate_clean();
@@ -113,7 +113,7 @@ impl System<'_> {
                 at = at.max(cache.tag_ready(now, false)?);
             }
             self.queue
-                .schedule(at, COMPLETE, InstructionEvent::Step.into())?;
+                .schedule(Tick(at), COMPLETE, InstructionEvent::Step.into())?;
         } else {
             sync.scheduled = true;
             let next = now.checked_add(1).ok_or("instruction sync tick overflow")?;
@@ -121,13 +121,11 @@ impl System<'_> {
                 .clocks
                 .get(&sync.source)
                 .map_or(Some(next), |clock| {
-                    clock
-                        .edge_at_or_after(crate::clock::Tick(next))
-                        .map(|t| t.0)
+                    clock.edge_at_or_after(Tick(next)).map(|t| t.0)
                 })
                 .ok_or("instruction sync edge overflow")?;
             self.queue
-                .schedule(at, RESPOND, InstructionEvent::Complete.into())?;
+                .schedule(Tick(at), RESPOND, InstructionEvent::Complete.into())?;
         }
         Ok(())
     }
@@ -138,7 +136,7 @@ impl System<'_> {
             .remove(&tx)
             .expect("instruction writeback");
         let port = record.request.source;
-        record.delivered_at = Some(self.queue.now());
+        record.delivered_at = Some(self.queue.now().0);
         record.delivery_order = Some(self.deliveries);
         self.deliveries += 1;
         self.live.get_mut(&port).unwrap().remove(&record.request.id);
@@ -148,7 +146,7 @@ impl System<'_> {
                 .get_mut(&port)
                 .unwrap()
                 .model
-                .clean_line(record.request.address);
+                .clean_line(record.request.address.0);
             let sync = self.instruction_sync.as_mut().unwrap();
             sync.write = None;
             sync.scheduled = false;
@@ -158,8 +156,8 @@ impl System<'_> {
                 component: "instruction_sync".into(),
                 source: sync.source,
                 id: sync.id,
-                address: record.request.address,
-                writeback_address: Some(record.request.address),
+                address: record.request.address.0,
+                writeback_address: Some(record.request.address.0),
                 message: format!("{:?}", record.result),
             });
             self.stopping.get_or_insert(StopReason::SimulationError);
@@ -186,7 +184,7 @@ mod tests {
                 SourceEvent::Wake => vec![SourceAction::Send {
                     at,
                     id: 0,
-                    address: 0,
+                    address: crate::address::PhysicalAddress(0),
                     operation: Operation::Write { data: vec![42] },
                 }],
                 SourceEvent::Response(Response {

@@ -1,4 +1,5 @@
 use super::{AccessKind, Fault, FaultReason, Privilege, pmp::Pmp};
+use crate::address::{PhysicalAddress, VirtualAddress};
 use crate::memory::{Operation, ResponseResult};
 use std::{collections::VecDeque, num::NonZeroUsize};
 
@@ -34,12 +35,6 @@ impl Default for Sv39Config {
         }
     }
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct VirtualAddress(pub u64);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PhysicalAddress(pub u64);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TranslationRequest {
