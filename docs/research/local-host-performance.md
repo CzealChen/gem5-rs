@@ -6,6 +6,8 @@
 
 ## 证据入口
 
+- [整轮优化同期对照](end-to-end-performance.md)：优化前 release、当前普通 release 与 PGO 的直接比较。
+
 - [Profile 引导的可选构建](pgo-evaluation.md)：PGO 与内部派发内联候选的独立评测。
 - [工程适用边界](optimization-assessment.md)：五项保留优化的长期取舍与后续验收条件。
 - [内部事件优化后的 Profile](post-owned-profile.md)：当前版本热点与继续优化条件。

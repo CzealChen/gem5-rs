@@ -40,3 +40,5 @@ devenv shell -- env GEM5RS_REPO_ROOT="$PWD" python target/pgo-iteration/pgo/p5_e
 目标目录为可再生产物；清理后需按证据记录恢复源码并重新构建。工具包的官方地址与锁定摘要、profile 数据和实际脚本均随证据保存。不要把该 profile 直接应用到不同版本后沿用本页收益结论。
 
 十倍加速需要跨 CPU 推进、事务运输和调度同时减少大量宿主工作。当前结果支持继续研究编译器可见的执行信息，尚不证明事件融合或 JIT 的收益；统一语义与退出边界要求见[执行表示](general-simulator-cost-model.md#数量级提升需要改变执行表示)。
+
+相对整轮优化开始前版本的总收益见[同期三方对照](end-to-end-performance.md)，不以本页增量百分比拼接。
