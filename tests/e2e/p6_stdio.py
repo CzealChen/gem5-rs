@@ -32,7 +32,7 @@ async def check_terminal(binary: Path, config: Path, report: Path) -> None:
                 response = await proc.stdout.readuntil(prompt)
                 assert expected in response, response
                 output.extend(response)
-            proc.stdin.write(b"exec /init\n")
+            proc.stdin.write(b"exec /sbin/check-linux\n")
             await proc.stdin.drain()
             proc.stdin.close()
             output.extend(await proc.stdout.read())
@@ -45,7 +45,7 @@ async def check_terminal(binary: Path, config: Path, report: Path) -> None:
     assert result.exit_code == 0 and result.stop_reason.value == "exit"
     assert result.drain_complete and result.outstanding == 0
     assert output == bytes(c.value for c in result.console)
-    assert b"P6-INIT: PASS" in output and b"P6-INIT: FAIL" not in output
+    assert b"LINUX-SELFTEST: PASS" in output and b"LINUX-SELFTEST: FAIL" not in output
     print(
         f"Interactive BusyBox returned both command results and shut down after {result.stats.committed} instructions"
     )

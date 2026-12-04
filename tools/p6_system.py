@@ -24,22 +24,24 @@ def count(value: object) -> int:
 
 def validate_serial(case: str, serial: str) -> None:
     markers = ["OpenSBI v1.6"]
-    shutdown = ["P6-INIT: PASS", "reboot: Power down"]
+    shutdown = ["LINUX-SELFTEST: PASS", "reboot: Power down"]
     if case == "supervisor":
         markers += ["P6-SBI: BASE OK", "P6-SBI: TIMER RETURN PASS"]
     else:
         markers += ["Linux version 6.12.1 "]
+        markers += ["Run /sbin/init as init process"]
         if case == "shell":
-            markers += ["Run /bin/sh as init process", "P6-UART-ACK"]
-        else:
-            markers += ["Run /init as init process"]
+            markers += ["P6-UART-ACK"]
         markers += [
-            "P6-INIT: START",
-            "P6-INIT: BUSYBOX",
+            "LINUX-SELFTEST: START",
+            "LINUX-SELFTEST: INIT BUSYBOX",
+            "LINUX-SELFTEST: BUSYBOX",
             *shutdown,
         ]
     for line in serial.splitlines():
-        if any(s in line for s in ("Kernel panic", "P6-INIT: FAIL", "P6-SBI: FAIL")):
+        if any(
+            s in line for s in ("Kernel panic", "LINUX-SELFTEST: FAIL", "P6-SBI: FAIL")
+        ):
             raise ValueError(line)
         if markers == shutdown and line == "".join(shutdown):
             markers.clear()
@@ -142,7 +144,7 @@ def run(
             args = subprocess.check_output(
                 ["fdtget", dtb, "/chosen", "bootargs"], text=True
             ).split()
-            args[args.index("rdinit=/init")] = "rdinit=/bin/sh"
+            args.append("linux.mode=shell")
             shell = out / "shell.dtb"
             shell.write_bytes(dtb.read_bytes())
             subprocess.run(
@@ -152,7 +154,7 @@ def run(
             config.update(
                 dtb=str(shell),
                 rx_after_tx=list(b"\n# "),
-                rx=list(b'p=P6-UART; echo "$p-ACK"; exec /init\n'),
+                rx=list(b'p=P6-UART; echo "$p-ACK"; exec /sbin/check-linux\n'),
             )
     path = out / f"{label}.config.json"
     path.write_text(json.dumps(config, indent=2) + "\n")
@@ -248,8 +250,8 @@ def main() -> None:
     parser.add_argument("case", choices=["supervisor", "linux", "performance", "train"])
     parser.add_argument("--p5-runner", type=Path)
     parser.add_argument("--binary", type=Path, default=Path("target/release/p6-boot"))
-    parser.add_argument("--images", type=Path, default=Path("target/p6/reference"))
-    parser.add_argument("--out", type=Path, default=Path("target/p6/system"))
+    parser.add_argument("--images", type=Path, default=Path("target/linux/reference"))
+    parser.add_argument("--out", type=Path, default=Path("target/linux/system"))
     args = parser.parse_args()
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)

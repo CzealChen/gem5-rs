@@ -11,7 +11,7 @@ trap 'rm -rf -- "$work"' EXIT
 cargo run --quiet --offline --locked --bin m5-stubs > "$work/m5.S"
 link_options=()
 if [[ $probe == sv39 ]]; then link_options+=(-Wl,--defsym,probe_ram_bytes=65536); fi
-riscv64-none-elf-gcc -march="$(< workloads/p6/isa)" -mabi=lp64 -mno-relax \
+riscv64-none-elf-gcc -march="$(< workloads/linux/isa)" -mabi=lp64 -mno-relax \
     -nostdlib -nostartfiles -static -Wl,--no-relax,--build-id=none "${link_options[@]}" -T workloads/link.ld \
     "workloads/p6_$probe.S" "$work/m5.S" -o "$work/probe.elf"
 bash tools/build-spike-adapter.sh

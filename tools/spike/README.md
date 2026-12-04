@@ -4,7 +4,7 @@ Run `devenv shell -- just check-spike` for protocol, synchronization and failure
 
 ## Reference configuration
 
-The [pinned Spike source](../../workloads/am/sources.json), [devenv lock](../../devenv.lock) and [adapter build](../build-spike-adapter.sh) identify the library used for comparison. The [platform ISA](../../workloads/p6/isa) supplies the adapter's command-line argument. The driver launches a fresh process for each single-core board with one contiguous RAM and no other RAM writers.
+The [pinned Spike source](../../workloads/am/sources.json), [devenv lock](../../devenv.lock) and [adapter build](../build-spike-adapter.sh) identify the library used for comparison. The [platform ISA](../../workloads/linux/isa) supplies the adapter's command-line argument. The driver launches a fresh process for each single-core board with one contiguous RAM and no other RAM writers.
 
 The privileged profile uses the simulated hart's unregistered architecture ID. The [privilege probe](../../workloads/p6_privilege.S) compares machine identification, delegation, PMP address width and Bare-mode CSR capabilities.
 

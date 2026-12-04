@@ -2,23 +2,23 @@
 
 ## 复现
 
-宿主为 x86_64 Ubuntu 24.04，WSL2 和同发行版的 Linux CI 可使用同一入口。宿主需装有 `qemu-system-misc`（参考版本 8.2.2）及 GNU 交叉工具链所需的动态库 `libgmp10 libisl23 libjansson4 libmpc3 libmpfr6 libsframe1 libzstd1 zlib1g`。其余构建工具来自项目 [devenv 的 P6 profile](../devenv.nix) 和[带摘要的上游输入](../workloads/p6/sources.lock)。首次运行下载源码与编译器。
+宿主为 x86_64 Ubuntu 24.04，WSL2 和同发行版的 Linux CI 可使用同一入口。宿主需装有 `qemu-system-misc`（参考版本 8.2.2）及 GNU 交叉工具链所需的动态库 `libgmp10 libisl23 libjansson4 libmpc3 libmpfr6 libsframe1 libzstd1 zlib1g`。其余构建工具来自项目 [devenv 的 P6 profile](../devenv.nix) 和[带摘要的上游输入](../workloads/linux/sources.lock)。首次运行下载源码与编译器。
 
 ```sh
 devenv --profile p6 shell -- bash tools/check-p6-boot.sh
 ```
 
-[检查入口](../tools/check-p6-boot.sh)将生成物写到 `target/p6/reference/`，可用其第一个参数指定输出目录。WSL 建议在 Linux 文件系统保留构建缓存，默认位置为 `~/.cache/gem5rs/p6/`。该目录的 `build/linux/vmlinux` 和 `build/opensbi/platform/generic/firmware/fw_jump.elf` 提供可查符号的镜像。
+[检查入口](../tools/check-p6-boot.sh)将生成物写到 `target/linux/reference/`，可用其第一个参数指定输出目录。WSL 建议在 Linux 文件系统保留构建缓存，默认位置为 `~/.cache/gem5rs/linux/`。该目录的 `build/linux/vmlinux` 和 `build/opensbi/platform/generic/firmware/fw_jump.elf` 提供可查符号的镜像。
 
 | 输入 | 依据 |
 | --- | --- |
-| 固件、Linux、RV64 GNU 工具链 | [来源和 SHA-256](../workloads/p6/sources.lock) |
-| ISA、平台、Linux 配置 | [ISA](../workloads/p6/isa)、[平台 DTS](../workloads/p6/platform.dts)、[内核配置](../workloads/p6/linux.config) |
-| LP64 用户态及内置 initramfs | [用户态构建](../workloads/p6/user/build.sh)、[PID 1](../workloads/p6/user/init.c)、[归档清单](../workloads/p6/initramfs.list) |
-| 固件入口、内核偏移和 DTB 生成 | [镜像构建](../workloads/p6/build.sh) |
-| 验收镜像身份 | [四个发布文件的 SHA-256](../workloads/p6/reference.sha256) |
+| 固件、Linux、RV64 GNU 工具链 | [来源和 SHA-256](../workloads/linux/sources.lock) |
+| ISA、平台、Linux 配置 | [ISA](../workloads/linux/isa)、[平台 DTS](../workloads/linux/platform.dts)、[内核配置](../workloads/linux/linux.config) |
+| LP64 用户态及内置 initramfs | [用户态构建](../workloads/linux/user/build.sh)、[BusyBox 配置](../workloads/linux/user/busybox.config)、[启动配置](../workloads/linux/rootfs/etc/inittab)、[自检](../workloads/linux/user/selftest.c)、[归档清单](../workloads/linux/initramfs.list) |
+| 固件入口、内核偏移和 DTB 生成 | [镜像构建](../workloads/linux/build.sh) |
+| 验收镜像身份 | [四个发布文件的 SHA-256](../workloads/linux/reference.sha256) |
 
-## 参考运行
+## 历史参考运行（自定义 PID 1 镜像）
 
 2026-12-03，在 Ubuntu 24.04.2 / WSL2 上使用 QEMU 8.2.2（Ubuntu `1:8.2.2+ds-0ubuntu1.16`）从两个独立构建目录运行上述检查。两次镜像摘要、串口输出及异常/中断轨迹相同。完整串口和陷入记录分别写入 `serial.log` 与 `traps.log`；`elf-attributes.txt` 记录固件、用户 ELF 的 ISA 属性以及 Linux 入口的实际编译参数。
 

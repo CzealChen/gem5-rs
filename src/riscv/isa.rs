@@ -1,7 +1,7 @@
 use riscv_isa::Target;
 use std::sync::LazyLock;
 
-pub const ISA: &str = include_str!("../../workloads/p6/isa").trim_ascii_end();
+pub const ISA: &str = include_str!("../../workloads/linux/isa").trim_ascii_end();
 
 pub(super) static TARGET: LazyLock<Target> = LazyLock::new(|| {
     let decoder_isa = ISA

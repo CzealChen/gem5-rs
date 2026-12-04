@@ -1,0 +1,131 @@
+{
+  "date": "2026-12-04",
+  "host": {
+    "cpu": "Apple M4",
+    "os": "macOS-26.0.1-arm64-arm-64bit-Mach-O"
+  },
+  "binary_sha256": "d1bb11abcc8c89de59255532ca6afeb3800c1d8a57c83a9b200d23145ec2635b",
+  "source_manifest_sha256": "553e5db47f9054a1465ed3f684b2c0936379557b2c7b72b9d5bc0c9e02d53ffb",
+  "images_sha256": "d25bf45c164128fc4f8e720489fb2898e0e627c9c4fb33f3aaba9b9846e22f61  fw_jump.bin\n85795cf3e82e93d7daae10bbfacab161d6f12756033e8a03ef1d02f60a57c091  Image\n4bd0344820e11d82ed8667318861186c424f126d8fa41d7f7557b9a74aa8d4bd  initramfs.cpio\n622326bef69713620cb7e60fb72740f275c5f5f11272eb0eb37bfbfa28c4853c  platform.dtb\n",
+  "configuration": {
+    "firmware": "/Users/czealchen/gem5-rs/target/linux/reference/fw_jump.bin",
+    "dtb": "/Users/czealchen/gem5-rs/target/linux/reference/platform.dtb",
+    "payload": {
+      "linux": {
+        "image": "/Users/czealchen/gem5-rs/target/linux/reference/Image",
+        "initramfs": "/Users/czealchen/gem5-rs/target/linux/reference/initramfs.cpio"
+      }
+    },
+    "events": 2000000000,
+    "ticks": 5000000000,
+    "instructions": 200000000,
+    "cpu_period": 10,
+    "ram_latency": 10,
+    "pio_latency": 20,
+    "pipeline": {
+      "fetch_depth": 2,
+      "store_capacity": 4,
+      "store_lookup_cycles": 0,
+      "btb_entries": 256,
+      "direction_entries": 1024,
+      "history_bits": 8,
+      "suspend_idle": true
+    }
+  },
+  "host_seconds": {
+    "real": 49.87,
+    "user": 48.61,
+    "sys": 0.27
+  },
+  "simulated_seconds": 2.99404989,
+  "validation": {
+    "linux": {
+      "stop_reason": "exit",
+      "exit_code": 0,
+      "failure": null,
+      "fault": null,
+      "drain_complete": true,
+      "outstanding": 0,
+      "measurement_end": 2994049890,
+      "retired": 75913874,
+      "sha256": "ac74c6093d98ded904ef9fce59c5f63677c487be387058e616bc8cc525849aa1"
+    },
+    "shell": {
+      "stop_reason": "exit",
+      "exit_code": 0,
+      "failure": null,
+      "fault": null,
+      "drain_complete": true,
+      "outstanding": 0,
+      "measurement_end": 3010888660,
+      "retired": 76499288,
+      "sha256": "eeafd889543796bed74e58cad9a6ccfe08d15a25a448e20d6ce3faf96b97230c"
+    },
+    "terminal": {
+      "stop_reason": "exit",
+      "exit_code": 0,
+      "failure": null,
+      "fault": null,
+      "drain_complete": true,
+      "outstanding": 0,
+      "measurement_end": 3026567320,
+      "retired": 76623234,
+      "sha256": "c83e60cd13392a6e787b89bebef48084026606b508583f463520411b467e6bfd"
+    }
+  },
+  "boot": {
+    "retired": {
+      "user": 6833078,
+      "supervisor": 40058427,
+      "machine": 29022369
+    },
+    "traps": {
+      "user": {
+        "8": 340,
+        "12": 44,
+        "13": 11,
+        "15": 77,
+        "9223372036854775813": 20,
+        "9223372036854775815": 20,
+        "9223372036854775817": 5
+      },
+      "supervisor": {
+        "4": 1,
+        "9": 1253,
+        "12": 1,
+        "13": 1,
+        "15": 10,
+        "9223372036854775813": 597,
+        "9223372036854775815": 597,
+        "9223372036854775817": 20
+      },
+      "machine": {
+        "2": 37,
+        "3": 1
+      }
+    }
+  },
+  "stats": {
+    "events": 472417283,
+    "accepted": 97453944,
+    "rejected": 348769,
+    "retries": 348769,
+    "fetches": 78132742,
+    "reads": 15737165,
+    "writes": 3584037,
+    "committed": 75913874,
+    "timer_interrupts": 617
+  },
+  "reference": {
+    "host": "lizhirui",
+    "container": "Ubuntu 24.04",
+    "qemu": "8.2.2",
+    "entry": "tools/check-p6-boot.sh",
+    "passed": true
+  },
+  "logs": {
+    "linux": "target/linux/system/linux.serial.log",
+    "shell": "target/linux/system/shell.serial.log",
+    "terminal": "target/linux/system/terminal.serial.log"
+  }
+}

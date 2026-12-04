@@ -1,0 +1,18 @@
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+nod /dev/null 0666 0 0 c 1 3
+dir /bin 0755 0 0
+dir /sbin 0755 0 0
+dir /etc 0755 0 0
+dir /etc/init.d 0755 0 0
+dir /proc 0555 0 0
+dir /sys 0555 0 0
+file /bin/busybox ${LINUX_USER}/bin/busybox 0755 0 0
+slink /bin/sh busybox 0777 0 0
+file /bin/linux-selftest ${LINUX_USER}/bin/linux-selftest 0755 0 0
+file /etc/inittab ${LINUX_ROOTFS}/etc/inittab 0644 0 0
+file /etc/init.d/rcS ${LINUX_ROOTFS}/etc/init.d/rcS 0755 0 0
+file /sbin/check-linux ${LINUX_ROOTFS}/sbin/check-linux 0755 0 0
+slink /sbin/init ../bin/busybox 0777 0 0
+slink /sbin/poweroff ../bin/busybox 0777 0 0
+slink /bin/mount busybox 0777 0 0

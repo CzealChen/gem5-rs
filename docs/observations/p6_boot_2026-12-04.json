@@ -1,0 +1,173 @@
+{
+  "host_seconds": 101.85120890399958,
+  "stop_reason": "exit",
+  "exit_code": 0,
+  "drain_complete": true,
+  "outstanding": 0,
+  "measurement_end": 879684220,
+  "stats": {
+    "events": 405451190,
+    "accepted": 83352823,
+    "rejected": 276167,
+    "retries": 276167,
+    "fetches": 67186303,
+    "reads": 13288119,
+    "writes": 2878401,
+    "committed": 65510178,
+    "timer_interrupts": 84
+  },
+  "retired": {
+    "user": 345826,
+    "supervisor": 36650165,
+    "machine": 28514187
+  },
+  "traps": {
+    "user": {
+      "8": 39,
+      "12": 5,
+      "13": 2,
+      "15": 15,
+      "9223372036854775813": 1,
+      "9223372036854775815": 1,
+      "9223372036854775817": 1
+    },
+    "supervisor": {
+      "4": 1,
+      "9": 186,
+      "12": 1,
+      "13": 1,
+      "15": 3,
+      "9223372036854775813": 83,
+      "9223372036854775815": 83,
+      "9223372036854775817": 7
+    },
+    "machine": {
+      "2": 37,
+      "3": 1
+    }
+  },
+  "sha256": {
+    "simulator/target/release/p6-boot": "03849c0c58f6e3505a090090719fe936ba3216ed9946ce95274b7425cefa40c6",
+    "reference/fw_jump.bin": "d25bf45c164128fc4f8e720489fb2898e0e627c9c4fb33f3aaba9b9846e22f61",
+    "reference/Image": "e66a4623dd0a018fe245309844ff73a9d735c764710f28b001e47a60591c1e8d",
+    "reference/platform.dtb": "22566031fa2018f16eb21d0a4b38fb8b48cc38996864817074c43bc6d9a934fb",
+    "reference/initramfs.cpio": "3707c1eb36e1938ce1d7dc7f7e9f0f0ddbb95e1cc56efd4a874de20c37e3d3e9"
+  },
+  "date": "2026-12-04",
+  "host": "lizhirui",
+  "build_environment": "Ubuntu 24.04 Docker; rustc 1.93.0",
+  "source_sha256": {
+    "Cargo.toml": "5f0a846b789e0499ea1cbf5e11c04547c09d3c3cbeca42b5c0d70dc29dfbe02f",
+    "Cargo.lock": "017d6a030da8e76c30240bc8bbed4fa766001042dba5f61a6ead99dfa39670e9",
+    "src/address.rs": "47f03dd69cd1177a57aa63741db9d6d0c901b330903c0f9756cc9f4231555f73",
+    "src/bin/audit-instructions.rs": "c1678ea8b5700f2730333fd38166159d3fe77f05d8f6aca39ad0436e15e90eb1",
+    "src/bin/m5-stubs.rs": "2606020cca70b633517ed5b582a8434fb81350402436b0b9ee12d9593ee923dc",
+    "src/bin/p6-boot.rs": "2a417a2df94f110ca1deb7eae996a5149f0054b3db8d052e8ffef885cd6d8ddf",
+    "src/board/graph/p6.rs": "c727c090febe5124743d5ce1c3915e2aefa73c0ea489863274e78727666f0da3",
+    "src/board/graph.rs": "a6dd0a1b85516fce6fa1a4934eb8f113d8804839c7e83dbe04b07f92475a5185",
+    "src/board/p6/tests.rs": "c39a9449a55524ce785bcf306148ce26432ef1f4e556f105422de6337463e6b0",
+    "src/board/p6/tree.rs": "cf14ddfc6a4e740483d8dc9e30e8319570dc16fe9c18638aeb248dee4b5e512b",
+    "src/board/p6.rs": "9ae73ae8a272abb5db890f97485dae58272c11c7cd06ce7c7edae219ab3d5aba",
+    "src/board/run.rs": "2f9b4ee64b4389319ecb9491bf19dc31e03aa3323751a761830935999cacaca8",
+    "src/board/tests/access.rs": "304359a20c91e8bf8421683caea32d8ab1cce043646471d969a933b936a4163a",
+    "src/board/tests/arrays.rs": "3da201290cced447af2dc2a3a97f4917b658c71beadee233cc7802c211820f23",
+    "src/board/tests/bandwidth.rs": "cabbfe22403385ca0a67d2a642afdfb2e17132bf6792062e30c52ff5e2e42ebb",
+    "src/board/tests.rs": "4bf9b9f873f9ebbb1a7ea6ad59a55ba33b2e7211f07df53a218d6e9c41102d37",
+    "src/board.rs": "32d063a070ef4393acda6f4920f70d726f342d3041b2123883e45f8205b7334c",
+    "src/boot_stats.rs": "6c839367f7b02c0068e39f0ca01924e3680cabe47b89c99e91a4ced181446c2e",
+    "src/clock.rs": "afb71e900b3f525638704f8cdc51ae682205f3fc1b32b2497e5c4e248da511df",
+    "src/console.rs": "c42aaf56fc8da44c3ecab33665ffa83cb87b3943539fd4a89c0ec7213256002b",
+    "src/cpu/arch.rs": "a5a7e6d8e3cb498cd6db6873a185d65d0d54ec93d5b9ecc7987007f9789d7d67",
+    "src/cpu/pipeline/frontend.rs": "160f2d0754be9deb4cd8c09b9c54ed67f8224d10f2905429e5ec4aa0f36eb0b4",
+    "src/cpu/pipeline/metrics.rs": "a47dbcde7f0fd8b39f58710aa7320d2a222ebe06ccef602c1474035fdf459fa2",
+    "src/cpu/pipeline/performance_tests.rs": "41f792d602a70d085819fe8b200f87e5d2c42432f9b4cd1eab67f78e8fc1a1cb",
+    "src/cpu/pipeline/predictor.rs": "070cd9fa851152ef24341d1c745d7d5a592e8b81ff42e86f189fc8e0922935e8",
+    "src/cpu/pipeline/stores.rs": "c4136eb1ae1d5870bcaac144bdd9dd290ef8105d0bac8b72bf6daf78891bb541",
+    "src/cpu/pipeline/translation.rs": "baafc7eda23930e4d2925afb748396e30612c2126b858dac16e7a1b327156b07",
+    "src/cpu/pipeline.rs": "0efdd0c7c24df1cd7c187cd5ed0405dd482b2d1a2a232dd545c728d79923bb81",
+    "src/cpu.rs": "0d8d93041b59970dc0b33222e73b2d44ed4279f49b36b0b6786fcdf05d73dabe",
+    "src/devices/plic.rs": "938338a536c132ea2bff5ae186815ff110891a852083af2aac19228bfd1d9ff3",
+    "src/devices/tests.rs": "5e6a1a7a8fe8243bdeeb5764b3cd76d69afcdf1d28a0305e6e8303deb55a3190",
+    "src/devices/uart.rs": "08f33723a17f6ee753b516f51d5ed7933e1d5210e133719a1e850b123cd41ec4",
+    "src/devices.rs": "befe7d4592241d54dce4162ee09b4bb0fdf165c105d586e988b1918e292d3779",
+    "src/difftest.rs": "2b250c92759f481f967ecd7b760471dad07b66939312ce191aee07569bc55d7b",
+    "src/elf.rs": "d2d0c5d17dec36c3d8d7536b3a643ac048f8772dc2f4bcd737464cab989224d3",
+    "src/experiment.rs": "5648774043a8d6bc6d0b81c223c78ab7c488f6bf8ef42d16e279c33d13df8f1b",
+    "src/lib.rs": "d0e8121233eb9a183744a4c679a2fb70988d9efdfbfe55651d589f8fbae60dc6",
+    "src/m5.rs": "cd693d89cc825792d6232d35e65f5651d52ba9a3bdae9eee428f4b51a5eefa7e",
+    "src/machine/pmp.rs": "aba1a62a632f0b873769e6bd61efb5d3d5f5a93c2d491715c751ea6c67305ad9",
+    "src/machine/privilege_tests.rs": "e5b689660c1b14555178c8767449772c148ed17ff231d169f9f7fdac5ca0436a",
+    "src/machine/sv39.rs": "5a7f9c5ab71a2e6adf0318835a37eda6be0e33fa8ba7989f13b16dbf4f4d80db",
+    "src/machine/sv39_tests.rs": "e345b444feee8067a41d305181a27eac2e613e5ceede526e8a6d9a0b09add20a",
+    "src/machine.rs": "8720b6ad80436a267cb4ee14985cc667e15e4054f0fc36c1ddc748e3474c4e03",
+    "src/memory/access.rs": "e9e7e3915acb7dfa0143b261be12f80fb6d94312e89548d117f0e543981f6cc4",
+    "src/memory/atomic.rs": "0c0725484e23f3f36d15351f1bc977ca32f47b29dfebf8a49bf21a020cc2d28e",
+    "src/memory/bandwidth.rs": "d635227ae09ad6818de43784d63644ed267072c2fad26b72fb0612987790fa5f",
+    "src/memory/cache/arrays.rs": "fae15adc874829a28a1af13171d25a63a01450c2ec175b89eb3367d5d8ddd588",
+    "src/memory/cache.rs": "2be1bcabaa58b68b5ad66bb946198fea6d977588072dad13ad09b12e98cd9be4",
+    "src/memory/fabric.rs": "f84c966d033c61ec2aa0987b0931586425809e3f329784ff6cc3a2c8b821bbe7",
+    "src/memory/system/cache_port.rs": "a175f4dde20c44a610f39579a8112e504e8b81e5e4fb1b838fee923876a635e2",
+    "src/memory/system/instructions.rs": "4ea4eb6d0b59eebae9411dd08baabc398a5bb1814aa98226b613701935f16d3d",
+    "src/memory/system.rs": "58fde0d297553acdaf140ffa8d4907c57c88b64175cf8fc7c0586c80ce04e943",
+    "src/memory.rs": "9ab679c5a35ba655af527a140b48647aa0c455058b4549cab9bd71a837582939",
+    "src/native.rs": "8a49f5c525dce2d05d931a2a287efa9a60a44acd0552c488b3ad196cde0114fa",
+    "src/observation.rs": "88827037fc44987f22efd2e5408faf05a5069cf5141961eb2c88897783cad081",
+    "src/riscv/decode.rs": "52de7fcb340fe9a4b4b4b5319906b8cf7fa5662d5f8a02869bd9a6ae7c003dff",
+    "src/riscv/isa.rs": "e736d15908c92eaeaa1d0cf4628f6767f715c13bf59c18f5065e6ff407a57905",
+    "src/riscv/multiply.rs": "495b4477a41b3ef5c2a8c20bb21bc21598dea2111b29ea8207038935ef1cf3e8",
+    "src/riscv.rs": "54621b163d308e70508b5b4172d824221e9bf6fa84070fa00d06117ccb283d6c",
+    "src/sim.rs": "33448c56205496c70f767353d895aefe494660eda3abd4dfcc3ab519fa813682",
+    "src/timer.rs": "6758c32f3328e9f80fb78b48223633d56e95ea22e4927fe7426a890f48f9772b"
+  },
+  "configuration": {
+    "firmware": "/work/reference/fw_jump.bin",
+    "dtb": "/work/reference/platform.dtb",
+    "payload": {
+      "linux": {
+        "image": "/work/reference/Image",
+        "initramfs": "/work/reference/initramfs.cpio"
+      }
+    },
+    "events": 2000000000,
+    "ticks": 5000000000,
+    "instructions": 200000000,
+    "cpu_period": 10,
+    "ram_latency": 10,
+    "pio_latency": 20,
+    "pipeline": {
+      "fetch_depth": 2,
+      "store_capacity": 4,
+      "store_lookup_cycles": 0,
+      "btb_entries": 256,
+      "direction_entries": 1024,
+      "history_bits": 8,
+      "suspend_idle": true
+    }
+  },
+  "reference_identity": "Source-built images; firmware, Linux Image and initramfs SHA256 differ from workloads/p6/reference.sha256; platform.dtb matches. Frozen manifest unchanged.",
+  "reference_validation": {
+    "qemu": "8.2.2 (Ubuntu 1:8.2.2+ds-0ubuntu1.18)",
+    "selftest": "PASS",
+    "shutdown": "Power down",
+    "exit_code": 0
+  },
+  "artifacts": {
+    "linux.json": {
+      "path": "target/p6/system/linux.json",
+      "sha256": "48907beff87af43c19bf814914ed905ba3ccb34e15abb6615b5a4ccf19eb9375"
+    },
+    "linux.serial.log": {
+      "path": "target/p6/system/linux.serial.log",
+      "sha256": "6c1b8dfd6c1647925f14fc0a70e0a52e58c9744a5935bae696ee8487bf72b8e9"
+    },
+    "linux.config.json": {
+      "path": "target/p6/system/linux.config.json",
+      "sha256": "1753fcdff08617c8805d1c539b96c6dc563a6138eeb92aa69d5860ef921f3601"
+    },
+    "source-sha256.json": {
+      "path": "target/p6/system/source-sha256.json",
+      "sha256": "4bfeba2d36205c9c822747c3e1e90dc69fa5f7e897cda48705d9d46c788edcff"
+    }
+  },
+  "server_directory": "/home/cjchen/gem5rs-p6-validation"
+}

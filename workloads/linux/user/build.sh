@@ -4,7 +4,7 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 out=$(realpath -m "${1:?expected output directory}")
 cpu=${2:?expected Zig CPU target}
-build=${P6_USER_BUILD:-"${XDG_CACHE_HOME:-$HOME/.cache}/gem5rs/p6/user"}
+build=${LINUX_USER_BUILD:-"${XDG_CACHE_HOME:-$HOME/.cache}/gem5rs/linux/user"}
 zig=${ZIG:-zig}
 prefix=${CROSS_COMPILE:-riscv64-linux-gnu-}
 [[ $("$zig" version) == 0.14.1 ]]
@@ -44,4 +44,4 @@ done < "$src/busybox.config"
 "${bb_make[@]}" -j"${JOBS:-$(nproc)}" busybox \
     'cmd_busybox__=$(CC) -static -Wl,--gc-sections -o $@ $(core-y) $(libs-y) && $(srctree)/scripts/generate_BUFSIZ.sh --post include/common_bufsiz.h'
 "${prefix}strip" -o "$out/bin/busybox" "$build/obj/busybox"
-"${cc[@]}" -std=c11 -Wall -Wextra -Werror -Os -static -s "$src/init.c" -o "$out/init"
+"${cc[@]}" -std=c11 -Wall -Wextra -Werror -Os -static -s "$src/selftest.c" -o "$out/bin/linux-selftest"

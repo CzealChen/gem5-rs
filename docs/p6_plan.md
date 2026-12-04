@@ -17,7 +17,7 @@
 | P6.0 参考启动 | `devenv --profile p6 shell -- just check-p6-boot` | [参考环境、镜像摘要与启动记录](p6_reference.md) |
 | P6.1 两种核模型的共享特权态 | `devenv shell -- just check-p6-privilege` | [共享特权状态](../src/machine.rs)、[PMP](../src/machine/pmp.rs)、[特权探针](../workloads/p6_privilege.S)、[计数器与权限测试](../src/machine/privilege_tests.rs) |
 | P6.2 乘除与原子访存 | `devenv shell -- just check-p6-ma` | [RV64M](../src/riscv/multiply.rs)、[原子操作与保留状态](../src/memory/atomic.rs)、[M/A 探针](../workloads/p6_ma.S)、[并发、故障与失效测试](../tests/memory_transactions/atomic.rs) |
-| P6.3 固件与标准设备 | `devenv --profile p6 shell -- just check-p6-platform` | [板级装配与镜像放置](../src/board/p6.rs)、[设备模型](../src/devices.rs)、[独立 S 态载荷](../workloads/p6/supervisor.S) |
+| P6.3 固件与标准设备 | `devenv --profile p6 shell -- just check-p6-platform` | [板级装配与镜像放置](../src/board/p6.rs)、[设备模型](../src/devices.rs)、[独立 S 态载荷](../workloads/linux/supervisor.S) |
 | P6.4 Sv39 | `devenv shell -- just check-p6-sv39` | [翻译、TLB 与页表遍历](../src/machine/sv39.rs)、[五级核翻译事务](../src/cpu/pipeline/translation.rs)、[特权与翻译探针](../workloads/p6_sv39.S) |
 | P6.5 Linux 与用户态 | `devenv --profile p6 shell -- just check-p6-linux` | [五级核启动入口](../src/bin/p6-boot.rs)、[具名 Python 启动配置](../python/gem5rs/_p6.py)、[自检与串口往返验收](../tools/p6_system.py) |
 | P6.6 时序与性能 | `devenv --profile p6 shell -- just check-p6-performance` | [启动统计](../src/boot_stats.rs)、[重复启动与挂起对照](../tools/p6_system.py)、[冻结 train 复跑](../tools/check-p6-train.sh) |
@@ -28,7 +28,7 @@ P6 的原子访问使用单 hart 的数据端口，按完整访存屏障排序�
 
 ## 首个可验收平台
 
-- 单 hart 的[冻结 ISA](../workloads/p6/isa)，M/S/U，Sv39 与硬件 A/D 位更新。首版固件、内核及用户态统一采用无压缩、无浮点指令的构建配置；用户态采用 LP64 soft-float。冻结版本后必须检查实际 ISA 需求，不能只依赖编译参数推断兼容性。
+- 单 hart 的[冻结 ISA](../workloads/linux/isa)，M/S/U，Sv39 与硬件 A/D 位更新。首版固件、内核及用户态统一采用无压缩、无浮点指令的构建配置；用户态采用 LP64 soft-float。冻结版本后必须检查实际 ISA 需求，不能只依赖编译参数推断兼容性。
 - 使用上游 OpenSBI generic 平台，优先采用 `FW_JUMP`，由装载器放置固件、Linux Image、DTB 和 initramfs。固件真实执行 SBI；不由宿主拦截 ECALL 伪造 Linux 服务。
 - 设备集合为 NS16550A UART、ACLINT/CLINT 兼容的机器定时器与软件中断、PLIC，以及支持标准驱动的关机设备。具体 compatible、寄存器行为和中断拓扑以冻结版本实际使用的驱动为验收对象。
 - Linux 使用 MMU、单核配置和内置 initramfs，关闭 F/D、C、SMP 及未实现扩展的依赖。用户态采用可复现的最小 BusyBox/自检环境；初始目标无需块设备和网络。
@@ -73,7 +73,7 @@ LR/SC 与 AMO 通过统一内存访问路径执行，定义物理地址上的保
 | P6.2 M/A 与精确排序 | 乘除、LR/SC、AMO、屏障及相关流水线等待 | 覆盖除零/溢出、word 符号扩展、SC 成败、缓存脏数据、保留失效和故障；与 Spike 对照 |
 | P6.3 标准平台与 OpenSBI | UART、定时器、中断控制器、DTB、固件装载 | 五级核运行 OpenSBI 并进入独立 S 态测试载荷；SBI BASE/TIME、陷入返回及中断可复验 |
 | P6.4 Sv39 | TLB、事务化 PTW、A/D、SFENCE.VMA | 用户/内核权限、超级页、上下文切换、PTE 故障、脏页表、在途冲刷和预算停止定向通过 |
-| P6.5 Linux 与用户态 | Linux Image、initramfs、启动与关机脚本 | 从冷启动到 `/init`，执行用户态自检、定时器驱动调度、串口往返及 SBI 关机，明确成功/失败标记 |
+| P6.5 Linux 与用户态 | Linux Image、initramfs、启动与关机脚本 | 从冷启动到 BusyBox init，执行用户态自检、定时器驱动调度、串口往返及 SBI 关机，明确成功/失败标记 |
 | P6.6 性能与回归 | 启动分段统计、重复运行证据、P5 train 对照 | 固定输入的硬件 tick/计数确定；挂起开关等价；原有裸机参考配置没有未解释回退 |
 
 P6.0 是进入模型开发的门槛：如选定上游版本依赖额外 ISA 扩展或设备，先更新能力契约与阶段验收，再实现；不能把探测 CSR 一律返回零、把未知指令当 NOP 或修改 guest 绕开必要语义。
@@ -85,7 +85,7 @@ P6.0 是进入模型开发的门槛：如选定上游版本依赖额外 ISA 扩�
 - 按特权级统计退休数、异常/中断次数与分类；分别记录 trap、return、CSR 串行化和 WFI 等待。
 - 分开记录 I/D TLB 命中、缺失、失效，PTW 次数、级数、PTE 流量、A/D 更新和完成延迟；统计旧路径请求的收尾。
 - 记录原子操作、SC 成败、保留失效与排序等待；区分 CPU 等待、缓存流量和 RAM 服务时间。
-- 分别报告 OpenSBI 入口→S 态入口、Linux→`/init`、用户态自检和关机的起止 tick、退休数及分层计数。里程碑观察不插入模拟延迟；识别方法与镜像身份绑定。
+- 分别报告 OpenSBI 入口→S 态入口、Linux→BusyBox init、用户态自检和关机的起止 tick、退休数及分层计数。里程碑观察不插入模拟延迟；识别方法与镜像身份绑定。
 
 可配置项优先覆盖 TLB 容量/查找延迟、PTW 请求资源、乘除延迟、设备时钟与 PIO 延迟，复用现有流水线和缓存资源配置。计数不重复相加为 CPI 损失；UART 输出是实际设备流量，其硬件开销与宿主日志写入 s 分开报告。
 

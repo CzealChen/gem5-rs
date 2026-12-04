@@ -3,14 +3,23 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
-#include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 static int selftest(void)
 {
+    char init[64];
+    ssize_t size = readlink("/proc/1/exe", init, sizeof(init) - 1);
+    if (getpid() == 1 || size < 0)
+        return 10;
+    init[size] = '\0';
+    if (strcmp(init, "/bin/busybox"))
+        return 11;
+    puts("LINUX-SELFTEST: INIT BUSYBOX");
+
     long page = sysconf(_SC_PAGESIZE);
     if (page <= 0)
         return 1;
@@ -31,7 +40,7 @@ static int selftest(void)
                 _exit(4);
             memory[i] = 0;
         }
-        execl("/bin/busybox", "busybox", "sh", "-c", "echo 'P6-INIT: BUSYBOX'", (char *)NULL);
+        execl("/bin/busybox", "busybox", "sh", "-c", "echo 'LINUX-SELFTEST: BUSYBOX'", (char *)NULL);
         _exit(5);
     }
 
@@ -41,6 +50,12 @@ static int selftest(void)
     for (size_t i = 0; i < length; ++i)
         if (memory[i] != (uint8_t)(i * 17 + 3))
             return 7;
+    uint64_t checksum = 0;
+    for (size_t pass = 0; pass < 128; ++pass)
+        for (size_t i = 0; i < length; ++i)
+            checksum += memory[i];
+    if (checksum != (uint64_t)128 * (length / 256) * 32640)
+        return 12;
     if (munmap((void *)memory, length))
         return 8;
     struct timespec delay = {.tv_nsec = 10000000};
@@ -53,13 +68,11 @@ static int selftest(void)
 int main(void)
 {
     setbuf(stdout, NULL);
-    puts("P6-INIT: START");
+    puts("LINUX-SELFTEST: START");
     int status = selftest();
     if (status)
-        printf("P6-INIT: FAIL %d\n", status);
+        printf("LINUX-SELFTEST: FAIL %d\n", status);
     else
-        puts("P6-INIT: PASS");
-    if (reboot(RB_POWER_OFF) < 0)
-        perror("poweroff");
-    return EXIT_FAILURE;
+        puts("LINUX-SELFTEST: PASS");
+    return status ? EXIT_FAILURE : EXIT_SUCCESS;
 }

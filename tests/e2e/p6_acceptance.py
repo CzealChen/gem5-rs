@@ -3,19 +3,30 @@ from tools.p6_system import validate, validate_serial
 
 def test_serial_shutdown_messages() -> None:
     prefix = (
-        "OpenSBI v1.6\nLinux version 6.12.1 test\nRun /init as init process\n"
-        "P6-INIT: START\nP6-INIT: BUSYBOX\n"
+        "OpenSBI v1.6\nLinux version 6.12.1 test\nRun /sbin/init as init process\n"
+        "LINUX-SELFTEST: START\nLINUX-SELFTEST: INIT BUSYBOX\nLINUX-SELFTEST: BUSYBOX\n"
     )
     for separator in ("\r\n", ""):
         validate_serial(
-            "linux", prefix + f"P6-INIT: PASS{separator}reboot: Power down\r\n"
+            "linux", prefix + f"LINUX-SELFTEST: PASS{separator}reboot: Power down\r\n"
         )
+    for incomplete in (
+        prefix.replace("Run /sbin/init as init process\n", ""),
+        prefix.replace("LINUX-SELFTEST: INIT BUSYBOX\n", ""),
+    ):
+        try:
+            validate_serial(
+                "linux", incomplete + "LINUX-SELFTEST: PASS\nreboot: Power down\n"
+            )
+        except ValueError:
+            continue
+        raise AssertionError("accepted a boot without BusyBox PID 1 evidence")
     for suffix in (
-        "P6-INIT: PASreboot: Power down",
-        "P6-INIT: PASSreboot: Power",
-        "reboot: Power downP6-INIT: PASS",
-        "echo P6-INIT: PASSreboot: Power down",
-        "P6-INIT: PASSreboot: Power down\nP6-INIT: FAIL",
+        "LINUX-SELFTEST: PASreboot: Power down",
+        "LINUX-SELFTEST: PASSreboot: Power",
+        "reboot: Power downLINUX-SELFTEST: PASS",
+        "echo LINUX-SELFTEST: PASSreboot: Power down",
+        "LINUX-SELFTEST: PASSreboot: Power down\nLINUX-SELFTEST: FAIL",
     ):
         try:
             validate_serial("linux", prefix + suffix)
@@ -33,9 +44,9 @@ def test_budget_and_false_serial_success_are_rejected() -> None:
         "drain_complete": True,
     }
     for reason, serial in [
-        ("instruction_limit", "P6-INIT: PASS"),
-        ("exit", "P6-INIT: PASS\nKernel panic"),
-        ("exit", "P6-INIT: PASS\n"),
+        ("instruction_limit", "LINUX-SELFTEST: PASS"),
+        ("exit", "LINUX-SELFTEST: PASS\nKernel panic"),
+        ("exit", "LINUX-SELFTEST: PASS\n"),
     ]:
         report["stop_reason"] = reason
         try:

@@ -3,7 +3,7 @@ set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd -P)
 out=$(realpath -m "${1:?expected an output directory}")
-cache=$(realpath -m "${P6_BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/gem5rs/p6}")
+cache=$(realpath -m "${LINUX_BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/gem5rs/linux}")
 mkdir -p "$cache/downloads" "$out"
 exec 9>"$cache/build.lock"
 flock 9
@@ -66,10 +66,11 @@ done
 if [[ -v allowed[m] ]]; then allowed[zmmul]=1; fi
 if [[ -v allowed[a] ]]; then allowed[zaamo]=1; allowed[zalrsc]=1; fi
 
-export P6_USER="$build/user" P6_USER_BUILD="${P6_USER_BUILD:-$cache/user}"
-bash "$here/user/build.sh" "$P6_USER" "$zig_cpu"
+export LINUX_ROOTFS="$here/rootfs"
+export LINUX_USER="$build/user" LINUX_USER_BUILD="${LINUX_USER_BUILD:-$cache/user}"
+bash "$here/user/build.sh" "$LINUX_USER" "$zig_cpu"
 cc -O2 "$linux/usr/gen_init_cpio.c" -o "$build/gen_init_cpio"
-"$build/gen_init_cpio" -t "$SOURCE_DATE_EPOCH" "$here/initramfs.list" > "$build/linux/p6-initramfs.cpio"
+"$build/gen_init_cpio" -t "$SOURCE_DATE_EPOCH" "$here/initramfs.list" > "$build/linux/initramfs.cpio"
 kernel=(make -sC "$linux" ARCH=riscv "O=$build/linux")
 KCONFIG_ALLCONFIG="$here/linux.config" "${kernel[@]}" allnoconfig
 "${kernel[@]}" -j"$jobs" Image
@@ -88,7 +89,7 @@ make -sC "$opensbi" -j"$jobs" "O=$build/opensbi" PLATFORM=generic \
     PLATFORM_RISCV_XLEN=64 "PLATFORM_RISCV_ISA=$isa" PLATFORM_RISCV_ABI=lp64 \
     "FW_TEXT_START=0x$firmware" "FW_JUMP_OFFSET=$offset" FW_JUMP_FDT_OFFSET= FW_DYNAMIC= FW_PAYLOAD=
 firmware_dir="$build/opensbi/platform/generic/firmware"
-for elf in "$firmware_dir/fw_jump.elf" "$build/linux/vmlinux" "$P6_USER/init" "$P6_USER/bin/busybox"; do
+for elf in "$firmware_dir/fw_jump.elf" "$build/linux/vmlinux" "$LINUX_USER/bin/linux-selftest" "$LINUX_USER/bin/busybox"; do
     readelf -h "$elf" | grep -Eq 'Flags:[[:space:]]+0x0$'
     printf '%s\n' "${elf##*/}"
     if [[ $elf == */vmlinux ]]; then
@@ -105,5 +106,5 @@ for elf in "$firmware_dir/fw_jump.elf" "$build/linux/vmlinux" "$P6_USER/init" "$
 done > "$out/elf-attributes.txt"
 
 cp "$firmware_dir/fw_jump.bin" "$image" "$out/"
-cp "$build/linux/p6-initramfs.cpio" "$out/initramfs.cpio"
+cp "$build/linux/initramfs.cpio" "$out/initramfs.cpio"
 (cd "$out" && sha256sum fw_jump.bin Image initramfs.cpio platform.dtb > SHA256SUMS)
