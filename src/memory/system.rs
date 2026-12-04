@@ -72,13 +72,22 @@ use cache_port::PortCache;
 use fabric::Receiver;
 use instructions::InstructionSync;
 
-/// Private messages carry their own dispatch; the transport only schedules them.
-trait ModelEvent {
-    fn deliver(self: Box<Self>, system: &mut System<'_>) -> Result<(), String>;
+enum ModelEvent {
+    Cache(cache_port::CacheEvent),
+    Instruction(instructions::InstructionEvent),
+}
+
+impl ModelEvent {
+    fn deliver(self, system: &mut System<'_>) -> Result<(), String> {
+        match self {
+            Self::Cache(event) => event.deliver(system),
+            Self::Instruction(event) => event.deliver(system),
+        }
+    }
 }
 
 enum Event {
-    Model(Box<dyn ModelEvent>),
+    Model(ModelEvent),
     HopGrant(usize),
     Forward {
         hop: usize,

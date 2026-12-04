@@ -22,20 +22,20 @@ impl InstructionSync {
     }
 }
 
-enum InstructionEvent {
+pub(super) enum InstructionEvent {
     Step,
     Complete,
 }
 
 impl From<InstructionEvent> for Event {
     fn from(event: InstructionEvent) -> Self {
-        Event::Model(Box::new(event))
+        Event::Model(ModelEvent::Instruction(event))
     }
 }
 
-impl ModelEvent for InstructionEvent {
-    fn deliver(self: Box<Self>, system: &mut System<'_>) -> Result<(), String> {
-        match *self {
+impl InstructionEvent {
+    pub(super) fn deliver(self, system: &mut System<'_>) -> Result<(), String> {
+        match self {
             Self::Step => {
                 system
                     .instruction_sync

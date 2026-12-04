@@ -42,7 +42,7 @@ impl PortCache {
     }
 }
 
-enum CacheEvent {
+pub(super) enum CacheEvent {
     Lookup(usize),
     Access(usize),
     Issue(usize),
@@ -56,12 +56,12 @@ enum CacheEvent {
 
 impl From<CacheEvent> for Event {
     fn from(value: CacheEvent) -> Self {
-        Event::Model(Box::new(value))
+        Event::Model(ModelEvent::Cache(value))
     }
 }
-impl ModelEvent for CacheEvent {
-    fn deliver(self: Box<Self>, system: &mut System<'_>) -> Result<(), String> {
-        match *self {
+impl CacheEvent {
+    pub(super) fn deliver(self, system: &mut System<'_>) -> Result<(), String> {
+        match self {
             Self::Lookup(tx) => system.cache_lookup(tx),
             Self::Access(tx) => system.cache_access(tx),
             Self::Install {
