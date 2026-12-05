@@ -13,7 +13,7 @@
 
 train 两个顺序分别下降 29.0% 和 30.1%，合并中位数由约 141.94 秒降至 99.96 秒，吞吐约为基线的 1.42 倍，没有达到十倍目标。所有配对方向一致，完整配置、输出、tick、事件、统计及排空结果相同。
 
-默认小输入完整运行三次提供训练数据；窗口变体和 train 未参与训练，但仍属于同一 MicroBench 程序，不能称为跨程序性能验证。正式计时无插桩，不并行编译、下载或实时采样；计时范围沿用[评测入口](../../tools/p5_experiments.py)。单宿主及每版两次大输入仍不足以建立稳定的跨平台收益分布。
+默认小输入完整运行三次提供训练数据；窗口变体和 train 未参与训练，但仍属于同一 MicroBench 程序，不能称为跨程序性能验证。正式计时无插桩，不并行编译、下载或实时采样；计时范围沿用[评测入口](../../tools/benchmark.py)。单宿主及每版两次大输入仍不足以建立稳定的跨平台收益分布。
 
 ## 工程选择
 
@@ -29,12 +29,12 @@ PGO 只改变编译产物，模拟器源码与基线逐文件相同。训练和 
 
 通用 Rust 构建流程与工具链要求见[PGO 备选方案](../pgo.md)。
 
-优化 wheel 直接执行[安装包检查](../../tests/e2e/installed.py)、[类型化流量与多层互连检查](../../tests/e2e/traffic.py)、[流水线统计检查](../../tests/e2e/pipeline.py)，完整 Linux 自动自检与 UART 交互复用[系统验收契约](../../tools/p6_system.py)。Linux 的完整报告与基线比较；这些是功能验收，不是 Linux 性能对照。没有运行全量测试。
+优化 wheel 直接执行[安装包检查](../../tests/e2e/installed.py)、[类型化流量与多层互连检查](../../tests/e2e/traffic.py)、[流水线统计检查](../../tests/e2e/pipeline.py)，完整 Linux 自动自检与 UART 交互复用[系统验收契约](../../tools/linux.py)。Linux 的完整报告与基线比较；这些是功能验收，不是 Linux 性能对照。没有运行全量测试。
 
 本地已构建包位于 `target/pgo-iteration/pgo/`。在仓库根目录可运行：
 
 ```sh
-devenv shell -- env GEM5RS_REPO_ROOT="$PWD" python target/pgo-iteration/pgo/p5_experiments.py --input train --elf "$PWD/tests/baselines/p5/microbench-train.elf" --warmups 0 --repeats 1 --output target/pgo-iteration/manual-train.json --label pgo
+devenv shell -- env GEM5RS_REPO_ROOT="$PWD" python target/pgo-iteration/pgo/benchmark.py --input train --elf "$PWD/tests/baselines/p5/microbench-train.elf" --warmups 0 --repeats 1 --output target/pgo-iteration/manual-train.json --label pgo
 ```
 
 目标目录为可再生产物；清理后需按证据记录恢复源码并重新构建。工具包的官方地址与锁定摘要、profile 数据和实际脚本均随证据保存。不要把该 profile 直接应用到不同版本后沿用本页收益结论。

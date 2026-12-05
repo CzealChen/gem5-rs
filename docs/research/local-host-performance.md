@@ -9,7 +9,7 @@
 - [整轮优化同期对照](end-to-end-performance.md)：优化前 release、当前普通 release 与 PGO 的直接比较。
 
 - [Profile 引导的可选构建](pgo-evaluation.md)：PGO 与内部派发内联候选的独立评测。
-- [工程适用边界](optimization-assessment.md)：五项保留优化的长期取舍与后续验收条件。
+- [性能优化总结](../optimization-assessment.md)：保留方案、可选 PGO、未保留候选与后续验收条件。
 - [内部事件优化后的 Profile](post-owned-profile.md)：当前版本热点与继续优化条件。
 - [队列优化后的 Profile](post-queue-profile.md)：按值事件改动前的分窗采样与离线调用图。
 - [宿主 Roofline 与执行瓶颈](host-roofline.md)：实测计数、带宽参考与尚缺的 DRAM 流量边界。
@@ -17,7 +17,7 @@
 - [大输入分窗采样](../observations/microbench_train_profile_2026-12-04.json)：基线 `train` 的五个采样窗口、搬移调用路径与产物身份；采样耗时不参与 A/B。
 - [本机测量与采样摘要](../observations/microbench_host_2026-12-04.json)：机器、源码/ELF/native 摘要、全部样本、生效配置、模拟结果及原始文件身份的唯一记录。
 - [一手来源与限制](host-performance-primary-sources.md)：Verilator、QEMU、gem5 和代际 arena；外部机制不是本项目的加速证明。
-- [执行脚本](../../tools/p5_experiments.py)、[内存配置](../../tools/p3_experiments.py)、[客户机自检](../../tools/am_benchmark.py)。
+- [执行脚本](../../tools/benchmark.py)、[内存配置](../../tools/memory_experiments.py)、[客户机自检](../../tools/am_benchmark.py)。
 - 原始采样：[microbench.sample.txt](../../target/host-performance-research/microbench.sample.txt)；原始报告：[microbench-test.json](../../target/host-performance-research/microbench-test.json)。
 
 本次采用冻结 MicroBench `test` ELF，2 次预热、9 次正式测量；每次从新装配的机器启动，整套十个 ROI 按客户机顺序运行。正式样本的宿主中位数约 **0.6731 s**，中位绝对偏差约 **0.00644 s**，范围 **0.6618–0.7853 s**。计时范围是 `machine.run`，包含原生结果序列化和 Python 解码，不含装配、自检及报告文件写入；不是纯 Rust 内核计时。
@@ -52,7 +52,7 @@
 
 候选的默认、窄窗口和宽窗口对照均显示同向改善；大输入与系统验证状态以实验记录为准。版本身份绑定冻结源码和 native 文件，主程序、输入、模型参数与完整模拟结果在每个配置内比较。
 
-[评测入口](../../tools/p5_experiments.py)同时记录 `machine.run` 的墙钟与进程 CPU 时间。CPU 时间减少了进程被抢占等待的影响，但不能消除宿主频率、缓存和随机种子的影响。哈希表保留峰值容量，稀疏时的存在性扫描与追踪导出仍有成本；本机样本不能证明所有平台、容量与追踪模式都更快。
+[评测入口](../../tools/benchmark.py)同时记录 `machine.run` 的墙钟与进程 CPU 时间。CPU 时间减少了进程被抢占等待的影响，但不能消除宿主频率、缓存和随机种子的影响。哈希表保留峰值容量，稀疏时的存在性扫描与追踪导出仍有成本；本机样本不能证明所有平台、容量与追踪模式都更快。
 
 ## 可定位的候选
 
@@ -102,7 +102,7 @@
 | 容器、句柄、缓存事件 | 请求身份、FIFO/轮询顺序、取消、背压、迟到响应、历史输出 | [事务测试](../../tests/memory_transactions.rs)、[缓存数组测试](../../src/board/tests/arrays.rs) |
 | 队列、批处理 | tick/phase/插入序、包含端点的 tick 限额、事件限额停止位置 | [Queue 测试](../../src/sim.rs)、[板级预算测试](../../src/board/tests.rs) |
 | 专门化、译码缓存、JIT | 提交时刻、错误路径流量、异常、MMIO、FENCE.I、翻译失效 | [流水线探针](../../src/cpu/pipeline/performance_tests.rs)、[访问测试](../../src/board/tests/access.rs)、[翻译](../../src/cpu/pipeline/translation.rs) |
-| 所有方案 | 客户机自检、全程序/ROI tick、逐层统计、配置、排空和确定性 | [MicroBench 评测](../../tools/p5_experiments.py)、[统计契约](../pipeline_statistics.md) |
+| 所有方案 | 客户机自检、全程序/ROI tick、逐层统计、配置、排空和确定性 | [MicroBench 评测](../../tools/benchmark.py)、[统计契约](../pipeline_statistics.md) |
 
 MicroBench 不能覆盖所有并发、中断和代码失效场景；整体报告相同也不能替代针对事件顺序的定向测试。采用相同 ELF、输入、trace、频率、缓存/内存参数、编译与计时范围做交替 A/B，先报告全部样本和离散度，再讨论收益。`test` 用于快速反馈；候选冻结后再以 `train` 作为较大输入的验证，避免只优化小输入。
 
@@ -112,9 +112,9 @@ MicroBench 不能覆盖所有并发、中断和代码失效场景；整体报告
 
 ```sh
 mkdir -p target/host-performance-research/eval
-devenv shell -- bash tools/install-p6-wheel.sh target/host-performance-research/eval
-cp tools/{p5_experiments,p3_experiments,am_benchmark,check_p2_baseline,spike_trace}.py target/host-performance-research/eval/
-devenv shell -- env GEM5RS_REPO_ROOT="$PWD" python target/host-performance-research/eval/p5_experiments.py --input test --elf tests/baselines/p2/microbench-test.elf --warmups 2 --repeats 9 --output target/host-performance-research/microbench-test.json --label host-baseline
+devenv shell -- bash tools/install-wheel.sh target/host-performance-research/eval
+cp tools/{benchmark,memory_experiments,am_benchmark,check_am_baseline,spike_trace}.py target/host-performance-research/eval/
+devenv shell -- env GEM5RS_REPO_ROOT="$PWD" python target/host-performance-research/eval/benchmark.py --input test --elf tests/baselines/p2/microbench-test.elf --warmups 2 --repeats 9 --output target/host-performance-research/microbench-test.json --label host-baseline
 ```
 
 macOS 采样独立启动同一命令、增加重复次数覆盖采样窗口，再对该 Python PID 执行 `sample PID 12 1 -file OUTPUT`。计时测量时不附加采样器。若要重现历史未提交状态，需保留对应源码快照；报告中的摘要只能验证身份，不能恢复源码。

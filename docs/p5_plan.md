@@ -27,8 +27,8 @@
 - [train 性能结果与复现](p5_results.md)
 - [参数搜索结果与证据](p5_search_results.md)
 - [性能与面积均衡推荐](p5_balanced_results.md)
-- [检查入口](../tools/check-p5.sh)
-- [参数化实验](../tools/p5_experiments.py)
+- [检查入口](../tools/check-pipeline-prediction.sh)
+- [参数化实验](../tools/benchmark.py)
 - [现有瓶颈证据](five_stage_queue_diagnosis.md)
 - [CPU 实现](../src/cpu/pipeline.rs)
 - [逐周期测试](../src/cpu/pipeline/performance_tests.rs)
@@ -37,7 +37,7 @@
 
 ## train 参数搜索
 
-[搜索入口](../tools/p5_search.py)固定原生包、train ELF、CPU 频率与内存配置。先扫描请求额度/缓冲容量和写缓冲，再交叉验证优胜资源组合；随后扫描 BTB、RAS、方向表/历史并交叉验证，最后复查资源与预测器的交互。候选取值以入口代码为唯一来源。
+[搜索入口](../tools/pipeline_search.py)固定原生包、train ELF、CPU 频率与内存配置。先扫描请求额度/缓冲容量和写缓冲，再交叉验证优胜资源组合；随后扫描 BTB、RAS、方向表/历史并交叉验证，最后复查资源与预测器的交互。候选取值以入口代码为唯一来源。
 
 探索配置各完整执行一次 train，不做宿主预热；最终胜者连续重放两次。所有报告必须通过客户程序自检、逐 ROI 提交量、原生包摘要、ELF 摘要与非流水线配置一致性验证。搜索可以按内容身份复用已完成结果；只比较硬件 tick，宿主 s 在并行运行中不用于排名。相同 tick 下的条目数排序是资源选择启发式，不代表面积或功耗模型。
 

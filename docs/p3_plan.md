@@ -6,6 +6,8 @@
 
 ## 1. 最终生效配置
 
+AM 性能参考配置与 Linux 默认内存参数共用[参数文件](../configs/performance.json)，装配和时间单位的对应关系见[Linux 内存层次](linux-memory.md)。
+
 - 组件接口声明参数、单位、默认值及约束；Python 为组件赋值并装配，Rust 实现行为。
 - Python 的 `Board.build().snapshot()` 导出已校验系统的配置。v1 以实例名索引组件，连接按端点名称和端口排序；地址窗口与请求端口顺序来自运行计划。缓存容量以字节计，组件延迟以 tick 计。见 [Rust 配置导出](../src/board/graph.rs) 与 [Python 接口](../python/gem5rs/_board.py)。
 - AM 报告的 `configuration` 保存快照，`run_limit` 保存实际运行预算与 trace 选项，`platform` 保存工作负载平台输入；ELF 哈希与构建来源见 [报告入口](../tools/am_benchmark.py)。
@@ -67,15 +69,15 @@ FixedRam 的 `latency` 和 `issue_interval` 均以 tick 计。前者从接收计
 
 ### P3.4 模型验收
 
-在仓库根目录运行 `devenv --profile gem5 shell -- just check-p3-memory`。参考模拟器版本由 [gem5 派生](../tools/gem5.nix) 固定。逐次 MicroBench 报告、gem5 配置、内存事务轨迹和原始统计位于 `target/am-results/p3-memory/`。
+在仓库根目录运行 `devenv --profile gem5 shell -- bash tools/check-memory-resources.sh`。参考模拟器版本由 [gem5 派生](../tools/gem5.nix) 固定。逐次 MicroBench 报告、gem5 配置、内存事务轨迹和原始统计位于 `target/am-results/p3-memory/`。
 
-[验收入口](../tests/e2e/p3_memory.py) 将同一串读写送入两种冷启动、两路 LRU 缓存。按读写方向分别核对下游地址顺序、事务大小和字节总数，并比较需求命中、缺失和脏写回。两端均有一次脏替换。gem5 在这次替换中先发起填充读，写回随后到达内存；gem5-rs 等待写回确认后才发起填充读。gem5 的 clean eviction 通知不传输脏数据。参考端的交叉开关按宽度传输，gem5-rs 的当前互连在请求往返期间占槽，延迟按跳固定。32 B 与 64 B 行的探针用于区分流量和占槽时间。两端的统一比较限于事务和计数，绝对 tick 的手算断言针对 gem5-rs。[gem5 装配](../tools/gem5-memory.py)
+[验收入口](../tests/e2e/memory_resources.py) 将同一串读写送入两种冷启动、两路 LRU 缓存。按读写方向分别核对下游地址顺序、事务大小和字节总数，并比较需求命中、缺失和脏写回。两端均有一次脏替换。gem5 在这次替换中先发起填充读，写回随后到达内存；gem5-rs 等待写回确认后才发起填充读。gem5 的 clean eviction 通知不传输脏数据。参考端的交叉开关按宽度传输，gem5-rs 的当前互连在请求往返期间占槽，延迟按跳固定。32 B 与 64 B 行的探针用于区分流量和占槽时间。两端的统一比较限于事务和计数，绝对 tick 的手算断言针对 gem5-rs。[gem5 装配](../tools/gem5-memory.py)
 
 固定 ROI 使用串行 BlockingCore。逐 ROI 核对 RAM 延迟增量、完成的 RAM 事务数与额外周期之间的关系，并以增大 RAM 容量验证串行请求的并发上限。报告保留每项 ROI 的提交数，覆盖读时钟与输出的全程序统计单列。并发缺失、同一行合并与依赖读的验收分别见[缓存探针](../src/board/tests.rs)和[内存事务测试](../tests/memory_transactions.rs)。
 
 ## 5. 经验配置实验
 
-运行 `devenv shell -- just check-p3` 可通过[验收脚本](../tools/check-p3.sh)重放参考配置，并与[冻结基线](../tests/baselines/p3/reference.json)逐项核对。
+运行 `devenv shell -- bash tools/check-memory-profiles.sh` 可通过[验收脚本](../tools/check-memory-profiles.sh)重放参考配置，并与[冻结基线](../tests/baselines/p3/reference.json)逐项核对。
 
 BlockingCore 保持取指等待、一个执行周期、数据等待的串行语义。实验采用 1 ps/tick、50 ns 固定 RAM 延迟、容量 1，以及独立的 16 KiB I/D L1（直接映射、32 B 行、1 ns 查找）；其余缓存和互连参数使用现有默认值。该配置只代表简单顺序核的数量级假设，未校准真实芯片，也不建模 DRAM 带宽、行缓冲或多级缓存。
 
@@ -84,9 +86,9 @@ BlockingCore 保持取指等待、一个执行周期、数据等待的串行语�
 使用同一冻结 MicroBench test ELF、冷启动、十项程序自检，不启用 Spike。在安装当前 release wheel 的 Python 环境中运行：
 
 ```sh
-direnv exec . python tools/am_benchmark.py --elf tests/baselines/p2/microbench-test.elf --matrix --cpu-period 1000 --ram-latency 50000 --cache-latency 1000 --cache-sets 512 --output target/am-results/p3-reference/matrix.json
-direnv exec . python tools/am_benchmark.py --elf tests/baselines/p2/microbench-test.elf --cpu blocking --cache none --cpu-period 5000 --ram-latency 50000 --cache-latency 1000 --cache-sets 512 --output target/am-results/p3-reference/blocking-200mhz-none.json
-direnv exec . python tools/am_benchmark.py --elf tests/baselines/p2/microbench-test.elf --cpu blocking --cache l1 --cpu-period 5000 --ram-latency 50000 --cache-latency 1000 --cache-sets 512 --output target/am-results/p3-reference/blocking-200mhz-l1.json
+direnv exec . python tools/am_benchmark.py --profile reference --elf tests/baselines/p2/microbench-test.elf --matrix --cpu-period 1000 --ram-latency 50000 --cache-latency 1000 --cache-sets 512 --output target/am-results/p3-reference/matrix.json
+direnv exec . python tools/am_benchmark.py --profile reference --elf tests/baselines/p2/microbench-test.elf --cpu blocking --cache none --cpu-period 5000 --ram-latency 50000 --cache-latency 1000 --cache-sets 512 --output target/am-results/p3-reference/blocking-200mhz-none.json
+direnv exec . python tools/am_benchmark.py --profile reference --elf tests/baselines/p2/microbench-test.elf --cpu blocking --cache l1 --cpu-period 5000 --ram-latency 50000 --cache-latency 1000 --cache-sets 512 --output target/am-results/p3-reference/blocking-200mhz-l1.json
 ```
 
 逐次报告保存配置、ELF 哈希、测量与排空结束时间、ROI、统计和自检结果。性能以测量时间为准，排空另列；模拟周期和宿主执行时间不混用。

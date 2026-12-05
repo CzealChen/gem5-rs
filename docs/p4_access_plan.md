@@ -24,5 +24,5 @@ Store 查询采用 [gem5 源码研究](research/gem5-store-forwarding.md) 的单
 
 - [板级测试](../src/board/tests/access.rs)：访问路径、缓存旁路、边界、自修改代码、MMIO 取指、挂起等价性与硬预算。
 - [同步失败测试](../src/memory/system/instructions.rs)：真实缓存层次中的写回失败。
-- [真实 ELF](../workloads/fence_i.S) 与 [安装后 P4/Spike 验收](../tests/e2e/p4.py)。
-- `devenv shell -- just check-p4`、`devenv shell -- just check-spike`。
+- [真实 ELF](../workloads/fence_i.S) 与 [安装后 P4/Spike 验收](../tests/e2e/pipeline_timing.py)。
+- `devenv shell -- bash tools/check-pipeline-timing.sh`、`devenv shell -- bash tools/check-spike.sh`。

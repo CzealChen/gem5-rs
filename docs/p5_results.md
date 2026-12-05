@@ -30,13 +30,13 @@ ROI 内部分覆盖 store 等待为零；数据就绪但被阻塞主要受老写
 
 ```sh
 devenv shell -- maturin develop --release
-devenv shell -- python tools/p5_experiments.py \
+devenv shell -- python tools/benchmark.py \
   --input train --elf tests/baselines/p5/microbench-train.elf \
   --fetch-depth 4 --fetch-buffer-entries 1 --store-capacity 4 \
   --btb-entries 256 --direction-entries 1024 --history-bits 8 \
   --return-stack-entries 16 --repeats 2 \
   --output target/am-results/p5/train.json
-devenv shell -- just check-p5
+devenv shell -- bash tools/check-pipeline-prediction.sh
 ```
 
-[检查入口](../tools/check-p5.sh)覆盖 CPU/Board/ISA 定向测试、真实 ELF/Spike、FENCE.I、挂起一致性、配置拒绝、计数分区、安装包 strict mypy、Ruff 及格式检查。P3 FiveStage 原有字段经两次重放确认完全不变，冻结记录仅增加统计字段。满 FIFO 的 WB 覆盖前递和实验参数拒绝见[验收测试](../tests/e2e/p5.py)与[逐周期探针](../src/cpu/pipeline/performance_tests.rs)。
+[检查入口](../tools/check-pipeline-prediction.sh)覆盖 CPU/Board/ISA 定向测试、真实 ELF/Spike、FENCE.I、挂起一致性、配置拒绝、计数分区、安装包 strict mypy、Ruff 及格式检查。P3 FiveStage 原有字段经两次重放确认完全不变，冻结记录仅增加统计字段。满 FIFO 的 WB 覆盖前递和实验参数拒绝见[验收测试](../tests/e2e/pipeline_prediction.py)与[逐周期探针](../src/cpu/pipeline/performance_tests.rs)。

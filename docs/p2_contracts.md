@@ -6,7 +6,7 @@
 - 数据所有权验证：[字节序列与缓冲区转移](../tests/memory_data.rs)、[真实事务交付](../tests/memory_transactions.rs)。
 - 执行接口：[事件队列](../src/sim.rs)、[内存事务](../src/memory.rs)。
 - 绑定验证：[Python 线程推进](../tests/e2e/concurrency.py)、[跨语言默认配置](../tests/e2e/configuration_defaults.py)。
-- Python 配置默认值由 [Rust 默认配置导出](../src/native.rs)生成；安装当前原生包后运行 `python tools/config_defaults.py python/gem5rs/_defaults.py`，使用 `--check` 校验生成物。[检查入口](../tools/check-mvp.sh)同时核验安装包和生成物。
+- Python 配置默认值由 [Rust 默认配置导出](../src/native.rs)生成；安装当前原生包后运行 `python tools/config_defaults.py python/gem5rs/_defaults.py`，使用 `--check` 校验生成物。[检查入口](../tools/check-all.sh)同时核验安装包和生成物。
 
 本记录约束新模型。现有阻塞核和内存路径的可执行参考分别在
 tests/e2e/bare_metal.py::check_timing 和 tests/e2e/traffic.py::check_traffic。
@@ -81,7 +81,7 @@ M5 对跨 begin/end 的同一事务核对接受、完成和占用的三个计数
 ## 旧无缓存路径回归样本
 
 在 c7fbb74 加上 6e9643a 的 timer 除法等价改写后，执行 devenv shell --
-just check-mvp。Rust nextest 65 项通过、8 项跳过。安装后的 Python 包、
+bash tools/check-all.sh。Rust nextest 65 项通过、8 项跳过。安装后的 Python 包、
 类型接线、裸机对照通过。以下四次运行均成功退出，退出码 0，Spike 提交匹配。
 配置取自 tests/e2e/bare_metal.py，CPU 周期 2、Exit 延迟 1、RAM 容量 1。
 
@@ -105,10 +105,10 @@ MicroBench JSON。使用 devenv shell -- python -m tools.am_benchmark --difftest
 
 复核同一配置的重跑结果：
 
-    devenv shell -- python tools/check_p2_baseline.py tests/baselines/p2/microbench-test.json target/am-results/acceptance.json
+    devenv shell -- python tools/check_am_baseline.py tests/baselines/p2/microbench-test.json target/am-results/acceptance.json
 
 比较器检查全部十项、ELF、配置、事务统计、ROI、console、终止状态和 Spike
-比较记录。冻结 ELF 的报告保留生成时的协议号。[比较器](../tools/check_p2_baseline.py)报告两端协议号并逐项核对其余差分字段，包括 Spike 参考提交、比较次数与成功标记。协议扩展见 [Spike 对照](../tools/spike/README.md)。宿主用时仅作溯源。wall 定时器只验进展。
+比较记录。冻结 ELF 的报告保留生成时的协议号。[比较器](../tools/check_am_baseline.py)报告两端协议号并逐项核对其余差分字段，包括 Spike 参考提交、比较次数与成功标记。协议扩展见 [Spike 对照](../tools/spike/README.md)。宿主用时仅作溯源。wall 定时器只验进展。
 
 ### 机器态与定时器
 
@@ -127,7 +127,7 @@ capacity 是该实例可同时持有的事务数。请求获准进入后占一�
 
 RunResult.interconnects 按实例名提供计数。accepted、forwarded 和 responses 记录本跳接收、转发和返回的事务数；rejected 和 retries 记录背压及重试，peak_occupied 可与 capacity 核对。request_bytes 与 response_bytes 统计请求及响应实际携带的数据字节。
 
-运行 just check-mvp 可复核 Traffic 争用、乱序返回、逐跳延迟、端口类型和裸机 Spike 差分。just check-am 重放冻结的 ELF，同时以零延迟的双跳内存路径核对模拟时间、架构计数、ROI 和串口输出。互连仲裁和传输各自产生事件，因此事件数按拓扑分别核对。
+运行 bash tools/check-all.sh 可复核 Traffic 争用、乱序返回、逐跳延迟、端口类型和裸机 Spike 差分。bash tools/check-am.sh 重放冻结的 ELF，同时以零延迟的双跳内存路径核对模拟时间、架构计数、ROI 和串口输出。互连仲裁和传输各自产生事件，因此事件数按拓扑分别核对。
 
 ## M3 独立阻塞式 L1
 
@@ -137,7 +137,7 @@ BlockingCore 的 ifetch 和 daccess 各接一个 L1Cache 的 input。缓存的 r
 
 RunResult.caches 按实例名统计需求接收、拒收、命中、缺失、旁路、写分配、成功写回、传输字节和占用 tick。重试与下游传输单独计数。详细事务列表保留源端的需求响应。可以在数据缓存的 observe 中登记待观察的字节地址。正常退出或空闲且排空后，RunResult.observations 给出每个地址的 backing（RAM）和 coherent（沿数据路径的最新值）。硬预算截断时不发布最终观察；排空中失败的写回报告原停止原因、缓存实例、需求 ID 和脏行地址。
 
-just check-mvp 运行 Traffic、故障注入及三个裸机探针。dcache_reuse 对同一字节连续读三次，dcache_conflict 在相差 1 KiB 的两个地址之间切换，dirty_evict 依次写这两个地址并在退出时核对 RAM 与一致视图。just check-am 以同一冻结 ELF 对照无缓存与 I/D L1，包含完整十项 MicroBench 和有界 OS 前缀的 Spike 差分。
+bash tools/check-all.sh 运行 Traffic、故障注入及三个裸机探针。dcache_reuse 对同一字节连续读三次，dcache_conflict 在相差 1 KiB 的两个地址之间切换，dirty_evict 依次写这两个地址并在退出时核对 RAM 与一致视图。bash tools/check-am.sh 以同一冻结 ELF 对照无缓存与 I/D L1，包含完整十项 MicroBench 和有界 OS 前缀的 Spike 差分。
 
 ## M4 五级核
 
@@ -173,12 +173,12 @@ store 不会发出数据请求。
 | FiveStageCore | 无缓存 | 1,536,943,000 | 1,131,239 | 1,130,462 |
 | FiveStageCore | I/D L1 | 1,479,626,000 | 1,131,203 | 1,130,426 |
 
-devenv shell -- just check-mvp 运行五个汇编探针和安装后类型检查。
-devenv shell -- just check-am 包含 frozen_am 的冻结 ELF 四组合差分。
+devenv shell -- bash tools/check-all.sh 运行五个汇编探针和安装后类型检查。
+devenv shell -- bash tools/check-am.sh 包含 frozen_am 的冻结 ELF 四组合差分。
 
 ## M5 实验报告与接口迁移
 
-`just check-p2` 运行 MVP、Spike 和 AM 验收。AM 验收用冻结 ELF 对四种组合执行十项 test，核对每一配置的提交差分，并对 hello 执行五次单变量扫描。矩阵设置 200 万条指令、1,600 万个事件、50 亿 tick 的上限；十项自检、退出码与 Spike 结果均参与验收。普通 CLI 仍可省略预算。
+`bash tools/check-am.sh` 运行 MVP、Spike 和 AM 验收。AM 验收用冻结 ELF 对四种组合执行十项 test，核对每一配置的提交差分，并对 hello 执行五次单变量扫描。矩阵设置 200 万条指令、1,600 万个事件、50 亿 tick 的上限；十项自检、退出码与 Spike 结果均参与验收。普通 CLI 仍可省略预算。
 
 | 原接口 | 当前接口 |
 | --- | --- |
@@ -196,7 +196,7 @@ ROI 从 work_begin 提交后持续到 work_end 提交前；同 tick 按事件相
 
 ### M5 本地验收记录
 
-实现提交 `5bfc315` 在干净工作区通过 `just check-p2`。Rust 常规测试通过 81 项；独立 Spike 协议套件通过 10 项。安装后的 wheel 通过严格类型检查和 13 条预期接线诊断。两条 OS 前缀、定时器抢占及重放检查通过。
+实现提交 `5bfc315` 在干净工作区通过 `bash tools/check-am.sh`。Rust 常规测试通过 81 项；独立 Spike 协议套件通过 10 项。安装后的 wheel 通过严格类型检查和 13 条预期接线诊断。两条 OS 前缀、定时器抢占及重放检查通过。
 
 冻结 MicroBench 四份报告各包含十段 ROI，结束 tick 和普通 Spike 比较次数与 M4 表格逐项相同。以首项 qsort 为例，BlockingCore 无缓存和 L1 的 ROI 分别为 17,933、17,996 个周期，FiveStageCore 对应为 13,066、10,525 个周期。
 

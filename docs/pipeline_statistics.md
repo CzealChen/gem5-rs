@@ -49,7 +49,7 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 ## 验证入口
 
 - [Rust 定向探针](../src/cpu/pipeline/performance_tests.rs)：独立/相关 ALU、连续同 rd、x0、load→store 地址/数据、MEM/WB 来源、分支操作数、全跳/全不跳/交替、JAL/JALR、迟到取指和 ROI 边界。
-- [安装后公开统计测试](../tests/e2e/pipeline.py)：真实 MicroBench 的阶段分区恒等式、ROI 提交间隔样本数、类型可见性；接入 [check-mvp.sh](../tools/check-mvp.sh)。
+- [安装后公开统计测试](../tests/e2e/pipeline.py)：真实 MicroBench 的阶段分区恒等式、ROI 提交间隔样本数、类型可见性；接入 [check-all.sh](../tools/check-all.sh)。
 - [整套性能数据](five_stage_performance.md)：不按 MicroBench 子项分别展示。
 
 

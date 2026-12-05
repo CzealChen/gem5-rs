@@ -3,7 +3,7 @@
 这里保存完整的 [NJU-ProjectN/am-kernels](https://github.com/NJU-ProjectN/am-kernels)
 源码快照，固定版本为 `9c433f7cf4b4e05d09543bf7e269b23502d1b2b6`。
 `benchmarks/`、`kernels/`、`tests/` 均纳入本仓库版本管理；`target/` 仅用于构建和缓存。
-上游根目录说明保留在 [README](README)，来源与许可说明见 [third_party README](../README.md)。
+来源与许可说明见 [third_party README](../README.md)。
 
 ## Benchmarks
 
@@ -54,7 +54,7 @@ python -m tools.am_benchmark --input test --display
 `--display` 保留上游耗时输出，`ref/huge` 还显示 Marks；耗时来自仿真，
 分数用于描述当前模型，不能直接当作真实硬件性能。
 输入规模、内存和预算参数详见 [MicroBench 说明](benchmarks/microbench/README.md)。
-`just check-am` 执行当前 AM 验收流程，包括 Spike difftest。
+`bash tools/check-am.sh` 执行当前 AM 验收流程，包括 Spike difftest。
 该入口中的 `--workload hello` 是项目自有的
 [平台冒烟程序](../../workloads/am/hello.c)，不是这里的 `kernels/hello`。
 

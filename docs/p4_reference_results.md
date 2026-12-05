@@ -1,6 +1,6 @@
 # P4 同频验证
 
-本次运行使用冻结的 [MicroBench test ELF](../tests/baselines/p2/microbench-test.elf)，CPU 频率为 1 GHz，一个 tick 为 1 ps。所有行复用 [P3 FiveStage 内存配置](../tools/p3_experiments.py)。每行从冷状态启动，按相同顺序运行 10 个 ROI，逐项验证客户程序自检与 ROI 提交数。[实验配置与复现入口](../tests/e2e/p4.py)
+本次运行使用冻结的 [MicroBench test ELF](../tests/baselines/p2/microbench-test.elf)，CPU 频率为 1 GHz，一个 tick 为 1 ps。所有行复用 [P3 FiveStage 内存配置](../tools/memory_experiments.py)。每行从冷状态启动，按相同顺序运行 10 个 ROI，逐项验证客户程序自检与 ROI 提交数。[实验配置与复现入口](../tests/e2e/pipeline_timing.py)
 
 | 核与配置 | 测量结束 tick | 10 个 ROI 合计 tick | 已处理事件数 |
 | --- | ---: | ---: | ---: |
@@ -12,7 +12,7 @@
 
 固定取指窗口和 store buffer，动态预测使 ROI 时间比顺序预测缩短 21.1%。单独启用挂起减少 41,447 次事件，逐个 ROI 的开始、结束、提交数和各层计数一致。本轮动态配置的宿主耗时为 1.108 秒，启用挂起后为 1.158 秒。事件数的减少可重复，单次墙钟耗时受机器负载影响，此次测量未显示宿主加速。
 
-提交时序与架构正确性独立验收。理想取指的独立 ALU 流在流水填满后每周期提交一条；有依赖的探针记录操作数实际来源及提交间隔。真实 ELF（含自修改指令同步探针）在参考配置、动态预测及挂起配置下分别与 Spike 对照。参见[逐周期探针](../src/cpu/pipeline/performance_tests.rs)与[端到端验收](../tests/e2e/p4.py)。
+提交时序与架构正确性独立验收。理想取指的独立 ALU 流在流水填满后每周期提交一条；有依赖的探针记录操作数实际来源及提交间隔。真实 ELF（含自修改指令同步探针）在参考配置、动态预测及挂起配置下分别与 Spike 对照。参见[逐周期探针](../src/cpu/pipeline/performance_tests.rs)与[端到端验收](../tests/e2e/pipeline_timing.py)。
 
 ## 五级核重复测量
 

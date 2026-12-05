@@ -20,9 +20,9 @@
   软件乘除、启动/IOE/klib 子集、构建缓存和独立实验报告。
 - hello/time/ROI 小程序及 queen/qsort/sieve/md5 的原始 test 输入与自检。
   实际运行四项全部通过；执行顺序明确为 queen、qsort、sieve、md5。
-- `just check-am`：release wheel 安装后 strict mypy、正反配置场景、预算、
+- `bash tools/check-am.sh`：release wheel 安装后 strict mypy、正反配置场景、预算、
   轨迹开关不变性、不同 RAM 延迟下同一 ELF 的自检；同一 ELF 差分开关不改变
-  模拟结果。`just check-spike` 验证错误注入、连续同步及协议失败；CI 统一执行。
+  模拟结果。`bash tools/check-spike.sh` 验证错误注入、连续同步及协议失败；CI 统一执行。
 
 ## m5 ABI
 
@@ -55,9 +55,9 @@ Machine 仍在运行期间保留事务记录。不能据此宣称全模拟器内
 复现：
 
 ```
-devenv shell -- just check-mvp
-devenv shell -- just check-am
-devenv shell -- just check-spike
+devenv shell -- bash tools/check-all.sh
+devenv shell -- bash tools/check-am.sh
+devenv shell -- bash tools/check-spike.sh
 ```
 
 产物和用法见 `workloads/am/README.md`。CI 配置已加入；本地验证不代表已运行

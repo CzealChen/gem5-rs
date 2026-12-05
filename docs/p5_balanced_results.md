@@ -67,7 +67,7 @@
 
 ```sh
 devenv shell -- maturin develop --release
-devenv shell -- python tools/p5_experiments.py \
+devenv shell -- python tools/benchmark.py \
   --input train --elf tests/baselines/p5/microbench-train.elf \
   --fetch-depth 2 --fetch-buffer-entries 1 --store-capacity 32 \
   --btb-entries 64 --direction-entries 1024 --history-bits 10 \

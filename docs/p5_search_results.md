@@ -48,7 +48,7 @@
 
 ## 搜索范围与结论
 
-主流程见[搜索入口](../tools/p5_search.py)，补充边界与交互候选以证据归档中的 manifests 为准。先扫描资源，再扫描预测器、交叉组合、扩展容量边界，最后检查胜者附近的历史与资源参数。这是有界分阶段搜索，未枚举以下取值的全部笛卡尔积，也未比较其他预测算法。
+主流程见[搜索入口](../tools/pipeline_search.py)，补充边界与交互候选以证据归档中的 manifests 为准。先扫描资源，再扫描预测器、交叉组合、扩展容量边界，最后检查胜者附近的历史与资源参数。这是有界分阶段搜索，未枚举以下取值的全部笛卡尔积，也未比较其他预测算法。
 
 | 字段 | 已测取值 |
 | --- | --- |
@@ -100,7 +100,7 @@
 
 ```sh
 devenv shell -- maturin develop --release
-devenv shell -- python tools/p5_experiments.py \
+devenv shell -- python tools/benchmark.py \
   --input train --elf tests/baselines/p5/microbench-train.elf \
   --btb-entries 8192 --direction-entries 32768 --fetch-buffer-entries 1 --fetch-depth 4 --history-bits 15 --lookup-cycles 0 --return-stack-entries 16 --store-capacity 16384 \
   --warmups 0 --repeats 2 --output target/am-results/p5-winner.json

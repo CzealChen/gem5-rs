@@ -46,11 +46,11 @@ CPU store buffer 属于 P4；缓存 writeback buffer 属于 P3。两者容量、
 
 访问资格、FENCE.I 和投机 load 扩展位置见 [端口访问与指令同步](p4_access_plan.md)。
 
-Python 通过 `FiveStageCore(..., pipeline=PipelineConfig(...))` 装配五级核。默认配置保留 P3 的时序。参数类型见 [PipelineConfig](../python/gem5rs/_types.py)，顺序与动态预测、取指队列深度、store buffer 和挂起模式的可运行对照见 [P4 实验](../tests/e2e/p4.py)。`fetch_depth` 以条目计，单发射宽度固定为一条。`lookup_cycles` 是当前 PC 发出后，得到后继 PC 所需的额外 CPU 周期；EX 恢复目标在重定向边沿可用。
+Python 通过 `FiveStageCore(..., pipeline=PipelineConfig(...))` 装配五级核。默认配置保留 P3 的时序。参数类型见 [PipelineConfig](../python/gem5rs/_types.py)，顺序与动态预测、取指队列深度、store buffer 和挂起模式的可运行对照见 [P4 实验](../tests/e2e/pipeline_timing.py)。`fetch_depth` 以条目计，单发射宽度固定为一条。`lookup_cycles` 是当前 PC 发出后，得到后继 PC 所需的额外 CPU 周期；EX 恢复目标在重定向边沿可用。
 
 提前提交资格由实际数据端口路径及目标契约派生，定义见 [端口访问契约](../src/memory/access.rs)。CPU 在退休时向 observer 提供地址和写入字节，队首保留到写响应。设备访问按响应提交。ROI 服务、同步故障、屏障和正常退出等待更老的写完成。指令预算可停在最后一条 store 退休之后；未发出的已提交写计入 `outstanding`。指定地址的缓存观察中，逻辑值优先包含已退休的缓冲字节，backing 值来自 RAM。下游迟到写失败通过 `failure` 报告，排空期间同时保留原始测量结束原因。实现见 [LSU 与写回](../src/cpu/pipeline.rs)、[缓冲字节选择](../src/cpu/pipeline/stores.rs) 和[停止与排空](../src/memory/system.rs)。
 
-在项目根目录运行 `devenv shell -- just check-p4`。冻结 ELF、P3 内存配置和 10 个 ROI 的同频实测见 [P4 测量记录](p4_reference_results.md)。
+在项目根目录运行 `devenv shell -- bash tools/check-pipeline-timing.sh`。冻结 ELF、P3 内存配置和 10 个 ROI 的同频实测见 [P4 测量记录](p4_reference_results.md)。
 
 ## 4. 实施顺序与验收
 

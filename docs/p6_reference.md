@@ -5,10 +5,10 @@
 宿主为 x86_64 Ubuntu 24.04，WSL2 和同发行版的 Linux CI 可使用同一入口。宿主需装有 `qemu-system-misc`（参考版本 8.2.2）及 GNU 交叉工具链所需的动态库 `libgmp10 libisl23 libjansson4 libmpc3 libmpfr6 libsframe1 libzstd1 zlib1g`。其余构建工具来自项目 [devenv 的 P6 profile](../devenv.nix) 和[带摘要的上游输入](../workloads/linux/sources.lock)。首次运行下载源码与编译器。
 
 ```sh
-devenv --profile p6 shell -- bash tools/check-p6-boot.sh
+devenv --profile linux shell -- bash tools/check-linux-reference.sh
 ```
 
-[检查入口](../tools/check-p6-boot.sh)将生成物写到 `target/linux/reference/`，可用其第一个参数指定输出目录。WSL 建议在 Linux 文件系统保留构建缓存，默认位置为 `~/.cache/gem5rs/linux/`。该目录的 `build/linux/vmlinux` 和 `build/opensbi/platform/generic/firmware/fw_jump.elf` 提供可查符号的镜像。
+[检查入口](../tools/check-linux-reference.sh)将生成物写到 `target/linux/reference/`，可用其第一个参数指定输出目录。WSL 建议在 Linux 文件系统保留构建缓存，默认位置为 `~/.cache/gem5rs/linux/`。该目录的 `build/linux/vmlinux` 和 `build/opensbi/platform/generic/firmware/fw_jump.elf` 提供可查符号的镜像。
 
 | 输入 | 依据 |
 | --- | --- |

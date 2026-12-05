@@ -3,14 +3,14 @@
 Run from the repository root:
 
 ```sh
-devenv shell -- just check-am
+devenv shell -- bash tools/check-am.sh
 ```
 
 This builds a release wheel, installs it into an isolated directory using the
 existing devenv/uv environment, runs strict type checks, compiles guests through
 Make, tests the platform, and writes `target/am-results/acceptance.json`.
-`just check-mvp` retains the fast baseline; `just check-spike` checks the real
-reference protocol, error injection and process failures. CI runs all three through `just check-p2`. The frozen four-way matrix and one-factor sweep write per-case reports under `target/am-results/m5/`.
+`bash tools/check-all.sh` retains the fast baseline; `bash tools/check-spike.sh` checks the real
+reference protocol, error injection and process failures. CI runs these checks explicitly in its workflow. The frozen four-way matrix and one-factor sweep write per-case reports under `target/am-results/m5/`.
 AM acceptance compares hello and all ten test algorithms with Spike, checks
 difftest on/off invariance, and records protocol/source identity and sync counts.
 It also checks bounded `yield-os` progress, trace invariance, and M-mode difftest. Single-hart `thread-os` acceptance checks timer
@@ -75,37 +75,34 @@ layout changes generate a different artifact. Reports are saved separately.
 The named P3 reference and one-factor experiments reuse this AM runner:
 
 ```sh
-devenv shell -- just check-p3
-devenv shell -- just p3-sweep
+devenv shell -- bash tools/check-memory-profiles.sh
+devenv shell -- bash tools/check-memory-profiles.sh --sweep
 ```
 
 Both commands build/install the wheel, run strict typing and configuration checks,
-and execute the frozen test ELF without Spike. `check-p3` checks three reference
+and execute the frozen test ELF without Spike. `check-memory-profiles.sh` checks three reference
 cases (both default CPU frequencies and Blocking at the FiveStage frequency);
-`p3-sweep` additionally varies one hardware parameter at a time for each CPU.
+`--sweep` additionally varies one hardware parameter at a time for each CPU.
 Every selected case is replayed and its deterministic fields compared. Reference
 configuration and per-ROI counts are checked against
 [the P3 baseline](../../tests/baselines/p3/reference.json); CI never regenerates it.
 Parameter definitions live in
-[`reference_models` and `sweep_models`](../../tools/p3_experiments.py).
+[`reference_models` and `sweep_models`](../../tools/memory_experiments.py).
 The generated `target/am-results/p3/summary.md` and `summary.json` report physical
 elapsed time, frequency, speedups, and per-ROI counters. Whole-program commit
 counts may vary with formatted guest time; ROI committed work must stay identical
 across timing-only variants. The low-level CLI below remains available for other
 experiments. P3 assumptions are not calibrated hardware timing.
 
-CLI CPU periods use the per-core assumptions in `tools/am_benchmark.py::CPU_PERIODS`
-for individual runs and matrices. `--cpu-period` explicitly overrides them for
-every selected CPU, enabling same-frequency comparisons. These assumptions do not
-predict RTL timing. CPU-period changes leave cache/RAM latencies and bus/RAM
-bandwidth clocks unchanged.
+Default CPU and memory parameters come from the [shared performance profile](../../configs/performance.json).
+`--cpu-period` overrides the CPU period for every selected case; cache/RAM
+latencies and bandwidth clocks remain independently configured. These assumptions
+do not predict RTL timing.
 
-Interactive performance runs default to I/D L1 and disable Spike unless
-`--difftest` is explicitly supplied. The frozen P2 configuration and P3
-performance configuration have separate acceptance requirements. Source-level
-alignment of interconnect and memory timing with gem5 is
-recorded in [the P3 alignment](../../docs/p3_gem5_alignment.md).
-That comparison does not run gem5 or claim identical platform behavior.
+The [configuration index](../../docs/linux-memory.md) distinguishes default
+performance runs from frozen reference acceptance. Spike is opt-in through
+`--difftest`. Memory timing and gem5 comparison boundaries are documented in
+[the memory validation plan](../../docs/p3_plan.md).
 
 `--cache l1-l2` adds unified L2 behind the RAM output of `bus`; console and
 timer bypass it. `--interconnect-capacity` adds a bounded `memory_bus` between

@@ -40,7 +40,7 @@ def experiment() -> tuple[int, ...]:
 
 ## 交付给下一位执行者的复现入口
 
-在仓库根目录运行 `devenv shell -- just check-mvp`；已进入 `devenv shell` 时运行 `just check-mvp`。进入环境时，uv 根据 `uv.lock` 同步开发依赖。检查顺序如下：
+在仓库根目录运行 `devenv shell -- bash tools/check-all.sh`；已进入 `devenv shell` 时运行 `bash tools/check-all.sh`。进入环境时，uv 根据 `uv.lock` 同步开发依赖。检查顺序如下：
 
 - `cargo fmt` 检查 Rust 格式；Clippy 对全部 feature 和 target 将警告视为错误；cargo-nextest 运行事件、事务和 ISA 测试，Cargo 另行运行文档测试。
 - Ruff 检查 Python 源码与格式；`mypy --strict` 检查 Spike 轨迹工具及其测试。

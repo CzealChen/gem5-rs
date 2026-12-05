@@ -6,13 +6,13 @@
 
 - [当前宿主性能研究](research/local-host-performance.md)：本机 MicroBench 基线、采样与保持模型语义的优化设计；与本页的历史模拟性能分开记录。
 - [完整原始报告快照](observations/five_stage_2026-12-01.json)：23 个配置的完整生效配置、measurement、ROI、CPU/cache/interconnect/target/transaction 计数、排空结果及宿主时间。`reports` 按配置名称索引。
-- 配置与扫描唯一实现：[reference_models / sweep_models](../tools/p3_experiments.py)；执行与安装检查：[check-p3.sh](../tools/check-p3.sh)。
+- 配置与扫描唯一实现：[reference_models / sweep_models](../tools/memory_experiments.py)；执行与安装检查：[check-memory-profiles.sh](../tools/check-memory-profiles.sh)。
 - 原始 ELF：[冻结 MicroBench](../tests/baselines/p2/microbench-test.elf)，SHA256：`89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e`。
 - 基于 Git `e0924ddfc7bdef2c85c0ce18ec5d7c02b62085b7` 的未提交工作区；快照中的 `source_sha256` 记录源码、工具和锁文件摘要。仅 checkout 此提交不能复现未提交的 P3 实现；这些摘要用于确认代码是否匹配，不替代源码归档。
 - 从 ELF 入口冷启动，十项按 guest 顺序执行；各 ROI 继承准备阶段及前项留下的缓存状态，并非逐项冷启动。ROI 边界口径见 [AM README](../workloads/am/README.md)。
 
 ```sh
-devenv shell -- just p3-sweep
+devenv shell -- bash tools/check-memory-profiles.sh --sweep
 devenv shell -- cargo test cpu::pipeline::tests -- --nocapture
 ```
 

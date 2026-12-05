@@ -1,6 +1,6 @@
 # P2：在已完成的 benchmark 平台上建立可组合时序模型
 
-> 状态：M1 至 M5 已通过本地验收。复核运行 `devenv shell -- just check-p2`。
+> 状态：M1 至 M5 已通过本地验收。复核运行 `devenv shell -- bash tools/check-am.sh`。
 >
 > 起点：当前阻塞 CPU 已完成 AM MicroBench 完整十项 test、自检、ROI、性能输出和 Spike 流式差分；单核 yield-os/thread-os 与可选时钟定时器也已接入。
 >
@@ -248,8 +248,8 @@ retry 不增加需求访问数，fill/writeback 不增加 CPU 指令数；被冲
 当前检查入口：
 
 ```sh
-devenv shell -- just check-mvp
-devenv shell -- just check-am
+devenv shell -- bash tools/check-all.sh
+devenv shell -- bash tools/check-am.sh
 ```
 
 参考执行器协议测试按现有 Spike 检查说明执行。保存实际命令、结果及跳过范围；已有 wall 模式不纳入固定 tick 基线。
@@ -282,7 +282,7 @@ src/memory/system.rs、tests/memory_transactions.rs 与 tests/e2e/traffic.py。
 
 **完成门槛**：多 outstanding 和乱序响应是实际验证过的公共能力；没有隐式无限队列或响应直达捷径；迁移基线仍通过。
 
-M2 验收记录：两源经两级互连争用 FixedRam，最后一个响应在 tick 27 到达；换成 DualBankRam 为 tick 17。三路汇聚触发三次拒收和三次重试。UART 争用只输出预期的两个字节。同一端口的后发事务在 tick 4 先返回，慢路径增加 5 tick 后，其响应从 tick 11 移至 16。裸机 Spike 差分、冻结的十项 MicroBench 和两份 OS 的零延迟多跳基线均通过。复现命令为 `devenv shell -- just check-mvp check-am check-spike`。
+M2 验收记录：两源经两级互连争用 FixedRam，最后一个响应在 tick 27 到达；换成 DualBankRam 为 tick 17。三路汇聚触发三次拒收和三次重试。UART 争用只输出预期的两个字节。同一端口的后发事务在 tick 4 先返回，慢路径增加 5 tick 后，其响应从 tick 11 移至 16。裸机 Spike 差分、冻结的十项 MicroBench 和两份 OS 的零延迟多跳基线均通过。复现命令为 `devenv shell -- bash tools/check-all.sh check-am check-spike`。
 
 ### M3：独立 L1 与最终数据观察
 
@@ -294,7 +294,7 @@ M2 验收记录：两源经两级互连争用 FixedRam，最后一个响应在 t
 
 M3 验收记录：Traffic 的单槽访问在 tick 0、11、14 接收，在 tick 11、14、17 完成。三个 RV64 汇编探针均经 Spike 核对。dirty_evict 成功退出后，已驱逐地址的 RAM 与一致视图均为 65，仍驻留的脏地址分别为 0 和 66。故障注入覆盖 fill 失败后释放槽、下游拒收后重试，以及排空期间 writeback 错误覆盖退出并保留上下文。
 
-BlockingCore 有、无 L1 均通过冻结的十项 MicroBench 和 Spike 差分。yield-os 的 300 万条指令与 thread-os 的 600 万条指令前缀通过差分。simulated 定时器通过中断与重放检查；wall 定时器使用同一 ELF、10 kHz 计数器、100 ms 重装间隔与 2000 万条指令预算，两条路径上五个线程均重复输出。复现命令为 `devenv shell -- just check-mvp check-am check-spike`。
+BlockingCore 有、无 L1 均通过冻结的十项 MicroBench 和 Spike 差分。yield-os 的 300 万条指令与 thread-os 的 600 万条指令前缀通过差分。simulated 定时器通过中断与重放检查；wall 定时器使用同一 ELF、10 kHz 计数器、100 ms 重装间隔与 2000 万条指令预算，两条路径上五个线程均重复输出。复现命令为 `devenv shell -- bash tools/check-all.sh check-am check-spike`。
 
 ### M4：FiveStageCore 与四种组合
 

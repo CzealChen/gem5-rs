@@ -30,6 +30,6 @@
 
 这是一项已测整机工作负载的改进，不是所有队列都更快的保证。未来多核或更深事件积压必须重新评测；没有按载荷大小、ELF 或具体模型选择实现。合成计时包含随机数和校验计算，不与整机吞吐混算。
 
-排序与生命周期检查见[交错插入测试](../../tests/queue_ordering.rs)、[载荷所有权测试](../../tests/queue_payloads.rs)和[队列预算测试](../../src/sim.rs)。完整系统验收复用[Linux 检查](../../tools/p6_system.py)，日志及完整报告比较结果保存在证据记录。
+排序与生命周期检查见[交错插入测试](../../tests/queue_ordering.rs)、[载荷所有权测试](../../tests/queue_payloads.rs)和[队列预算测试](../../src/sim.rs)。完整系统验收复用[Linux 检查](../../tools/linux.py)，日志及完整报告比较结果保存在证据记录。
 
 队列优化阶段版本的热点定位见[优化后 Profile](post-queue-profile.md)，采样与本页的操作计数分别记录。
