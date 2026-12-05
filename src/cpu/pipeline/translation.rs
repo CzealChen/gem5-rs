@@ -234,6 +234,88 @@ mod tests {
     }
 
     #[test]
+    fn translated_store_forwarding_reaches_the_dependent_branch() {
+        use crate::memory::{Route, RunLimits, System, Target, access::PortAccess, fabric};
+        for suspend_idle in [false, true] {
+            let mut arch = ArchState::new(0x4000, 0).with_boot_arguments(0, 0, 6);
+            arch.machine = Some(supervisor(false));
+            arch.registers[10] = 0x8000;
+            arch.registers[15] = 1;
+            let data = Target::BankedRam {
+                size_bytes: 4096,
+                bank_bytes: 64,
+                latency: 60,
+            };
+            let mut network = fabric::Network::default();
+            network.entries.insert(0, fabric::Receiver::Target(0x8000));
+            let access = PortAccess::compile(
+                0,
+                &network,
+                &Default::default(),
+                &[(0x8000, (0x8000..0x9000, data.access_policy()))]
+                    .into_iter()
+                    .collect(),
+            );
+            let mut cpu = FiveStageCore::configured(
+                arch,
+                1,
+                PipelineConfig {
+                    fetch_depth: 4.try_into().unwrap(),
+                    store_capacity: 4,
+                    suspend_idle,
+                    ..Default::default()
+                },
+            )
+            .with_access(std::sync::Arc::new(access));
+            let mut system = System::new(vec![0]).unwrap();
+            system
+                .add_route(Route {
+                    base: 0,
+                    target: Target::BankedRam {
+                        size_bytes: 32768,
+                        bank_bytes: 64,
+                        latency: 1,
+                    },
+                })
+                .unwrap();
+            system
+                .add_route(Route {
+                    base: 0x8000,
+                    target: data,
+                })
+                .unwrap();
+            system.load_ram(0x1000, &0xcf_u64.to_le_bytes()).unwrap();
+            let program: [u32; 7] = [
+                0x0005_3283,
+                0x0005_3023,
+                0x0005_3783,
+                0x0007_8463,
+                0x0010_0393,
+                0x02a0_0313,
+                0x0000_006f,
+            ];
+            let bytes: Vec<_> = program.into_iter().flat_map(u32::to_le_bytes).collect();
+            system.load_ram(0x4000, &bytes).unwrap();
+            system.add_source(0, 0, &mut cpu).unwrap();
+            let result = system
+                .run(RunLimits {
+                    events: 10000,
+                    ticks: 10000,
+                })
+                .unwrap();
+            assert!(cpu.arch.instruction_limit);
+            assert!(result.drain_complete);
+            assert_eq!(cpu.arch.registers[15], 0);
+            assert_eq!(
+                cpu.arch.registers[7], 0,
+                "dependent branch used the old register"
+            );
+            assert_eq!(cpu.arch.registers[6], 42);
+            assert_eq!(cpu.cpu_counters(result.tick)["pipeline.store_forwarded"], 1);
+        }
+    }
+
+    #[test]
     fn translated_lr_and_sc_on_different_virtual_aliases_share_the_physical_reservation() {
         use crate::memory::{Route, RunLimits, System, Target};
         let mut arch = ArchState::new(0x1000, 0x5000).with_boot_arguments(0, 0, 3);

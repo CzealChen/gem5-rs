@@ -639,13 +639,6 @@ impl FiveStageCore {
             return Ok(());
         }
         let mut forwarding = Forwarding::default();
-        if let Some(Mem::Ready(ResultSlot::Plain(commit, _, kind, _))) = &self.memory {
-            forwarding.mem = commit.register_write.map(|(rd, value)| Producer {
-                rd,
-                value,
-                kind: *kind,
-            });
-        }
         let blocked_wb = match self.wb {
             Some(ResultSlot::Store(..)) => {
                 let full = self.stores.len() >= self.config.store_capacity;
@@ -708,6 +701,13 @@ impl FiveStageCore {
                     Some(Mem::Lookup(p, ready)) => Some(self.translate_data(at, p, ready, actions)),
                     other => other,
                 };
+                if let Some(Mem::Ready(ResultSlot::Plain(commit, _, kind, _))) = &self.memory {
+                    forwarding.mem = commit.register_write.map(|(rd, value)| Producer {
+                        rd,
+                        value,
+                        kind: *kind,
+                    });
+                }
                 if self.wb.is_none()
                     && matches!(self.memory, Some(Mem::Ready(_)))
                     && let Some(Mem::Ready(result)) = self.memory.take()
