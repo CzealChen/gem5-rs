@@ -19,13 +19,24 @@ while read -r component digest url; do
         echo "$digest  $archive" | sha256sum -c -
     fi
     case "$component" in
-        linux|opensbi)
-            if [[ ! -d $cache/$digest ]]; then
+        linux|opensbi|zig)
+            source="$cache/$digest"
+            if [[ $component == opensbi ]]; then
+                source+="-$(sha256sum "$here/opensbi-carray.patch" | cut -c1-64)"
+            fi
+            if [[ ! -d $source ]]; then
                 staging=$(mktemp -d "$cache/.source.XXXXXXXX")
                 tar -xf "$archive" --strip-components=1 -C "$staging"
-                mv "$staging" "$cache/$digest"
+                if [[ $component == opensbi ]]; then
+                    patch -d "$staging" -p1 < "$here/opensbi-carray.patch"
+                fi
+                mv "$staging" "$source"
             fi
-            if [[ $component == linux ]]; then linux="$cache/$digest"; else opensbi="$cache/$digest"; fi
+            case "$component" in
+                linux) linux="$source" ;;
+                opensbi) opensbi="$source" ;;
+                zig) export ZIG="$source/zig" ;;
+            esac
             ;;
         *) packages+=("$archive") ;;
     esac

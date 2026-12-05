@@ -1,0 +1,11 @@
+--- a/scripts/carray.sh
++++ b/scripts/carray.sh
+@@ -94 +94 @@
+-	for (v in VAR_LIST) {
++	for (v = 1; v <= array_length(VAR_LIST); v++) {
+@@ -128 +128 @@
+-    for (v in VAR_LIST) {
++    for (v = 1; v <= array_length(VAR_LIST); v++) {
+@@ -144 +144 @@
+-    for (v in VAR_LIST) {
++    for (v = 1; v <= array_length(VAR_LIST); v++) {

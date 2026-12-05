@@ -1,5 +1,6 @@
 linux 0193b1d86dd372ec891bae799f6da20deef16fc199f30080a4ea9de8cef0c619 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.1.tar.xz
 opensbi d11702103f177a2914e94eec57ce5ed820296d874f6b6525c4482e55d71a3667 https://codeload.github.com/riscv-software-src/opensbi/tar.gz/refs/tags/v1.6
+zig 24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz
 binutils 3a231c7c034488900110a1f6a70528016b2ae1a649a8e078d1bf02dc49c924e7 https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-riscv64-linux-gnu_2.42-4ubuntu2_amd64.deb
 cpp 5c1ad931ca7114a91518808e0a5b390f830db3edc111c8e9b4f97ca1662802c3 https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13-cross/cpp-13-riscv64-linux-gnu_13.3.0-6ubuntu2~24.04.1cross1_amd64.deb
 gcc 5f53e45ad9cf19269750560573572c6db1c5ee024d5a011d70c32fc267a4fdef https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13-cross/gcc-13-riscv64-linux-gnu_13.3.0-6ubuntu2~24.04.1cross1_amd64.deb

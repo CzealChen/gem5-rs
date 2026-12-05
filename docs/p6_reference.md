@@ -12,7 +12,8 @@ devenv --profile linux shell -- bash tools/check-linux-reference.sh
 
 | 输入 | 依据 |
 | --- | --- |
-| 固件、Linux、RV64 GNU 工具链 | [来源和 SHA-256](../workloads/linux/sources.lock) |
+| 固件、Linux、RV64 GNU 工具链、Zig SDK | [来源和 SHA-256](../workloads/linux/sources.lock) |
+| OpenSBI 数组生成顺序 | [按输入序号生成的修正](../workloads/linux/opensbi-carray.patch)，由[镜像构建入口](../workloads/linux/build.sh)应用并纳入源码缓存身份 |
 | ISA、平台、Linux 配置 | [ISA](../workloads/linux/isa)、[平台 DTS](../workloads/linux/platform.dts)、[内核配置](../workloads/linux/linux.config) |
 | LP64 用户态及内置 initramfs | [用户态构建](../workloads/linux/user/build.sh)、[BusyBox 配置](../workloads/linux/user/busybox.config)、[启动配置](../workloads/linux/rootfs/etc/inittab)、[自检](../workloads/linux/user/selftest.c)、[归档清单](../workloads/linux/initramfs.list) |
 | 固件入口、内核偏移和 DTB 生成 | [镜像构建](../workloads/linux/build.sh) |
