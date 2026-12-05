@@ -4657,6 +4657,8 @@
               "store_completion_ticks": 0,
               "store_forwarded": 0,
               "store_full_cycles": 0,
+              "store_lookup_started": 0,
+              "store_lookup_wait_cycles": 0,
               "store_occupancy": {
                 "0": 1724993,
                 "1": 0,
@@ -5028,6 +5030,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 11645,
                     "1": 0,
@@ -5400,6 +5404,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 100967,
                     "1": 0,
@@ -5772,6 +5778,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 165627,
                     "1": 0,
@@ -6144,6 +6152,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 189140,
                     "1": 0,
@@ -6516,6 +6526,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 5419,
                     "1": 0,
@@ -6888,6 +6900,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 41056,
                     "1": 0,
@@ -7260,6 +7274,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 19551,
                     "1": 0,
@@ -7632,6 +7648,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 13617,
                     "1": 0,
@@ -8004,6 +8022,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 386222,
                     "1": 0,
@@ -8376,6 +8396,8 @@
                   "store_completion_ticks": 0,
                   "store_forwarded": 0,
                   "store_full_cycles": 0,
+                  "store_lookup_started": 0,
+                  "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
                     "0": 8654,
                     "1": 0,
