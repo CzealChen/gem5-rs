@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -16,9 +16,87 @@ jobs:
           nix run github:cachix/devenv/v2.2.2 -- shell -- bash tools/check-am.sh
       - name: Memory reference and ROI replay without Spike
         run: nix run github:cachix/devenv/v2.2.2 -- shell -- bash tools/check-memory-profiles.sh
+      - name: Validate benchmark workflow
+        run: nix run github:cachix/devenv/v2.2.2 -- shell -- python -m tests.e2e.workflows benchmark
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: am-results
+          path: |
+            target/am-results/**/*.json
+            target/workflow-checks/benchmark/
+          if-no-files-found: ignore
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: privilege
+            command: bash tools/check-privileged-core.sh privilege
+          - name: atomics
+            command: bash tools/check-privileged-core.sh ma
+          - name: sv39
+            command: bash tools/check-privileged-core.sh sv39
+          - name: pipeline-timing
+            command: bash tools/check-pipeline-timing.sh
+          - name: pipeline-prediction
+            command: bash tools/check-pipeline-prediction.sh
+    name: models (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Fetch locked Rust dependencies
+        run: nix run github:cachix/devenv/v2.2.2 -- shell -- cargo fetch --locked
+      - name: Validate installed models
+        run: nix run github:cachix/devenv/v2.2.2 -- shell -- ${{ matrix.command }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: models-${{ matrix.name }}
           path: target/am-results/**/*.json
+          if-no-files-found: ignore
+  gem5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Compare memory transactions and counters with gem5
+        run: nix run github:cachix/devenv/v2.2.2 -- --profile gem5 shell -- bash tools/check-memory-resources.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gem5-memory
+          path: target/am-results/p3-memory/
+          if-no-files-found: ignore
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Install reference runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-misc libgmp10 libisl23 libjansson4 libmpc3 libmpfr6 libsframe1 libzstd1 zlib1g
+      - name: Fetch locked Rust dependencies
+        run: nix run github:cachix/devenv/v2.2.2 -- shell -- cargo fetch --locked
+      - name: Build frozen images and validate QEMU boot
+        run: nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- bash tools/check-linux-reference.sh
+      - name: Validate Linux workflow
+        run: nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- python -m tests.e2e.workflows linux
+      - name: Validate installed loader and interactive terminal
+        run: nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- bash tools/check-linux-terminal.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-acceptance
+          path: |
+            target/linux/**/*.json
+            target/linux/**/*.log
+            target/linux/reference/SHA256SUMS
+            target/linux/reference/elf-attributes.txt
+            target/workflow-checks/linux/
           if-no-files-found: ignore

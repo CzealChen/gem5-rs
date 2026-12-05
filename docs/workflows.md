@@ -17,4 +17,6 @@ Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial
 - [特权核与翻译](../tools/check-privileged-core.sh)、[参考镜像](../tools/check-linux-reference.sh)、[交互终端](../tools/check-linux-terminal.sh)、[Spike 协议](../tools/check-spike.sh)。
 - [完整 CI 检查](../tools/check-all.sh)及 [CI 编排](../.github/workflows/check.yml)。
 
+CI 的模型探针、gem5 参考对照与 Linux 验收独立运行，具体矩阵以[编排文件](../.github/workflows/check.yml)为准。Linux runner 的系统依赖见[参考环境](p6_reference.md)；失败时也上传已有的日志与报告。
+
 阶段性实验报告及冻结观测保留历史身份；当前运行入口以本索引和 justfile 为准。
