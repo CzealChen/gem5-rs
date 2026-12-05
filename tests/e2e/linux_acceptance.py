@@ -1,4 +1,4 @@
-from tools.p6_system import validate, validate_serial
+from tools.linux import validate, validate_serial
 
 
 def test_serial_shutdown_messages() -> None:
@@ -42,6 +42,7 @@ def test_budget_and_false_serial_success_are_rejected() -> None:
         "failure": None,
         "fault": None,
         "drain_complete": True,
+        "outstanding": 0,
     }
     for reason, serial in [
         ("instruction_limit", "LINUX-SELFTEST: PASS"),

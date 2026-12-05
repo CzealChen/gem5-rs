@@ -7,10 +7,31 @@ mod tests;
 mod tree;
 
 const SUPERPAGE: u64 = 2 * 1024 * 1024;
-pub(super) const TICKS_PER_SECOND: NonZeroU64 = NonZeroU64::new(1_000_000_000).unwrap();
 
-const fn one_tick() -> NonZeroU64 {
-    NonZeroU64::MIN
+fn cpu_period() -> NonZeroU64 {
+    super::performance::MEMORY.cpu_period
+}
+
+fn ram_latency() -> NonZeroU64 {
+    super::performance::MEMORY.ram_latency
+}
+
+fn pio_latency() -> NonZeroU64 {
+    NonZeroU64::new(super::performance::MEMORY.ticks_per_second.get() / 50_000_000).unwrap()
+}
+
+#[cfg(feature = "python")]
+pub(crate) fn configuration_defaults() -> serde_json::Value {
+    serde_json::json!({
+        "cpu_period": cpu_period(),
+        "ram_latency": ram_latency(),
+        "pio_latency": pio_latency(),
+        "ticks_per_second": super::performance::MEMORY.ticks_per_second,
+    })
+}
+
+fn pipeline() -> PipelineConfig {
+    super::performance::MEMORY.pipeline
 }
 
 #[derive(Deserialize)]
@@ -19,11 +40,11 @@ struct Config {
     firmware: PathBuf,
     dtb: PathBuf,
     payload: Payload,
-    #[serde(default = "one_tick")]
+    #[serde(default = "cpu_period")]
     cpu_period: NonZeroU64,
-    #[serde(default = "one_tick")]
+    #[serde(default = "ram_latency")]
     ram_latency: NonZeroU64,
-    #[serde(default = "one_tick")]
+    #[serde(default = "pio_latency")]
     pio_latency: NonZeroU64,
     events: NonZeroU64,
     ticks: NonZeroU64,
@@ -32,7 +53,7 @@ struct Config {
     rx: Vec<u8>,
     #[serde(default)]
     rx_after_tx: Vec<u8>,
-    #[serde(default)]
+    #[serde(default = "pipeline")]
     pipeline: PipelineConfig,
     #[serde(default)]
     sv39: Sv39Config,
@@ -135,7 +156,11 @@ impl Config {
         let platform = Platform::parse(&dtb)?;
         let ram = &platform.ram;
         let timebase = platform.timebase.get();
-        if !TICKS_PER_SECOND.get().is_multiple_of(timebase) {
+        if !super::performance::MEMORY
+            .ticks_per_second
+            .get()
+            .is_multiple_of(timebase)
+        {
             return Err("DT timebase must resolve to an integer number of simulation ticks".into());
         }
         let dtb_addr = ram
@@ -204,7 +229,7 @@ impl Config {
                 dtb: dtb_addr,
                 rx: self.rx,
                 rx_after_tx: self.rx_after_tx,
-                tick_period: TICKS_PER_SECOND.get() / timebase,
+                tick_period: super::performance::MEMORY.ticks_per_second.get() / timebase,
                 cpu_period: self.cpu_period,
                 ram_latency: self.ram_latency,
                 pio_latency: self.pio_latency,
@@ -236,15 +261,20 @@ pub fn run(
     let (boot, image) = config.load()?;
     let graph = super::Graph::p6(&boot, pipeline, sv39);
     let plan = graph.plan_with_image(Some(image))?;
-    Ok(super::run::run(
+    let snapshot: serde_json::Value = serde_json::from_str(&graph.snapshot(&plan)?)?;
+    let encoded = super::run::run(
         &plan,
         events,
         ticks,
         false,
-        0,
+        super::DEFAULT_DRAIN_EVENTS,
         Some(Execution {
             boot: &boot,
             serial,
         }),
-    )?)
+    )?;
+    let mut report: serde_json::Value = serde_json::from_str(&encoded)?;
+    report["configuration"] = snapshot;
+    report["ticks_per_second"] = super::performance::MEMORY.ticks_per_second.get().into();
+    Ok(serde_json::to_string(&report)?)
 }

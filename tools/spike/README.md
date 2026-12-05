@@ -1,6 +1,6 @@
 # Spike architectural comparison
 
-Run `devenv shell -- just check-spike` for protocol, synchronization and failure-injection checks. The [core probes](../check-p6-core.sh) compare both CPU implementations with and without private caches. The [AM checks](../check-am.sh) exercise the installed Python package.
+Run `devenv shell -- bash tools/check-spike.sh` for protocol, synchronization and failure-injection checks. The [core probes](../check-privileged-core.sh) compare both CPU implementations with and without private caches. The [AM checks](../check-am.sh) exercise the installed Python package.
 
 ## Reference configuration
 

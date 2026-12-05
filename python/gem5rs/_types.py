@@ -138,6 +138,23 @@ class PipelineConfig:
     multiply_cycles: int = _defaults.PIPELINE_MULTIPLY_CYCLES
     divide_cycles: int = _defaults.PIPELINE_DIVIDE_CYCLES
 
+    @classmethod
+    def performance(cls) -> PipelineConfig:
+        return cls(
+            btb_entries=_defaults.PERFORMANCE_PIPELINE_BTB_ENTRIES,
+            direction_entries=_defaults.PERFORMANCE_PIPELINE_DIRECTION_ENTRIES,
+            divide_cycles=_defaults.PERFORMANCE_PIPELINE_DIVIDE_CYCLES,
+            fetch_buffer_entries=_defaults.PERFORMANCE_PIPELINE_FETCH_BUFFER_ENTRIES,
+            fetch_depth=_defaults.PERFORMANCE_PIPELINE_FETCH_DEPTH,
+            history_bits=_defaults.PERFORMANCE_PIPELINE_HISTORY_BITS,
+            lookup_cycles=_defaults.PERFORMANCE_PIPELINE_LOOKUP_CYCLES,
+            multiply_cycles=_defaults.PERFORMANCE_PIPELINE_MULTIPLY_CYCLES,
+            return_stack_entries=_defaults.PERFORMANCE_PIPELINE_RETURN_STACK_ENTRIES,
+            store_capacity=_defaults.PERFORMANCE_PIPELINE_STORE_CAPACITY,
+            store_lookup_cycles=_defaults.PERFORMANCE_PIPELINE_STORE_LOOKUP_CYCLES,
+            suspend_idle=_defaults.PERFORMANCE_PIPELINE_SUSPEND_IDLE,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class FiveStageCore(_CoreConfig):

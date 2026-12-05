@@ -6,10 +6,10 @@ from pathlib import Path
 
 from am_benchmark import ROOT, prepare_guest, validate
 from bare_metal import architectural_trace, build
-from check_p2_baseline import record
+from check_am_baseline import record
 from gem5rs import ConfigurationError, PipelineConfig, RunLimit, Tick, am_test_platform
-from p3_experiments import reference_models
-from p5_search import Search
+from memory_experiments import reference_models
+from pipeline_search import Search
 from spike_trace import compare_trace, run_spike
 
 
@@ -24,7 +24,7 @@ def check(directory: Path) -> None:
     subprocess.run(
         [
             sys.executable,
-            "p5_experiments.py",
+            "benchmark.py",
             "--input",
             "test",
             "--elf",
@@ -46,7 +46,7 @@ def check(directory: Path) -> None:
         rejection = subprocess.run(
             [
                 sys.executable,
-                "p5_experiments.py",
+                "benchmark.py",
                 "--history-bits",
                 str(history),
                 "--output",

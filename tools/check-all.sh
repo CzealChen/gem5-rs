@@ -27,11 +27,11 @@ cd "$work"
 # The scripts and mypy resolve the wheel from their own working directory.
 uv pip install --python "$py" --target "$work" --no-index --no-deps "${wheels[0]}"
 cp -- "$root"/tests/typing/{check.py,valid.py,connections.py.case} .
-cp -- "$root"/tests/e2e/*.py "$root/tools/spike_trace.py" "$root/tools/am_benchmark.py" "$root/tools/check_p2_baseline.py" .
+cp -- "$root"/tests/e2e/*.py "$root/tools/spike_trace.py" "$root/tools/am_benchmark.py" "$root/tools/check_am_baseline.py" .
 cp -- "$root/tools/config_defaults.py" .
 printf '[mypy]\n' > mypy.ini
 mypy --strict --python-executable "$py" -p gem5rs
-mypy --strict --python-executable "$py" check.py installed.py concurrency.py configuration_defaults.py config_defaults.py traffic.py pipeline.py bare_metal.py platform_config.py spike_trace.py reports.py am_benchmark.py check_p2_baseline.py
+mypy --strict --python-executable "$py" check.py installed.py concurrency.py configuration_defaults.py config_defaults.py traffic.py pipeline.py bare_metal.py platform_config.py spike_trace.py reports.py am_benchmark.py check_am_baseline.py
 export GEM5RS_REPO_ROOT="$root"
 "$py" -E -s reports.py
 "$py" -E -s concurrency.py

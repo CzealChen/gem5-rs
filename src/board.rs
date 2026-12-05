@@ -1,7 +1,11 @@
 //! Assemble immutable board configurations and run fresh simulator instances.
 
 mod graph;
+pub(crate) mod performance;
+
 mod run;
+
+const DEFAULT_DRAIN_EVENTS: u64 = 1_000_000;
 
 use graph::{Graph, Plan};
 use snafu::Snafu;
@@ -80,7 +84,7 @@ impl Configuration {
         ticks: u64,
         trace: bool,
     ) -> Result<String, RunError> {
-        self.run_with_drain_budget(events, ticks, trace, 1_000_000)
+        self.run_with_drain_budget(events, ticks, trace, DEFAULT_DRAIN_EVENTS)
     }
     pub fn run_with_drain_budget(
         &self,

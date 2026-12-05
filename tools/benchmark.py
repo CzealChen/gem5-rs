@@ -9,29 +9,34 @@ from statistics import median
 from time import perf_counter, process_time
 
 import gem5rs._native as native
-from am_benchmark import ROOT, build_guest, input_size, prepare_guest, validate
+from am_benchmark import ROOT, input_size, prepare_guest, validate
 from gem5rs import PipelineConfig, am_test_platform
-from p3_experiments import reference_models
+from memory_experiments import reference_models
 
 
 def main() -> None:
+    defaults = PipelineConfig.performance()
     parser = argparse.ArgumentParser()
     parser.add_argument("--elf", type=Path)
     parser.add_argument("--input", choices=("test", "train"), default="train")
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--label", default="five-stage")
-    parser.add_argument("--fetch-depth", type=int, default=4)
-    parser.add_argument("--fetch-buffer-entries", type=int)
-    parser.add_argument("--store-capacity", type=int, default=4)
     parser.add_argument(
-        "--store-lookup-cycles", type=int, default=PipelineConfig().store_lookup_cycles
+        "--output", type=Path, default=ROOT / "target/benchmark/report.json"
     )
-    parser.add_argument("--btb-entries", type=int, default=64)
+    parser.add_argument("--label", default="five-stage")
+    parser.add_argument("--fetch-depth", type=int, default=defaults.fetch_depth)
+    parser.add_argument("--fetch-buffer-entries", type=int)
+    parser.add_argument("--store-capacity", type=int, default=defaults.store_capacity)
+    parser.add_argument(
+        "--store-lookup-cycles", type=int, default=defaults.store_lookup_cycles
+    )
+    parser.add_argument("--btb-entries", type=int, default=defaults.btb_entries)
     parser.add_argument("--return-stack-entries", type=int)
     parser.add_argument("--direction-entries", type=int)
     parser.add_argument("--history-bits", type=int)
-    parser.add_argument("--lookup-cycles", type=int, default=0)
-    parser.add_argument("--suspend-idle", action="store_true")
+    parser.add_argument("--lookup-cycles", type=int, default=defaults.lookup_cycles)
+    parser.add_argument(
+        "--suspend-idle", action="store_true", default=defaults.suspend_idle
+    )
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--warmups", type=int, default=1)
     args = parser.parse_args()
@@ -49,9 +54,12 @@ def main() -> None:
         tick_budget=None,
     )
     model = reference_models(platform)["five-stage"]
-    elf_path = args.elf or build_guest(platform, "microbench", mainargs).elf
+    elf_path = args.elf or ROOT / "tests/baselines" / (
+        "p2/microbench-test.elf" if mainargs == "test" else "p5/microbench-train.elf"
+    )
     elf = elf_path.read_bytes()
-    config = PipelineConfig(
+    config = replace(
+        defaults,
         fetch_depth=args.fetch_depth,
         store_capacity=args.store_capacity,
         store_lookup_cycles=args.store_lookup_cycles,
@@ -132,7 +140,9 @@ def main() -> None:
         "native_sha256": sha256(Path(native.__file__).read_bytes()).hexdigest(),
         "workspace_sha256": {
             str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()
-            for path in sorted(ROOT.glob("src/**/*.rs"))
+            for path in sorted(
+                [*ROOT.glob("src/**/*.rs"), ROOT / "configs/performance.json"]
+            )
         },
         "cpu_period_ticks": model.period,
         "tick_femtoseconds": platform.tick_femtoseconds,
@@ -148,6 +158,7 @@ def main() -> None:
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(artifact, indent=2) + "\n")
+    print(f"Report: {args.output}; median: {median(samples):.6f} host s", flush=True)
 
 
 if __name__ == "__main__":

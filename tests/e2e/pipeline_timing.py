@@ -12,7 +12,7 @@ from gem5rs import (
     Tick,
     am_test_platform,
 )
-from p3_experiments import reference_models
+from memory_experiments import reference_models
 from spike_trace import compare_trace, run_spike
 
 DYNAMIC = PipelineConfig(fetch_depth=4, btb_entries=64, store_capacity=4)

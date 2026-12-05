@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         _ => {
             return Err(
-                "usage: p6-boot CONFIG.json | p6-boot --stdio CONFIG.json REPORT.json".into(),
+                "usage: linux-boot CONFIG.json | linux-boot --stdio CONFIG.json REPORT.json".into(),
             );
         }
     }

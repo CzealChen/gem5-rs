@@ -27,7 +27,7 @@ timeout --kill-after=2s 30s "$qemu" "${machine[@]}" "${common[@]}" \
     -dtb platform.dtb -bios fw_jump.bin -kernel Image -d int -D traps.log \
     </dev/null >boot.log 2>&1
 tr -d '\r' <boot.log >serial.log
-(cd "$root" && python -c 'import sys; from pathlib import Path; from tools.p6_system import validate_serial; validate_serial("linux", Path(sys.argv[1]).read_text())' "$out/serial.log")
+(cd "$root" && python -c 'import sys; from pathlib import Path; from tools.linux import validate_serial; validate_serial("linux", Path(sys.argv[1]).read_text())' "$out/serial.log")
 for trap in supervisor_ecall user_ecall exec_page_fault load_page_fault store_page_fault m_timer s_timer s_external; do
     grep -qw "$trap" traps.log
 done

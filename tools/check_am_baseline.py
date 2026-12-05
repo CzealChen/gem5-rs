@@ -85,7 +85,7 @@ def spike_evidence(value: object) -> tuple[int, dict[str, object]]:
     evidence = record(value)
     version = evidence.pop("protocol_version", None)
     if type(version) is not int or version not in (2, 3, 4):
-        raise ValueError(f"unsupported P2 Spike report protocol: {version!r}")
+        raise ValueError(f"unsupported AM Spike report protocol: {version!r}")
     return version, evidence
 
 
@@ -103,7 +103,7 @@ def compare_reports(reference: dict[str, object], actual: dict[str, object]) -> 
     )
     if differences:
         raise ValueError(
-            f"P2 baseline mismatch in {', '.join(differences)} ({identity})"
+            f"AM baseline mismatch in {', '.join(differences)} ({identity})"
         )
     return identity
 
@@ -119,7 +119,7 @@ def main() -> None:
         identity = compare_reports(reference, actual)
     except ValueError as error:
         raise SystemExit(str(error)) from error
-    print(f"P2 uncached blocking-core baseline matches ({identity})")
+    print(f"AM uncached blocking-core baseline matches ({identity})")
 
 
 if __name__ == "__main__":

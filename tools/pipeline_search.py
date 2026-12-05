@@ -12,7 +12,7 @@ from pathlib import Path
 
 import gem5rs._native as native
 from am_benchmark import ROOT
-from check_p2_baseline import record
+from check_am_baseline import record
 from gem5rs import PipelineConfig
 
 
@@ -122,7 +122,7 @@ class Search:
         if not artifact.exists():
             command = [
                 sys.executable,
-                str(ROOT / "tools/p5_experiments.py"),
+                str(ROOT / "tools/benchmark.py"),
                 "--input",
                 "train",
                 "--elf",
@@ -204,7 +204,7 @@ class Search:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--output", type=Path, default=ROOT / "target/am-results/p5-search"
+        "--output", type=Path, default=ROOT / "target/am-results/pipeline-search"
     )
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
@@ -291,7 +291,7 @@ def main() -> None:
     original = record(json.loads(winner.artifact.read_text()))
     command = [
         sys.executable,
-        str(ROOT / "tools/p5_experiments.py"),
+        str(ROOT / "tools/benchmark.py"),
         "--elf",
         str(search.elf),
         "--input",

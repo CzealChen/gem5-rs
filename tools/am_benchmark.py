@@ -42,6 +42,7 @@ from gem5rs import (
     Sv39Config,
     Tick,
     WallTimerClock,
+    _native,
     am_test_platform,
 )
 
@@ -295,7 +296,7 @@ class MemoryResources:
     data_latency: Tick = field(default_factory=lambda: Tick(0))
 
 
-P2_MEMORY = MemoryResources(
+REFERENCE_MEMORY = MemoryResources(
     ways=1,
     demand_slots=1,
     mshrs=1,
@@ -310,7 +311,7 @@ def prepare_guest(
     elf: bytes,
     platform: BareMetalPlatform,
     *,
-    resources: MemoryResources = P2_MEMORY,
+    resources: MemoryResources = REFERENCE_MEMORY,
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
     interconnect_capacity: int | None = None,
     bus_bandwidth: Bandwidth | None = None,
@@ -540,11 +541,12 @@ class ModelConfig:
     cache_latency: Tick
     cache_sets: int
     cache_line_bytes: int = DEFAULT_LINE_BYTES
-    resources: MemoryResources = P2_MEMORY
+    resources: MemoryResources = REFERENCE_MEMORY
     l2: Cache | None = None
     interconnect_capacity: int | None = None
     bus_bandwidth: Bandwidth | None = None
     memory_bus_bandwidth: Bandwidth | None = None
+    pipeline: PipelineConfig | None = None
 
 
 def cases(
@@ -594,8 +596,64 @@ def interval(begin: int, end: int, committed: int, period: Tick) -> dict[str, ob
     }
 
 
+def performance_defaults() -> dict[str, object]:
+    raw: object = json.loads(_native.performance_profile())
+    if not isinstance(raw, dict):
+        raise TypeError("expected a performance profile record")
+    defaults: dict[str, object] = {"cpu": "five-stage", "cache": "l1-l2"}
+    for name in (
+        "cpu_period",
+        "ram_latency",
+        "ram_capacity",
+        "ram_issue_interval",
+        "interconnect_capacity",
+    ):
+        defaults[name] = (
+            positive_option(raw[name])
+            if name != "ram_issue_interval"
+            else nonnegative_option(raw[name])
+        )
+    for name in ("ram", "bus", "memory_bus"):
+        rate: object = raw[f"{name}_bandwidth"]
+        if not isinstance(rate, dict):
+            raise TypeError("expected bandwidth parameters")
+        defaults[f"{name}_width"] = positive_option(rate["bytes_per_cycle"])
+        defaults[f"{name}_period"] = positive_option(rate["period"])
+    for source, target in (("l1", "cache"), ("l2", "l2")):
+        cache: object = raw[source]
+        if not isinstance(cache, dict):
+            raise TypeError("expected cache parameters")
+        for parameter in (
+            "sets",
+            "ways",
+            "demand_slots",
+            "mshrs",
+            "targets_per_mshr",
+            "writeback_slots",
+            "data_latency",
+        ):
+            defaults[f"{target}_{parameter}"] = nonnegative_option(cache[parameter])
+        defaults[f"{target}_latency"] = nonnegative_option(cache["lookup_latency"])
+        if source == "l1":
+            defaults["cache_line_bytes"] = positive_option(cache["line_bytes"])
+        for array in ("tag", "data"):
+            ports: object = cache[f"{array}_ports"]
+            if not isinstance(ports, dict):
+                raise TypeError("expected array ports")
+            defaults[f"{target}_{array}_ports"] = positive_option(ports["ports"])
+            defaults[f"{target}_{array}_interval"] = positive_option(
+                ports["issue_interval"]
+            )
+    return defaults
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    profile_parser = argparse.ArgumentParser(add_help=False)
+    profile_parser.add_argument(
+        "--profile", choices=("performance", "reference"), default="performance"
+    )
+    selected, _ = profile_parser.parse_known_args()
+    parser = argparse.ArgumentParser(description=__doc__, parents=[profile_parser])
     parser.add_argument(
         "--workload",
         choices=("hello", "microbench", "yield-os", "thread-os"),
@@ -650,7 +708,7 @@ def main() -> None:
         "--cache",
         choices=("none", "l1", "l1-l2"),
         default="l1",
-        help="cache model (default: l1)",
+        help="cache model (default depends on profile)",
     )
     parser.add_argument(
         "--cpu-period",
@@ -662,26 +720,32 @@ def main() -> None:
     parser.add_argument(
         "--cache-line-bytes", type=positive_int, default=DEFAULT_LINE_BYTES
     )
-    parser.add_argument("--cache-ways", type=positive_int, default=P2_MEMORY.ways)
     parser.add_argument(
-        "--cache-demand-slots", type=positive_int, default=P2_MEMORY.demand_slots
+        "--cache-ways", type=positive_int, default=REFERENCE_MEMORY.ways
     )
-    parser.add_argument("--cache-mshrs", type=positive_int, default=P2_MEMORY.mshrs)
+    parser.add_argument(
+        "--cache-demand-slots", type=positive_int, default=REFERENCE_MEMORY.demand_slots
+    )
+    parser.add_argument(
+        "--cache-mshrs", type=positive_int, default=REFERENCE_MEMORY.mshrs
+    )
     parser.add_argument(
         "--cache-targets-per-mshr",
         type=positive_int,
-        default=P2_MEMORY.targets_per_mshr,
+        default=REFERENCE_MEMORY.targets_per_mshr,
     )
     parser.add_argument(
-        "--cache-writeback-slots", type=positive_int, default=P2_MEMORY.writeback_slots
+        "--cache-writeback-slots",
+        type=positive_int,
+        default=REFERENCE_MEMORY.writeback_slots,
     )
     parser.add_argument(
-        "--ram-capacity", type=positive_int, default=P2_MEMORY.ram_capacity
+        "--ram-capacity", type=positive_int, default=REFERENCE_MEMORY.ram_capacity
     )
     parser.add_argument(
         "--ram-issue-interval",
         type=int,
-        default=P2_MEMORY.ram_issue_interval,
+        default=REFERENCE_MEMORY.ram_issue_interval,
         help="minimum ticks between RAM grants",
     )
     parser.add_argument("--interconnect-capacity", type=positive_int)
@@ -746,6 +810,8 @@ def main() -> None:
         help="compare each retirement with the pinned Spike process",
     )
     parser.add_argument("--output", type=Path, default=None)
+    if selected.profile == "performance":
+        parser.set_defaults(**performance_defaults())
     args = parser.parse_args()
     raw_workload: object = args.workload
     if raw_workload not in ("hello", "microbench", "yield-os", "thread-os"):
@@ -880,6 +946,8 @@ def main() -> None:
         if args.memory_bus_width is not None
         else None,
     )
+    if args.profile == "performance":
+        model = replace(model, pipeline=PipelineConfig.performance())
     if model.memory_bus_bandwidth is not None and model.interconnect_capacity is None:
         parser.error("--memory-bus-width requires --interconnect-capacity")
     variants = cases(model, args.matrix, args.sweep, period_override=period_override)
@@ -997,6 +1065,7 @@ def run_case(
             build.elf.read_bytes(),
             platform,
             five_stage=model.five_stage,
+            pipeline=model.pipeline if model.five_stage else None,
             l1=model.l1,
             l2=model.l2,
             interconnect_capacity=model.interconnect_capacity,

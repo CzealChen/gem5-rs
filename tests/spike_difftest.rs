@@ -10,7 +10,7 @@ use gem5rs::{
 const BASE: u64 = 0x8000_0000;
 fn config() -> Config {
     Config {
-        adapter: std::env::var("GEM5RS_SPIKE_ADAPTER").expect("run just check-spike"),
+        adapter: std::env::var("GEM5RS_SPIKE_ADAPTER").expect("run bash tools/check-spike.sh"),
         timeout_ms: 5000,
         expected_exit_code: 0,
         expected_failure: false,
@@ -73,7 +73,7 @@ fn ordinary(pc: u64, word: u32, regs: &mut [u64; 32], ram: &mut [u8]) -> Retirem
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
     let words = [
         0x00000097,
@@ -128,7 +128,7 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn injected_alu_branch_store_address_and_data_errors_fail_before_later_sync() {
     let words = [
         0x00000097,
@@ -188,7 +188,7 @@ fn state(command: &str, pc: u64) -> String {
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn architectural_faults_are_compared_and_never_become_successful_exits() {
     use riscv::{AccessKind, Fault, FaultReason};
     for (word, reason, address) in [
@@ -246,7 +246,7 @@ fn architectural_faults_are_compared_and_never_become_successful_exits() {
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn console_and_legacy_exit_are_decoded_before_sync() {
     for legacy in [false, true] {
         let store = if legacy { 0x00a1b023 } else { 0x00a18023 };
@@ -362,7 +362,7 @@ fn console_and_legacy_exit_are_decoded_before_sync() {
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn protocol_rejects_bad_isa_sync_and_reports_repeated_traps() {
     let mut reference = Reference::start(&config()).unwrap();
     assert!(
@@ -621,7 +621,7 @@ fn machine_run(
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn machine_csrs_synchronous_traps_and_mret_are_independently_compared() {
     let mut words = vec![
         0x00000097,
@@ -654,7 +654,7 @@ fn machine_csrs_synchronous_traps_and_mret_are_independently_compared() {
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
     let mut words = vec![
         0x00000097,
@@ -705,7 +705,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
     let words = [
         0x0200006f,
@@ -750,7 +750,7 @@ fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
 }
 
 #[test]
-#[ignore = "run devenv shell -- just check-spike"]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn skipping_exit_cannot_hide_an_eligible_timer_interrupt() {
     let mut reference = Reference::start(&config()).unwrap();
     let init = format!("init {ISA} msu {BASE} 4096 {BASE}{}", " 0".repeat(32));

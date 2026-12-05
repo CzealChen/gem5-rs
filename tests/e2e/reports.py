@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from am_benchmark import (
-    P2_MEMORY,
+    REFERENCE_MEMORY,
     ROOT,
     GuestBuild,
     ModelConfig,
@@ -15,7 +15,7 @@ from am_benchmark import (
     run_case,
     validate,
 )
-from check_p2_baseline import check_matrix_counts
+from check_am_baseline import check_matrix_counts
 from gem5rs import (
     Address,
     ArrayPorts,
@@ -177,7 +177,7 @@ def check_am_shared_l2() -> None:
             bus_bandwidth=Bandwidth(16, Tick(2)),
             memory_bus_bandwidth=Bandwidth(8, Tick(3)) if capacity else None,
             resources=replace(
-                P2_MEMORY,
+                REFERENCE_MEMORY,
                 ram_capacity=4,
                 ram_bandwidth=Bandwidth(8, Tick(3)),
                 tag_ports=ArrayPorts(1, Tick(2)),

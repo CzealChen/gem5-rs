@@ -16,11 +16,11 @@ riscv64-none-elf-gcc -march="$(< workloads/linux/isa)" -mabi=lp64 -mno-relax \
     "workloads/p6_$probe.S" "$work/m5.S" -o "$work/probe.elf"
 bash tools/build-spike-adapter.sh
 py=$(command -v python)
-bash tools/install-p6-wheel.sh "$work"
-cp tools/am_benchmark.py tests/e2e/p6_core.py "$work/"
+bash tools/install-wheel.sh "$work"
+cp tools/am_benchmark.py tests/e2e/privileged_core.py "$work/"
 cd "$work"
 unset PYTHONPATH PYTHONHOME PYTHONOPTIMIZE MYPYPATH
 export GEM5RS_REPO_ROOT="$root"
 mypy --strict --python-executable "$py" -p gem5rs
-mypy --strict --python-executable "$py" p6_core.py
-"$py" -E -s p6_core.py probe.elf "$probe"
+mypy --strict --python-executable "$py" privileged_core.py
+"$py" -E -s privileged_core.py probe.elf "$probe"

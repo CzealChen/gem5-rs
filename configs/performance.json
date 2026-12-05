@@ -1,0 +1,86 @@
+{
+  "ticks_per_second": 1000000000000,
+  "cpu_period": 1000,
+  "ram_latency": 50000,
+  "ram_capacity": 4,
+  "ram_issue_interval": 0,
+  "ram_bandwidth": {
+    "bytes_per_cycle": 8,
+    "period": 1000
+  },
+  "interconnect_capacity": 16,
+  "bus_bandwidth": {
+    "bytes_per_cycle": 16,
+    "period": 1000
+  },
+  "memory_bus_bandwidth": {
+    "bytes_per_cycle": 8,
+    "period": 1000
+  },
+  "l1": {
+    "read_only": false,
+    "start": 2147483648,
+    "size_bytes": 16777216,
+    "line_bytes": 32,
+    "sets": 512,
+    "ways": 1,
+    "lookup_latency": 500,
+    "data_latency": 500,
+    "response_latency": 0,
+    "bypass_latency": 0,
+    "install_latency": 0,
+    "demand_slots": 4,
+    "mshrs": 2,
+    "targets_per_mshr": 4,
+    "writeback_slots": 2,
+    "tag_ports": {
+      "ports": 1,
+      "issue_interval": 1000
+    },
+    "data_ports": {
+      "ports": 1,
+      "issue_interval": 1000
+    },
+    "observe": []
+  },
+  "l2": {
+    "read_only": false,
+    "start": 2147483648,
+    "size_bytes": 16777216,
+    "line_bytes": 32,
+    "sets": 1024,
+    "ways": 4,
+    "lookup_latency": 4000,
+    "data_latency": 6000,
+    "response_latency": 0,
+    "bypass_latency": 0,
+    "install_latency": 0,
+    "demand_slots": 8,
+    "mshrs": 4,
+    "targets_per_mshr": 4,
+    "writeback_slots": 4,
+    "tag_ports": {
+      "ports": 1,
+      "issue_interval": 1000
+    },
+    "data_ports": {
+      "ports": 1,
+      "issue_interval": 1000
+    },
+    "observe": []
+  },
+  "pipeline": {
+    "btb_entries": 64,
+    "direction_entries": 1024,
+    "divide_cycles": 16,
+    "fetch_buffer_entries": 1,
+    "fetch_depth": 2,
+    "history_bits": 10,
+    "lookup_cycles": 0,
+    "multiply_cycles": 3,
+    "return_stack_entries": 8,
+    "store_capacity": 32,
+    "store_lookup_cycles": 0,
+    "suspend_idle": false
+  }
+}

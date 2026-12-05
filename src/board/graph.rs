@@ -61,7 +61,7 @@ enum Model {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sv39: Option<crate::machine::Sv39Config>,
     },
-    #[serde(skip)]
+    #[serde(skip_deserializing)]
     PlatformDevice {
         device: crate::devices::Kind,
     },

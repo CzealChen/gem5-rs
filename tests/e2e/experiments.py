@@ -8,7 +8,7 @@ from pathlib import Path
 
 from am import main as check_compiled_guests
 from am_benchmark import ROOT, ModelConfig, cases, interval
-from check_p2_baseline import check_matrix_counts, compare_reports, load_report
+from check_am_baseline import check_matrix_counts, compare_reports, load_report
 from frozen_am import check as check_frozen_guest
 from gem5rs import Tick
 
@@ -35,6 +35,8 @@ def execute(destination: Path, options: list[str]) -> dict[str, Path]:
         [
             sys.executable,
             str(Path(__file__).with_name("am_benchmark.py")),
+            "--profile",
+            "reference",
             *options,
             "--output",
             str(destination),

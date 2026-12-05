@@ -50,7 +50,7 @@ fn boot_registers_and_standard_isa_apply_under_all_three_limits() {
         rx: vec![],
         rx_after_tx: vec![],
         tick_period: 100,
-        cpu_period: NonZeroU64::MIN,
+        cpu_period: super::super::performance::MEMORY.cpu_period,
         ram_latency: NonZeroU64::MIN,
         pio_latency: NonZeroU64::MIN,
         instructions: NonZeroU64::new(18).unwrap(),
@@ -80,13 +80,16 @@ fn boot_registers_and_standard_isa_apply_under_all_three_limits() {
             zero_fill: 0,
         }],
     };
-    let plan = super::super::Graph::p6(&boot, PipelineConfig::default(), Sv39Config::default())
-        .plan_with_image(Some(image))
-        .unwrap();
+    let graph = super::super::Graph::p6(&boot, PipelineConfig::default(), Sv39Config::default());
+    let plan = graph.plan_with_image(Some(image)).unwrap();
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&graph.snapshot(&plan).unwrap()).unwrap();
+    assert_eq!(snapshot["instances"]["uart"]["device"], "uart");
+    assert_eq!(plan.caches.len(), 3);
     for (events, ticks, reason) in [
         (2, 1000, "event_limit"),
         (1000, 2, "tick_limit"),
-        (1000, 1000, "instruction_limit"),
+        (10000, 1000000, "instruction_limit"),
     ] {
         let encoded = super::super::run::run(
             &plan,
@@ -106,6 +109,8 @@ fn boot_registers_and_standard_isa_apply_under_all_three_limits() {
         assert!(result["final_tick"].as_u64().unwrap() <= ticks);
         if reason == "instruction_limit" {
             assert_eq!(result["stats"]["committed"], 18);
+            assert!(result["caches"]["icache"]["hits"].as_u64().unwrap() > 0);
+            assert!(result["caches"]["l2"]["misses"].as_u64().unwrap() > 0);
             assert_eq!(result["boot"]["traps"]["machine"]["2"], 1);
             assert_eq!(
                 result["boot"]["recent_traps"][0]["pc"],

@@ -149,6 +149,8 @@ def check_roi() -> None:
             [
                 sys.executable,
                 str(ROOT / "tools/am_benchmark.py"),
+                "--profile",
+                "reference",
                 "--elf",
                 str(fixture),
                 "--cpu",

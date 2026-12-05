@@ -3,7 +3,12 @@ from dataclasses import replace
 
 from am_benchmark import EXPECTED, ROOT, prepare_guest
 from gem5rs import Tick, am_test_platform
-from p3_experiments import check_reference, reference_models, summarize, sweep_models
+from memory_experiments import (
+    check_reference,
+    reference_models,
+    summarize,
+    sweep_models,
+)
 
 
 def check_profiles() -> None:

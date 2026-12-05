@@ -178,7 +178,7 @@ pub(super) fn run(
                 },
                 b.platform.uart_source,
                 b.platform.plic_sources,
-                super::p6::TICKS_PER_SECOND,
+                super::performance::MEMORY.ticks_per_second,
                 b.platform.uart_hz,
                 rx,
                 trigger,

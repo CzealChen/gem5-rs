@@ -1,4 +1,4 @@
-"""Run the named P3 reference and one-factor ROI experiments without Spike."""
+"""Run the named Memory reference and one-factor ROI experiments without Spike."""
 
 from __future__ import annotations
 
@@ -21,13 +21,14 @@ from am_benchmark import (
     positive_option,
     run_case,
 )
-from check_p2_baseline import record
+from check_am_baseline import record
 from gem5rs import (
     ArrayPorts,
     Bandwidth,
     BareMetalPlatform,
     Cache,
     Tick,
+    _native,
     am_test_platform,
 )
 
@@ -53,50 +54,86 @@ class Metrics(IntervalMetrics):
     roi: list[RoiMetrics]
 
 
+def profile_integer(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("expected an integer memory parameter")
+    return value
+
+
+def profile_cache(value: object, platform: BareMetalPlatform) -> Cache:
+    config = record(value)
+    tag = record(config["tag_ports"])
+    data = record(config["data_ports"])
+    return Cache(
+        platform.ram,
+        line_bytes=profile_integer(config["line_bytes"]),
+        sets=profile_integer(config["sets"]),
+        ways=profile_integer(config["ways"]),
+        lookup_latency=Tick(profile_integer(config["lookup_latency"])),
+        data_latency=Tick(profile_integer(config["data_latency"])),
+        response_latency=Tick(profile_integer(config["response_latency"])),
+        bypass_latency=Tick(profile_integer(config["bypass_latency"])),
+        install_latency=Tick(profile_integer(config["install_latency"])),
+        tag_ports=ArrayPorts(
+            profile_integer(tag["ports"]), Tick(profile_integer(tag["issue_interval"]))
+        ),
+        data_ports=ArrayPorts(
+            profile_integer(data["ports"]),
+            Tick(profile_integer(data["issue_interval"])),
+        ),
+        demand_slots=profile_integer(config["demand_slots"]),
+        mshrs=profile_integer(config["mshrs"]),
+        targets_per_mshr=profile_integer(config["targets_per_mshr"]),
+        writeback_slots=profile_integer(config["writeback_slots"]),
+    )
+
+
 def reference_models(platform: BareMetalPlatform) -> dict[str, ModelConfig]:
+    profile = record(json.loads(_native.performance_profile()))
+    if (
+        platform.tick_femtoseconds * profile_integer(profile["ticks_per_second"])
+        != 10**15
+    ):
+        raise ValueError("performance memory profile requires matching tick units")
+    l1 = profile_cache(profile["l1"], platform)
+    rates = {
+        name: Bandwidth(
+            profile_integer(record(profile[name])["bytes_per_cycle"]),
+            Tick(profile_integer(record(profile[name])["period"])),
+        )
+        for name in ("ram_bandwidth", "bus_bandwidth", "memory_bus_bandwidth")
+    }
     model = ModelConfig(
         five_stage=False,
         l1=True,
         period=CPU_PERIODS["blocking"],
-        ram_latency=Tick(50000),
-        cache_latency=Tick(500),
-        cache_sets=512,
-        cache_line_bytes=32,
+        ram_latency=Tick(profile_integer(profile["ram_latency"])),
+        cache_latency=l1.lookup_latency,
+        cache_sets=l1.sets,
+        cache_line_bytes=l1.line_bytes,
         resources=MemoryResources(
-            ways=1,
-            demand_slots=4,
-            mshrs=2,
-            targets_per_mshr=4,
-            writeback_slots=2,
-            ram_capacity=4,
-            ram_issue_interval=Tick(0),
-            ram_bandwidth=Bandwidth(8, Tick(1000)),
-            tag_ports=ArrayPorts(1, Tick(1000)),
-            data_ports=ArrayPorts(1, Tick(1000)),
-            data_latency=Tick(500),
+            ways=l1.ways,
+            demand_slots=l1.demand_slots,
+            mshrs=l1.mshrs,
+            targets_per_mshr=l1.targets_per_mshr,
+            writeback_slots=l1.writeback_slots,
+            ram_capacity=profile_integer(profile["ram_capacity"]),
+            ram_issue_interval=Tick(profile_integer(profile["ram_issue_interval"])),
+            ram_bandwidth=rates["ram_bandwidth"],
+            tag_ports=l1.tag_ports,
+            data_ports=l1.data_ports,
+            data_latency=l1.data_latency,
         ),
-        l2=Cache(
-            platform.ram,
-            line_bytes=32,
-            sets=1024,
-            ways=4,
-            lookup_latency=Tick(4000),
-            data_latency=Tick(6000),
-            tag_ports=ArrayPorts(1, Tick(1000)),
-            data_ports=ArrayPorts(1, Tick(1000)),
-            demand_slots=8,
-            mshrs=4,
-            targets_per_mshr=4,
-            writeback_slots=4,
-        ),
-        interconnect_capacity=16,
-        bus_bandwidth=Bandwidth(16, Tick(1000)),
-        memory_bus_bandwidth=Bandwidth(8, Tick(1000)),
+        l2=profile_cache(profile["l2"], platform),
+        interconnect_capacity=profile_integer(profile["interconnect_capacity"]),
+        bus_bandwidth=rates["bus_bandwidth"],
+        memory_bus_bandwidth=rates["memory_bus_bandwidth"],
     )
+    period = Tick(profile_integer(profile["cpu_period"]))
     return {
         "blocking": model,
-        "five-stage": replace(model, five_stage=True, period=CPU_PERIODS["five-stage"]),
-        "blocking-same-frequency": replace(model, period=CPU_PERIODS["five-stage"]),
+        "five-stage": replace(model, five_stage=True, period=period),
+        "blocking-same-frequency": replace(model, period=period),
     }
 
 
@@ -114,7 +151,7 @@ def sweep_models(base: ModelConfig) -> dict[str, ModelConfig]:
         or l2.data_ports is None
     ):
         raise ValueError(
-            "P3 sweep requires L2, array ports and finite memory/link bandwidth"
+            "Memory sweep requires L2, array ports and finite memory/link bandwidth"
         )
     return {
         "ram-latency-x2": replace(base, ram_latency=Tick(base.ram_latency * 2)),
@@ -179,12 +216,12 @@ def summarize(report: Mapping[str, object]) -> Metrics:
     period = positive_option(platform["cpu_period"])
     roi = report["roi"]
     if not isinstance(roi, list) or len(roi) != len(EXPECTED):
-        raise ValueError("P3 report must contain all ten ROIs")
+        raise ValueError("Memory report must contain all ten ROIs")
     regions: list[RoiMetrics] = []
     for index, raw in enumerate(roi, 1):
         region = record(raw)
         if nonnegative_option(region["id"]) != index:
-            raise ValueError("P3 ROI order or identity changed")
+            raise ValueError("Memory ROI order or identity changed")
         regions.append(
             {
                 "id": index,
@@ -208,7 +245,7 @@ def frozen_projection(report: Mapping[str, object]) -> dict[str, object]:
         or drain["error"] is not None
     ):
         raise ValueError(
-            "P3 acceptance requires self-check success and complete drain without Spike"
+            "Memory acceptance requires self-check success and complete drain without Spike"
         )
     return {
         "elf_sha256": report["elf_sha256"],
@@ -234,7 +271,9 @@ def check_reference(
         }
     )
     if changed:
-        raise ValueError(f"P3 deterministic baseline mismatch: {', '.join(changed)}")
+        raise ValueError(
+            f"Memory deterministic baseline mismatch: {', '.join(changed)}"
+        )
 
 
 def write_summary(
@@ -251,7 +290,7 @@ def write_summary(
     }
     rows: dict[str, object] = {}
     lines = [
-        "# P3 MicroBench test",
+        "# Memory MicroBench test",
         "",
         "Times are simulated; per-case JSON contains the resolved configuration and ROI counters.",
         "",
@@ -314,7 +353,9 @@ def write_summary(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "target/am-results/p3")
+    parser.add_argument(
+        "--output", type=Path, default=ROOT / "target/am-results/memory"
+    )
     parser.add_argument("--sweep", action="store_true")
     parser.add_argument(
         "--record-reference",
@@ -373,7 +414,7 @@ def main() -> None:
     else:
         check_reference(reference, record(json.loads(REFERENCE.read_text())))
     print(
-        f"P3: {len(models)} cases validated; every case replayed; {output / 'summary.md'}"
+        f"Memory: {len(models)} cases validated; every case replayed; {output / 'summary.md'}"
     )
 
 

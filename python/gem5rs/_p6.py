@@ -3,12 +3,11 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
-from . import _native
+from . import _defaults, _native
 from ._types import PipelineConfig, RunResult, Sv39Config, Tick
 from ._wire import decode_result
-
-_ONE_TICK = Tick(1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,18 +23,19 @@ class SupervisorPayload:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class P6Boot:
+    ticks_per_second: ClassVar[int] = _defaults.BOOT_TICKS_PER_SECOND
     firmware: Path
     dtb: Path
     payload: LinuxPayload | SupervisorPayload
     events: int
     ticks: Tick
     instructions: int
-    cpu_period: Tick = _ONE_TICK
-    ram_latency: Tick = _ONE_TICK
-    pio_latency: Tick = _ONE_TICK
+    cpu_period: Tick = field(default_factory=lambda: Tick(_defaults.BOOT_CPU_PERIOD))
+    ram_latency: Tick = field(default_factory=lambda: Tick(_defaults.BOOT_RAM_LATENCY))
+    pio_latency: Tick = field(default_factory=lambda: Tick(_defaults.BOOT_PIO_LATENCY))
     rx: bytes = b""
     rx_after_tx: bytes = b""
-    pipeline: PipelineConfig = field(default_factory=PipelineConfig)
+    pipeline: PipelineConfig = field(default_factory=PipelineConfig.performance)
     sv39: Sv39Config = field(default_factory=Sv39Config)
 
     def configuration_json(self) -> str:

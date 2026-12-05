@@ -63,7 +63,7 @@ in
     channel = "stable";
   };
 
-  profiles.p6.module.packages = with pkgs; [ bc bison dpkg flex m4 zig_0_14 ];
+  profiles.linux.module.packages = with pkgs; [ bc bison dpkg flex m4 zig_0_14 ];
 
   profiles.gem5.module.packages = [
     (let

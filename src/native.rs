@@ -55,8 +55,15 @@ fn p6_boot(py: Python<'_>, config: &str) -> PyResult<String> {
 }
 
 #[pyfunction]
+fn performance_profile() -> String {
+    serde_json::to_string(&*board::performance::MEMORY).expect("serializable performance profile")
+}
+
+#[pyfunction]
 fn configuration_defaults() -> String {
     serde_json::json!({
+        "boot": board::p6::configuration_defaults(),
+        "performance_pipeline": board::performance::MEMORY.pipeline,
         "pipeline": crate::cpu::PipelineConfig::default(),
         "sv39": crate::machine::Sv39Config::default(),
     })
@@ -74,5 +81,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(build, module)?)?;
     module.add_function(wrap_pyfunction!(p6_boot, module)?)?;
     module.add_function(wrap_pyfunction!(configuration_defaults, module)?)?;
+    module.add_function(wrap_pyfunction!(performance_profile, module)?)?;
     Ok(())
 }
