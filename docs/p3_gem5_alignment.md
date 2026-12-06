@@ -1,0 +1,57 @@
+# P3 与 gem5 的最小时序语义对齐
+
+## 范围与来源
+
+对照本地 `~/gem5` 提交 `9d368896ce119c17e1289dcbb18f33624724b843` 的 timing 路径。以下文件读取时无本地修改；不编译或运行 gem5。本文记录源码事实、实现映射与差异，不代表已经通过跨模拟器动态对照。
+
+| 主题 | 固定版本源码 |
+| --- | --- |
+| 互连参数 | [XBar.py](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/XBar.py) |
+| 时钟对齐、包延迟、仲裁层 | [xbar.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/xbar.cc) |
+| 非一致性请求/响应路径 | [noncoherent_xbar.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/noncoherent_xbar.cc) |
+| 一致性互连的头部占用 | [coherent_xbar.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/coherent_xbar.cc) |
+| 简单内存延迟与带宽 | [simple_mem.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/simple_mem.cc)、[SimpleMemory.py](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/SimpleMemory.py) |
+| 缓存资源和访问延迟 | [Cache.py](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/cache/Cache.py)、[base.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/cache/base.cc) |
+
+P3 借鉴非一致性传输路径与 Classic cache 的资源划分，不引入 snoop、Ruby 或详细 DRAM，也不宣称当前事务协议等同于 gem5 的完整缓存一致性协议。
+
+## 互连
+
+`BaseXBar::calcPacketTiming` 分别维护头部与数据延迟。令 P 为互连周期，W 为每端口每周期字节数，B 为包实际携带的数据字节数：
+
+- 头部延迟累加到下一互连边沿的偏移及本跳路径延迟。请求路径为 `(frontend_latency + forward_latency) × P`，响应路径为 `response_latency × P`。
+- 对携带数据的包，`payloadDelay = max(已有 payloadDelay, ceil(B / W) × P)`。相邻互连允许流水传输，不把每跳完整序列化时间重复相加；接收方在消费数据时处理并清除相应延迟。
+- `NoncoherentXBar` 为每个 memory-side 目标端口建立请求层，为每个 cpu-side 返回目标端口建立响应层。同目标同方向竞争，同一互连内不同目标并非天然共享一个全局发送槽。
+- 该版本 `NoncoherentXBar` 的占用结束为 `clockEdge(1) + payloadDelay`；`CoherentXBar` 使用 `clockEdge(headerLatency) + payloadDelay`。不能仅根据 Python 参数声明推断两条路径都使用可配 header_latency。
+- 请求无数据时仍占头部发送时间。读取请求的访问长度不等于请求携带的数据量；读响应和写请求携带数据，普通写确认不携带数据。
+- 通路释放时间与请求最终响应时间分离。下游拒收走 retry；响应方向也进行仲裁，不能只限制请求方向。响应缓存与排队策略需显式界定，不能照搬隐含无界队列。
+
+实现索引：[公共参数](../python/gem5rs/_types.py)、[发送占用与取整](../src/memory/bandwidth.rs)、[仲裁和有限容量](../src/memory/fabric.rs)、[传输调度与数据就绪](../src/memory/system.rs)。
+
+与 gem5 的边界：本模型实际调度每跳头部事件，按到达时刻预留后续发送层；gem5 的同步转发与累计 Packet headerDelay 在异频、拥塞时不保证同一仲裁顺序。本模型保留在途事务容量，且不模拟 gem5 的逐包端口拒收/重试握手。复用其发送层划分、头部占用和 payload 最大值规则，不宣称协议或所有时序动态等价。
+
+## 内存与缓存
+
+`SimpleMemory::recvTimingReq` 用 `packet_size × bandwidth` 决定接收端忙碌时间，其中 C++ 参数 bandwidth 是 tick/byte；读写共用此数据率限制。响应调度时间使用接收到的 header/payload 延迟与内存 latency。带宽占用不要求持续到响应返回。
+
+FixedRam 使用离散 beat 数据率，与 gem5 的连续 tick/byte 速率在不足一个 beat 时存在取整差异。发起间隔和字节带宽的组合规则见 [内存调度](../src/memory/system.rs)。
+
+两者仍有可见性差异：gem5 SimpleMemory 在接收处理内调用访问逻辑，再延迟响应；当前 RAM 在完成时读写数据。P3 保留明确的完成时可见性契约，源码对照不得宣称数据采样时点完全等价。
+
+Classic cache 分别声明 `mshrs`、`tgts_per_mshr` 和 `write_buffers`；分别对应当前 MSHR 数、每项目标数与写回槽。它们不直接定义 tag/data 阵列的访问带宽。
+
+`BaseCache::calculateAccessLatency` 区分 tag 与 data 延迟：命中串行访问采用两者之和，并行访问采用两者最大值；缺失使用 tag 查找代价，还需考虑块的可用时间。本项目采用串行 tag→data，`lookup_latency` 表示 tag 阶段。阵列发起约束由 [ArrayPorts](../src/memory/cache/arrays.rs) 表示；命中、fill 与 writeback 通过 [缓存端口](../src/memory/system/cache_port.rs) 调度。首版只模拟整体阵列端口，不模拟 bank、子行 beat 或 tag/data 并行访问；不宣称等同于 gem5 的全部 cache timing。
+
+## 验收入口
+
+- [带宽单测](../src/memory/bandwidth.rs)：源码推导的发送占用、时钟对齐与溢出。
+- [板级逐事务测试](../src/board/tests/bandwidth.rs)：同目标串行、不同目标并行、双向独立、两跳请求/响应流水传输、有限容量重试、RAM 发起间隔、MSHR 吞吐饱和、故障/排空与配置快照。
+- [AM 报告验收](../tests/e2e/reports.py)：两种 CPU 的十项 MicroBench 自检，统一 L2 的命中/缺失、MMIO 旁路、带宽装配与排空；不运行 Spike 或 gem5。
+
+- [阵列时序验收](../src/board/tests/arrays.rs)：tag/data 并发限制、fill/命中竞争、way 保护、合并读写顺序、故障与排空。
+
+## AM 实验入口
+
+拓扑、CLI 参数与运行示例统一见 [AM README](../workloads/am/README.md#experiment)；配置装配与报告来源见 [实验入口](../tools/am_benchmark.py)。
+
+带宽模型未校准真实芯片，不包含 DRAM 行缓冲、刷新、控制器调度。固定 ROI 的系统参数扫描与重复运行验收由 [P3 实验入口](../tools/memory_experiments.py) 执行；参考快照和计数见 [冻结基线](../tests/baselines/p3/reference.json)。这些检查不能替代真实硬件校准。

@@ -1,5 +1,9 @@
 # Linux 默认性能配置
 
+与固定版本 gem5 的内存可见性、缓存时序、互连及 DMA 建模比较见[源码对照](research/memory-model-gem5-reference.md)。
+
+外部 DRAM 库、gem5 包装器及异步内存接口的适配边界见[Ramulator 集成评估](research/ramulator-integration.md)。
+
 Linux、AM 常规入口与 MicroBench 性能评测共用[CPU 与内存参数](../configs/performance.json)。AM 的常规入口是[运行器](../tools/am_benchmark.py)，MicroBench 的入口是[性能评测](../tools/benchmark.py)，Linux 的装配入口是[启动图](../src/board/graph/p6.rs)。缓存模型复用[统一实现](../src/memory/cache.rs)，RAM 覆盖范围由各自的平台决定，MMIO 走旁路。
 
 流水线选型依据见[资源均衡测量](p5_balanced_results.md)；它是在已测候选中按边际收益选择的默认值，不保证所有工作负载最优。AM 的 `--profile reference` 用于显式复现历史回归，底层组件默认值不承担性能选型。Python 评测入口读取原生包编译时嵌入的配置；[一致性验收](../tests/e2e/performance_profile.py)核对源码、安装包、实测推荐和实际装配快照。
