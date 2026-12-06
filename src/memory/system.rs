@@ -1342,9 +1342,10 @@ impl<'a> System<'a> {
         let now = self.queue.now();
         let route = self.routes.get_mut(&base).unwrap();
         if !route.arbitrate_scheduled && !route.pending.is_empty() {
+            let at = route.target.earliest_send(now)?;
             route.arbitrate_scheduled = true;
             self.queue
-                .schedule_phase(now, self.target_phase, Event::Arbitrate(base))?;
+                .schedule_phase(at, self.target_phase, Event::Arbitrate(base))?;
         }
         Ok(())
     }

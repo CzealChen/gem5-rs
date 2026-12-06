@@ -628,3 +628,37 @@ fn generic_source_and_blocking_cpu_contend_on_shared_async_ram_target() {
         ]
     );
 }
+
+#[test]
+fn staggered_arrivals_during_fixed_target_pacing_do_not_incur_spurious_rejections() {
+    let mut staggered = ScriptSource {
+        actions: vec![read(0, 0, 0, 8), read(2, 1, 8, 8)],
+        ..ScriptSource::default()
+    };
+    let mut system = System::new(vec![0]).unwrap();
+    system
+        .add_route(gem5rs::memory::Route {
+            base: 0,
+            target: gem5rs::memory::Target::FixedRam {
+                bandwidth: None,
+                issue_interval: Tick(5),
+                size_bytes: 64,
+                latency: 10,
+                capacity: 4,
+            },
+        })
+        .unwrap();
+    system.add_source(0, 0, &mut staggered).unwrap();
+    let run = system.run(LIMITS).unwrap();
+
+    assert_eq!(run.stop, StopReason::Idle);
+    assert!(run.drain_complete);
+    assert_eq!(run.stats.rejected, 0);
+    assert_eq!(run.stats.retries, 0);
+    assert_eq!(run.transactions[0].accepted_at, Some(0));
+    assert_eq!(run.transactions[0].completed_at, Some(10));
+    assert_eq!(run.transactions[1].attempts, vec![5]);
+    assert!(run.transactions[1].retries.is_empty());
+    assert_eq!(run.transactions[1].accepted_at, Some(5));
+    assert_eq!(run.transactions[1].completed_at, Some(15));
+}

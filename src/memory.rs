@@ -315,6 +315,10 @@ pub trait MemoryTarget {
         Ok(())
     }
 
+    fn earliest_send(&self, now: Tick) -> Result<Tick, String> {
+        Ok(now)
+    }
+
     fn try_send(
         &mut self,
         id: TargetRequestId,

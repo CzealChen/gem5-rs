@@ -134,6 +134,18 @@ impl<D: FixedDevice> MemoryTarget for FixedTarget<D> {
         self.device.select_lane(offset, request).map(|_| ())
     }
 
+    fn earliest_send(&self, now: Tick) -> Result<Tick, String> {
+        let mut earliest: Option<u64> = None;
+        for lane in &self.lanes {
+            let next_issue = lane.next_issue.ok_or("RAM issue tick overflow")?;
+            earliest = Some(match earliest {
+                Some(current) => current.min(next_issue),
+                None => next_issue,
+            });
+        }
+        Ok(Tick(now.0.max(earliest.unwrap_or(0))))
+    }
+
     fn try_send(
         &mut self,
         id: TargetRequestId,
