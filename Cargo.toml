@@ -22,5 +22,8 @@ serde_json = "1"
 smallvec = { version = "1", features = ["union"] }
 snafu = "0.9"
 
+[build-dependencies]
+cc = "1"
+
 [profile.release]
 codegen-units = 1

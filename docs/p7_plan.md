@@ -60,6 +60,14 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 
 P7.1 的探针复用最终桥接实现，定案后删除临时代码；若候选版本不能满足契约，应明确记录阻塞并重新确认依赖，不以 FixedRam 或平均延迟静默替代 Ramulator。
 
+### P7.1 定案契约与代码索引
+
+- 依赖锁定与构建：[Ramulator Nix 配方](../tools/ramulator.nix)、[devenv 入口](../devenv.nix)、[Cargo 构建脚本](../build.rs)；缺失锁定包时构建直接失败。
+- 最小配置与桥接：[DDR4-2400R 单通道配置](../configs/ramulator/ddr4_2400r_1ch.json)、[C 桥接声明](../cpp/ramulator_bridge.h)、[C++ 桥接实现](../cpp/ramulator_bridge.cc)、[Rust 封装与领域类型](../src/memory/ramulator.rs)及[桥接验证测试](../tests/ramulator_bridge.rs)。
+- 读写可见性与退休时点：功能读写、原子操作及 LR/SC 失效在目标接受（`try_send` 成功）时于宿主 `StorageDomain` 序列化，拒收无副作用；上游 `ReadData`/`WriteAck` 仅在 Ramulator callback 经事件内核交付后返回（写 callback 表示控制器退休，不代表含 `nCWL+nBL` 的物理数据总线结束）。
+- 回调与身份：提交前登记 `RamulatorToken`，拒收立即撤销；桥接层吸收同步合并写与异步 callback，禁止重入调用栈；对 `External` 前端固定传入 `source_id = 0`，请求方区分通过 `ingress_id` 与 token 完成。
+- 粒度与时间：桥接层要求 `1 <= size <= tx_bytes` 且不跨 `tx_bytes` 边界（超长或跨界访问由 P7.3 后端拆分聚合）；整数 `tCK_ps` 与系统 `ticks_per_second` 必须精确整除并检查溢出。
+
 实现优先复用 [Board 装配](../src/board.rs)、[Linux 图](../src/board/graph/p6.rs)、[设备与中断](../src/devices.rs)、[现有内存验收](../tests/e2e/memory_resources.py)及[运行入口](workflows.md)。共享区属性和后端选择由具名平台配置派生，不在 Rust、Python、客户程序中分别硬编码。
 
 ## 最终验收

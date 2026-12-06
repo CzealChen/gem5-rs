@@ -30,10 +30,12 @@ let
     mkdir -p "$out"
     ln -s ${rv64}/bin "$out/bin"
   '';
+  ramulator = pkgs.callPackage ./tools/ramulator.nix { };
 in
 {
   # https://devenv.sh/basics/
   env.GREET = "devenv";
+  env.RAMULATOR_PREFIX = "${ramulator}";
 
   # https://devenv.sh/packages/
   # Tool versions come from the nixpkgs revision in devenv.lock.
@@ -43,6 +45,7 @@ in
     pkgs.cargo-nextest
     rv64Tools
     spike
+    ramulator
     pkgs.dtc # Spike compiles its device tree at startup.
   ];
 

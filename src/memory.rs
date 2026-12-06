@@ -9,6 +9,7 @@ pub use data::ReadData;
 pub mod bandwidth;
 pub mod cache;
 pub(crate) mod fabric;
+pub mod ramulator;
 use crate::address::PhysicalAddress;
 pub use fabric::InterconnectStats;
 use std::num::NonZeroU64;
