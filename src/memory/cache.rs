@@ -601,9 +601,10 @@ mod tests {
 #[cfg(test)]
 mod transport_tests {
     use super::*;
+    use crate::clock::Tick;
     use crate::memory::{
-        MemoryTarget, Request, RunLimits, Source, SourceAction, SourceEvent, StopReason, System,
-        TargetCompletion,
+        CpuSource, FixedDevice, FixedTarget, Request, RunLimits, Source, SourceAction, SourceEvent,
+        StopReason, System, TargetCompletion,
     };
     use std::num::NonZeroU64;
 
@@ -641,14 +642,14 @@ mod transport_tests {
         fail_fill: bool,
         fail_write: bool,
     }
-    impl MemoryTarget for FaultRam {
+    impl FixedDevice for FaultRam {
         fn select_lane(&self, _: usize, _: &Request) -> Result<usize, Fault> {
             Ok(0)
         }
-        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+        fn service_latency(&self, _: Tick, _: usize, _: &Request) -> NonZeroU64 {
             NonZeroU64::new(3).unwrap()
         }
-        fn complete(&mut self, _: u64, _: usize, r: &Request) -> TargetCompletion {
+        fn complete(&mut self, _: Tick, _: usize, r: &Request) -> TargetCompletion {
             TargetCompletion::Respond(match &r.operation {
                 Operation::Write { .. } if self.fail_write => {
                     ResponseResult::Fault(Fault::Unmapped)
@@ -674,11 +675,14 @@ mod transport_tests {
             .add_target(
                 0,
                 8,
-                &[1],
-                FaultRam {
-                    fail_fill: true,
-                    fail_write: false,
-                },
+                FixedTarget::new(
+                    &[1],
+                    FaultRam {
+                        fail_fill: true,
+                        fail_write: false,
+                    },
+                )
+                .unwrap(),
             )
             .unwrap();
         let config:Config = serde_json::from_value(serde_json::json!({
@@ -725,7 +729,9 @@ mod transport_tests {
             .with_network(network);
         system.add_source(0, 0, requests).unwrap();
         system.add_source(1, other_at, other).unwrap();
-        system.add_target(0, 8, &[1], ram).unwrap();
+        system
+            .add_target(0, 8, FixedTarget::new(&[1], ram).unwrap())
+            .unwrap();
         for level in 1..=levels {
             system
                 .add_cache(
@@ -934,32 +940,78 @@ mod transport_tests {
                     Vec::new()
                 }
             }
+        }
+        impl CpuSource for Marker {
             fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
                 self.boundary.take().map(|b| (b, Default::default()))
             }
         }
-        // Misses occupy the slot over [0,4) and [4,8). Only the second
-        // acceptance and first response belong to the [2,6) measurement.
-        let run = system(
-            1,
-            1,
-            Burst(vec![
-                (0, Operation::Read { size: 1 }),
-                (4, Operation::Read { size: 1 }),
-            ]),
-            FaultRam {
-                fail_fill: false,
-                fail_write: false,
-            },
-            2,
-            Marker { boundary: None },
-        )
-        .with_trace(false)
-        .run(RunLimits {
-            events: 100,
-            ticks: 100,
-        })
-        .unwrap();
+        let mut network = super::super::fabric::Network::default();
+        network
+            .entries
+            .insert(0, super::super::fabric::Receiver::Cache(2));
+        let mut system = System::new(vec![0, 1, 2]).unwrap().with_network(network);
+        system
+            .add_source(
+                0,
+                0,
+                Burst(vec![
+                    (0, Operation::Read { size: 1 }),
+                    (4, Operation::Read { size: 1 }),
+                ]),
+            )
+            .unwrap();
+        system
+            .add_cpu_source(1, 2, Marker { boundary: None })
+            .unwrap();
+        system
+            .add_target(
+                0,
+                8,
+                FixedTarget::new(
+                    &[1],
+                    FaultRam {
+                        fail_fill: false,
+                        fail_write: false,
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        system
+            .add_cache(
+                2,
+                "L1".into(),
+                Config {
+                    read_only: false,
+                    start: 0,
+                    size_bytes: 8,
+                    line_bytes: 4,
+                    sets: 1,
+                    ways: 1,
+                    lookup_latency: 1,
+                    data_latency: 0,
+                    response_latency: 0,
+                    bypass_latency: 0,
+                    install_latency: 0,
+                    demand_slots: 1,
+                    mshrs: 1,
+                    targets_per_mshr: 1,
+                    writeback_slots: 1,
+                    tag_ports: None,
+                    data_ports: None,
+                    observe: vec![],
+                },
+                2,
+            )
+            .unwrap();
+        let run = system
+            .with_trace(false)
+            .run(RunLimits {
+                events: 100,
+                ticks: 100,
+            })
+            .unwrap();
         let cache = &run.region_layers[0]["cache/L1"];
         assert_eq!(
             (
@@ -1094,13 +1146,16 @@ mod transport_tests {
             .add_target(
                 16,
                 16,
-                &[1],
-                crate::timer::Mmio {
-                    timer: std::rc::Rc::new(std::cell::RefCell::new(crate::timer::Timer::new(
-                        NonZeroU64::new(1).unwrap(),
-                    ))),
-                    latency: NonZeroU64::new(3).unwrap(),
-                },
+                FixedTarget::new(
+                    &[1],
+                    crate::timer::Mmio {
+                        timer: std::rc::Rc::new(std::cell::RefCell::new(crate::timer::Timer::new(
+                            NonZeroU64::new(1).unwrap(),
+                        ))),
+                        latency: NonZeroU64::new(3).unwrap(),
+                    },
+                )
+                .unwrap(),
             )
             .unwrap();
         let run = system

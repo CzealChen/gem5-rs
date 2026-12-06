@@ -296,7 +296,7 @@ mod tests {
             ];
             let bytes: Vec<_> = program.into_iter().flat_map(u32::to_le_bytes).collect();
             system.load_ram(0x4000, &bytes).unwrap();
-            system.add_source(0, 0, &mut cpu).unwrap();
+            system.add_cpu_source(0, 0, &mut cpu).unwrap();
             let result = system
                 .run(RunLimits {
                     events: 10000,
@@ -349,7 +349,7 @@ mod tests {
             .flat_map(u32::to_le_bytes)
             .collect::<Vec<_>>();
         system.load_ram(0x4000, &bytes).unwrap();
-        system.add_source(0, 0, &mut cpu).unwrap();
+        system.add_cpu_source(0, 0, &mut cpu).unwrap();
         let result = system
             .run(RunLimits {
                 events: 10000,

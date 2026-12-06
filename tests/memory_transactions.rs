@@ -1,6 +1,8 @@
+use gem5rs::clock::Tick;
 use gem5rs::memory::{
-    Fault, MemoryTarget, Operation, Request, ResponseResult, Route, RunLimits, RunResult, Source,
-    SourceAction, SourceEvent, SourceId, StopReason, System, Target, TargetCompletion, Transaction,
+    Fault, FixedDevice, FixedTarget, Operation, Request, ResponseResult, Route, RunLimits,
+    RunResult, Source, SourceAction, SourceEvent, SourceId, StopReason, System, Target,
+    TargetCompletion, Transaction,
 };
 use std::num::NonZeroU64;
 
@@ -125,16 +127,16 @@ fn stopped_transactions_and_boot_diagnostics_preserve_issue_order() {
 fn untraced_delivery_transfers_the_targets_owned_response_buffer() {
     struct BufferedTarget(Option<Vec<u8>>);
 
-    impl MemoryTarget for BufferedTarget {
+    impl FixedDevice for BufferedTarget {
         fn select_lane(&self, _: usize, _: &Request) -> Result<usize, Fault> {
             Ok(0)
         }
 
-        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+        fn service_latency(&self, _: Tick, _: usize, _: &Request) -> NonZeroU64 {
             NonZeroU64::new(7).unwrap()
         }
 
-        fn complete(&mut self, _: u64, _: usize, _: &Request) -> TargetCompletion {
+        fn complete(&mut self, _: Tick, _: usize, _: &Request) -> TargetCompletion {
             TargetCompletion::Respond(ResponseResult::ReadData(self.0.take().unwrap().into()))
         }
     }
@@ -148,7 +150,11 @@ fn untraced_delivery_transfers_the_targets_owned_response_buffer() {
         };
         let mut system = System::new(vec![0]).unwrap().with_trace(trace);
         system
-            .add_target(0, data.len(), &[1], BufferedTarget(Some(data)))
+            .add_target(
+                0,
+                data.len(),
+                FixedTarget::new(&[1], BufferedTarget(Some(data))).unwrap(),
+            )
             .unwrap();
         system.add_source(0, 0, &mut source).unwrap();
         let run = system.run(LIMITS).unwrap();
@@ -173,12 +179,12 @@ fn untraced_delivery_transfers_the_targets_owned_response_buffer() {
 fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
     struct ExternalRam([u8; 2]);
 
-    impl MemoryTarget for ExternalRam {
+    impl FixedDevice for ExternalRam {
         fn select_lane(&self, _offset: usize, _request: &Request) -> Result<usize, Fault> {
             Ok(0)
         }
 
-        fn service_latency(&self, _at: u64, _offset: usize, request: &Request) -> NonZeroU64 {
+        fn service_latency(&self, _at: Tick, _offset: usize, request: &Request) -> NonZeroU64 {
             NonZeroU64::new(match request.operation {
                 Operation::Write { .. } => 3,
                 _ => 5,
@@ -186,7 +192,7 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
             .unwrap()
         }
 
-        fn complete(&mut self, _at: u64, offset: usize, request: &Request) -> TargetCompletion {
+        fn complete(&mut self, _at: Tick, offset: usize, request: &Request) -> TargetCompletion {
             TargetCompletion::Respond(match &request.operation {
                 Operation::Write { data } => {
                     self.0[offset..offset + data.len()].copy_from_slice(data);
@@ -221,7 +227,7 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
         let mut machine = System::new(vec![0, 1]).unwrap();
         if external {
             machine
-                .add_target(32, 2, &[1], ExternalRam([0; 2]))
+                .add_target(32, 2, FixedTarget::new(&[1], ExternalRam([0; 2])).unwrap())
                 .unwrap();
         } else {
             machine

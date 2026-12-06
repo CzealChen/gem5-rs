@@ -4,32 +4,6 @@ use crate::sim::Queue;
 use foldhash::HashMap;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-struct Lane {
-    capacity: usize,
-    occupied: usize,
-    next_port: usize,
-    next_issue: Option<u64>,
-    bandwidth: Option<bandwidth::Bandwidth>,
-    issue_interval: u64,
-    pending: Vec<usize>,
-    scheduled: bool,
-}
-
-impl Lane {
-    fn new(capacity: usize, issue_interval: u64) -> Self {
-        Self {
-            capacity,
-            occupied: 0,
-            next_port: 0,
-            next_issue: Some(0),
-            bandwidth: None,
-            issue_interval,
-            pending: Vec::new(),
-            scheduled: false,
-        }
-    }
-}
-
 #[derive(Default, serde::Serialize)]
 struct TargetStats {
     accepted: u64,
@@ -46,22 +20,59 @@ struct Mounted<'a> {
     end: u64,
     atomic_memory: bool,
     target: Box<dyn MemoryTarget + 'a>,
-    lanes: Vec<Lane>,
+    pending: Vec<usize>,
+    next_port: usize,
+    arbitrate_scheduled: bool,
+    retry_ready: bool,
+    scheduled_wakes: BTreeSet<Tick>,
 }
 
-// Every same-tick completion precedes callbacks, arrivals, and arbitration.
+struct TargetInFlight {
+    base: u64,
+    tx: usize,
+    accepted_at: u64,
+}
+
+enum RegisteredSource<'a> {
+    Generic(Box<dyn Source + 'a>),
+    Cpu(Box<dyn CpuSource + 'a>),
+}
+
+impl<'a> RegisteredSource<'a> {
+    fn as_source(&self) -> &dyn Source {
+        match self {
+            Self::Generic(source) => source.as_ref(),
+            Self::Cpu(source) => source.as_ref(),
+        }
+    }
+
+    fn as_source_mut(&mut self) -> &mut dyn Source {
+        match self {
+            Self::Generic(source) => source.as_mut(),
+            Self::Cpu(source) => source.as_mut(),
+        }
+    }
+
+    fn as_cpu(&self) -> Option<&dyn CpuSource> {
+        match self {
+            Self::Generic(_) => None,
+            Self::Cpu(source) => Some(source.as_ref()),
+        }
+    }
+
+    fn as_cpu_mut(&mut self) -> Option<&mut dyn CpuSource> {
+        match self {
+            Self::Generic(_) => None,
+            Self::Cpu(source) => Some(source.as_mut()),
+        }
+    }
+}
+
 const COMPLETE: u8 = 0;
 const RESPOND: u8 = 1;
 const SOURCE: u8 = 2;
 const ARBITRATE: u8 = 3;
 
-#[derive(Clone, Copy)]
-struct Slot {
-    base: u64,
-    lane: usize,
-}
-
-/// A component owns its event state. Its next callback must advance simulation time.
 pub trait PrivateComponent {
     fn on_wake(&mut self, at: Tick) -> Result<Option<NonZeroU64>, String>;
 }
@@ -110,10 +121,16 @@ enum Event {
     Private(usize),
     Wake(SourceId),
     Arrival(usize),
-    Arbitrate(Slot),
-    Complete {
+    Arbitrate(u64),
+    TargetWake(u64),
+    TargetComplete {
+        base: u64,
+        id: TargetRequestId,
+        completion: TargetCompletion,
+    },
+    FaultComplete {
         tx: usize,
-        slot: Result<Slot, Fault>,
+        fault: Fault,
     },
     RouterResponse {
         tx: usize,
@@ -147,9 +164,10 @@ pub struct System<'a> {
     response_latency: u64,
     ranks: BTreeMap<SourceId, usize>,
     cpu_name: String,
-    sources: BTreeMap<SourceId, Box<dyn Source + 'a>>,
+    sources: BTreeMap<SourceId, RegisteredSource<'a>>,
     interrupt_waiters: BTreeSet<SourceId>,
     routes: BTreeMap<u64, Mounted<'a>>,
+    in_target: HashMap<TargetRequestId, TargetInFlight>,
     transactions: HashMap<usize, Transaction>,
     caches: BTreeMap<SourceId, PortCache>,
     cache_receivers: BTreeMap<usize, SourceId>,
@@ -202,6 +220,7 @@ impl<'a> System<'a> {
             sources: BTreeMap::new(),
             interrupt_waiters: BTreeSet::new(),
             routes: BTreeMap::new(),
+            in_target: HashMap::default(),
             transactions: HashMap::default(),
             caches: BTreeMap::new(),
             cache_receivers: BTreeMap::new(),
@@ -341,7 +360,7 @@ impl<'a> System<'a> {
         self.arbiters[hop].stats.forwarded += u64::from(next.is_ok());
         match next {
             Ok(receiver) => self.dispatch(receiver, tx),
-            Err(fault) => self.accept(tx, Err(fault), 1),
+            Err(fault) => self.accept_fault(tx, fault),
         }
     }
 
@@ -430,11 +449,11 @@ impl<'a> System<'a> {
         Ok(())
     }
 
-    pub fn add_source(
+    fn register_source(
         &mut self,
         id: SourceId,
         first_at: u64,
-        source: impl Source + 'a,
+        source: RegisteredSource<'a>,
     ) -> Result<(), String> {
         if !self.ranks.contains_key(&id) {
             return Err(format!("source {id} has no request port"));
@@ -445,9 +464,27 @@ impl<'a> System<'a> {
         self.source_starts.insert(self.ranks[&id], (first_at, id));
         self.request_windows
             .entry(id)
-            .or_insert(source.request_window());
-        self.sources.insert(id, Box::new(source));
+            .or_insert(source.as_source().request_window());
+        self.sources.insert(id, source);
         Ok(())
+    }
+
+    pub fn add_source(
+        &mut self,
+        id: SourceId,
+        first_at: u64,
+        source: impl Source + 'a,
+    ) -> Result<(), String> {
+        self.register_source(id, first_at, RegisteredSource::Generic(Box::new(source)))
+    }
+
+    pub fn add_cpu_source(
+        &mut self,
+        id: SourceId,
+        first_at: u64,
+        source: impl CpuSource + 'a,
+    ) -> Result<(), String> {
+        self.register_source(id, first_at, RegisteredSource::Cpu(Box::new(source)))
     }
 
     pub fn bind_output(
@@ -522,53 +559,45 @@ impl<'a> System<'a> {
         let end = self.route_end(base, size)?;
         let atomic_memory = matches!(target, Target::FixedRam { .. } | Target::BankedRam { .. });
         let target: Box<dyn MemoryTarget + 'a> = match target {
-            Target::ExitMmio { .. } => Box::new(ExitRegister {
-                width: size,
-                latency,
-            }),
+            Target::ExitMmio { .. } => Box::new(FixedTarget::new(
+                &capacities,
+                ExitRegister {
+                    width: size,
+                    latency,
+                },
+            )?),
             _ => {
                 let mut bytes = Vec::new();
                 bytes
                     .try_reserve_exact(size)
                     .map_err(|err| err.to_string())?;
                 bytes.resize(size, 0);
-                Box::new(Ram {
-                    domain: self.storage.clone(),
-                    bytes,
-                    bank_bytes,
-                    latency,
-                })
+                Box::new(
+                    FixedTarget::new(
+                        &capacities,
+                        Ram {
+                            domain: self.storage.clone(),
+                            bytes,
+                            bank_bytes,
+                            latency,
+                        },
+                    )?
+                    .with_pacing(Tick(issue_interval), bandwidth),
+                )
             }
         };
-        self.mount(
-            base,
-            end,
-            &capacities,
-            issue_interval,
-            target,
-            atomic_memory,
-        );
-        for lane in &mut self.routes.get_mut(&base).unwrap().lanes {
-            lane.bandwidth = bandwidth;
-        }
+        self.mount(base, end, target, atomic_memory);
         Ok(())
     }
 
-    /// Register a Rust target with one positive capacity per lane, in lane-index order.
     pub fn add_target(
         &mut self,
         base: u64,
         size_bytes: usize,
-        lane_capacities: &[usize],
         target: impl MemoryTarget + 'a,
     ) -> Result<(), String> {
         let end = self.route_end(base, size_bytes)?;
-        if lane_capacities.is_empty() || lane_capacities.contains(&0) {
-            return Err(format!(
-                "target at {base:#x} needs lanes with positive capacities"
-            ));
-        }
-        self.mount(base, end, lane_capacities, 0, Box::new(target), false);
+        self.mount(base, end, Box::new(target), false);
         Ok(())
     }
 
@@ -589,8 +618,6 @@ impl<'a> System<'a> {
         &mut self,
         base: u64,
         end: u64,
-        capacities: &[usize],
-        issue_interval: u64,
         target: Box<dyn MemoryTarget + 'a>,
         atomic_memory: bool,
     ) {
@@ -602,11 +629,11 @@ impl<'a> System<'a> {
                 end,
                 atomic_memory,
                 target,
-                lanes: capacities
-                    .iter()
-                    .copied()
-                    .map(|cap| Lane::new(cap, issue_interval))
-                    .collect(),
+                pending: Vec::new(),
+                next_port: 0,
+                arbitrate_scheduled: false,
+                retry_ready: false,
+                scheduled_wakes: BTreeSet::new(),
             },
         );
     }
@@ -681,7 +708,7 @@ impl<'a> System<'a> {
                         address,
                         operation,
                         ..
-                    }) = source.drain_store(tick)
+                    }) = source.as_cpu_mut().and_then(|cpu| cpu.drain_store(tick))
                     {
                         writes.push((owner, id, address, operation));
                     }
@@ -696,8 +723,21 @@ impl<'a> System<'a> {
                     )?;
                 }
             }
+            let target_pending: usize = self
+                .routes
+                .values()
+                .map(|route| route.target.pending_work())
+                .sum();
+            let target_waiters = self.routes.values().any(|route| !route.pending.is_empty());
+            let source_pending = self
+                .sources
+                .values()
+                .any(|source| source.as_source().has_pending_work());
             if self.stopping.is_some()
                 && self.in_flight == 0
+                && target_pending == 0
+                && !source_pending
+                && self.instruction_sync.is_none()
                 && self
                     .live
                     .iter()
@@ -709,13 +749,17 @@ impl<'a> System<'a> {
             if self.stopping.is_some() && events - drain_start >= self.drain_budget {
                 break self.stopping.take().unwrap();
             }
-            if !self.interrupt_waiters.is_empty()
-                && self.stopping.is_none()
-                && let Some((deadline, id)) = self
-                    .interrupt_waiters
+            let next_interrupt = if !self.interrupt_waiters.is_empty() && self.stopping.is_none() {
+                self.interrupt_waiters
                     .iter()
-                    .filter_map(|id| Some((self.sources[id].next_interrupt_wake(tick)?, *id)))
+                    .filter_map(|id| {
+                        Some((self.sources[id].as_cpu()?.next_interrupt_wake(tick)?, *id))
+                    })
                     .min()
+            } else {
+                None
+            };
+            if let Some((deadline, id)) = next_interrupt
                 && self
                     .queue
                     .next_tick()
@@ -726,9 +770,26 @@ impl<'a> System<'a> {
                 self.queue
                     .schedule(Tick(deadline), SOURCE, Event::Wake(id))?;
             }
-            if self.queue.is_empty() {
+            let scheduled_target_wakes: usize = self
+                .routes
+                .values()
+                .map(|route| route.scheduled_wakes.len())
+                .sum();
+            let active_queue_events = self.queue.len().saturating_sub(scheduled_target_wakes);
+            if self.stopping.is_none()
+                && active_queue_events == 0
+                && self.in_flight == 0
+                && target_pending == 0
+                && !target_waiters
+                && !source_pending
+                && self.instruction_sync.is_none()
+                && next_interrupt.is_none()
+            {
                 debug_assert!(self.live.values().all(BTreeMap::is_empty));
                 break StopReason::Idle;
+            }
+            if self.queue.is_empty() {
+                break self.stopping.take().unwrap_or(StopReason::Idle);
             }
             if events == limits.events {
                 break self.stopping.take().unwrap_or(StopReason::EventLimit);
@@ -764,7 +825,13 @@ impl<'a> System<'a> {
                     self.release_hop(hop)?;
                     self.return_response(tx, exit)?;
                 }
-                Event::Complete { tx, slot } => self.complete(tx, slot)?,
+                Event::TargetWake(base) => self.target_wake(base)?,
+                Event::TargetComplete {
+                    base,
+                    id,
+                    completion,
+                } => self.complete_target(base, id, completion)?,
+                Event::FaultComplete { tx, fault } => self.complete_fault(tx, fault)?,
                 Event::RouterResponse { tx, exit } => self.direct_response(at, tx, exit)?,
                 Event::Respond { tx, exit } => self.respond(tx, exit)?,
                 Event::Private(_) | Event::Wake(_) if self.stopping.is_some() => {}
@@ -776,13 +843,13 @@ impl<'a> System<'a> {
                 }
                 Event::Wake(id) => self.notify(id, SourceEvent::Wake)?,
                 Event::Arrival(request) => self.arrive(request)?,
-                Event::Arbitrate(slot) => self.arbitrate(slot)?,
+                Event::Arbitrate(base) => self.arbitrate(base)?,
             }
         };
         let buffered = self
             .sources
             .values()
-            .map(|s| s.buffered_writes().0)
+            .map(|s| s.as_cpu().map_or(0, |cpu| cpu.buffered_writes().0))
             .sum::<usize>();
         let mut observations = BTreeMap::new();
         if buffered > 0
@@ -801,7 +868,7 @@ impl<'a> System<'a> {
                         backing,
                         self.sources
                             .values()
-                            .find_map(|s| s.buffered_byte(address))
+                            .find_map(|s| s.as_cpu().and_then(|cpu| cpu.buffered_byte(address)))
                             .or_else(|| {
                                 self.network
                                     .observation_paths
@@ -831,7 +898,22 @@ impl<'a> System<'a> {
                     .count()
             })
             .sum::<usize>();
-        let outstanding = buffered + live_other + usize::from(self.instruction_sync.is_some());
+        let target_pending: usize = self
+            .routes
+            .values()
+            .map(|route| route.target.pending_work())
+            .sum();
+        let source_pending = self
+            .sources
+            .values()
+            .any(|source| source.as_source().has_pending_work());
+        let extra_target_pending = target_pending.saturating_sub(self.in_target.len());
+        let extra_source_pending = usize::from(source_pending && live_other == 0 && buffered == 0);
+        let outstanding = buffered
+            + live_other
+            + extra_target_pending
+            + extra_source_pending
+            + usize::from(self.instruction_sync.is_some());
         let mut transactions: Vec<_> = self.transactions.into_iter().collect();
         transactions.sort_unstable_by_key(|(id, _)| *id);
         if let Some(boot) = &self.boot
@@ -846,6 +928,8 @@ impl<'a> System<'a> {
             measurement_end: measurement_end.unwrap_or(tick),
             drain_complete: outstanding == 0
                 && self.in_flight == 0
+                && target_pending == 0
+                && !source_pending
                 && !matches!(stop, StopReason::TickLimit | StopReason::EventLimit),
             outstanding,
             observations,
@@ -890,13 +974,13 @@ impl<'a> System<'a> {
         }
     }
 
-    fn slot(&self, request: &Request) -> Result<Slot, Fault> {
+    fn target_base(&self, request: &Request) -> Result<u64, Fault> {
         let base = self.route(request.address.0, request.operation.size())?;
-        self.target_slot(base, request)
+        self.check_target_access(base, request)?;
+        Ok(base)
     }
 
-    fn target_slot(&self, base: u64, request: &Request) -> Result<Slot, Fault> {
-        let offset = (request.address.0 - base) as usize;
+    fn check_target_access(&self, base: u64, request: &Request) -> Result<(), Fault> {
         let route = &self.routes[&base];
         if matches!(
             request.operation,
@@ -905,8 +989,8 @@ impl<'a> System<'a> {
         {
             return Err(Fault::InvalidMmioAccess);
         }
-        let lane = route.target.select_lane(offset, request)?;
-        Ok(Slot { base, lane })
+        let offset = (request.address.0 - base) as usize;
+        route.target.validate(offset, request)
     }
 
     pub(crate) fn name_cpu(&mut self, name: &str) {
@@ -920,7 +1004,10 @@ impl<'a> System<'a> {
     fn snapshot(&self, at: u64) -> Layers {
         let mut layers = Layers::new();
         for source in self.sources.values() {
-            let counts = source.cpu_counters(at);
+            let Some(cpu) = source.as_cpu() else {
+                continue;
+            };
+            let counts = cpu.cpu_counters(at);
             if !counts.is_empty() {
                 layers.insert(format!("cpu/{}", self.cpu_name), counts);
             }
@@ -957,13 +1044,20 @@ impl<'a> System<'a> {
             .sources
             .get_mut(&id)
             .unwrap()
+            .as_source_mut()
             .on_event(self.queue.now().0, event);
         if let Some(boot) = &self.boot
             && boot.pending()
         {
             boot.capture(self.queue.now().0, &self.snapshot(self.queue.now().0));
         }
-        if let Some((begin, cpu)) = self.sources.get_mut(&id).unwrap().take_roi_boundary() {
+        if let Some((begin, cpu)) = self
+            .sources
+            .get_mut(&id)
+            .unwrap()
+            .as_cpu_mut()
+            .and_then(|cpu| cpu.take_roi_boundary())
+        {
             let mut snapshot = self.snapshot(self.queue.now().0);
             if !cpu.is_empty() {
                 snapshot.insert(format!("cpu/{}", self.cpu_name), cpu);
@@ -1068,7 +1162,7 @@ impl<'a> System<'a> {
         address: PhysicalAddress,
         operation: Operation,
     ) -> Result<(), String> {
-        let index = self.sources[&id].output(&operation);
+        let index = self.sources[&id].as_source().output(&operation);
         let port = if index == 0 {
             id
         } else {
@@ -1095,6 +1189,7 @@ impl<'a> System<'a> {
         let owner = self.owners.get(&port).copied().unwrap_or(port);
         self.sources
             .get(&owner)
+            .and_then(|s| s.as_cpu())
             .is_some_and(|s| s.buffered_writes().1 == Some(id))
     }
 
@@ -1166,9 +1261,7 @@ impl<'a> System<'a> {
         self.live.get_mut(&port).unwrap().remove(&id);
         self.ram_waiters.remove(&tx);
         for route in self.routes.values_mut() {
-            for lane in &mut route.lanes {
-                lane.pending.retain(|pending| *pending != tx);
-            }
+            route.pending.retain(|pending| *pending != tx);
         }
         for arbiter in &mut self.arbiters {
             arbiter.withdraw(tx);
@@ -1187,7 +1280,8 @@ impl<'a> System<'a> {
         if let Some(&receiver) = self.network.entries.get(&port) {
             self.dispatch(receiver, tx)
         } else {
-            self.enqueue_target(tx, self.slot(&self.transactions[&tx].request))
+            let base = self.target_base(&self.transactions[&tx].request);
+            self.enqueue_target(tx, base)
         }
     }
 
@@ -1206,7 +1300,7 @@ impl<'a> System<'a> {
             Receiver::Router(input) => self.offer(input, tx),
             Receiver::Cache(id) => self.start_cache(tx, id),
             Receiver::DirectRouter | Receiver::Target(_) => {
-                let slot = self
+                let target = self
                     .route(request.address.0, request.operation.size())
                     .and_then(|base| {
                         let connected = match receiver {
@@ -1214,27 +1308,22 @@ impl<'a> System<'a> {
                             _ => self.network.direct_targets.contains(&base),
                         };
                         if connected {
-                            self.target_slot(base, request)
+                            self.check_target_access(base, request)?;
+                            Ok(base)
                         } else {
                             Err(Fault::Unmapped)
                         }
                     });
-                self.enqueue_target(tx, slot)
+                self.enqueue_target(tx, target)
             }
         }
     }
 
-    fn enqueue_target(&mut self, tx: usize, slot: Result<Slot, Fault>) -> Result<(), String> {
-        match slot {
-            Ok(slot) => {
-                if slot.lane >= self.routes[&slot.base].lanes.len() {
-                    return Err(format!(
-                        "target at {:#x} selected unconfigured lane {}",
-                        slot.base, slot.lane
-                    ));
-                }
-                self.lane_mut(slot).pending.push(tx);
-                self.schedule_arbitration(slot)
+    fn enqueue_target(&mut self, tx: usize, target: Result<u64, Fault>) -> Result<(), String> {
+        match target {
+            Ok(base) => {
+                self.routes.get_mut(&base).unwrap().pending.push(tx);
+                self.schedule_arbitration(base)
             }
             Err(fault) => {
                 if self.trace && self.transactions[&tx].accepted_at.is_none() {
@@ -1244,44 +1333,51 @@ impl<'a> System<'a> {
                         .attempts
                         .push(self.queue.now().0);
                 }
-                self.accept(tx, Err(fault), 1)
+                self.accept_fault(tx, fault)
             }
         }
     }
 
-    fn lane_mut(&mut self, slot: Slot) -> &mut Lane {
-        &mut self.routes.get_mut(&slot.base).unwrap().lanes[slot.lane]
-    }
-
-    fn schedule_arbitration(&mut self, slot: Slot) -> Result<(), String> {
-        let now = self.queue.now().0;
-        let lane = self.lane_mut(slot);
-        if !lane.scheduled && !lane.pending.is_empty() {
-            lane.scheduled = true;
-            let at = now.max(lane.next_issue.ok_or("RAM issue tick overflow")?);
+    fn schedule_arbitration(&mut self, base: u64) -> Result<(), String> {
+        let now = self.queue.now();
+        let route = self.routes.get_mut(&base).unwrap();
+        if !route.arbitrate_scheduled && !route.pending.is_empty() {
+            route.arbitrate_scheduled = true;
             self.queue
-                .schedule_phase(Tick(at), self.target_phase, Event::Arbitrate(slot))?;
+                .schedule_phase(now, self.target_phase, Event::Arbitrate(base))?;
         }
         Ok(())
     }
 
-    fn arbitrate(&mut self, slot: Slot) -> Result<(), String> {
-        let at = self.queue.now().0;
-        let route = self.routes.get_mut(&slot.base).unwrap();
-        let lane = &mut route.lanes[slot.lane];
-        lane.scheduled = false;
-        let (mut available, mut cursor) = (lane.capacity - lane.occupied, lane.next_port);
-        if lane.issue_interval > 0 || lane.bandwidth.is_some() {
-            available = available.min(1);
+    fn schedule_target_wake(&mut self, base: u64, wake_at: Option<Tick>) -> Result<(), String> {
+        let Some(at) = wake_at else {
+            return Ok(());
+        };
+        let route = self.routes.get_mut(&base).unwrap();
+        if route.scheduled_wakes.insert(at) {
+            self.queue.schedule(at, COMPLETE, Event::TargetWake(base))?;
         }
-        let retry_waiters = available > 0;
+        Ok(())
+    }
+
+    fn arbitrate(&mut self, base: u64) -> Result<(), String> {
+        let at = self.queue.now().0;
+        let (pending, retry_waiters, mut cursor) = {
+            let route = self.routes.get_mut(&base).unwrap();
+            route.arbitrate_scheduled = false;
+            (
+                std::mem::take(&mut route.pending),
+                std::mem::take(&mut route.retry_ready),
+                route.next_port,
+            )
+        };
         let mut ready = BTreeMap::<usize, VecDeque<usize>>::new();
         let mut blocked = Vec::new();
-        for tx in std::mem::take(&mut lane.pending) {
+        for tx in pending {
             let record = self.transactions.get_mut(&tx).expect("live transaction");
             let retry = self.ram_waiters.contains(&tx);
             if !retry || retry_waiters {
-                route.stats.retries += u64::from(retry);
+                self.routes.get_mut(&base).unwrap().stats.retries += u64::from(retry);
                 if self.network.enters_direct_router(record.request.source) {
                     self.direct_stats.retries += u64::from(retry);
                 }
@@ -1306,66 +1402,95 @@ impl<'a> System<'a> {
             }
         }
 
-        // Each port keeps FIFO order; each grant moves the cursor to the next port.
-        let mut accepted = Vec::new();
-        while available > 0 && !ready.is_empty() {
+        let mut deferred_completions = Vec::new();
+        let mut wake_at: Option<Tick> = None;
+        let mut retry_signaled = false;
+        while !ready.is_empty() {
             let (&rank, _) = ready
                 .range(cursor..)
                 .next()
                 .or_else(|| ready.first_key_value())
                 .unwrap();
             let txs = ready.get_mut(&rank).unwrap();
-            accepted.push(txs.pop_front().unwrap());
+            let tx = txs.pop_front().unwrap();
             if txs.is_empty() {
                 ready.remove(&rank);
             }
-            available -= 1;
-            cursor = (rank + 1) % self.ranks.len();
-        }
-        for rejected in ready.into_values() {
-            route.stats.rejected += rejected.len() as u64;
-            self.direct_stats.rejected += rejected
-                .iter()
-                .filter(|tx| {
-                    self.network
-                        .enters_direct_router(self.transactions[tx].request.source)
-                })
-                .count() as u64;
-            self.stats.rejected += rejected.len() as u64;
-            blocked.extend(rejected);
-        }
-        lane.pending = blocked;
-        lane.next_port = cursor;
-        lane.occupied += accepted.len();
-        let paced = !accepted.is_empty() && (lane.issue_interval > 0 || lane.bandwidth.is_some());
-        if paced {
-            let bytes = self.transactions[&accepted[0]].request.operation.size() as u64;
-            let duration = lane
-                .bandwidth
-                .map(|rate| rate.duration(bytes))
-                .transpose()?
-                .unwrap_or(0)
-                .max(lane.issue_interval);
-            lane.next_issue = at.checked_add(duration);
-        }
-        if paced && lane.occupied < lane.capacity {
-            self.schedule_arbitration(slot)?;
-        }
-        for tx in accepted {
-            self.ram_waiters.remove(&tx);
-            if self.trace && self.transactions[&tx].accepted_at.is_some() {
-                self.transactions
-                    .get_mut(&tx)
-                    .expect("live transaction")
-                    .attempts
-                    .pop();
-            }
-            let request = &self.transactions[&tx].request;
-            let offset = (request.address.0 - slot.base) as usize;
-            let latency = self.routes[&slot.base]
+            let request = self.transactions[&tx].request.clone();
+            let offset = (request.address.0 - base) as usize;
+            let id = TargetRequestId(tx as u64);
+            let mut ctx = TargetContext::new(Tick(at));
+            let outcome = self
+                .routes
+                .get_mut(&base)
+                .unwrap()
                 .target
-                .service_latency(at, offset, request);
-            self.accept(tx, Ok(slot), latency.get())?;
+                .try_send(id, offset, &request, &mut ctx)?;
+            if let Some(next) = ctx.next_wake {
+                wake_at = Some(match wake_at {
+                    Some(current) => current.min(next),
+                    None => next,
+                });
+            }
+            retry_signaled |= ctx.retry_ready;
+            match outcome {
+                TargetSend::Accepted => {
+                    self.ram_waiters.remove(&tx);
+                    if self.trace && self.transactions[&tx].accepted_at.is_some() {
+                        self.transactions
+                            .get_mut(&tx)
+                            .expect("live transaction")
+                            .attempts
+                            .pop();
+                    }
+                    self.accept_target(tx, base, id, at)?;
+                    deferred_completions.extend(ctx.completions);
+                    cursor = (rank + 1) % self.ranks.len();
+                }
+                TargetSend::Rejected => {
+                    if !ctx.completions.is_empty() {
+                        return Err("target emitted completion for a rejected request".into());
+                    }
+                    let route = self.routes.get_mut(&base).unwrap();
+                    route.stats.rejected += 1;
+                    if self.network.enters_direct_router(request.source) {
+                        self.direct_stats.rejected += 1;
+                    }
+                    self.stats.rejected += 1;
+                    blocked.push(tx);
+                }
+                TargetSend::Fault(fault) => {
+                    if !ctx.completions.is_empty() {
+                        return Err("target emitted completion for a faulted request".into());
+                    }
+                    self.ram_waiters.remove(&tx);
+                    self.accept_fault(tx, fault)?;
+                }
+            }
+        }
+        {
+            let route = self.routes.get_mut(&base).unwrap();
+            route.pending = blocked;
+            route.next_port = cursor;
+        }
+        self.schedule_target_wake(base, wake_at)?;
+        for TargetCompletionEvent { id, completion } in deferred_completions {
+            let deliver_at = at
+                .checked_add(1)
+                .ok_or_else(|| format!("synchronous completion tick overflow at {at}"))?;
+            self.queue.schedule(
+                Tick(deliver_at),
+                COMPLETE,
+                Event::TargetComplete {
+                    base,
+                    id,
+                    completion,
+                },
+            )?;
+        }
+        if retry_signaled {
+            self.routes.get_mut(&base).unwrap().retry_ready = true;
+            self.schedule_arbitration(base)?;
         }
         Ok(())
     }
@@ -1381,14 +1506,14 @@ impl<'a> System<'a> {
         }
     }
 
-    fn accept(&mut self, tx: usize, slot: Result<Slot, Fault>, latency: u64) -> Result<(), String> {
+    fn accept_target(
+        &mut self,
+        tx: usize,
+        base: u64,
+        id: TargetRequestId,
+        at: u64,
+    ) -> Result<(), String> {
         self.payloads.remove(&tx);
-        let at = self.queue.now().0;
-        let complete_at = at
-            .checked_add(latency)
-            .ok_or_else(|| format!("completion tick overflow at {at}"))?;
-        self.queue
-            .schedule(Tick(complete_at), COMPLETE, Event::Complete { tx, slot })?;
         self.record_acceptance(tx, at);
         if self
             .network
@@ -1399,51 +1524,126 @@ impl<'a> System<'a> {
             self.direct_stats.request_bytes +=
                 self.transactions[&tx].request.operation.payload_bytes();
         }
-        if let Ok(slot) = slot {
-            let request = &self.transactions[&tx].request;
-            let route = self.routes.get_mut(&slot.base).unwrap();
-            route.stats.accepted += 1;
-            route.stats.service_ticks = route
-                .stats
-                .service_ticks
-                .checked_add(latency)
-                .ok_or("target service tick counter overflow")?;
-            route
-                .target
-                .accepted(at, (request.address.0 - slot.base) as usize, request);
+        if self
+            .in_target
+            .insert(
+                id,
+                TargetInFlight {
+                    base,
+                    tx,
+                    accepted_at: at,
+                },
+            )
+            .is_some()
+        {
+            return Err(format!("duplicate in-flight target request id {}", id.0));
+        }
+        self.routes.get_mut(&base).unwrap().stats.accepted += 1;
+        Ok(())
+    }
+
+    fn accept_fault(&mut self, tx: usize, fault: Fault) -> Result<(), String> {
+        self.payloads.remove(&tx);
+        let at = self.queue.now().0;
+        let complete_at = at
+            .checked_add(1)
+            .ok_or_else(|| format!("completion tick overflow at {at}"))?;
+        self.queue.schedule(
+            Tick(complete_at),
+            COMPLETE,
+            Event::FaultComplete { tx, fault },
+        )?;
+        self.record_acceptance(tx, at);
+        if self
+            .network
+            .enters_direct_router(self.transactions[&tx].request.source)
+        {
+            self.direct_stats.accepted += 1;
+            self.direct_stats.forwarded += 1;
+            self.direct_stats.request_bytes +=
+                self.transactions[&tx].request.operation.payload_bytes();
         }
         Ok(())
     }
 
-    fn complete(&mut self, tx: usize, slot: Result<Slot, Fault>) -> Result<(), String> {
+    fn target_wake(&mut self, base: u64) -> Result<(), String> {
+        let at = self.queue.now();
+        let mut ctx = TargetContext::new(at);
+        {
+            let route = self.routes.get_mut(&base).unwrap();
+            route.scheduled_wakes.remove(&at);
+            route.target.advance(&mut ctx)?;
+        }
+        self.schedule_target_wake(base, ctx.next_wake)?;
+        for TargetCompletionEvent { id, completion } in ctx.completions {
+            self.complete_target(base, id, completion)?;
+        }
+        if ctx.retry_ready {
+            self.routes.get_mut(&base).unwrap().retry_ready = true;
+            self.schedule_arbitration(base)?;
+        }
+        Ok(())
+    }
+
+    fn complete_target(
+        &mut self,
+        base: u64,
+        id: TargetRequestId,
+        completion: TargetCompletion,
+    ) -> Result<(), String> {
+        let Some(entry) = self.in_target.remove(&id) else {
+            return Err(format!(
+                "duplicate or unknown completion for target request {}",
+                id.0
+            ));
+        };
+        if entry.base != base {
+            return Err(format!(
+                "target at {base:#x} completed request {} belonging to {:#x}",
+                id.0, entry.base
+            ));
+        }
         let at = self.queue.now().0;
-        let record = self.transactions.get_mut(&tx).expect("live transaction");
+        let arrived_at = self.transactions[&entry.tx].arrived_at;
+        let route = self.routes.get_mut(&base).unwrap();
+        route.stats.completed += 1;
+        route.stats.service_ticks = route
+            .stats
+            .service_ticks
+            .checked_add(at - entry.accepted_at)
+            .ok_or("target service tick counter overflow")?;
+        route.stats.completion_latency_ticks = route
+            .stats
+            .completion_latency_ticks
+            .checked_add(at - arrived_at)
+            .ok_or("target latency counter overflow")?;
         let mut exit = None;
-        let result = match slot {
-            Err(fault) => ResponseResult::Fault(fault),
-            Ok(slot) => {
-                let route = self.routes.get_mut(&slot.base).unwrap();
-                route.stats.completed += 1;
-                route.stats.completion_latency_ticks = route
-                    .stats
-                    .completion_latency_ticks
-                    .checked_add(at - record.arrived_at)
-                    .ok_or("target latency counter overflow")?;
-                route.lanes[slot.lane].occupied -= 1;
-                let offset = (record.request.address.0 - slot.base) as usize;
-                match route.target.complete(at, offset, &record.request) {
-                    TargetCompletion::Respond(result) => result,
-                    TargetCompletion::Exit(_) if self.exit_latched => {
-                        ResponseResult::Fault(Fault::ExitAlreadyRequested)
-                    }
-                    TargetCompletion::Exit(code) => {
-                        exit = Some(code);
-                        self.exit_latched = true;
-                        ResponseResult::WriteAck
-                    }
-                }
+        let result = match completion {
+            TargetCompletion::Respond(result) => result,
+            TargetCompletion::Exit(_) if self.exit_latched => {
+                ResponseResult::Fault(Fault::ExitAlreadyRequested)
+            }
+            TargetCompletion::Exit(code) => {
+                exit = Some(code);
+                self.exit_latched = true;
+                ResponseResult::WriteAck
             }
         };
+        self.finish_completion(entry.tx, result, exit)
+    }
+
+    fn complete_fault(&mut self, tx: usize, fault: Fault) -> Result<(), String> {
+        self.finish_completion(tx, ResponseResult::Fault(fault), None)
+    }
+
+    fn finish_completion(
+        &mut self,
+        tx: usize,
+        result: ResponseResult,
+        exit: Option<u64>,
+    ) -> Result<(), String> {
+        let at = self.queue.now().0;
+        let record = self.transactions.get_mut(&tx).expect("live transaction");
         record.completed_at = Some(at);
         record.result = Some(result);
         if self.paths.contains_key(&tx) {
@@ -1461,9 +1661,6 @@ impl<'a> System<'a> {
                 RESPOND,
                 Event::RouterResponse { tx, exit },
             )?;
-        }
-        if let Ok(slot) = slot {
-            self.schedule_arbitration(slot)?;
         }
         Ok(())
     }
@@ -1546,11 +1743,17 @@ impl<'a> System<'a> {
             self.transactions.remove(&tx);
         }
         if let Some(code) = exit
-            && !self.sources.get_mut(&owner).unwrap().defer_exit(code)
+            && !self
+                .sources
+                .get_mut(&owner)
+                .unwrap()
+                .as_cpu_mut()
+                .is_some_and(|cpu| cpu.defer_exit(code))
         {
             self.sources
                 .get_mut(&owner)
                 .unwrap()
+                .as_source_mut()
                 .on_event(self.queue.now().0, SourceEvent::Response(response));
             self.stopping = Some(StopReason::Exit(code));
         } else {

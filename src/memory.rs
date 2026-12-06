@@ -1,20 +1,24 @@
-//! Event-driven transactions shared by request sources and memory targets.
-
 pub(crate) mod access;
 mod atomic;
 mod data;
+mod fixed;
 use atomic::StorageDomain;
 pub use atomic::{AtomicKind, AtomicWidth};
 pub use data::ReadData;
+pub use fixed::{FixedDevice, FixedTarget};
 pub mod bandwidth;
 pub mod cache;
 pub(crate) mod fabric;
 pub mod ramulator;
 use crate::address::PhysicalAddress;
+use crate::clock::Tick;
 pub use fabric::InterconnectStats;
 use std::num::NonZeroU64;
 
 pub type SourceId = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TargetRequestId(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
@@ -132,74 +136,63 @@ pub enum SourceAction {
     Exit(u64),
 }
 
-/// A request producer driven by its timers and transaction responses.
 pub trait Source {
-    fn next_interrupt_wake(&self, _at: u64) -> Option<u64> {
-        None
-    }
-    fn buffered_byte(&self, _address: u64) -> Option<u8> {
-        None
-    }
-    fn buffered_writes(&self) -> (usize, Option<u64>) {
-        (0, None)
-    }
-    fn drain_store(&mut self, _at: u64) -> Option<SourceAction> {
-        None
-    }
     fn request_window(&self) -> std::num::NonZeroUsize {
         std::num::NonZeroUsize::MIN
     }
 
-    fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
-        None
-    }
-    fn cpu_counters(&self, _at: u64) -> Counters {
-        Counters::new()
-    }
-
-    /// A pipelined source can defer an acknowledged exit until writeback.
-    fn defer_exit(&mut self, _code: u64) -> bool {
-        false
-    }
-
-    /// Local output number used for this request.
     fn output(&self, _operation: &Operation) -> usize {
         0
+    }
+
+    fn has_pending_work(&self) -> bool {
+        false
     }
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction>;
 }
 
-impl<S: Source + ?Sized> Source for &mut S {
-    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
-        (**self).next_interrupt_wake(at)
+pub trait CpuSource: Source {
+    fn next_interrupt_wake(&self, _at: u64) -> Option<u64> {
+        None
     }
-    fn buffered_byte(&self, address: u64) -> Option<u8> {
-        (**self).buffered_byte(address)
+
+    fn buffered_byte(&self, _address: u64) -> Option<u8> {
+        None
     }
+
     fn buffered_writes(&self) -> (usize, Option<u64>) {
-        (**self).buffered_writes()
+        (0, None)
     }
-    fn drain_store(&mut self, at: u64) -> Option<SourceAction> {
-        (**self).drain_store(at)
+
+    fn drain_store(&mut self, _at: u64) -> Option<SourceAction> {
+        None
     }
+
+    fn take_roi_boundary(&mut self) -> Option<(bool, Counters)> {
+        None
+    }
+
+    fn cpu_counters(&self, _at: u64) -> Counters {
+        Counters::new()
+    }
+
+    fn defer_exit(&mut self, _code: u64) -> bool {
+        false
+    }
+}
+
+impl<S: Source + ?Sized> Source for &mut S {
     fn request_window(&self) -> std::num::NonZeroUsize {
         (**self).request_window()
     }
 
-    fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
-        (**self).take_roi_boundary()
-    }
-    fn cpu_counters(&self, at: u64) -> Counters {
-        (**self).cpu_counters(at)
-    }
-
-    fn defer_exit(&mut self, code: u64) -> bool {
-        (**self).defer_exit(code)
-    }
-
     fn output(&self, operation: &Operation) -> usize {
         (**self).output(operation)
+    }
+
+    fn has_pending_work(&self) -> bool {
+        (**self).has_pending_work()
     }
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
@@ -207,11 +200,41 @@ impl<S: Source + ?Sized> Source for &mut S {
     }
 }
 
+impl<S: CpuSource + ?Sized> CpuSource for &mut S {
+    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+        (**self).next_interrupt_wake(at)
+    }
+
+    fn buffered_byte(&self, address: u64) -> Option<u8> {
+        (**self).buffered_byte(address)
+    }
+
+    fn buffered_writes(&self) -> (usize, Option<u64>) {
+        (**self).buffered_writes()
+    }
+
+    fn drain_store(&mut self, at: u64) -> Option<SourceAction> {
+        (**self).drain_store(at)
+    }
+
+    fn take_roi_boundary(&mut self) -> Option<(bool, Counters)> {
+        (**self).take_roi_boundary()
+    }
+
+    fn cpu_counters(&self, at: u64) -> Counters {
+        (**self).cpu_counters(at)
+    }
+
+    fn defer_exit(&mut self, code: u64) -> bool {
+        (**self).defer_exit(code)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     FixedRam {
         bandwidth: Option<bandwidth::Bandwidth>,
-        issue_interval: crate::clock::Tick,
+        issue_interval: Tick,
         size_bytes: usize,
         latency: u64,
         capacity: usize,
@@ -233,26 +256,77 @@ pub struct Route {
     pub target: Target,
 }
 
-/// Offsets are relative to the route's base. The machine checks that the complete
-/// access fits inside the route before calling the target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetSend {
+    Accepted,
+    Rejected,
+    Fault(Fault),
+}
+
+pub struct TargetCompletionEvent {
+    pub id: TargetRequestId,
+    pub completion: TargetCompletion,
+}
+
+pub struct TargetContext {
+    now: Tick,
+    completions: Vec<TargetCompletionEvent>,
+    next_wake: Option<Tick>,
+    retry_ready: bool,
+}
+
+impl TargetContext {
+    pub(crate) fn new(now: Tick) -> Self {
+        Self {
+            now,
+            completions: Vec::new(),
+            next_wake: None,
+            retry_ready: false,
+        }
+    }
+
+    pub const fn now(&self) -> Tick {
+        self.now
+    }
+
+    pub fn complete(&mut self, id: TargetRequestId, completion: TargetCompletion) {
+        self.completions
+            .push(TargetCompletionEvent { id, completion });
+    }
+
+    pub fn wake_at(&mut self, at: Tick) {
+        self.next_wake = Some(match self.next_wake {
+            Some(current) => current.min(at),
+            None => at,
+        });
+    }
+
+    pub fn notify_retry(&mut self) {
+        self.retry_ready = true;
+    }
+}
+
 pub trait MemoryTarget {
     fn observe(&self, _offset: usize) -> Option<u8> {
         None
     }
-    /// Exactly-once notification after acceptance and response scheduling.
-    /// Rejected requests never reach this method.
-    fn accepted(&mut self, _at: u64, _offset: usize, _request: &Request) {}
-    /// Validate the request and choose a lane from the registered capacities at arrival.
-    /// Retries use the same lane and preserve the original request.
-    fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault>;
 
-    /// Service time measured from the grant at `at`.
-    fn service_latency(&self, at: u64, offset: usize, request: &Request) -> NonZeroU64;
+    fn validate(&self, _offset: usize, _request: &Request) -> Result<(), Fault> {
+        Ok(())
+    }
 
-    /// Apply the access at its completion tick and produce its terminal result.
-    fn complete(&mut self, at: u64, offset: usize, request: &Request) -> TargetCompletion;
+    fn try_send(
+        &mut self,
+        id: TargetRequestId,
+        offset: usize,
+        request: &Request,
+        ctx: &mut TargetContext,
+    ) -> Result<TargetSend, String>;
 
-    /// Initialize a routed byte span during assembly.
+    fn advance(&mut self, ctx: &mut TargetContext) -> Result<(), String>;
+
+    fn pending_work(&self) -> usize;
+
     fn initialize(&mut self, _offset: usize, _data: &[u8]) -> Result<(), String> {
         Err("initialization requires a writable RAM target".into())
     }
@@ -260,8 +334,6 @@ pub trait MemoryTarget {
 
 pub enum TargetCompletion {
     Respond(ResponseResult),
-    /// Acknowledge the write and request machine exit. The first exit code wins;
-    /// the machine delivers all accepted responses before stopping.
     Exit(u64),
 }
 
@@ -288,9 +360,7 @@ pub struct Transaction {
     pub parent_source: Option<SourceId>,
     pub request: Request,
     pub arrived_at: u64,
-    /// Ticks at which this transaction competed for acceptance.
     pub attempts: Vec<u64>,
-    /// Attempts following a capacity notification.
     pub retries: Vec<u64>,
     pub accepted_at: Option<u64>,
     pub completed_at: Option<u64>,
@@ -400,10 +470,11 @@ struct Ram {
     latency: NonZeroU64,
 }
 
-impl MemoryTarget for Ram {
+impl FixedDevice for Ram {
     fn observe(&self, offset: usize) -> Option<u8> {
         self.bytes.get(offset).copied()
     }
+
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         if !request
             .address
@@ -415,11 +486,11 @@ impl MemoryTarget for Ram {
         Ok(self.bank_bytes.map_or(0, |stripe| offset / stripe % 2))
     }
 
-    fn service_latency(&self, _at: u64, _offset: usize, _request: &Request) -> NonZeroU64 {
+    fn service_latency(&self, _at: Tick, _offset: usize, _request: &Request) -> NonZeroU64 {
         self.latency
     }
 
-    fn complete(&mut self, _at: u64, offset: usize, request: &Request) -> TargetCompletion {
+    fn complete(&mut self, _at: Tick, offset: usize, request: &Request) -> TargetCompletion {
         let area = &mut self.bytes[offset..offset + request.operation.size()];
         TargetCompletion::Respond(
             self.domain
@@ -444,7 +515,7 @@ struct ExitRegister {
     latency: NonZeroU64,
 }
 
-impl MemoryTarget for ExitRegister {
+impl FixedDevice for ExitRegister {
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         match &request.operation {
             Operation::Write { data } if offset == 0 && data.len() == self.width => Ok(0),
@@ -452,11 +523,11 @@ impl MemoryTarget for ExitRegister {
         }
     }
 
-    fn service_latency(&self, _at: u64, _offset: usize, _request: &Request) -> NonZeroU64 {
+    fn service_latency(&self, _at: Tick, _offset: usize, _request: &Request) -> NonZeroU64 {
         self.latency
     }
 
-    fn complete(&mut self, _at: u64, _offset: usize, request: &Request) -> TargetCompletion {
+    fn complete(&mut self, _at: Tick, _offset: usize, request: &Request) -> TargetCompletion {
         let Operation::Write { data } = &request.operation else {
             unreachable!()
         };

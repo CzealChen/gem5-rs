@@ -189,7 +189,12 @@ fn serial_shift_obeys_dlab_and_dt_clock_independently_of_pio_latency() {
     );
 }
 
-fn access(target: &mut impl MemoryTarget, at: u64, offset: usize, op: Operation) -> u64 {
+fn access(
+    target: &mut impl gem5rs::memory::FixedDevice,
+    at: u64,
+    offset: usize,
+    op: Operation,
+) -> u64 {
     let request = Request {
         source: 0,
         initiator: Some(0),
@@ -198,7 +203,7 @@ fn access(target: &mut impl MemoryTarget, at: u64, offset: usize, op: Operation)
         operation: op,
     };
     assert_eq!(target.select_lane(offset, &request), Ok(0));
-    match target.complete(at, offset, &request) {
+    match target.complete(gem5rs::clock::Tick(at), offset, &request) {
         TargetCompletion::Respond(ResponseResult::ReadData(data)) => {
             let mut bytes = [0; 8];
             bytes[..data.len()].copy_from_slice(&data);

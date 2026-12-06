@@ -2,7 +2,10 @@ use super::*;
 use crate::{
     clock::Tick,
     cpu::{ArchState, BlockingCore, CoreModel, FiveStageCore},
-    memory::{Route, RunLimits, Source, SourceAction, SourceEvent, StopReason, System, Target},
+    memory::{
+        FixedTarget, Route, RunLimits, Source, SourceAction, SourceEvent, StopReason, System,
+        Target,
+    },
 };
 
 struct Doorbell(Option<u64>);
@@ -93,8 +96,11 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
             bus.add_target(
                 0x10000,
                 65536,
-                &[1],
-                platform.target(Kind::Clint, NonZeroU64::MIN, &console),
+                FixedTarget::new(
+                    &[1],
+                    platform.target(Kind::Clint, NonZeroU64::MIN, &console),
+                )
+                .unwrap(),
             )
             .unwrap();
             let words = [
@@ -113,7 +119,7 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
                     .collect::<Vec<_>>(),
             )
             .unwrap();
-            bus.add_source(0, 0, core.as_mut()).unwrap();
+            bus.add_cpu_source(0, 0, core.as_mut()).unwrap();
             bus.add_source(1, 0, Doorbell(doorbell)).unwrap();
             let result = bus
                 .run(RunLimits {

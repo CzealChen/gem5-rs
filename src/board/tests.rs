@@ -394,7 +394,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
                     .collect::<Vec<_>>(),
             )
             .unwrap();
-        system.add_source(0, 0, &mut cpu).unwrap();
+        system.add_cpu_source(0, 0, &mut cpu).unwrap();
         let direct = system
             .run(RunLimits {
                 events: 1000,

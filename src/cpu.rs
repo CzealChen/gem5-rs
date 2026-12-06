@@ -1,6 +1,6 @@
 use crate::address::{PhysicalAddress, VirtualAddress};
 use crate::machine::{Translation, TranslationRequest, Walk};
-use crate::memory::{Operation, ResponseResult, Source, SourceAction, SourceEvent};
+use crate::memory::{CpuSource, Operation, ResponseResult, Source, SourceAction, SourceEvent};
 use crate::riscv::{self, Access, Pending, Step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -127,7 +127,7 @@ pub(crate) struct CoreReport<'a> {
     pub regions: &'a [crate::experiment::Region],
 }
 
-pub(crate) trait CoreModel: Source {
+pub(crate) trait CoreModel: CpuSource {
     fn report(&self) -> CoreReport<'_>;
 }
 
@@ -361,7 +361,7 @@ impl BlockingCore {
     }
 }
 
-impl Source for BlockingCore {
+impl CpuSource for BlockingCore {
     fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
         self.arch.next_interrupt_wake(at, self.cycle)
     }
@@ -387,7 +387,9 @@ impl Source for BlockingCore {
         }
         counters
     }
+}
 
+impl Source for BlockingCore {
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         let elapsed = at - self.last_event;
         self.last_event = at;
@@ -551,7 +553,7 @@ mod tests {
                 for segment in &image.segments {
                     system.load_ram(segment.address, &segment.data).unwrap();
                 }
-                system.add_source(0, 0, &mut cpu).unwrap();
+                system.add_cpu_source(0, 0, &mut cpu).unwrap();
                 let run = system
                     .run(RunLimits {
                         events: 10_000,
@@ -594,7 +596,7 @@ mod tests {
         let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         machine.load_ram(0, &bytes).unwrap();
         machine.load_ram(32, &42u64.to_le_bytes()).unwrap();
-        machine.add_source(0, 0, cpu).unwrap();
+        machine.add_cpu_source(0, 0, cpu).unwrap();
         machine.run(limits).unwrap()
     }
 

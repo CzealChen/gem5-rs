@@ -72,11 +72,14 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
     bus.add_target(
         4096,
         16,
-        &[1],
-        timer::Mmio {
-            timer: line,
-            latency: NonZeroU64::new(3).unwrap(),
-        },
+        gem5rs::memory::FixedTarget::new(
+            &[1],
+            timer::Mmio {
+                timer: line,
+                latency: NonZeroU64::new(3).unwrap(),
+            },
+        )
+        .unwrap(),
     )
     .unwrap();
     bus.load_ram(
@@ -88,7 +91,7 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
     )
     .unwrap();
     bus.load_ram(8192, &42_u64.to_le_bytes()).unwrap();
-    bus.add_source(0, 0, &mut cpu).unwrap();
+    bus.add_cpu_source(0, 0, &mut cpu).unwrap();
     let result = bus
         .run(RunLimits {
             events: 2000,

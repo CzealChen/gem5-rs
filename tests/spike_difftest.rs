@@ -585,16 +585,19 @@ fn machine_run(
         bus.add_target(
             4096,
             16,
-            &[1],
-            clock::Mmio {
-                timer: line,
-                latency: NonZeroU64::new(3).unwrap(),
-            },
+            memory::FixedTarget::new(
+                &[1],
+                clock::Mmio {
+                    timer: line,
+                    latency: NonZeroU64::new(3).unwrap(),
+                },
+            )
+            .unwrap(),
         )
         .unwrap();
     }
     bus.load_ram(BASE, &image.segments[0].data).unwrap();
-    bus.add_source(0, 0, &mut cpu).unwrap();
+    bus.add_cpu_source(0, 0, &mut cpu).unwrap();
     let run = bus
         .run(memory::RunLimits {
             events: 20000,

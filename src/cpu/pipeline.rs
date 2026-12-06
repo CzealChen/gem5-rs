@@ -924,18 +924,9 @@ impl CoreModel for FiveStageCore {
         self.arch.report()
     }
 }
-impl Source for FiveStageCore {
+impl crate::memory::CpuSource for FiveStageCore {
     fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
         self.arch.next_interrupt_wake(at, self.cycle)
-    }
-    fn request_window(&self) -> std::num::NonZeroUsize {
-        let extra = self
-            .arch
-            .machine
-            .as_ref()
-            .and_then(|m| m.sv39_config())
-            .map_or(0, |config| config.walkers.get());
-        self.config.request_window().saturating_add(extra)
     }
     fn buffered_byte(&self, address: u64) -> Option<u8> {
         self.stores.byte(address, None)
@@ -981,6 +972,18 @@ impl Source for FiveStageCore {
     fn defer_exit(&mut self, code: u64) -> bool {
         self.exit = Some(code);
         true
+    }
+}
+
+impl Source for FiveStageCore {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        let extra = self
+            .arch
+            .machine
+            .as_ref()
+            .and_then(|m| m.sv39_config())
+            .map_or(0, |config| config.walkers.get());
+        self.config.request_window().saturating_add(extra)
     }
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         let mut actions = Vec::new();

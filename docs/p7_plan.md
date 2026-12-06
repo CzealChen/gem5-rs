@@ -68,6 +68,13 @@ P7.1 的探针复用最终桥接实现，定案后删除临时代码；若候选
 - 回调与身份：提交前登记 `RamulatorToken`，拒收立即撤销；桥接层吸收同步合并写与异步 callback，禁止重入调用栈；对 `External` 前端固定传入 `source_id = 0`，请求方区分通过 `ingress_id` 与 token 完成。
 - 粒度与时间：桥接层要求 `1 <= size <= tx_bytes` 且不跨 `tx_bytes` 边界（超长或跨界访问由 P7.3 后端拆分聚合）；整数 `tCK_ps` 与系统 `ticks_per_second` 必须精确整除并检查溢出。
 
+### P7.2 统一异步协议索引
+
+- 通用请求方与 CPU 分离：`Source` / `CpuSource`（[src/memory.rs](../src/memory.rs)）、`System::add_source` / `System::add_cpu_source`（[src/memory/system.rs](../src/memory/system.rs)）、[BlockingCore](../src/cpu.rs) 与 [FiveStageCore](../src/cpu/pipeline.rs)。
+- 统一异步目标协议：`MemoryTarget`、`TargetRequestId`、`TargetSend`、`TargetContext`（[src/memory.rs](../src/memory.rs)）、事件调度与同 tick 排序/排空校验（[src/memory/system.rs](../src/memory/system.rs)）。
+- 固定延迟适配迁移：`FixedDevice` / `FixedTarget`（[src/memory/fixed.rs](../src/memory/fixed.rs)），覆盖 FixedRam、BankedRam、ExitRegister、[SimpleUart](../src/console.rs)、[平台 MMIO](../src/devices.rs) 及 [Timer MMIO](../src/timer.rs)。
+- 协议验证测试：[tests/async_target_protocol.rs](../tests/async_target_protocol.rs)。
+
 实现优先复用 [Board 装配](../src/board.rs)、[Linux 图](../src/board/graph/p6.rs)、[设备与中断](../src/devices.rs)、[现有内存验收](../tests/e2e/memory_resources.py)及[运行入口](workflows.md)。共享区属性和后端选择由具名平台配置派生，不在 Rust、Python、客户程序中分别硬编码。
 
 ## 最终验收

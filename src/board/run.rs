@@ -14,6 +14,24 @@ struct SourcePorts<S> {
 }
 
 impl<S: memory::Source> memory::Source for SourcePorts<S> {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        self.source.request_window()
+    }
+
+    fn output(&self, operation: &memory::Operation) -> usize {
+        usize::from(self.split && !matches!(operation, memory::Operation::Fetch { .. }))
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.source.has_pending_work()
+    }
+
+    fn on_event(&mut self, at: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
+        self.source.on_event(at, event)
+    }
+}
+
+impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
     fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
         self.source.next_interrupt_wake(at)
     }
@@ -26,9 +44,6 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
     fn drain_store(&mut self, at: u64) -> Option<memory::SourceAction> {
         self.source.drain_store(at)
     }
-    fn request_window(&self) -> std::num::NonZeroUsize {
-        self.source.request_window()
-    }
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         self.source.take_roi_boundary()
     }
@@ -38,14 +53,6 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
 
     fn defer_exit(&mut self, code: u64) -> bool {
         self.source.defer_exit(code)
-    }
-
-    fn output(&self, operation: &memory::Operation) -> usize {
-        usize::from(self.split && !matches!(operation, memory::Operation::Fetch { .. }))
-    }
-
-    fn on_event(&mut self, at: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
-        self.source.on_event(at, event)
     }
 }
 
@@ -227,39 +234,42 @@ pub(super) fn run(
     }
     for mount in &plan.routes {
         let mounted = match mount.target {
-            MountTarget::PlatformDevice { device } => machine.add_target(
-                mount.range.start,
-                (mount.range.end - mount.range.start) as usize,
+            MountTarget::PlatformDevice { device } => memory::FixedTarget::new(
                 &[1],
                 platform.as_ref().expect("platform device plan").target(
                     device,
                     boot.expect("platform device plan").pio_latency,
                     &console,
                 ),
-            ),
-            MountTarget::Timer { base, latency, .. } => machine.add_target(
-                base,
-                16,
+            )
+            .and_then(|target| {
+                machine.add_target(
+                    mount.range.start,
+                    (mount.range.end - mount.range.start) as usize,
+                    target,
+                )
+            }),
+            MountTarget::Timer { base, latency, .. } => memory::FixedTarget::new(
                 &[1],
                 crate::timer::Mmio {
                     timer: timer.as_ref().expect("validated timer").clone(),
                     latency,
                 },
-            ),
+            )
+            .and_then(|target| machine.add_target(base, 16, target)),
             MountTarget::Memory(route) => machine.add_route(route),
             MountTarget::Console {
                 base,
                 size,
                 latency,
-            } => machine.add_target(
-                base,
-                size,
+            } => memory::FixedTarget::new(
                 &[1],
                 crate::console::SimpleUart {
                     latency,
                     output: &console,
                 },
-            ),
+            )
+            .and_then(|target| machine.add_target(base, size, target)),
         };
         mounted.map_err(Into::into).with_context(|_| EngineSnafu {
             location: mount.label.clone(),
@@ -307,7 +317,7 @@ pub(super) fn run(
                         })?;
                 }
                 machine
-                    .add_source(
+                    .add_cpu_source(
                         req.id,
                         0,
                         SourcePorts {

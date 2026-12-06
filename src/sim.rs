@@ -125,6 +125,10 @@ impl<E> Queue<E> {
         self.front.is_none() && self.pending.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        usize::from(self.front.is_some()) + self.pending.len()
+    }
+
     pub(crate) fn next_tick(&self) -> Option<Tick> {
         self.front
             .as_ref()

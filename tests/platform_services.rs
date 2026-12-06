@@ -40,7 +40,7 @@ fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
                 .collect::<Vec<_>>(),
         )
         .unwrap();
-    machine.add_source(0, 0, &mut cpu).unwrap();
+    machine.add_cpu_source(0, 0, &mut cpu).unwrap();
     let result = machine
         .run(RunLimits {
             events: 1000,
@@ -122,11 +122,14 @@ fn console_outputs_at_acceptance_once_per_retry_and_eot_does_not_exit() {
         .add_target(
             0x1000,
             4096,
-            &[1],
-            console::SimpleUart {
-                latency: NonZeroU64::new(5).unwrap(),
-                output: &output,
-            },
+            gem5rs::memory::FixedTarget::new(
+                &[1],
+                console::SimpleUart {
+                    latency: NonZeroU64::new(5).unwrap(),
+                    output: &output,
+                },
+            )
+            .unwrap(),
         )
         .unwrap();
     machine.add_source(0, 0, Writes).unwrap();
@@ -206,11 +209,14 @@ fn speculative_and_faulting_paths_never_reach_console() {
             .add_target(
                 4096,
                 4096,
-                &[1],
-                console::SimpleUart {
-                    latency: NonZeroU64::new(1).unwrap(),
-                    output: &output,
-                },
+                gem5rs::memory::FixedTarget::new(
+                    &[1],
+                    console::SimpleUart {
+                        latency: NonZeroU64::new(1).unwrap(),
+                        output: &output,
+                    },
+                )
+                .unwrap(),
             )
             .unwrap();
         // Skip (or fault before) lui a1,1; sb zero,0(a1).
@@ -229,7 +235,7 @@ fn speculative_and_faulting_paths_never_reach_console() {
                     .collect::<Vec<_>>(),
             )
             .unwrap();
-        machine.add_source(0, 0, &mut cpu).unwrap();
+        machine.add_cpu_source(0, 0, &mut cpu).unwrap();
         machine
             .run(RunLimits {
                 events: 100,
@@ -253,6 +259,7 @@ fn console_rejects_read_fetch_wide_and_nonregister_accesses() {
         (0, Operation::Write { data: vec![0; 8] }),
         (1, Operation::Write { data: vec![0] }),
     ] {
+        use gem5rs::memory::FixedDevice;
         assert_eq!(
             console.select_lane(
                 offset,

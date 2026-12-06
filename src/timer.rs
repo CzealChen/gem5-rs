@@ -1,4 +1,5 @@
-use crate::memory::{Fault, MemoryTarget, Operation, Request, ResponseResult, TargetCompletion};
+use crate::clock::Tick;
+use crate::memory::{Fault, FixedDevice, Operation, Request, ResponseResult, TargetCompletion};
 use std::{
     cell::RefCell,
     num::NonZeroU64,
@@ -127,7 +128,7 @@ pub struct Mmio {
     pub latency: NonZeroU64,
 }
 
-impl MemoryTarget for Mmio {
+impl FixedDevice for Mmio {
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         match &request.operation {
             Operation::Read { size: 8 } if matches!(offset, 0 | 8) => Ok(0),
@@ -135,10 +136,11 @@ impl MemoryTarget for Mmio {
             _ => Err(Fault::InvalidMmioAccess),
         }
     }
-    fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+    fn service_latency(&self, _: Tick, _: usize, _: &Request) -> NonZeroU64 {
         self.latency
     }
-    fn complete(&mut self, at: u64, offset: usize, request: &Request) -> TargetCompletion {
+    fn complete(&mut self, at: Tick, offset: usize, request: &Request) -> TargetCompletion {
+        let at = at.0;
         let mut timer = self.timer.borrow_mut();
         TargetCompletion::Respond(match &request.operation {
             Operation::Read { .. } => ResponseResult::ReadData(
@@ -184,7 +186,7 @@ mod tests {
         let read = request(Operation::Read { size: 8 });
         assert!(!line.borrow().pending(100));
         let TargetCompletion::Respond(ResponseResult::ReadData(bytes)) =
-            mmio.complete(129, 0, &read)
+            mmio.complete(Tick(129), 0, &read)
         else {
             panic!("read mtime");
         };
@@ -194,11 +196,11 @@ mod tests {
         });
         assert_eq!(mmio.select_lane(8, &write), Ok(0));
         assert_eq!(mmio.select_lane(0, &write), Err(Fault::InvalidMmioAccess));
-        mmio.complete(130, 8, &write);
+        mmio.complete(Tick(130), 8, &write);
         assert!(!line.borrow().pending(149));
         assert!(line.borrow().pending(150));
         mmio.complete(
-            160,
+            Tick(160),
             8,
             &request(Operation::Write {
                 data: 100_u64.to_le_bytes().to_vec(),

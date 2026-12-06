@@ -39,7 +39,7 @@ fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    bus.add_source(0, 0, &mut cpu).unwrap();
+    bus.add_cpu_source(0, 0, &mut cpu).unwrap();
     let result = bus
         .run(RunLimits {
             events: 2000,

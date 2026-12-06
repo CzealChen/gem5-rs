@@ -200,14 +200,14 @@ mod tests {
     }
 
     struct FailingRam;
-    impl MemoryTarget for FailingRam {
+    impl FixedDevice for FailingRam {
         fn select_lane(&self, _: usize, _: &Request) -> Result<usize, Fault> {
             Ok(0)
         }
-        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+        fn service_latency(&self, _: Tick, _: usize, _: &Request) -> NonZeroU64 {
             NonZeroU64::new(3).unwrap()
         }
-        fn complete(&mut self, _: u64, _: usize, request: &Request) -> TargetCompletion {
+        fn complete(&mut self, _: Tick, _: usize, request: &Request) -> TargetCompletion {
             TargetCompletion::Respond(match request.operation {
                 Operation::Read { size } => ResponseResult::ReadData(vec![0; size].into()),
                 _ => ResponseResult::Fault(Fault::Unmapped),
@@ -238,7 +238,9 @@ mod tests {
                     .unwrap();
             }
             system.add_cache(1, "data".into(), cfg, 1).unwrap();
-            system.add_target(0, 8, &[1], FailingRam).unwrap();
+            system
+                .add_target(0, 8, FixedTarget::new(&[1], FailingRam).unwrap())
+                .unwrap();
             system.add_source(0, 0, Writer).unwrap();
             let result = system
                 .run(RunLimits {

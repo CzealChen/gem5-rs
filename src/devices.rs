@@ -4,8 +4,9 @@ mod tests;
 mod uart;
 
 use crate::{
+    clock::Tick,
     console::Byte,
-    memory::{Fault, MemoryTarget, Operation, Request, ResponseResult, TargetCompletion},
+    memory::{Fault, FixedDevice, Operation, Request, ResponseResult, TargetCompletion},
     timer::{ClockConfig, Line},
 };
 use std::{
@@ -176,7 +177,7 @@ pub struct Mmio<'a> {
     output: &'a RefCell<Vec<Byte>>,
 }
 
-impl MemoryTarget for Mmio<'_> {
+impl FixedDevice for Mmio<'_> {
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         let size = match &request.operation {
             Operation::Read { size } => *size,
@@ -198,10 +199,11 @@ impl MemoryTarget for Mmio<'_> {
             Err(Fault::InvalidMmioAccess)
         }
     }
-    fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+    fn service_latency(&self, _: Tick, _: usize, _: &Request) -> NonZeroU64 {
         self.latency
     }
-    fn complete(&mut self, at: u64, offset: usize, request: &Request) -> TargetCompletion {
+    fn complete(&mut self, at: Tick, offset: usize, request: &Request) -> TargetCompletion {
+        let at = at.0;
         let (size, write) = match &request.operation {
             Operation::Read { size } => (*size, None),
             Operation::Write { data } => {

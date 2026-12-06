@@ -456,7 +456,7 @@ fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
 #[test]
 fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
     use crate::memory::{
-        Fault as TargetFault, MemoryTarget, Request, Route, RunLimits, StopReason, System, Target,
+        Fault as TargetFault, Request, Route, RunLimits, StopReason, System, Target,
         TargetCompletion,
     };
     use std::num::{NonZeroU64, NonZeroUsize};
@@ -478,14 +478,14 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
     }
 
     struct RejectCompletion;
-    impl MemoryTarget for RejectCompletion {
+    impl crate::memory::FixedDevice for RejectCompletion {
         fn select_lane(&self, _: usize, _: &Request) -> Result<usize, TargetFault> {
             Ok(0)
         }
-        fn service_latency(&self, _: u64, _: usize, _: &Request) -> NonZeroU64 {
+        fn service_latency(&self, _: crate::clock::Tick, _: usize, _: &Request) -> NonZeroU64 {
             NonZeroU64::new(20).unwrap()
         }
-        fn complete(&mut self, _: u64, _: usize, _: &Request) -> TargetCompletion {
+        fn complete(&mut self, _: crate::clock::Tick, _: usize, _: &Request) -> TargetCompletion {
             TargetCompletion::Respond(ResponseResult::Fault(TargetFault::Unmapped))
         }
     }
@@ -519,7 +519,13 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
                 },
             })
             .unwrap();
-        system.add_target(256, 8, &[1], RejectCompletion).unwrap();
+        system
+            .add_target(
+                256,
+                8,
+                crate::memory::FixedTarget::new(&[1], RejectCompletion).unwrap(),
+            )
+            .unwrap();
         let program = [0x00213023u32, 0x13, 0];
         system
             .load_ram(
@@ -533,7 +539,7 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
         system
             .set_request_window(0, NonZeroUsize::new(4).unwrap())
             .unwrap();
-        system.add_source(0, 0, &mut cpu).unwrap();
+        system.add_cpu_source(0, 0, &mut cpu).unwrap();
         let result = system
             .run(RunLimits {
                 events: 1000,
