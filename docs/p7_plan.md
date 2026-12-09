@@ -4,6 +4,8 @@
 
 依据：[项目目标](PLAN.md)、[当前内存配置与拓扑](linux-memory.md)、[gem5 内存语义](research/memory-model-gem5-reference.md)、[Ramulator 集成核验](research/ramulator-integration.md)。版本事实和上游限制以研究笔记及依赖锁定文件为准，不在本页复制。
 
+后续原生 Rust 后端的范围和验收统一见[原生 DRAM 实施计划](native_dram_plan.md)，不属于本阶段的替换实现。
+
 ## 交付范围
 
 - 一个统一的异步内存目标协议，覆盖 FixedRam、详细 DRAM 和现有 MMIO；复用事件内核、路由、统计与错误路径。

@@ -1,6 +1,6 @@
 # gem5-rs 初步计划
 
-当前实施入口：[P7：详细内存与 DMA](p7_plan.md)。后续路线见[下一阶段计划](next_plan.md)。
+当前实施入口：[P7：详细内存与 DMA](p7_plan.md)。后续路线见[下一阶段计划](next_plan.md)；原生 DRAM 的待确认方案见[实施计划](native_dram_plan.md)。
 
 ## 项目目标
 
