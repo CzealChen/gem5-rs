@@ -548,6 +548,7 @@ impl<'a> System<'a> {
     }
 
     pub fn add_route(&mut self, Route { base, target }: Route) -> Result<(), String> {
+        #[cfg(feature = "ramulator")]
         if let Target::Ramulator {
             size_bytes,
             ticks_per_second,
@@ -607,6 +608,7 @@ impl<'a> System<'a> {
                     latency,
                 },
             )?),
+            #[cfg(feature = "ramulator")]
             Target::Ramulator { .. } => unreachable!(),
             Target::FixedRam { .. } | Target::BankedRam { .. } => {
                 let store = RamStore::new(size, self.storage.clone())?;

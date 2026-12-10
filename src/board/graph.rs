@@ -74,6 +74,7 @@ enum Model {
         latency: u64,
         capacity: u64,
     },
+    #[cfg(feature = "ramulator")]
     Ramulator {
         size_bytes: u64,
         ticks_per_second: u64,
@@ -326,6 +327,7 @@ impl Graph {
                 model["replacement"] = "lru".into();
                 model["capacity_bytes"] = config.capacity_bytes()?.into();
             }
+            #[cfg(feature = "ramulator")]
             if let Model::Ramulator { preset, .. } = node.model {
                 model["source_commit"] = memory::ramulator::RAMULATOR_SOURCE_COMMIT.into();
                 model["backend_config"] =
@@ -1268,6 +1270,7 @@ impl Node {
                     capacity: positive(capacity, "capacity")?,
                 },
             ),
+            #[cfg(feature = "ramulator")]
             Model::Ramulator {
                 size_bytes,
                 ticks_per_second,

@@ -1274,6 +1274,9 @@ fn staggered_arrivals_during_fixed_target_pacing_do_not_incur_spurious_rejection
     assert_eq!(run.transactions[1].completed_at, Some(15));
 }
 
+#[cfg(feature = "ramulator")]
+mod ramulator {
+    use super::*;
 const DRAM_LIMITS: RunLimits = RunLimits {
     events: 100_000,
     ticks: 30_000_000,
@@ -1592,6 +1595,8 @@ fn ramulator_functional_storage_preserves_atomic_results_and_reservation_invalid
         );
     }
     assert_eq!(first.received.len(), 4);
+}
+
 }
 
 #[test]

@@ -8,7 +8,9 @@ name = "gem5rs"
 crate-type = ["rlib", "cdylib"]
 
 [features]
+default = ["ramulator"]
 python = ["dep:pyo3"]
+ramulator = ["dep:cc", "dep:pkg-config"]
 
 [dependencies]
 device_tree = "1.1.0"
@@ -23,9 +25,13 @@ smallvec = { version = "1", features = ["union"] }
 snafu = "0.9"
 
 [build-dependencies]
-cc = "1"
 serde_json = "1"
-pkg-config = "0.3"
+cc = { version = "1", optional = true }
+pkg-config = { version = "0.3", optional = true }
+
+[[test]]
+name = "ramulator_bridge"
+required-features = ["ramulator"]
 
 [profile.release]
 codegen-units = 1

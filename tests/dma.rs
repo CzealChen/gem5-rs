@@ -52,9 +52,8 @@ fn register(at: u64, id: u64, register: Register, value: u64) -> SourceAction {
     )
 }
 
-fn backends(size: usize, capacity: usize) -> [Target; 2] {
-    use gem5rs::memory::ramulator::RamulatorPreset;
-    [
+fn backends(size: usize, capacity: usize) -> Vec<Target> {
+    vec![
         Target::FixedRam {
             size_bytes: size,
             latency: 1000,
@@ -62,10 +61,11 @@ fn backends(size: usize, capacity: usize) -> [Target; 2] {
             issue_interval: Tick(0),
             bandwidth: None,
         },
+        #[cfg(feature = "ramulator")]
         Target::Ramulator {
             size_bytes: size,
             ticks_per_second: 1_000_000_000_000,
-            preset: RamulatorPreset::Ddr4_2400r1ch,
+            preset: gem5rs::memory::ramulator::RamulatorPreset::Ddr4_2400r1ch,
         },
     ]
 }

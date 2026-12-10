@@ -20,6 +20,7 @@ Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial
 - [P7 Linux 冷启动与终端验收](../.github/workflows/check.yml)复用同一入口选择 FixedRam 或 Ramulator，归档镜像身份、后端配置、串口、排空与耗时。
 - [验证用 wheel 构建与安装](../tools/install-wheel.sh)由各检查入口共用。
 - Ramulator：[Nix 打包与安装验收](../vendor/ramulator/default.nix)由 [devenv](../devenv.nix)引入；[隔离消费者验证](../vendor/ramulator/tests/default.nix)使用 `devenv build outputs.ramulator-consumer-test`；[真实库 FFI 验证](../tests/ramulator_bridge.rs)使用 `devenv shell -- cargo test --locked --test ramulator_bridge`。
+- Ramulator：[Cargo feature](../Cargo.toml)、[Nix 打包与安装验收](../vendor/ramulator/default.nix)及 [devenv 集成](../devenv.nix)；[隔离消费者验证](../vendor/ramulator/tests/default.nix)使用 `devenv build outputs.ramulator-consumer-test`；[真实库 FFI 验证](../tests/ramulator_bridge.rs)使用 `devenv shell -- cargo test --locked --test ramulator_bridge`；无 FFI 构建使用 `devenv shell -- cargo check --locked --no-default-features --lib`。
 - 内存目标：[异步协议与生命周期验收](../tests/async_target_protocol.rs)、[RAM 事务验收](../tests/memory_transactions.rs)与[原子访问验收](../tests/memory_transactions/atomic.rs)。
 - 原生 DRAM：[配置与地址映射验收](../tests/native_dram.rs)、[命令时序验收](../src/memory/dram/timing/tests.rs)与[控制器验收](../src/memory/dram/controller/tests.rs)。
 - gem5 内存参考：[差分范围与运行证据](native_dram_plan.md#d4-参考差分ssh-lizhirui)、[冷读](../tools/reference/check_single_read.py)、[刷新](../tools/reference/check_refresh.py)与[单写](../tools/reference/check_write.py)探针。

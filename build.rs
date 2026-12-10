@@ -1,3 +1,4 @@
+#[cfg(feature = "ramulator")]
 fn main() {
     println!("cargo:rerun-if-changed=cpp/ramulator_bridge.h");
     println!("cargo:rerun-if-changed=cpp/ramulator_bridge.cc");
@@ -32,3 +33,6 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
     }
 }
+
+#[cfg(not(feature = "ramulator"))]
+fn main() {}

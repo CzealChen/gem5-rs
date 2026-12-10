@@ -52,7 +52,7 @@ flowchart LR
   TB --> RA[Ramulator Adapter]
 ```
 
-- **单一 RAM 目标**：内部 `RamTarget` 持有该物理 RAM 区间唯一的 `RamStore`（本区间字节 + 注入的共享 `StorageDomain`）；内部 `TimingBackend` 以 `Fixed` 复用 `FixedScheduler`，以 `Native` 接入原生控制器。`System` 仍只见 `Box<dyn MemoryTarget>`；Ramulator 变体及其 feature 门控接入尚待实现，不新增 System 分派。不同物理区间各有自己的字节，但共享同一个 reservation 域。
+- **单一 RAM 目标**：内部 `RamTarget` 持有该物理 RAM 区间唯一的 `RamStore`（本区间字节 + 注入的共享 `StorageDomain`）；内部 `TimingBackend` 以 `Fixed` 复用 `FixedScheduler`，以 `Native` 接入原生控制器。`System` 仍只见 `Box<dyn MemoryTarget>`；Ramulator 运行时变体尚待实现，不新增 System 分派。不同物理区间各有自己的字节，但共享同一个 reservation 域。
 - **共享调度与独立存储**：所有权与同步准入入口见 [RamTarget](../src/memory/ram.rs) 和 [FixedScheduler](../src/memory/fixed.rs)。MMIO 保留各设备既有 `on_accept`/`complete` 时点；RAM 的受理快照由调度载荷持有。原生后端复用 `RamStore`，不建立第二份功能字节。
 - **挂载一致性**：由一次具名 `MemoryKind`（FixedRam/NativeDram/RamulatorRam/MmioDevice）加对应配置决定 `atomic_memory` 与 `AccessPolicy`，在装配点计算一次。移除调用点各自传布尔、默认 `add_target(..., false)` 和并行 `add_ram_target` 之类的分叉入口；`System` 接收统一的内存挂载描述，不做影子 admission。均为提议命名，待实现。
 - **挂载顺序**：System 用注入的 `StorageDomain` 构造本区间唯一 `RamStore` → 由 `MemoryKind` 计算一次策略/原子标志 → 校验并初始化 → 以 `queue.now()` 建临时 `TargetContext` 调 `start` → 成功后可见注册并排入首个唤醒。`start` 失败时丢弃临时目标与上下文，不留下路由或事件。构造期不得直接访问事件队列，刷新/启动唤醒只经 `TargetContext`。
@@ -163,7 +163,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 
 ## 交付与扩展
 
-原生路径与 Ramulator 共享宿主协议、功能存储和装配入口，后端实现独立。D5 前不改变默认后端；D5 用 Cargo feature 隔离 Ramulator：关闭时不探测 pkg-config、不编译 C++ 桥接且原生路径可单独构建验证，启用却缺库时直接失败。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
+原生路径与 Ramulator 按共享宿主协议、功能存储和装配入口设计，后端实现独立。D5 前不改变默认后端。[Cargo feature](../Cargo.toml)与[构建脚本](../build.rs)已支持可选 FFI，验证命令见[工作流索引](workflows.md)。关闭 feature 必须不探测、不编译、不链接 Ramulator，启用却缺库时直接失败；Ramulator `TimingBackend`/运行时装配和原生公共挂载仍待实现。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
 
 首版后按需求推进多 rank/多通道、其他页策略、DDR5/HBM、功耗与 checkpoint；复用现有职责，不重建地址解码/时钟/功能内存。缓存一致性与双核范围仍以[后续路线](next_plan.md)为准。
 
@@ -186,7 +186,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 | S11 | 差分报告工具 | 注入篡改被拒 | 失败最小化与归因；scope 不匹配硬失败 | S10 |
 | S12 | `src/memory/system.rs`、`src/board.rs`、`src/board/*` | 双 CPU 走 native、默认仍 Fixed | CPU/Linux 冷启动（不依赖 DMA）；CPU-DMA 争用另列 D5 | S9 |
 | S13 | `src/native.rs`、`src/lib.rs`、`python/gem5rs/*`、`_native.pyi`、typing 测试 | 应过/应拒两例 | 实际原生绑定+`.pyi`；devenv 安装包跑 `ruff check`、`ruff format --check`、`mypy --strict` | S12 |
-| S14 | `Cargo.toml`、`build.rs`、`ramulator.rs`（仅在需要时含 `Cargo.lock`/模块门控） | 关 feature 不探测/不编译；开则回归 | 原生单独构建验证；默认后端 D5 前不变 | S12 |
+| S14 | `Cargo.toml`、`build.rs`、`ramulator.rs`（仅在需要时含 `Cargo.lock`/模块门控） | 关 feature 不探测/不编译；开则回归 | 构建门控已验收；运行时与 D5 状态见「交付与扩展」 | S12 |
 
 ## 实现不变式
 

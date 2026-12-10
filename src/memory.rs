@@ -12,6 +12,7 @@ pub mod bandwidth;
 pub mod cache;
 pub mod dram;
 pub(crate) mod fabric;
+#[cfg(feature = "ramulator")]
 pub mod ramulator;
 use crate::address::PhysicalAddress;
 use crate::clock::Tick;
@@ -262,6 +263,7 @@ pub enum Target {
         latency: u64,
         bank_bytes: usize,
     },
+    #[cfg(feature = "ramulator")]
     Ramulator {
         size_bytes: usize,
         ticks_per_second: u64,
@@ -277,8 +279,9 @@ impl Target {
     pub(crate) const fn ram_size(self) -> Option<usize> {
         match self {
             Self::FixedRam { size_bytes, .. }
-            | Self::BankedRam { size_bytes, .. }
-            | Self::Ramulator { size_bytes, .. } => Some(size_bytes),
+            | Self::BankedRam { size_bytes, .. } => Some(size_bytes),
+            #[cfg(feature = "ramulator")]
+            Self::Ramulator { size_bytes, .. } => Some(size_bytes),
             Self::ExitMmio { .. } => None,
         }
     }
