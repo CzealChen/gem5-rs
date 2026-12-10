@@ -1,7 +1,89 @@
 import asyncio
 from io import BytesIO
 
-from tools.linux import configuration, read_prompt, validate, validate_serial
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from tools.linux import (
+    configuration,
+    read_prompt,
+    memory_backend,
+    record,
+    validate,
+    validate_memory,
+    validate_serial,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+BINARY = ROOT / "target/release/linux-boot"
+IMAGES = ROOT / "target/linux/reference"
+
+
+def run_cli(arguments: list[str], cwd: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "tools/linux.py"), *arguments],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise AssertionError(result.stdout + result.stderr)
+
+
+def test_cli_memory_selection_and_default_outputs() -> None:
+    with tempfile.TemporaryDirectory(prefix="gem5rs-p6-cli-") as directory:
+        cwd = Path(directory)
+        common = ["supervisor", "--binary", str(BINARY), "--images", str(IMAGES)]
+        run_cli(common, cwd)
+        fixed = cwd / "target/linux/system"
+        validate_memory(
+            "fixed", record(json.loads((fixed / "supervisor.json").read_text()))
+        )
+        assert record(json.loads((fixed / "supervisor.config.json").read_text()))[
+            "memory"
+        ] == {"kind": "fixed"}
+        run_cli([*common, "--memory", "native_dram"], cwd)
+        native = cwd / "target/linux/native-dram"
+        validate_memory(
+            "native_dram", record(json.loads((native / "supervisor.json").read_text()))
+        )
+        assert record(json.loads((native / "supervisor.config.json").read_text()))[
+            "memory"
+        ] == {"kind": "native_dram"}
+        explicit = cwd / "explicit"
+        run_cli([*common, "--memory", "native_dram", "--out", str(explicit)], cwd)
+        validate_memory(
+            "native_dram",
+            record(json.loads((explicit / "supervisor.json").read_text())),
+        )
+        assert (explicit / "supervisor.elf").is_file()
+
+
+def test_memory_selection_mismatch_is_rejected() -> None:
+    report: dict[str, object] = {
+        "configuration": {"instances": {"ram": {"kind": "fixed_ram"}}}
+    }
+    try:
+        validate_memory("native_dram", report)
+    except ValueError:
+        return
+    raise AssertionError("accepted a report from a different memory backend")
+
+
+def test_memory_choice_is_narrowed() -> None:
+    assert memory_backend("fixed") == "fixed"
+    assert memory_backend("native_dram") == "native_dram"
+    for value in ("native", None, 1):
+        try:
+            memory_backend(value)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted unknown memory backend {value!r}")
 
 
 def test_serial_shutdown_messages() -> None:
@@ -189,8 +271,23 @@ async def test_serial_timeout_keeps_output() -> None:
         raise AssertionError("accepted a serial stream without a prompt")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run Linux acceptance checks.")
+    parser.add_argument(
+        "--cli",
+        action="store_true",
+        help="also boot the real supervisor CLI on fixed and native DRAM",
+    )
+    args = parser.parse_args()
     test_serial_shutdown_messages()
     test_budget_and_false_serial_success_are_rejected()
+    test_memory_selection_mismatch_is_rejected()
+    test_memory_choice_is_narrowed()
     test_cold_boot_backend_gate()
     asyncio.run(test_serial_timeout_keeps_output())
+    if args.cli:
+        test_cli_memory_selection_and_default_outputs()
+
+
+if __name__ == "__main__":
+    main()

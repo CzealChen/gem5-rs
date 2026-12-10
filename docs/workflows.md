@@ -4,15 +4,18 @@
 
 | 用途 | 实现与输出 |
 | --- | --- |
-| Linux 自检关机 | [构建与镜像检查](../tools/run-linux.sh)、[运行与验收](../tools/linux.py)；串口、配置、完整报告和耗时摘要保存在输出目录 |
+| Linux 自检关机 | [构建与镜像检查](../tools/run-linux.sh)、[运行与验收](../tools/linux.py)；固定 RAM 输出到 `target/linux/system`，原生 DRAM 输出到 `target/linux/native-dram`，包含串口、配置、完整报告和耗时摘要 |
 | 性能 benchmark | [构建入口](../tools/run-benchmark.sh)、[测量入口及参数](../tools/benchmark.py)；记录 ELF、原生包摘要、实际配置、模拟时间与宿主时间 |
 | 客户程序构建或高级装配 | [AM 工具](../tools/am_benchmark.py)、[构建说明](../workloads/am/README.md) |
 
 Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial.log`。成功要求自检标记、正常退出、事务排空同时成立。失败时进程返回非零状态，不生成成功摘要。完整报告中的 `configuration` 是实际生效配置，不从当前源码推测历史运行配置。
 
+默认固定 RAM 的启动命令为 `devenv shell -- bash tools/run-linux.sh linux`；原生 DRAM 冷启动使用 `devenv shell -- bash tools/run-linux.sh linux --memory native_dram`。输出目录由 [tools/linux.py](../tools/linux.py) 的 `DEFAULT_OUT` 决定。
+
 开发检查按改动范围选择，不属于日常运行的隐含步骤：
 
 - [两个运行入口的真实环境验收](../tests/e2e/workflows.py)：`devenv shell -- python -m tests.e2e.workflows linux` 或 `benchmark`。
+- Linux 验收：[快速检查](../tests/e2e/linux_acceptance.py)始终运行 `devenv shell -- python -m tests.e2e.linux_acceptance`；真实 supervisor 集成（固定、原生默认与显式输出共 3 次启动）需显式 `devenv shell -- python -m tests.e2e.linux_acceptance --cli`，缺失二进制、镜像或工具链时直接失败。
 - [AM 与默认性能配置](../tools/check-am.sh)、[内存参数](../tools/check-memory-profiles.sh)、[内存资源与 gem5 对照](../tools/check-memory-resources.sh)、[流水线时序](../tools/check-pipeline-timing.sh)、[预测器](../tools/check-pipeline-prediction.sh)。
 - [特权核与翻译](../tools/check-privileged-core.sh)、[参考镜像](../tools/check-linux-reference.sh)、[交互终端](../tools/check-linux-terminal.sh)、[Spike 协议](../tools/check-spike.sh)。
 - Ramulator 机制检查使用 `devenv shell -- cargo test --locked --test ramulator_bridge --test async_target_protocol`；安装包及真实裸机对照由 [CI 检查入口](../tools/check-all.sh)调用。

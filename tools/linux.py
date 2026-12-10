@@ -8,15 +8,42 @@ import os
 import subprocess
 from pathlib import Path
 from time import perf_counter
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 
 ROOT = Path(os.environ.get("GEM5RS_REPO_ROOT", Path(__file__).resolve().parent.parent))
+
+MemoryBackend = Literal["fixed", "native_dram", "ramulator"]
+DEFAULT_OUT: dict[MemoryBackend, Path] = {
+    "ramulator": Path("target/linux/ramulator"),
+    "fixed": Path("target/linux/system"),
+    "native_dram": Path("target/linux/native-dram"),
+}
 
 
 def record(value: object) -> dict[str, object]:
     if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
         raise ValueError("expected a named report record")
     return dict(value)
+
+
+def memory_backend(value: object) -> MemoryBackend:
+    if value == "ramulator":
+        return "ramulator"
+    if value == "fixed":
+        return "fixed"
+    if value == "native_dram":
+        return "native_dram"
+    raise ValueError(f"unknown memory backend {value!r}")
+
+
+def validate_memory(memory: MemoryBackend, report: dict[str, object]) -> None:
+    expected = "fixed_ram" if memory == "fixed" else memory
+    instances = record(record(report["configuration"])["instances"])
+    actual = record(instances["ram"])["kind"]
+    if actual != expected:
+        raise ValueError(
+            f"requested {memory} memory but report configuration selected {actual!r}"
+        )
 
 
 def count(value: object) -> int:
@@ -63,7 +90,8 @@ def validate_serial(case: str, serial: str) -> None:
         raise ValueError(f"{case} missing serial marker {markers[0]!r}")
 
 
-def validate_platform(report: dict[str, object], ramulator: str | None) -> int | None:
+def validate_platform(report: dict[str, object], memory: MemoryBackend, ramulator: str | None) -> int | None:
+    validate_memory(memory, report)
     instances = record(record(report["configuration"])["instances"])
     cpu = record(instances["cpu"])
     if cpu["kind"] != "core" or cpu["five_stage"] is not True:
@@ -72,11 +100,9 @@ def validate_platform(report: dict[str, object], ramulator: str | None) -> int |
     if ticks_per_second != count(configuration("performance")["ticks_per_second"]):
         raise ValueError("invalid simulation timebase")
     ram = record(instances["ram"])
-    if ramulator is None:
-        if ram["kind"] != "fixed_ram":
-            raise ValueError("expected the fixed RAM backend")
+    if memory != "ramulator":
         return None
-    if not ramulator.isidentifier():
+    if ramulator is None or not ramulator.isidentifier():
         raise ValueError("invalid Ramulator preset")
     identity = configuration("ramulator/identity")
     preset = configuration(f"ramulator/{ramulator}")
@@ -102,7 +128,7 @@ def validate_platform(report: dict[str, object], ramulator: str | None) -> int |
 
 
 def validate(
-    case: str, report: dict[str, object], serial: str, ramulator: str | None = None
+    case: str, report: dict[str, object], serial: str, ramulator: str | None = None, *, memory: MemoryBackend = "fixed"
 ) -> None:
     if (
         report["stop_reason"] != "exit"
@@ -118,7 +144,7 @@ def validate(
         raise ValueError("outstanding transactions after shutdown")
     validate_serial(case, serial)
     boot = record(report["boot"])
-    cycle_ticks = validate_platform(report, ramulator)
+    cycle_ticks = validate_platform(report, "ramulator" if ramulator is not None else memory, ramulator)
     retired = record(boot["retired"])
     milestones = record(boot["milestones"])
     required = ["firmware", "payload"]
@@ -251,6 +277,7 @@ def run(
     case: str,
     ramulator: str | None = None,
     *,
+    memory: MemoryBackend = "fixed",
     live: bool = False,
     timeout: float = 1800,
 ) -> tuple[dict[str, object], float, dict[str, object]]:
@@ -262,10 +289,11 @@ def run(
         "events": 10_000_000_000,
         "ticks": 5 * count(profile["ticks_per_second"]),
         "instructions": 1_000_000_000,
+        "memory": {"kind": memory},
         "pipeline": record(profile["pipeline"]),
     }
     if ramulator is not None:
-        config["ramulator"] = ramulator
+        config["memory"] = {"kind": "ramulator", "preset": ramulator}
     supervisor = out / "supervisor.elf"
     if case == "supervisor":
         subprocess.run(
@@ -354,7 +382,7 @@ def run(
         serial_path.write_bytes(raw)
     elif serial_path.read_bytes() != raw:
         raise ValueError("live serial differs from the report")
-    validate(case, report, raw.decode(errors="replace"), ramulator)
+    validate(case, report, raw.decode(errors="replace"), ramulator, memory=memory)
     print(
         f"{case} passed in {elapsed:.2f} host s, {report['measurement_end']} ticks, {record(report['stats'])['committed']} retired",
         flush=True,
@@ -371,8 +399,10 @@ def main() -> None:
         "--binary", type=Path, default=Path("target/release/linux-boot")
     )
     parser.add_argument("--images", type=Path, default=Path("target/linux/reference"))
-    parser.add_argument("--out", type=Path, default=Path("target/linux/system"))
-    parser.add_argument("--ramulator", metavar="PRESET")
+    parser.add_argument("--out", type=Path)
+    backends = parser.add_mutually_exclusive_group()
+    backends.add_argument("--memory", choices=("fixed", "native_dram"), default="fixed")
+    backends.add_argument("--ramulator", metavar="PRESET")
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--timeout", type=float, default=1800)
     args = parser.parse_args()
@@ -380,7 +410,8 @@ def main() -> None:
         parser.error("--live requires the shell case")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
-    out: Path = args.out
+    memory = memory_backend("ramulator" if args.ramulator is not None else args.memory)
+    out: Path = DEFAULT_OUT[memory] if args.out is None else args.out
     out.mkdir(parents=True, exist_ok=True)
     summary = out / "summary.json"
     summary.unlink(missing_ok=True)
@@ -390,6 +421,7 @@ def main() -> None:
         out,
         args.case,
         args.ramulator,
+        memory=memory,
         live=args.live,
         timeout=args.timeout,
     )
@@ -406,6 +438,7 @@ def main() -> None:
                 "drain_complete": report["drain_complete"],
                 "outstanding": report["outstanding"],
                 "final_tick": report["final_tick"],
+                "memory": memory,
                 "host_seconds": seconds,
                 "host_scope": "process startup, image loading, simulation, serial and report output",
                 "measurement_end": report["measurement_end"],
