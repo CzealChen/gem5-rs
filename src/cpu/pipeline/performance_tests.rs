@@ -508,7 +508,7 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
         let mut system = System::new(vec![0, 1]).unwrap();
         system.add_source(1, 0, Contender).unwrap();
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: Target::FixedRam {
                     size_bytes: 128,
@@ -520,11 +520,11 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
             })
             .unwrap();
         system
-            .add_target(
-                256,
+            .mount(crate::memory::MemoryMount::device(
+                crate::address::PhysicalAddress(256),
                 8,
                 crate::memory::FixedTarget::new(&[1], RejectCompletion).unwrap(),
-            )
+            ))
             .unwrap();
         let program = [0x00213023u32, 0x13, 0];
         system
@@ -780,7 +780,7 @@ fn ram_access(range: std::ops::Range<u64>) -> std::sync::Arc<crate::memory::acce
         0,
         &network,
         &Default::default(),
-        &[(range.start, (range, target.access_policy()))]
+        &[(range.start, (range, target.kind().access_policy()))]
             .into_iter()
             .collect(),
     ))

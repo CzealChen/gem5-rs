@@ -20,7 +20,7 @@ fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
     }
     let mut machine = System::new(vec![0]).unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: Target::FixedRam {
                 bandwidth: None,
@@ -119,8 +119,8 @@ fn console_outputs_at_acceptance_once_per_retry_and_eot_does_not_exit() {
     let output = RefCell::new(Vec::new());
     let mut machine = System::new(vec![0]).unwrap();
     machine
-        .add_target(
-            0x1000,
+        .mount(MemoryMount::device(
+            gem5rs::address::PhysicalAddress(0x1000),
             4096,
             gem5rs::memory::FixedTarget::new(
                 &[1],
@@ -130,7 +130,7 @@ fn console_outputs_at_acceptance_once_per_retry_and_eot_does_not_exit() {
                 },
             )
             .unwrap(),
-        )
+        ))
         .unwrap();
     machine.add_source(0, 0, Writes).unwrap();
     let result = machine
@@ -194,7 +194,7 @@ fn speculative_and_faulting_paths_never_reach_console() {
         );
         let mut machine = System::new(vec![0]).unwrap();
         machine
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: Target::FixedRam {
                     bandwidth: None,
@@ -206,8 +206,8 @@ fn speculative_and_faulting_paths_never_reach_console() {
             })
             .unwrap();
         machine
-            .add_target(
-                4096,
+            .mount(MemoryMount::device(
+                gem5rs::address::PhysicalAddress(4096),
                 4096,
                 gem5rs::memory::FixedTarget::new(
                     &[1],
@@ -217,7 +217,7 @@ fn speculative_and_faulting_paths_never_reach_console() {
                     },
                 )
                 .unwrap(),
-            )
+            ))
             .unwrap();
         // Skip (or fault before) lui a1,1; sb zero,0(a1).
         let words = [

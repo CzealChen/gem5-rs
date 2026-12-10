@@ -230,6 +230,17 @@ pub(super) enum MountTarget {
     },
 }
 
+impl MountTarget {
+    pub(super) fn kind(&self) -> memory::MemoryKind {
+        match self {
+            Self::Memory(route) => route.target.kind(),
+            Self::Dma { .. } | Self::PlatformDevice { .. } | Self::Timer { .. } | Self::Console { .. } => {
+                memory::MemoryKind::Device
+            }
+        }
+    }
+}
+
 fn default_stack() -> u64 {
     16
 }
@@ -667,10 +678,8 @@ impl Graph {
                 }
             }
             let mount = &routes[mounted[&downstream]];
-            if !matches!(
-                mount.target,
-                MountTarget::Memory(memory::Route { target, .. }) if target.ram_size().is_some()
-            ) || mount.range.start > range.start
+            if mount.target.kind() != memory::MemoryKind::Ram
+                || mount.range.start > range.start
                 || mount.range.end < range.end
                 || !mount.range.start.is_multiple_of(cfg.line_bytes as u64)
             {
@@ -714,11 +723,10 @@ impl Graph {
         let target_access = routes
             .iter()
             .map(|mount| {
-                let policy = match mount.target {
-                    MountTarget::Memory(route) => route.target.access_policy(),
-                    _ => memory::access::AccessPolicy::default(),
-                };
-                (mount.range.start, (mount.range.clone(), policy))
+                (
+                    mount.range.start,
+                    (mount.range.clone(), mount.target.kind().access_policy()),
+                )
             })
             .collect();
         let mut has_core = false;
@@ -806,8 +814,7 @@ impl Graph {
                             mount.range.start <= range.start && range.end <= mount.range.end
                         });
                         if !route.is_some_and(|mount| {
-                            matches!(mount.target, MountTarget::Memory(memory::Route { target, .. })
-                                if target.ram_size().is_some())
+                            mount.target.kind() == memory::MemoryKind::Ram
                                 && mount.range.start.is_multiple_of(8)
                         }) {
                             return Err(ConfigError::from(format!("{label}: DMA shared window must fit a single RAM route aligned to 8 bytes")));
@@ -1400,10 +1407,8 @@ fn image(
     let ram = routes
         .iter()
         .find(|mount| {
-            matches!(
-                mount.target,
-                MountTarget::Memory(memory::Route { target, .. }) if target.ram_size().is_some()
-            ) && mount.range.start <= bottom
+            mount.target.kind() == memory::MemoryKind::Ram
+                && mount.range.start <= bottom
                 && sp <= mount.range.end
         })
         .ok_or("stack_pointer must have stack space in connected RAM")?;

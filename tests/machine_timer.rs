@@ -47,7 +47,7 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
         0x3020_0073,
     ]);
     let mut bus = System::new(vec![0]).unwrap();
-    bus.add_route(Route {
+    bus.mount(Route {
         base: 0,
         target: Target::FixedRam {
             bandwidth: None,
@@ -58,7 +58,7 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
         },
     })
     .unwrap();
-    bus.add_route(Route {
+    bus.mount(Route {
         base: 8192,
         target: Target::FixedRam {
             bandwidth: None,
@@ -69,8 +69,8 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
         },
     })
     .unwrap();
-    bus.add_target(
-        4096,
+    bus.mount(MemoryMount::device(
+        gem5rs::address::PhysicalAddress(4096),
         16,
         gem5rs::memory::FixedTarget::new(
             &[1],
@@ -80,7 +80,7 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
             },
         )
         .unwrap(),
-    )
+    ))
     .unwrap();
     bus.load_ram(
         0,

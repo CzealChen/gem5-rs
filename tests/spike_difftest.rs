@@ -568,7 +568,7 @@ fn machine_run(
         cpu = cpu.with_sv39(Default::default());
     }
     let mut bus = memory::System::new(vec![0]).unwrap();
-    bus.add_route(memory::Route {
+    bus.mount(memory::Route {
         base: BASE,
         target: memory::Target::FixedRam {
             bandwidth: None,
@@ -582,8 +582,8 @@ fn machine_run(
     if timer {
         let line = Rc::new(RefCell::new(clock::Timer::new(NonZeroU64::new(1).unwrap())));
         cpu = cpu.with_timer(line.clone());
-        bus.add_target(
-            4096,
+        bus.mount(memory::MemoryMount::device(
+            gem5rs::address::PhysicalAddress(4096),
             16,
             memory::FixedTarget::new(
                 &[1],
@@ -593,7 +593,7 @@ fn machine_run(
                 },
             )
             .unwrap(),
-        )
+        ))
         .unwrap();
     }
     bus.load_ram(BASE, &image.segments[0].data).unwrap();

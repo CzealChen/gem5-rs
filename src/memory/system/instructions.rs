@@ -239,7 +239,11 @@ mod tests {
             }
             system.add_cache(1, "data".into(), cfg, 1).unwrap();
             system
-                .add_target(0, 8, FixedTarget::new(&[1], FailingRam).unwrap())
+                .mount(crate::memory::MemoryMount::device(
+                    crate::address::PhysicalAddress(0),
+                    8,
+                    FixedTarget::new(&[1], FailingRam).unwrap(),
+                ))
                 .unwrap();
             system.add_source(0, 0, Writer).unwrap();
             let result = system

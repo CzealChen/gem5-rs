@@ -1,10 +1,11 @@
 use super::*;
 use crate::{
+    address::PhysicalAddress,
     clock::Tick,
     cpu::{ArchState, BlockingCore, CoreModel, FiveStageCore},
     memory::{
-        FixedTarget, Route, RunLimits, Source, SourceAction, SourceEvent, StopReason, System,
-        Target,
+        FixedTarget, MemoryMount, Route, RunLimits, Source, SourceAction, SourceEvent, StopReason,
+        System, Target,
     },
 };
 
@@ -74,7 +75,7 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
             let mut bus = System::new(vec![0, 1]).unwrap();
             bus.set_request_window(0, std::num::NonZeroUsize::new(2).unwrap())
                 .unwrap();
-            bus.add_route(Route {
+            bus.mount(Route {
                 base: 0,
                 target: Target::FixedRam {
                     size_bytes: 4096,
@@ -85,7 +86,7 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
                 },
             })
             .unwrap();
-            bus.add_route(Route {
+            bus.mount(Route {
                 base: 0x2000,
                 target: Target::ExitMmio {
                     width: 8,
@@ -93,15 +94,15 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
                 },
             })
             .unwrap();
-            bus.add_target(
-                0x10000,
+            bus.mount(MemoryMount::device(
+                PhysicalAddress(0x10000),
                 65536,
                 FixedTarget::new(
                     &[1],
                     platform.target(Kind::Clint, NonZeroU64::MIN, &console),
                 )
                 .unwrap(),
-            )
+            ))
             .unwrap();
             let words = [
                 0x08800193_u32,

@@ -17,19 +17,19 @@ fn atomic(at: u64, id: u64, address: u64, kind: AtomicKind, operand: u64) -> Sou
 fn run(first: Vec<SourceAction>, second: Vec<SourceAction>) -> RunResult {
     let mut system = System::new(vec![0, 1]).unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(32, 2, 2),
         })
         .unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 32,
             target: fixed(32, 2, 2),
         })
         .unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 128,
             target: Target::ExitMmio {
                 width: 8,

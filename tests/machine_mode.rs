@@ -20,7 +20,7 @@ fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
             .unwrap(),
         );
     let mut bus = System::new(vec![0]).unwrap();
-    bus.add_route(Route {
+    bus.mount(Route {
         base: 0,
         target: Target::FixedRam {
             bandwidth: None,

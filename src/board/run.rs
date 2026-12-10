@@ -1,6 +1,7 @@
 use super::graph::{Core, MountTarget, Plan, Scheduled, Source};
 use super::{EncodeSnafu, EngineSnafu, RunError};
 use crate::{
+    address::PhysicalAddress,
     cpu::{BlockingCore, CoreModel, CoreReport},
     memory,
 };
@@ -264,11 +265,11 @@ pub(super) fn run(
                 ),
             )
             .and_then(|target| {
-                machine.add_target(
-                    mount.range.start,
+                machine.mount(memory::MemoryMount::device(
+                    PhysicalAddress(mount.range.start),
                     (mount.range.end - mount.range.start) as usize,
                     target,
-                )
+                ))
             }),
             MountTarget::Timer { base, latency, .. } => memory::FixedTarget::new(
                 &[1],
@@ -277,17 +278,21 @@ pub(super) fn run(
                     latency,
                 },
             )
-            .and_then(|target| machine.add_target(base, 16, target)),
-            MountTarget::Memory(route) => machine.add_route(route),
+            .and_then(|target| {
+                machine.mount(memory::MemoryMount::device(
+                    PhysicalAddress(base),
+                    16,
+                    target,
+                ))
+            }),
+            MountTarget::Memory(route) => machine.mount(route),
             MountTarget::Dma { source, latency } => {
                 memory::FixedTarget::new(&[1], dmas[&source].mmio(source, latency)).and_then(
-                    |target| {
-                        machine.add_target(
-                            mount.range.start,
-                            crate::devices::dma::Register::SPAN,
-                            target,
-                        )
-                    },
+                    |target| machine.mount(memory::MemoryMount::device(
+                        PhysicalAddress(mount.range.start),
+                        crate::devices::dma::Register::SPAN,
+                        target,
+                    )),
                 )
             }
             MountTarget::Console {
@@ -301,7 +306,13 @@ pub(super) fn run(
                     output: &console,
                 },
             )
-            .and_then(|target| machine.add_target(base, size, target)),
+            .and_then(|target| {
+                machine.mount(memory::MemoryMount::device(
+                    PhysicalAddress(base),
+                    size,
+                    target,
+                ))
+            }),
         };
         mounted.map_err(Into::into).with_context(|_| EngineSnafu {
             location: mount.label.clone(),

@@ -22,7 +22,7 @@ Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial
 - Ramulator：[Nix 打包与安装验收](../vendor/ramulator/default.nix)由 [devenv](../devenv.nix)引入；[隔离消费者验证](../vendor/ramulator/tests/default.nix)使用 `devenv build outputs.ramulator-consumer-test`；[真实库 FFI 验证](../tests/ramulator_bridge.rs)使用 `devenv shell -- cargo test --locked --test ramulator_bridge`。
 - Ramulator：[Cargo feature](../Cargo.toml)、[Nix 打包与安装验收](../vendor/ramulator/default.nix)及 [devenv 集成](../devenv.nix)；[隔离消费者验证](../vendor/ramulator/tests/default.nix)使用 `devenv build outputs.ramulator-consumer-test`；[真实库 FFI 验证](../tests/ramulator_bridge.rs)使用 `devenv shell -- cargo test --locked --test ramulator_bridge`；无 FFI 构建使用 `devenv shell -- cargo check --locked --no-default-features --lib`。
 - 内存目标：[异步协议与生命周期验收](../tests/async_target_protocol.rs)、[RAM 事务验收](../tests/memory_transactions.rs)与[原子访问验收](../tests/memory_transactions/atomic.rs)。
-- 原生 DRAM：[配置与地址映射验收](../tests/native_dram.rs)、[命令时序验收](../src/memory/dram/timing/tests.rs)与[控制器验收](../src/memory/dram/controller/tests.rs)。
+- 原生 DRAM：[配置与地址映射验收](../tests/native_dram.rs)、[System 原生挂载验收](../tests/native_dram_system.rs)、[命令时序验收](../src/memory/dram/timing/tests.rs)与[控制器验收](../src/memory/dram/controller/tests.rs)。
 - gem5 内存参考：[差分范围与运行证据](native_dram_plan.md#d4-参考差分ssh-lizhirui)、[冷读](../tools/reference/check_single_read.py)、[刷新](../tools/reference/check_refresh.py)与[单写](../tools/reference/check_write.py)探针。
 - [完整 CI 检查](../tools/check-all.sh)及 [CI 编排](../.github/workflows/check.yml)。
 

@@ -20,7 +20,7 @@ struct Mounted<'a> {
     name: String,
     stats: TargetStats,
     end: u64,
-    atomic_memory: bool,
+    kind: MemoryKind,
     target: Box<dyn MemoryTarget + 'a>,
     pending: Vec<usize>,
     next_port: usize,
@@ -547,88 +547,94 @@ impl<'a> System<'a> {
         Ok(())
     }
 
-    pub fn add_route(&mut self, Route { base, target }: Route) -> Result<(), String> {
-        #[cfg(feature = "ramulator")]
-        if let Target::Ramulator {
-            size_bytes,
-            ticks_per_second,
-            preset,
-        } = target
-        {
-            let end = self.route_end(base, size_bytes)?;
-            let target = ramulator::RamulatorTarget::new(
-                preset,
-                ticks_per_second,
+    pub fn mount(&mut self, mount: impl Into<MemoryMount<'a>>) -> Result<(), String> {
+        let mount = mount.into();
+        let kind = mount.kind();
+        match mount {
+            MemoryMount::Configured(Route { base, target }) => {
+                let bandwidth = match target {
+                    Target::FixedRam { bandwidth, .. } => bandwidth,
+                    _ => None,
+                };
+                let (size, latency, capacities, bank_bytes, issue_interval) = match target {
+                    #[cfg(feature = "ramulator")]
+                    Target::Ramulator { size_bytes, ticks_per_second, preset } => {
+                        let end = self.route_end(base, size_bytes)?;
+                        let target = ramulator::RamulatorTarget::new(preset, ticks_per_second, size_bytes, self.storage.clone())?;
+                        return self.install(base, end, kind, Box::new(target));
+                    }
+                    Target::FixedRam {
+                        size_bytes,
+                        latency,
+                        capacity,
+                        issue_interval,
+                        ..
+                    } if capacity > 0 => {
+                        (size_bytes, latency, vec![capacity], None, issue_interval.0)
+                    }
+                    Target::BankedRam {
+                        size_bytes,
+                        latency,
+                        bank_bytes,
+                    } if bank_bytes > 0 && bank_bytes < size_bytes => {
+                        (size_bytes, latency, vec![1, 1], Some(bank_bytes), 0)
+                    }
+                    Target::ExitMmio { width, latency } if matches!(width, 1 | 2 | 4 | 8) => {
+                        (width, latency, vec![1], None, 0)
+                    }
+                    _ => return Err(format!("invalid target configuration at {base:#x}")),
+                };
+                let Some(latency) = NonZeroU64::new(latency).filter(|_| size > 0) else {
+                    return Err(format!(
+                        "target at {base:#x} needs positive size and latency"
+                    ));
+                };
+                if matches!(target, Target::ExitMmio { .. }) && !base.is_multiple_of(size as u64) {
+                    return Err(format!(
+                        "exit register at {base:#x} needs {size}-byte alignment"
+                    ));
+                }
+                let end = self.route_end(base, size)?;
+                let target: Box<dyn MemoryTarget + 'a> = match target {
+                    #[cfg(feature = "ramulator")]
+                    Target::Ramulator { .. } => unreachable!(),
+                    Target::ExitMmio { .. } => Box::new(FixedTarget::new(
+                        &capacities,
+                        ExitRegister {
+                            width: size,
+                            latency,
+                        },
+                    )?),
+                    Target::FixedRam { .. } | Target::BankedRam { .. } => {
+                        let store = RamStore::new(size, self.storage.clone())?;
+                        Box::new(
+                            RamTarget::new(&capacities, store, bank_bytes, latency)?
+                                .with_pacing(Tick(issue_interval), bandwidth)?,
+                        )
+                    }
+                };
+                self.install(base, end, kind, target)
+            }
+            MemoryMount::NativeDram { config, settings } => {
+                let snapshot = config.snapshot();
+                let base = snapshot.aperture_start.0;
+                let span = snapshot.aperture_end.0 - base;
+                let size = usize::try_from(span)
+                    .map_err(|_| format!("DRAM aperture of {span} bytes is too large"))?;
+                let end = self.route_end(base, size)?;
+                let target =
+                    RamTarget::native(config, settings, self.queue.now(), self.storage.clone())?;
+                self.install(base, end, kind, Box::new(target))
+            }
+            MemoryMount::Device {
+                base,
                 size_bytes,
-                self.storage.clone(),
-            )?;
-            return self.mount(base, end, Box::new(target), true);
+                target,
+            } => {
+                let end = self.route_end(base.0, size_bytes)?;
+                self.install(base.0, end, kind, target)
+            }
         }
-        let bandwidth = match target {
-            Target::FixedRam { bandwidth, .. } => bandwidth,
-            _ => None,
-        };
-        let (size, latency, capacities, bank_bytes, issue_interval) = match target {
-            Target::FixedRam {
-                size_bytes,
-                latency,
-                capacity,
-                issue_interval,
-                ..
-            } if capacity > 0 => (size_bytes, latency, vec![capacity], None, issue_interval.0),
-            Target::BankedRam {
-                size_bytes,
-                latency,
-                bank_bytes,
-            } if bank_bytes > 0 && bank_bytes < size_bytes => {
-                (size_bytes, latency, vec![1, 1], Some(bank_bytes), 0)
-            }
-            Target::ExitMmio { width, latency } if matches!(width, 1 | 2 | 4 | 8) => {
-                (width, latency, vec![1], None, 0)
-            }
-            _ => return Err(format!("invalid target configuration at {base:#x}")),
-        };
-        let Some(latency) = NonZeroU64::new(latency).filter(|_| size > 0) else {
-            return Err(format!(
-                "target at {base:#x} needs positive size and latency"
-            ));
-        };
-        if matches!(target, Target::ExitMmio { .. }) && !base.is_multiple_of(size as u64) {
-            return Err(format!(
-                "exit register at {base:#x} needs {size}-byte alignment"
-            ));
-        }
-        let end = self.route_end(base, size)?;
-        let atomic_memory = target.ram_size().is_some();
-        let target: Box<dyn MemoryTarget + 'a> = match target {
-            Target::ExitMmio { .. } => Box::new(FixedTarget::new(
-                &capacities,
-                ExitRegister {
-                    width: size,
-                    latency,
-                },
-            )?),
-            #[cfg(feature = "ramulator")]
-            Target::Ramulator { .. } => unreachable!(),
-            Target::FixedRam { .. } | Target::BankedRam { .. } => {
-                let store = RamStore::new(size, self.storage.clone())?;
-                Box::new(
-                    RamTarget::new(&capacities, store, bank_bytes, latency)?
-                        .with_pacing(Tick(issue_interval), bandwidth)?,
-                )
-            }
-        };
-        self.mount(base, end, target, atomic_memory)
-    }
-
-    pub fn add_target(
-        &mut self,
-        base: u64,
-        size_bytes: usize,
-        target: impl MemoryTarget + 'a,
-    ) -> Result<(), String> {
-        let end = self.route_end(base, size_bytes)?;
-        self.mount(base, end, Box::new(target), false)
     }
 
     fn route_end(&self, base: u64, size: usize) -> Result<u64, String> {
@@ -644,18 +650,18 @@ impl<'a> System<'a> {
         Ok(end)
     }
 
-    fn mount(
+    fn install(
         &mut self,
         base: u64,
         end: u64,
+        kind: MemoryKind,
         target: Box<dyn MemoryTarget + 'a>,
-        atomic_memory: bool,
     ) -> Result<(), String> {
         let mut mounted = Mounted {
             name: format!("{base:#x}"),
             stats: TargetStats::default(),
             end,
-            atomic_memory,
+            kind,
             target,
             pending: Vec::new(),
             next_port: 0,
@@ -1081,7 +1087,7 @@ impl<'a> System<'a> {
         if matches!(
             request.operation,
             Operation::Atomic { .. } | Operation::CompareExchange { .. } | Operation::PageTableRead
-        ) && !route.atomic_memory
+        ) && !route.kind.supports_atomics()
         {
             return Err(Fault::InvalidMmioAccess);
         }
@@ -1687,7 +1693,7 @@ mod tests {
             .insert(1, Receiver::Router(fabric::Ingress { hop: 0, rank: 0 }));
         let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: Target::FixedRam {
                     bandwidth: None,

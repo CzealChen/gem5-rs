@@ -1,4 +1,5 @@
-use super::{Fault, SourceId, Target, cache, fabric::Network, fabric::Receiver};
+use super::mount::MemoryKind;
+use super::{Fault, SourceId, cache, fabric::Network, fabric::Receiver};
 use crate::address::PhysicalAddress;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -52,15 +53,14 @@ pub(crate) struct AccessPolicy {
     pub write: WritePolicy,
 }
 
-impl Target {
+impl MemoryKind {
     pub(crate) fn access_policy(self) -> AccessPolicy {
-        if self.ram_size().is_some() {
-            AccessPolicy {
+        match self {
+            Self::Ram => AccessPolicy {
                 read: ReadPolicy::Forward,
                 write: WritePolicy::Buffered,
-            }
-        } else {
-            AccessPolicy::default()
+            },
+            Self::Device => AccessPolicy::default(),
         }
     }
 }

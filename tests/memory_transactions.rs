@@ -1,7 +1,7 @@
 use gem5rs::clock::Tick;
 use gem5rs::memory::{
-    Fault, FixedDevice, FixedTarget, Operation, Request, ResponseResult, Route, RunLimits,
-    RunResult, Source, SourceAction, SourceEvent, SourceId, StopReason, System, Target,
+    Fault, FixedDevice, FixedTarget, MemoryMount, Operation, Request, ResponseResult, Route,
+    RunLimits, RunResult, Source, SourceAction, SourceEvent, SourceId, StopReason, System, Target,
     TargetCompletion, Transaction,
 };
 use std::num::NonZeroU64;
@@ -150,11 +150,11 @@ fn untraced_delivery_transfers_the_targets_owned_response_buffer() {
         };
         let mut system = System::new(vec![0]).unwrap().with_trace(trace);
         system
-            .add_target(
-                0,
+            .mount(MemoryMount::device(
+                gem5rs::address::PhysicalAddress(0),
                 data.len(),
                 FixedTarget::new(&[1], BufferedTarget(Some(data))).unwrap(),
-            )
+            ))
             .unwrap();
         system.add_source(0, 0, &mut source).unwrap();
         let run = system.run(LIMITS).unwrap();
@@ -227,11 +227,15 @@ fn external_ram_replacement_preserves_data_and_uses_its_own_service_times() {
         let mut machine = System::new(vec![0, 1]).unwrap();
         if external {
             machine
-                .add_target(32, 2, FixedTarget::new(&[1], ExternalRam([0; 2])).unwrap())
+                .mount(MemoryMount::device(
+                    gem5rs::address::PhysicalAddress(32),
+                    2,
+                    FixedTarget::new(&[1], ExternalRam([0; 2])).unwrap(),
+                ))
                 .unwrap();
         } else {
             machine
-                .add_route(Route {
+                .mount(Route {
                     base: 32,
                     target: fixed(2, 10, 1),
                 })
@@ -277,7 +281,7 @@ fn two_sources_contend_at_zero_in_explicit_port_order() {
         };
         let mut machine = System::new(vec![40, 3]).unwrap();
         machine
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: fixed(16, 10, 1),
             })
@@ -323,7 +327,7 @@ fn retry_can_lose_again_and_round_robin_rotates_between_ports() {
     };
     let mut machine = System::new(vec![0, 1]).unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(16, 10, 1),
         })
@@ -360,7 +364,7 @@ fn reads_sample_at_acceptance_after_an_earlier_accepted_write() {
     };
     let mut machine = System::new(vec![0]).unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(16, 10, 3),
         })
@@ -405,7 +409,7 @@ fn two_banks_keep_data_and_overlap_different_banks_only() {
             ..Probe::default()
         };
         let mut machine = System::new(vec![0, 1]).unwrap();
-        machine.add_route(Route { base: 32, target }).unwrap();
+        machine.mount(Route { base: 32, target }).unwrap();
         machine.load_ram(32, b"A").unwrap();
         machine.load_ram(40, b"B").unwrap();
         machine.load_ram(48, b"C").unwrap();
@@ -453,13 +457,13 @@ fn invalid_accesses_return_faults_and_keep_both_routes_intact() {
     };
     let mut machine = System::new(vec![0]).unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 4,
             target: fixed(2, 3, 1),
         })
         .unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(4, 3, 1),
         })
@@ -512,13 +516,13 @@ fn response_drives_exit_write_and_ack_drives_commit() {
     let mut core = Core::default();
     let mut machine = System::new(vec![0]).unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(8, 3, 1),
         })
         .unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 16,
             target: Target::ExitMmio {
                 width: 2,
@@ -556,7 +560,7 @@ fn exit_latches_once_and_accepted_transactions_still_get_responses() {
     let mut machine = System::new(vec![0]).unwrap();
     for (base, latency) in [(16, 3), (32, 4)] {
         machine
-            .add_route(Route {
+            .mount(Route {
                 base,
                 target: Target::ExitMmio { width: 2, latency },
             })
@@ -585,7 +589,7 @@ fn tick_budget_preserves_partial_transaction_timing() {
     };
     let mut machine = System::new(vec![0]).unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(16, 10, 1),
         })
@@ -642,7 +646,7 @@ fn request_window_rejects_unbounded_source_bursts() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(16, 10, 1),
         })
@@ -675,7 +679,7 @@ fn withdrawn_waiter_cannot_receive_a_late_retry_after_id_reuse() {
     };
     let mut system = System::new(vec![0, 1]).unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(16, 10, 1),
         })
@@ -731,7 +735,7 @@ fn withdrawn_future_arrival_cannot_become_the_reused_request() {
     for trace in [false, true] {
         let mut system = System::new(vec![0]).unwrap().with_trace(trace);
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: fixed(8, 10, 1),
             })
@@ -776,7 +780,7 @@ fn split_output_inherits_the_declared_request_window() {
     system.add_source(0, 0, Split).unwrap();
     system.bind_output(0, 1, 1).unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: fixed(8, 10, 1),
         })
@@ -807,7 +811,7 @@ fn dependent_ram_reads_follow_response_data_and_service_latency() {
     }
     let mut machine = System::new(vec![0]).unwrap();
     machine
-        .add_route(Route {
+        .mount(Route {
             base: 0,
             target: Target::FixedRam {
                 bandwidth: None,

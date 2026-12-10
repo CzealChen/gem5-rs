@@ -1,9 +1,9 @@
 use gem5rs::address::PhysicalAddress;
 use gem5rs::clock::Tick;
 use gem5rs::memory::{
-    MemoryTarget, Operation, PrivateComponent, Request, ResponseResult, RunLimits, Source,
-    SourceAction, SourceEvent, SourceId, StopReason, System, TargetCompletion, TargetContext,
-    TargetRequestId, TargetSend,
+    MemoryMount, MemoryTarget, Operation, PrivateComponent, Request, ResponseResult, RunLimits,
+    Source, SourceAction, SourceEvent, SourceId, StopReason, System, TargetCompletion,
+    TargetContext, TargetRequestId, TargetSend,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
@@ -193,7 +193,9 @@ fn out_of_order_async_target_matches_completions_by_stable_target_request_id() {
         retry_armed: false,
     };
     let mut system = System::new(vec![0]).unwrap();
-    system.add_target(0, 16, target).unwrap();
+    system
+        .mount(MemoryMount::device(PhysicalAddress(0), 16, target))
+        .unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let run = system.run(LIMITS).unwrap();
 
@@ -271,7 +273,11 @@ fn synchronous_completion_in_try_send_is_deferred_to_event_kernel_without_reentr
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_target(0, 16, SyncWriteTarget { in_try_send })
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
+            16,
+            SyncWriteTarget { in_try_send },
+        ))
         .unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let run = system.run(LIMITS).unwrap();
@@ -323,7 +329,11 @@ fn duplicate_and_unknown_target_completions_fail_protocol_validation() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_target(0, 16, DuplicateTarget { pending: None })
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
+            16,
+            DuplicateTarget { pending: None },
+        ))
         .unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let err = system.run(LIMITS).unwrap_err();
@@ -373,7 +383,11 @@ fn duplicate_and_unknown_target_completions_fail_protocol_validation() {
     };
     let mut system2 = System::new(vec![0]).unwrap();
     system2
-        .add_target(0, 16, UnknownIdTarget { pending: None })
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
+            16,
+            UnknownIdTarget { pending: None },
+        ))
         .unwrap();
     system2.add_source(0, 0, &mut source2).unwrap();
     let err2 = system2.run(LIMITS).unwrap_err();
@@ -437,15 +451,15 @@ fn periodic_refresh_wake_advances_while_active_but_does_not_prevent_idle_or_drai
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             16,
             RefreshingTarget {
                 period: 4,
                 refreshes: refreshes.clone(),
                 pending: Vec::new(),
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let run = system.run(LIMITS).unwrap();
@@ -543,15 +557,15 @@ fn same_tick_ordering_and_fair_retry_prevent_starvation_under_contention() {
     };
     let mut system = System::new(vec![0, 1]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             16,
             ContendedAsyncTarget {
                 in_flight: None,
                 retry_armed: false,
                 accepted_sources: accepted.clone(),
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut a).unwrap();
     system.add_source(1, 0, &mut b).unwrap();
@@ -639,8 +653,8 @@ fn generic_source_and_blocking_cpu_contend_on_shared_async_ram_target() {
 
     let mut system = System::new(vec![0, 1]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             256,
             SharedAsyncRam {
                 bytes: vec![0; 256],
@@ -648,10 +662,10 @@ fn generic_source_and_blocking_cpu_contend_on_shared_async_ram_target() {
                 retry_armed: false,
                 accepted_sources: accepted.clone(),
             },
-        )
+        ))
         .unwrap();
     system
-        .add_route(gem5rs::memory::Route {
+        .mount(gem5rs::memory::Route {
             base: 512,
             target: gem5rs::memory::Target::ExitMmio {
                 width: 8,
@@ -747,15 +761,15 @@ fn startup_wake_runs_periodic_maintenance_before_first_request_without_keeping_s
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             16,
             MaintainingTarget {
                 maintenance: maintenance.clone(),
                 first_send_maintenance: first_send_maintenance.clone(),
                 pending: None,
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let run = system.run(LIMITS).unwrap();
@@ -825,12 +839,16 @@ fn failed_startup_mount_is_transactionally_invisible_to_later_runs() {
         let mut system = System::new(vec![0]).unwrap();
         if let Some((failure, expected)) = failure {
             let err = system
-                .add_target(0, 16, FailingStartupTarget { failure })
+                .mount(MemoryMount::device(
+                    PhysicalAddress(0),
+                    16,
+                    FailingStartupTarget { failure },
+                ))
                 .unwrap_err();
             assert!(err.contains(expected), "unexpected startup error: {err}");
         }
         system
-            .add_route(gem5rs::memory::Route {
+            .mount(gem5rs::memory::Route {
                 base: 0,
                 target: gem5rs::memory::Target::FixedRam {
                     bandwidth: None,
@@ -992,8 +1010,8 @@ fn natural_drain_finishes_background_write_after_early_ack_without_second_respon
         };
         let mut system = System::new(vec![0]).unwrap();
         system
-            .add_target(
-                0,
+            .mount(MemoryMount::device(
+                PhysicalAddress(0),
                 16,
                 DrainingWriteTarget {
                     begin_drains: begin_drains.clone(),
@@ -1002,7 +1020,7 @@ fn natural_drain_finishes_background_write_after_early_ack_without_second_respon
                     pending_writes: 0,
                     drain_done_at: None,
                 },
-            )
+            ))
             .unwrap();
         system.add_source(0, 0, &mut source).unwrap();
         let run = system.run(LIMITS).unwrap();
@@ -1108,8 +1126,8 @@ fn explicit_source_stop_waits_for_begin_drain_physical_completion() {
     };
     let mut system = System::new(vec![0, 1]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             16,
             TerminalDrainTarget {
                 begin_drains: begin_drains.clone(),
@@ -1118,7 +1136,7 @@ fn explicit_source_stop_waits_for_begin_drain_physical_completion() {
                 drain_done_at: None,
                 physical_pending: false,
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut writer).unwrap();
     system.add_source(1, 2, &mut stopper).unwrap();
@@ -1214,8 +1232,8 @@ fn begin_drain_immediate_wake_runs_same_tick_without_second_response() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             16,
             ImmediatePollTarget {
                 begin_drains: begin_drains.clone(),
@@ -1225,7 +1243,7 @@ fn begin_drain_immediate_wake_runs_same_tick_without_second_response() {
                 drain_started_at: None,
                 drained: false,
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut writer).unwrap();
     let run = system.run(LIMITS).unwrap();
@@ -1248,7 +1266,7 @@ fn staggered_arrivals_during_fixed_target_pacing_do_not_incur_spurious_rejection
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_route(gem5rs::memory::Route {
+        .mount(gem5rs::memory::Route {
             base: 0,
             target: gem5rs::memory::Target::FixedRam {
                 bandwidth: None,
@@ -1300,10 +1318,10 @@ fn ramulator_ram(size_bytes: usize) -> gem5rs::memory::Route {
 fn ramulator_rejects_a_route_larger_than_the_dram_geometry() {
     let mut system = System::new(vec![0]).unwrap();
     let error = system
-        .add_route(ramulator_ram(8 * 1024 * 1024 * 1024 + 1))
+        .mount(ramulator_ram(8 * 1024 * 1024 * 1024 + 1))
         .unwrap_err();
     assert!(error.contains("exceeds Ramulator capacity"));
-    system.add_route(ramulator_ram(4096)).unwrap();
+    system.mount(ramulator_ram(4096)).unwrap();
 }
 
 #[test]
@@ -1317,7 +1335,7 @@ fn ramulator_aggregates_cross_burst_requests_and_preserves_acceptance_order() {
         ..ScriptSource::default()
     };
     let mut system = System::new(vec![0, 1]).unwrap();
-    system.add_route(ramulator_ram(4096)).unwrap();
+    system.mount(ramulator_ram(4096)).unwrap();
     system.add_source(0, 0, &mut writer).unwrap();
     system.add_source(1, 0, &mut reader).unwrap();
     let result = system.run(DRAM_LIMITS).unwrap();
@@ -1349,7 +1367,7 @@ fn ramulator_retries_saturated_controller_and_drains_all_accepted_requests() {
         ..ScriptSource::default()
     };
     let mut system = System::new(vec![0]).unwrap();
-    system.add_route(ramulator_ram(16 * 1024)).unwrap();
+    system.mount(ramulator_ram(16 * 1024)).unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let result = system.run(DRAM_LIMITS).unwrap();
 
@@ -1379,7 +1397,7 @@ fn ramulator_retries_a_partially_accepted_write_without_replaying_the_parent() {
         ..ScriptSource::default()
     };
     let mut system = System::new(vec![0]).unwrap();
-    system.add_route(ramulator_ram(4096)).unwrap();
+    system.mount(ramulator_ram(4096)).unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let run = system.run(DRAM_LIMITS).unwrap();
 
@@ -1426,7 +1444,7 @@ fn ramulator_enforces_both_read_write_turnarounds_on_an_open_row() {
             ..ScriptSource::default()
         };
         let mut system = System::new(vec![0]).unwrap();
-        system.add_route(ramulator_ram(4096)).unwrap();
+        system.mount(ramulator_ram(4096)).unwrap();
         system.add_source(0, 0, &mut source).unwrap();
         let run = system.run(DRAM_LIMITS).unwrap();
         assert!(run.drain_complete);
@@ -1450,7 +1468,7 @@ fn ramulator_preserves_row_bank_and_refresh_timing() {
             ..ScriptSource::default()
         };
         let mut system = System::new(vec![0]).unwrap();
-        system.add_route(ramulator_ram(256 * 1024)).unwrap();
+        system.mount(ramulator_ram(256 * 1024)).unwrap();
         system.add_source(0, 0, &mut source).unwrap();
         let run = system.run(DRAM_LIMITS).unwrap();
         assert!(run.drain_complete);
@@ -1483,7 +1501,7 @@ fn ramulator_rejected_write_leaves_functional_memory_untouched() {
         ..ScriptSource::default()
     };
     let mut system = System::new(vec![0]).unwrap();
-    system.add_route(ramulator_ram(4096)).unwrap();
+    system.mount(ramulator_ram(4096)).unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     assert!(system.run(DRAM_LIMITS).unwrap().drain_complete);
     assert_eq!(
@@ -1515,9 +1533,9 @@ fn ramulator_exit_waits_for_write_bus_after_controller_ack() {
         ..ScriptSource::default()
     };
     let mut system = System::new(vec![0]).unwrap();
-    system.add_route(ramulator_ram(4096)).unwrap();
+    system.mount(ramulator_ram(4096)).unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 4096,
             target: Target::ExitMmio {
                 width: 1,
@@ -1569,9 +1587,9 @@ fn ramulator_functional_storage_preserves_atomic_results_and_reservation_invalid
         ..ScriptSource::default()
     };
     let mut system = System::new(vec![0, 1]).unwrap();
-    system.add_route(ramulator_ram(4096)).unwrap();
+    system.mount(ramulator_ram(4096)).unwrap();
     system
-        .add_route(Route {
+        .mount(Route {
             base: 4096,
             target: Target::FixedRam {
                 size_bytes: 4096,
@@ -1713,8 +1731,8 @@ fn same_tick_arbitration_continuation_sees_every_admission_before_deferred_compl
         };
         let mut system = System::new(vec![0, 1]).unwrap();
         system
-            .add_target(
-                0,
+            .mount(MemoryMount::device(
+                PhysicalAddress(0),
                 16,
                 SameTickTarget {
                     mode,
@@ -1722,7 +1740,7 @@ fn same_tick_arbitration_continuation_sees_every_admission_before_deferred_compl
                     accepted: accepted.clone(),
                     advance_snapshots: advance_snapshots.clone(),
                 },
-            )
+            ))
             .unwrap();
         system.add_source(0, 0, &mut a).unwrap();
         system.add_source(1, 0, &mut b).unwrap();
@@ -1874,8 +1892,8 @@ fn finish_input_drains_retried_write_through_real_target_event_queue() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             64,
             BurstDrainTarget {
                 queued_bursts: 0,
@@ -1889,7 +1907,7 @@ fn finish_input_drains_retried_write_through_real_target_event_queue() {
                 attempts: attempts.clone(),
                 accepted: accepted.clone(),
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let run = system.run(LIMITS).unwrap();
@@ -2014,15 +2032,15 @@ fn finish_input_preserves_future_send_until_its_arrival() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             64,
             DelayedTarget {
                 accepted: accepted.clone(),
                 begin_drains: begin_drains.clone(),
                 pending: Vec::new(),
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut source).unwrap();
     let run = system.run(LIMITS).unwrap();
@@ -2080,7 +2098,7 @@ fn finished_source_may_not_emit_send_or_synchronize_in_response() {
     for emit in [Emit::Send, Emit::Synchronize] {
         let mut system = System::new(vec![0]).unwrap();
         system
-            .add_route(gem5rs::memory::Route {
+            .mount(gem5rs::memory::Route {
                 base: 0,
                 target: gem5rs::memory::Target::FixedRam {
                     bandwidth: None,
@@ -2150,15 +2168,15 @@ fn finish_input_waits_for_every_owner_and_accepts_duplicate_finishes() {
 
     let mut system = System::new(vec![0, 1, 2]).unwrap();
     system
-        .add_target(
-            0,
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
             64,
             DelayedTarget {
                 accepted: accepted.clone(),
                 begin_drains: begin_drains.clone(),
                 pending: Vec::new(),
             },
-        )
+        ))
         .unwrap();
     system.add_source(0, 0, &mut a).unwrap();
     system.add_source(1, 0, &mut b).unwrap();

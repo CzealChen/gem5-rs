@@ -78,7 +78,7 @@ fn rig(target: Target, shared_bytes: u64, window: usize) -> (MemoryMover, System
     })
     .unwrap();
     let mut system = System::new(vec![0, 1]).unwrap();
-    system.add_route(Route { base: 0, target }).unwrap();
+    system.mount(Route { base: 0, target }).unwrap();
     mount_dma(&mut system, &dma, 1, NonZeroU64::MIN);
     (dma, system)
 }
@@ -90,11 +90,11 @@ fn mount_dma(
     latency: NonZeroU64,
 ) {
     system
-        .add_target(
-            MMIO,
+        .mount(gem5rs::memory::MemoryMount::device(
+            PhysicalAddress(MMIO),
             Register::SPAN,
             FixedTarget::new(&[capacity], dma.mmio(1, latency)).unwrap(),
-        )
+        ))
         .unwrap();
     system.add_source(1, 0, dma.source()).unwrap();
 }
@@ -327,7 +327,7 @@ fn window_bounds_requests_and_aggregates_out_of_order_responses() {
             .unwrap();
             let mut system = System::new(vec![0, 1]).unwrap();
             system
-                .add_route(Route {
+                .mount(Route {
                     base: 0,
                     target: Target::FixedRam {
                         size_bytes: 0x90,
@@ -339,7 +339,7 @@ fn window_bounds_requests_and_aggregates_out_of_order_responses() {
                 })
                 .unwrap();
             system
-                .add_route(Route {
+                .mount(Route {
                     base: 0x90,
                     target: fast,
                 })
@@ -383,7 +383,7 @@ fn board_exit_cancels_unaccepted_requests_and_drains_accepted_work() {
     for target in backends(0x800, 1) {
         let (dma, mut system) = rig(target, 0x700, 40);
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0x900,
                 target: Target::ExitMmio {
                     width: 1,
@@ -428,10 +428,10 @@ fn start_completing_after_board_exit_reports_stopped_without_issuing_dma() {
         })
         .unwrap();
         let mut system = System::new(vec![0, 1]).unwrap();
-        system.add_route(Route { base: 0, target }).unwrap();
+        system.mount(Route { base: 0, target }).unwrap();
         mount_dma(&mut system, &dma, 2, NonZeroU64::new(100).unwrap());
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0x900,
                 target: Target::ExitMmio {
                     width: 1,

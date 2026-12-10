@@ -530,7 +530,7 @@ mod tests {
                 let mut cpu = BlockingCore::new(image.entry, image.initial_sp(), 2);
                 let mut system = System::new(vec![0]).unwrap();
                 system
-                    .add_route(Route {
+                    .mount(Route {
                         base,
                         target: Target::FixedRam {
                             bandwidth: None,
@@ -542,7 +542,7 @@ mod tests {
                     })
                     .unwrap();
                 system
-                    .add_route(Route {
+                    .mount(Route {
                         base: 0x10_0000,
                         target: Target::ExitMmio {
                             width: 4,
@@ -573,7 +573,7 @@ mod tests {
     ) -> RunResult {
         let mut machine = System::new(vec![0]).unwrap();
         machine
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: Target::FixedRam {
                     bandwidth: None,
@@ -585,7 +585,7 @@ mod tests {
             })
             .unwrap();
         machine
-            .add_route(Route {
+            .mount(Route {
                 base: 64,
                 target: Target::ExitMmio {
                     width: 8,

@@ -10,7 +10,7 @@ use std::collections::{BinaryHeap, VecDeque};
 use std::num::NonZeroUsize;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ControllerSettings {
+pub struct ControllerSettings {
     pub read_buffer: NonZeroUsize,
     pub write_buffer: NonZeroUsize,
     pub write_low_threshold: NonZeroUsize,

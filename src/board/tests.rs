@@ -365,7 +365,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
         let mut cpu = crate::cpu::BlockingCore::new(0x100, 0x140, 1);
         let mut system = System::new(vec![0]).unwrap();
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0x100,
                 target: Target::FixedRam {
                     bandwidth: None,
@@ -377,7 +377,7 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
             })
             .unwrap();
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0x200,
                 target: Target::ExitMmio {
                     width: 8,

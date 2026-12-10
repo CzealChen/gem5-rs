@@ -672,8 +672,8 @@ mod transport_tests {
             .add_source(0, 0, Burst(vec![(0, Operation::Read { size: 1 })]))
             .unwrap();
         system
-            .add_target(
-                0,
+            .mount(crate::memory::MemoryMount::device(
+                crate::address::PhysicalAddress(0),
                 8,
                 FixedTarget::new(
                     &[1],
@@ -683,7 +683,7 @@ mod transport_tests {
                     },
                 )
                 .unwrap(),
-            )
+            ))
             .unwrap();
         let config:Config = serde_json::from_value(serde_json::json!({
             "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":1,
@@ -730,7 +730,11 @@ mod transport_tests {
         system.add_source(0, 0, requests).unwrap();
         system.add_source(1, other_at, other).unwrap();
         system
-            .add_target(0, 8, FixedTarget::new(&[1], ram).unwrap())
+            .mount(crate::memory::MemoryMount::device(
+                crate::address::PhysicalAddress(0),
+                8,
+                FixedTarget::new(&[1], ram).unwrap(),
+            ))
             .unwrap();
         for level in 1..=levels {
             system
@@ -784,7 +788,7 @@ mod transport_tests {
         network.entries.insert(2, fabric::Receiver::Target(0));
         let mut system = System::new(vec![0, 1, 2]).unwrap().with_network(network);
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: Target::FixedRam {
                     size_bytes: 64,
@@ -965,8 +969,8 @@ mod transport_tests {
             .add_cpu_source(1, 2, Marker { boundary: None })
             .unwrap();
         system
-            .add_target(
-                0,
+            .mount(crate::memory::MemoryMount::device(
+                crate::address::PhysicalAddress(0),
                 8,
                 FixedTarget::new(
                     &[1],
@@ -976,7 +980,7 @@ mod transport_tests {
                     },
                 )
                 .unwrap(),
-            )
+            ))
             .unwrap();
         system
             .add_cache(
@@ -1143,8 +1147,8 @@ mod transport_tests {
             Burst(vec![]),
         );
         system
-            .add_target(
-                16,
+            .mount(crate::memory::MemoryMount::device(
+                crate::address::PhysicalAddress(16),
                 16,
                 FixedTarget::new(
                     &[1],
@@ -1156,7 +1160,7 @@ mod transport_tests {
                     },
                 )
                 .unwrap(),
-            )
+            ))
             .unwrap();
         let run = system
             .run(RunLimits {

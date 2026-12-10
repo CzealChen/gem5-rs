@@ -252,7 +252,7 @@ mod tests {
                 0,
                 &network,
                 &Default::default(),
-                &[(0x8000, (0x8000..0x9000, data.access_policy()))]
+                &[(0x8000, (0x8000..0x9000, data.kind().access_policy()))]
                     .into_iter()
                     .collect(),
             );
@@ -269,7 +269,7 @@ mod tests {
             .with_access(std::sync::Arc::new(access));
             let mut system = System::new(vec![0]).unwrap();
             system
-                .add_route(Route {
+                .mount(Route {
                     base: 0,
                     target: Target::BankedRam {
                         size_bytes: 32768,
@@ -279,7 +279,7 @@ mod tests {
                 })
                 .unwrap();
             system
-                .add_route(Route {
+                .mount(Route {
                     base: 0x8000,
                     target: data,
                 })
@@ -325,7 +325,7 @@ mod tests {
         let mut cpu = FiveStageCore::new(arch, 1);
         let mut system = System::new(vec![0]).unwrap();
         system
-            .add_route(Route {
+            .mount(Route {
                 base: 0,
                 target: Target::BankedRam {
                     size_bytes: 32768,

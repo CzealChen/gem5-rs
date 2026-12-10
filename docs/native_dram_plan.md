@@ -1,6 +1,6 @@
 # 原生 Rust DRAM 实施计划
 
-状态：已授权实现，D0–D5 阶段门禁均未完成。已独立验证配置与地址映射、设备命令时序（含 PREA/REF 合法性）、共享 RAM 功能存储和固定调度器；控制器已验证冷读、准入/重试、读侧 FR-FCFS、早期写确认与后台排空、写批处理、一次混合读写切换、写合并、单片段精确前递及跨 burst 部分前递；空闲、开行、繁忙读跨刷新及刷新失败不提交部分设备状态已验证，System 有限输入终止与排空边界已验证；固定版本 gem5 的冷读、三种刷新和单写探针已实际运行通过；完整控制器、原生运行时及全范围参考差分尚未完成，不能宣称整体时序等价。实现入口见[配置](../src/memory/dram/config.rs)、[设备时序](../src/memory/dram/timing.rs)、[RAM 目标](../src/memory/ram.rs)和[固定调度器](../src/memory/fixed.rs)。参数事实以 `Config::snapshot()` 为准。
+状态：已授权实现，D0–D5 阶段门禁均未完成。已独立验证配置与地址映射、设备命令时序（含 PREA/REF 合法性）、共享 RAM 功能存储和固定调度器；控制器已验证冷读、准入/重试、读侧 FR-FCFS、早期写确认与后台排空、写批处理、一次混合读写切换、写合并、单片段精确前递及跨 burst 部分前递；空闲、开行、繁忙读跨刷新及刷新失败不提交部分设备状态已验证，System 有限输入终止与排空边界已验证；固定版本 gem5 的冷读、三种刷新和单写探针已实际运行通过；System 统一挂载已验证（[MemoryMount](../src/memory/mount.rs) 与 [System::mount](../src/memory/system.rs)），Board/Python 原生后端选择与 Ramulator 运行时装配仍待实现；完整控制器、原生运行时及全范围参考差分尚未完成，不能宣称整体时序等价。实现入口见[配置](../src/memory/dram/config.rs)、[设备时序](../src/memory/dram/timing.rs)、[RAM 目标](../src/memory/ram.rs)和[固定调度器](../src/memory/fixed.rs)。参数事实以 `Config::snapshot()` 为准。
 
 本页是原生 DRAM 的范围、设计决策和验收判据唯一入口。沿用 [P7 接入](p7_plan.md)，不另建缓存、互连、DMA 或事件内核计划；D0/D1 不等待全部 DMA 交付，Ramulator 保留为可选外部后端。
 
@@ -37,7 +37,7 @@
 | [Ramulator 封装](../src/memory/ramulator.rs) | 保留外部 Adapter；通过内部 `TimingBackend` 变体接入，公共错误类型不依赖 Ramulator |
 | [Board 装配](../src/board.rs)、[Python 包](../python/gem5rs) | 用具名配置、带方向的端口和类型化结果选择后端 |
 
-配置位于 [config.rs](../src/memory/dram/config.rs)，设备时序位于 [timing.rs](../src/memory/dram/timing.rs)，由 [mod.rs](../src/memory/dram/mod.rs) 导出；[控制器](../src/memory/dram/controller.rs)已接入内部 [RamTarget](../src/memory/ram.rs)，其测试覆盖原子请求分类、拒收重试、受理快照与后台排空；公共 System/Board/Python 装配仍待实现验收；周期刷新已覆盖空闲 rank、开行后再次访问和两来源读请求跨刷新，繁忙写队列与混合流量尚待验收；调度入口见 [scheduler.rs](../src/memory/dram/scheduler.rs)。
+配置位于 [config.rs](../src/memory/dram/config.rs)，设备时序位于 [timing.rs](../src/memory/dram/timing.rs)，由 [mod.rs](../src/memory/dram/mod.rs) 导出；[控制器](../src/memory/dram/controller.rs)已接入内部 [RamTarget](../src/memory/ram.rs)，其测试覆盖原子请求分类、拒收重试、受理快照与后台排空；周期刷新已覆盖空闲 rank、开行后再次访问和两来源读请求跨刷新，繁忙写队列与混合流量尚待验收；调度入口见 [scheduler.rs](../src/memory/dram/scheduler.rs)。
 
 ## 内部结构、所有权与挂载
 
@@ -54,8 +54,8 @@ flowchart LR
 
 - **单一 RAM 目标**：内部 `RamTarget` 持有该物理 RAM 区间唯一的 `RamStore`（本区间字节 + 注入的共享 `StorageDomain`）；内部 `TimingBackend` 以 `Fixed` 复用 `FixedScheduler`，以 `Native` 接入原生控制器。`System` 仍只见 `Box<dyn MemoryTarget>`；Ramulator 运行时变体尚待实现，不新增 System 分派。不同物理区间各有自己的字节，但共享同一个 reservation 域。
 - **共享调度与独立存储**：所有权与同步准入入口见 [RamTarget](../src/memory/ram.rs) 和 [FixedScheduler](../src/memory/fixed.rs)。MMIO 保留各设备既有 `on_accept`/`complete` 时点；RAM 的受理快照由调度载荷持有。原生后端复用 `RamStore`，不建立第二份功能字节。
-- **挂载一致性**：由一次具名 `MemoryKind`（FixedRam/NativeDram/RamulatorRam/MmioDevice）加对应配置决定 `atomic_memory` 与 `AccessPolicy`，在装配点计算一次。移除调用点各自传布尔、默认 `add_target(..., false)` 和并行 `add_ram_target` 之类的分叉入口；`System` 接收统一的内存挂载描述，不做影子 admission。均为提议命名，待实现。
-- **挂载顺序**：System 用注入的 `StorageDomain` 构造本区间唯一 `RamStore` → 由 `MemoryKind` 计算一次策略/原子标志 → 校验并初始化 → 以 `queue.now()` 建临时 `TargetContext` 调 `start` → 成功后可见注册并排入首个唤醒。`start` 失败时丢弃临时目标与上下文，不留下路由或事件。构造期不得直接访问事件队列，刷新/启动唤醒只经 `TargetContext`。
+- **挂载一致性**：[System::mount](../src/memory/system.rs) 是唯一挂载入口，接收[强类型挂载描述](../src/memory/mount.rs)。内存类型统一决定原子权限与[访问策略](../src/memory/access.rs)，[Board 装配](../src/board/graph.rs)复用该分类；验收见[System 原生挂载测试](../tests/native_dram_system.rs)。
+- **挂载顺序与失败回滚**：以 [System::mount](../src/memory/system.rs) 为准。不变量：失败的挂载不留下路由或事件；原生控制器启动使用 System 当前 tick（`queue.now()`）。
 
 内部 Interface 契约：
 
@@ -163,7 +163,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 
 ## 交付与扩展
 
-原生路径与 Ramulator 按共享宿主协议、功能存储和装配入口设计，后端实现独立。D5 前不改变默认后端。[Cargo feature](../Cargo.toml)与[构建脚本](../build.rs)已支持可选 FFI，验证命令见[工作流索引](workflows.md)。关闭 feature 必须不探测、不编译、不链接 Ramulator，启用却缺库时直接失败；Ramulator `TimingBackend`/运行时装配和原生公共挂载仍待实现。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
+原生路径与 Ramulator 按共享宿主协议、功能存储和装配入口设计，后端实现独立。D5 前不改变默认后端。[Cargo feature](../Cargo.toml)与[构建脚本](../build.rs)已支持可选 FFI，验证命令见[工作流索引](workflows.md)。关闭 feature 必须不探测、不编译、不链接 Ramulator，启用却缺库时直接失败；Ramulator `TimingBackend` 运行时装配与 Board/Python 原生选择仍待实现。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
 
 首版后按需求推进多 rank/多通道、其他页策略、DDR5/HBM、功耗与 checkpoint；复用现有职责，不重建地址解码/时钟/功能内存。缓存一致性与双核范围仍以[后续路线](next_plan.md)为准。
 
