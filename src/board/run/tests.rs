@@ -2,7 +2,7 @@ use super::{Scheduled, Traffic};
 use crate::address::PhysicalAddress;
 use crate::clock::Tick;
 use crate::memory::dram::{Config, ControllerSettings};
-use crate::memory::{MemoryMount, Operation, ResponseResult, RunLimits, StopReason, System};
+use crate::memory::{MemoryConfig, Operation, ResponseResult, RunLimits, StopReason, System};
 use std::num::NonZeroUsize;
 
 const BASE: u64 = 1 << 48;
@@ -21,7 +21,7 @@ fn write(at: u64, id: u64, data: Vec<u8>) -> Scheduled {
 fn native_system() -> System<'static> {
     let mut system = System::new(vec![0]).unwrap();
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: Config::ddr4_2400_8x8(
                 PhysicalAddress(BASE)..PhysicalAddress(BASE + MIB),
                 TICKS_PER_SECOND,

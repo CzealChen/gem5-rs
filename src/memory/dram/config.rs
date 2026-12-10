@@ -3,7 +3,7 @@ use crate::clock::{PicosecondTickError, Tick, ticks_from_picoseconds};
 use crate::memory::Fault;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Timing {
     pub tck: Tick,
     pub t_burst: Tick,
@@ -34,7 +34,7 @@ pub struct Timing {
     pub command_window: Tick,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Geometry {
     pub channels: u32,
     pub ranks_per_channel: u32,
@@ -68,7 +68,7 @@ pub struct DecodedAddress {
     pub byte_in_burst: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Snapshot {
     pub aperture_start: PhysicalAddress,
     pub aperture_end: PhysicalAddress,

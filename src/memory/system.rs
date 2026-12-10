@@ -551,7 +551,7 @@ impl<'a> System<'a> {
         let mount = mount.into();
         let kind = mount.kind();
         match mount {
-            MemoryMount::Configured(Route { base, target }) => {
+            MemoryMount::Configured(MemoryConfig::Route(Route { base, target })) => {
                 let bandwidth = match target {
                     Target::FixedRam { bandwidth, .. } => bandwidth,
                     _ => None,
@@ -615,7 +615,7 @@ impl<'a> System<'a> {
                 };
                 self.install(base, end, kind, target)
             }
-            MemoryMount::NativeDram { config, settings } => {
+            MemoryMount::Configured(MemoryConfig::NativeDram { config, settings }) => {
                 let snapshot = config.snapshot();
                 let base = snapshot.aperture_start.0;
                 let span = snapshot.aperture_end.0 - base;

@@ -1,7 +1,10 @@
 //! CPU edge alignment used by P2 timing models. The clock origin is tick zero.
 use std::num::NonZeroU64;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
 pub struct Tick(pub u64);
 
 impl std::fmt::Display for Tick {

@@ -256,11 +256,11 @@ pub(super) fn run(
         machine.add_cache(*port, name.clone(), cfg.clone(), offers)?;
     }
     for mount in &plan.routes {
-        let mounted = match mount.target {
+        let mounted = match &mount.target {
             MountTarget::PlatformDevice { device } => memory::FixedTarget::new(
                 &[1],
                 platform.as_ref().expect("platform device plan").target(
-                    device,
+                    *device,
                     boot.expect("platform device plan").pio_latency,
                     &console,
                 ),
@@ -276,19 +276,19 @@ pub(super) fn run(
                 &[1],
                 crate::timer::Mmio {
                     timer: timer.as_ref().expect("validated timer").clone(),
-                    latency,
+                    latency: *latency,
                 },
             )
             .and_then(|target| {
                 machine.mount(memory::MemoryMount::device(
-                    PhysicalAddress(base),
+                    PhysicalAddress(*base),
                     16,
                     target,
                 ))
             }),
-            MountTarget::Memory(route) => machine.mount(route),
+            MountTarget::Memory(config) => machine.mount(config.clone()),
             MountTarget::Dma { source, latency } => {
-                memory::FixedTarget::new(&[1], dmas[&source].mmio(source, latency)).and_then(
+                memory::FixedTarget::new(&[1], dmas[source].mmio(*source, *latency)).and_then(
                     |target| machine.mount(memory::MemoryMount::device(
                         PhysicalAddress(mount.range.start),
                         crate::devices::dma::Register::SPAN,
@@ -303,14 +303,14 @@ pub(super) fn run(
             } => memory::FixedTarget::new(
                 &[1],
                 crate::console::SimpleUart {
-                    latency,
+                    latency: *latency,
                     output: &console,
                 },
             )
             .and_then(|target| {
                 machine.mount(memory::MemoryMount::device(
-                    PhysicalAddress(base),
-                    size,
+                    PhysicalAddress(*base),
+                    *size,
                     target,
                 ))
             }),
@@ -641,23 +641,27 @@ fn start_reference(
         ..Default::default()
     };
     for mount in &plan.routes {
-        match mount.target {
+        match &mount.target {
             MountTarget::PlatformDevice { .. } | MountTarget::Dma { .. } => {
                 return Err("Spike adapter does not expose the configured MMIO platform"
                     .to_string()
                     .into());
             }
-            MountTarget::Timer { base, .. } => platform.timers.push(base),
-            MountTarget::Console { base, .. } => platform.console.push(base),
-            MountTarget::Memory(memory::Route { base, target }) => {
-                if let Some(size_bytes) = target.ram_size() {
-                    if ram.replace(base..base + size_bytes as u64).is_some() {
+            MountTarget::Timer { base, .. } => platform.timers.push(*base),
+            MountTarget::Console { base, .. } => platform.console.push(*base),
+            MountTarget::Memory(config) => {
+                if mount.target.kind() == memory::MemoryKind::Ram {
+                    if ram.replace(mount.range.clone()).is_some() {
                         return Err("difftest currently requires a single contiguous RAM"
                             .to_string()
                             .into());
                     }
-                } else if let memory::Target::ExitMmio { width, .. } = target {
-                    platform.exit.push((base, width));
+                } else if let memory::MemoryConfig::Route(memory::Route {
+                    base,
+                    target: memory::Target::ExitMmio { width, .. },
+                }) = config
+                {
+                    platform.exit.push((*base, *width));
                 }
             }
         }

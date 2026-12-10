@@ -80,6 +80,12 @@ enum Model {
         ticks_per_second: u64,
         preset: memory::ramulator::RamulatorPreset,
     },
+    NativeDram {
+        size_bytes: u64,
+        ticks_per_second: u64,
+        #[serde(default)]
+        controller: Option<memory::dram::ControllerSettings>,
+    },
     DualBankRam {
         size_bytes: u64,
         latency: u64,
@@ -218,7 +224,7 @@ pub(super) enum MountTarget {
         clock: crate::timer::ClockConfig,
         latency: std::num::NonZeroU64,
     },
-    Memory(memory::Route),
+    Memory(memory::MemoryConfig),
     Dma {
         source: usize,
         latency: std::num::NonZeroU64,
@@ -233,7 +239,7 @@ pub(super) enum MountTarget {
 impl MountTarget {
     pub(super) fn kind(&self) -> memory::MemoryKind {
         match self {
-            Self::Memory(route) => route.target.kind(),
+            Self::Memory(config) => config.kind(),
             Self::Dma { .. } | Self::PlatformDevice { .. } | Self::Timer { .. } | Self::Console { .. } => {
                 memory::MemoryKind::Device
             }
@@ -348,6 +354,27 @@ impl Graph {
             }
             if matches!(node.model, Model::MemoryMover { .. }) {
                 model["registers"] = serde_json::json!(crate::devices::dma::abi());
+            }
+            if let Model::NativeDram { .. } = &node.model {
+                let label = node.port(Side::Input, 0);
+                let mount = plan
+                    .routes
+                    .iter()
+                    .find(|mount| mount.label == label)
+                    .ok_or_else(|| {
+                        ConfigError::from(format!("{}: missing native DRAM mount", node.name))
+                    })?;
+                let MountTarget::Memory(memory::MemoryConfig::NativeDram { config, settings }) =
+                    &mount.target
+                else {
+                    return Err(format!("{}: native DRAM mount is unconfigured", node.name).into());
+                };
+                model["controller"] = serde_json::to_value(settings).context(DecodeSnafu {
+                    location: "configuration snapshot",
+                })?;
+                model["device"] = serde_json::to_value(config.snapshot()).context(DecodeSnafu {
+                    location: "configuration snapshot",
+                })?;
             }
             if instances.insert(&node.name, model).is_some() {
                 return Err(format!("duplicate instance name {}", node.name).into());
@@ -1162,7 +1189,7 @@ impl Node {
     }
 
     fn mount(&self, node_id: usize, window: Option<(&Window, &str)>) -> Result<Mount, String> {
-        use memory::Target;
+        use memory::{MemoryConfig, Route, Target};
 
         let label = self.port(Side::Input, 0);
         let err = |message| format!("{label}: {message}");
@@ -1269,13 +1296,16 @@ impl Node {
             } => (
                 router_base,
                 size_bytes,
-                Target::FixedRam {
-                    bandwidth,
-                    issue_interval: crate::clock::Tick(issue_interval),
-                    size_bytes: ram_size(size_bytes)?,
-                    latency,
-                    capacity: positive(capacity, "capacity")?,
-                },
+                MountTarget::Memory(MemoryConfig::Route(Route {
+                    base: router_base,
+                    target: Target::FixedRam {
+                        bandwidth,
+                        issue_interval: crate::clock::Tick(issue_interval),
+                        size_bytes: ram_size(size_bytes)?,
+                        latency,
+                        capacity: positive(capacity, "capacity")?,
+                    },
+                })),
             ),
             #[cfg(feature = "ramulator")]
             Model::Ramulator {
@@ -1288,11 +1318,11 @@ impl Node {
                 (
                     router_base,
                     size_bytes,
-                    Target::Ramulator {
+                    MountTarget::Memory(MemoryConfig::Route(Route { base: router_base, target: Target::Ramulator {
                         size_bytes: size,
                         ticks_per_second,
                         preset,
-                    },
+                    }})),
                 )
             }
             Model::DualBankRam {
@@ -1306,11 +1336,14 @@ impl Node {
                 (
                     router_base,
                     size_bytes,
-                    Target::BankedRam {
-                        size_bytes: ram_size(size_bytes)?,
-                        latency,
-                        bank_bytes: positive(bank_bytes, "bank_bytes")?,
-                    },
+                    MountTarget::Memory(MemoryConfig::Route(Route {
+                        base: router_base,
+                        target: Target::BankedRam {
+                            size_bytes: ram_size(size_bytes)?,
+                            latency,
+                            bank_bytes: positive(bank_bytes, "bank_bytes")?,
+                        },
+                    })),
                 )
             }
             Model::Exit { addr, width_bytes } => {
@@ -1320,18 +1353,49 @@ impl Node {
                 (
                     addr,
                     width_bytes,
-                    Target::ExitMmio {
-                        width: width_bytes as usize,
-                        latency: 1,
-                    },
+                    MountTarget::Memory(MemoryConfig::Route(Route {
+                        base: addr,
+                        target: Target::ExitMmio {
+                            width: width_bytes as usize,
+                            latency: 1,
+                        },
+                    })),
+                )
+            }
+            Model::NativeDram {
+                size_bytes,
+                ticks_per_second,
+                controller,
+            } => {
+                let size = ram_size(size_bytes)?;
+                let settings = match controller {
+                    Some(settings) => settings,
+                    None => memory::dram::ControllerSettings::ddr4_2400_8x8(ticks_per_second)
+                        .map_err(err)?,
+                };
+                settings.validate().map_err(err)?;
+                let end = router_base
+                    .checked_add(size as u64)
+                    .ok_or_else(|| err("native DRAM aperture overflows u64".into()))?;
+                let config = memory::dram::Config::ddr4_2400_8x8(
+                    crate::address::PhysicalAddress(router_base)
+                        ..crate::address::PhysicalAddress(end),
+                    ticks_per_second,
+                )
+                .map_err(|error| err(error.to_string()))?;
+                (
+                    router_base,
+                    size_bytes,
+                    MountTarget::Memory(MemoryConfig::NativeDram { config, settings }),
                 )
             }
             _ => unreachable!(),
         };
-        if matches!(
-            target,
-            Target::FixedRam { latency: 0, .. } | Target::BankedRam { latency: 0, .. }
-        ) {
+        if let MountTarget::Memory(MemoryConfig::Route(Route {
+            target: Target::FixedRam { latency: 0, .. } | Target::BankedRam { latency: 0, .. },
+            ..
+        })) = &target
+        {
             return Err(err("latency must be positive".into()));
         }
         if let Some((window, output)) = window
@@ -1343,7 +1407,7 @@ impl Node {
         }
         let range = address_range(base, size).map_err(err)?;
         Ok(Mount {
-            target: MountTarget::Memory(memory::Route { base, target }),
+            target,
             range,
             label,
         })

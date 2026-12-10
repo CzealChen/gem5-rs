@@ -2,8 +2,8 @@ use gem5rs::address::PhysicalAddress;
 use gem5rs::clock::Tick;
 use gem5rs::memory::dram::{Config, ControllerSettings};
 use gem5rs::memory::{
-    AtomicKind, AtomicWidth, Fault, FixedDevice, FixedTarget, MemoryMount, Operation, Request,
-    ResponseResult, RunLimits, Source, SourceAction, SourceEvent, StopReason, System,
+    AtomicKind, AtomicWidth, Fault, FixedDevice, FixedTarget, MemoryConfig, MemoryMount, Operation,
+    Request, ResponseResult, RunLimits, Source, SourceAction, SourceEvent, StopReason, System,
     TargetCompletion,
 };
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -77,7 +77,7 @@ fn native_system_cold_read_at_high_base_completes_once() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: config(),
             settings: settings(),
         })
@@ -141,13 +141,13 @@ fn native_system_adjacent_apertures_convert_exclusive_ends_correctly() {
     .unwrap();
     let mut system = System::new(vec![0]).unwrap();
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: config(),
             settings: settings(),
         })
         .unwrap();
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: second,
             settings: settings(),
         })
@@ -204,7 +204,7 @@ fn native_system_write_ack_precedes_physical_drain_without_duplicates() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: config(),
             settings: settings(),
         })
@@ -255,7 +255,7 @@ fn native_system_retries_rejected_write_and_drains_finite_input_once() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: config(),
             settings: ControllerSettings {
                 read_buffer: NonZeroUsize::new(2).unwrap(),
@@ -319,13 +319,13 @@ fn native_system_failed_mount_rollback_allows_retry_on_same_region() {
     };
     let mut system = System::new(vec![0]).unwrap();
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: config(),
             settings: settings(),
         })
         .unwrap();
 
-    let overlap = system.mount(MemoryMount::NativeDram {
+    let overlap = system.mount(MemoryConfig::NativeDram {
         config: config(),
         settings: settings(),
     });
@@ -336,7 +336,7 @@ fn native_system_failed_mount_rollback_allows_retry_on_same_region() {
         TICKS_PER_SECOND,
     )
     .unwrap();
-    let failed = system.mount(MemoryMount::NativeDram {
+    let failed = system.mount(MemoryConfig::NativeDram {
         config: other.clone(),
         settings: ControllerSettings {
             write_low_threshold: NonZeroUsize::new(2).unwrap(),
@@ -351,7 +351,7 @@ fn native_system_failed_mount_rollback_allows_retry_on_same_region() {
     );
 
     system
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: other,
             settings: settings(),
         })
@@ -416,7 +416,7 @@ fn native_system_accepts_atomics_while_generic_devices_refuse_them() {
     };
     let mut native = System::new(vec![0]).unwrap();
     native
-        .mount(MemoryMount::NativeDram {
+        .mount(MemoryConfig::NativeDram {
             config: config(),
             settings: settings(),
         })

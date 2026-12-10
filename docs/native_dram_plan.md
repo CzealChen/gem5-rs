@@ -1,6 +1,6 @@
 # 原生 Rust DRAM 实施计划
 
-状态：已授权实现，D0–D5 阶段门禁均未完成。已独立验证配置与地址映射、设备命令时序（含 PREA/REF 合法性）、共享 RAM 功能存储和固定调度器；控制器已验证冷读、准入/重试、读侧 FR-FCFS、早期写确认与后台排空、写批处理、一次混合读写切换、写合并、单片段精确前递及跨 burst 部分前递；空闲、开行、繁忙读跨刷新及刷新失败不提交部分设备状态已验证，System 有限输入终止与排空边界已验证；固定版本 gem5 的冷读、三种刷新和单写探针已实际运行通过；System 统一挂载已验证（[MemoryMount](../src/memory/mount.rs) 与 [System::mount](../src/memory/system.rs)），Board/Python 原生后端选择与 Ramulator 运行时装配仍待实现；完整控制器、原生运行时及全范围参考差分尚未完成，不能宣称整体时序等价。实现入口见[配置](../src/memory/dram/config.rs)、[设备时序](../src/memory/dram/timing.rs)、[RAM 目标](../src/memory/ram.rs)和[固定调度器](../src/memory/fixed.rs)。参数事实以 `Config::snapshot()` 为准。
+状态：已授权实现，D0–D5 阶段门禁均未完成。已独立验证配置与地址映射、设备命令时序（含 PREA/REF 合法性）、共享 RAM 功能存储和固定调度器；控制器已验证冷读、准入/重试、读侧 FR-FCFS、早期写确认与后台排空、写批处理、一次混合读写切换、写合并、单片段精确前递及跨 burst 部分前递；空闲、开行、繁忙读跨刷新及刷新失败不提交部分设备状态已验证，System 有限输入终止与排空边界已验证；固定版本 gem5 的冷读、三种刷新和单写探针已实际运行通过；System 统一挂载已验证（[MemoryMount](../src/memory/mount.rs) 与 [System::mount](../src/memory/system.rs)）；Rust Board 原生装配已验证默认 DDR4 预设、规划期校验、快照展开、两种 CPU、缓存路径和有限 Traffic（[Board 原生测试](../src/board/tests/native_dram.rs)），默认后端仍为 Fixed；Python 装配、Linux 冷启动、D4 参考差分与完整控制器仍待实现，不能宣称整体时序等价。实现入口见[配置](../src/memory/dram/config.rs)、[设备时序](../src/memory/dram/timing.rs)、[RAM 目标](../src/memory/ram.rs)和[固定调度器](../src/memory/fixed.rs)。参数事实以 `Config::snapshot()` 为准。
 
 本页是原生 DRAM 的范围、设计决策和验收判据唯一入口。沿用 [P7 接入](p7_plan.md)，不另建缓存、互连、DMA 或事件内核计划；D0/D1 不等待全部 DMA 交付，Ramulator 保留为可选外部后端。
 
@@ -147,7 +147,7 @@ flowchart LR
 | D2：控制器闭环 | 有界读写队列、FR-FCFS、写排空、精确前递/合并、burst 拆分聚合；接入统一事务路径 | 两请求方无丢失/重复完成/丢 retry；拒收无副作用；容量不足不留部分请求；部分写与同地址读写 |
 | D3：刷新与事件生命周期 | all-bank refresh、`start`、最早事件唤醒、停止与排空 | 长空闲、刷新边界、刷新与写排空竞争；跳跃与逐事件推进一致；无同 tick 自旋或假排空 |
 | D4：参考差分 | 同配置、同冻结流自动差分与失败最小化 | 手算机制通过后按事件表核对、拒收/重试和排空；差异逐项归因；声明等价处不用宽泛误差容忍；父槽上限未触发 |
-| D5：板级与交付 | Rust/Python 装配、统计、可选 Ramulator、实际负载 | 两种 CPU、已有内存测试、Linux 冷启动（CPU 启动不依赖 DMA）通过；真实 CPU/DMA 争用待 P7.4 后作为必检项；原生路径不建/链 Ramulator 可运行，启用后相关验收通过 |
+| D5：板级与交付 | Python 装配（Rust Board 已接入，见[原生测试](../src/board/tests/native_dram.rs)）、统计、可选 Ramulator、实际负载 | 两种 CPU、已有内存测试、Linux 冷启动（CPU 启动不依赖 DMA）通过；真实 CPU/DMA 争用待 P7.4 后作为必检项；原生路径不建/链 Ramulator 可运行，启用后相关验收通过 |
 
 D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 完成，也不得静默用于正式实验。
 
@@ -163,7 +163,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 
 ## 交付与扩展
 
-原生路径与 Ramulator 按共享宿主协议、功能存储和装配入口设计，后端实现独立。D5 前不改变默认后端。[Cargo feature](../Cargo.toml)与[构建脚本](../build.rs)已支持可选 FFI，验证命令见[工作流索引](workflows.md)。关闭 feature 必须不探测、不编译、不链接 Ramulator，启用却缺库时直接失败；Ramulator `TimingBackend` 运行时装配与 Board/Python 原生选择仍待实现。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
+原生路径与 Ramulator 按共享宿主协议、功能存储和装配入口设计，后端实现独立。D5 前不改变默认后端。[Cargo feature](../Cargo.toml)与[构建脚本](../build.rs)已支持可选 FFI，验证命令见[工作流索引](workflows.md)。关闭 feature 必须不探测、不编译、不链接 Ramulator，启用却缺库时直接失败；Ramulator `TimingBackend` 运行时装配与 Python 原生装配仍待实现，Rust Board 原生选择见[原生测试](../src/board/tests/native_dram.rs)。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
 
 首版后按需求推进多 rank/多通道、其他页策略、DDR5/HBM、功耗与 checkpoint；复用现有职责，不重建地址解码/时钟/功能内存。缓存一致性与双核范围仍以[后续路线](next_plan.md)为准。
 
@@ -184,7 +184,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 | S9 | `src/memory.rs`、`src/memory/system.rs`、`src/memory/dram/{controller,scheduler,refresh}.rs`、生命周期测试 | 长空闲、刷新/写排空竞争、无自旋 | `start` + 逐事件等价；跳跃需证明 | S7 |
 | S10 | `tools/reference/`、`vendor/gem5/` | 手算机制差异为零 | replay 合并两流、配置先匹配 | S2,S9 |
 | S11 | 差分报告工具 | 注入篡改被拒 | 失败最小化与归因；scope 不匹配硬失败 | S10 |
-| S12 | `src/memory/system.rs`、`src/board.rs`、`src/board/*` | 双 CPU 走 native、默认仍 Fixed | CPU/Linux 冷启动（不依赖 DMA）；CPU-DMA 争用另列 D5 | S9 |
+| S12 | `src/memory/system.rs`、`src/board.rs`、`src/board/*` | 两种 CPU 走 native、默认仍 Fixed | CPU/Linux 冷启动（不依赖 DMA）；CPU-DMA 争用另列 D5 | S9 |
 | S13 | `src/native.rs`、`src/lib.rs`、`python/gem5rs/*`、`_native.pyi`、typing 测试 | 应过/应拒两例 | 实际原生绑定+`.pyi`；devenv 安装包跑 `ruff check`、`ruff format --check`、`mypy --strict` | S12 |
 | S14 | `Cargo.toml`、`build.rs`、`ramulator.rs`（仅在需要时含 `Cargo.lock`/模块门控） | 关 feature 不探测/不编译；开则回归 | 构建门控已验收；运行时与 D5 状态见「交付与扩展」 | S12 |
 

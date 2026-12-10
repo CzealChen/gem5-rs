@@ -9,7 +9,7 @@ use atomic::StorageDomain;
 pub use atomic::{AtomicKind, AtomicWidth};
 pub use data::ReadData;
 pub use fixed::{FixedDevice, FixedTarget};
-pub use mount::{MemoryKind, MemoryMount};
+pub use mount::{MemoryConfig, MemoryKind, MemoryMount};
 pub mod bandwidth;
 pub mod cache;
 pub mod dram;
@@ -275,18 +275,6 @@ pub enum Target {
         width: usize,
         latency: u64,
     },
-}
-
-impl Target {
-    pub(crate) const fn ram_size(self) -> Option<usize> {
-        match self {
-            Self::FixedRam { size_bytes, .. }
-            | Self::BankedRam { size_bytes, .. } => Some(size_bytes),
-            #[cfg(feature = "ramulator")]
-            Self::Ramulator { size_bytes, .. } => Some(size_bytes),
-            Self::ExitMmio { .. } => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

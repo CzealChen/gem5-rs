@@ -26,12 +26,26 @@ impl Target {
     }
 }
 
-pub enum MemoryMount<'a> {
-    Configured(Route),
+#[derive(Clone)]
+pub enum MemoryConfig {
+    Route(Route),
     NativeDram {
         config: dram::Config,
         settings: dram::ControllerSettings,
     },
+}
+
+impl MemoryConfig {
+    pub fn kind(&self) -> MemoryKind {
+        match self {
+            Self::Route(route) => route.target.kind(),
+            Self::NativeDram { .. } => MemoryKind::Ram,
+        }
+    }
+}
+
+pub enum MemoryMount<'a> {
+    Configured(MemoryConfig),
     Device {
         base: PhysicalAddress,
         size_bytes: usize,
@@ -54,8 +68,7 @@ impl<'a> MemoryMount<'a> {
 
     pub fn kind(&self) -> MemoryKind {
         match self {
-            Self::Configured(route) => route.target.kind(),
-            Self::NativeDram { .. } => MemoryKind::Ram,
+            Self::Configured(config) => config.kind(),
             Self::Device { .. } => MemoryKind::Device,
         }
     }
@@ -63,6 +76,12 @@ impl<'a> MemoryMount<'a> {
 
 impl<'a> From<Route> for MemoryMount<'a> {
     fn from(route: Route) -> Self {
-        Self::Configured(route)
+        Self::Configured(MemoryConfig::Route(route))
+    }
+}
+
+impl<'a> From<MemoryConfig> for MemoryMount<'a> {
+    fn from(config: MemoryConfig) -> Self {
+        Self::Configured(config)
     }
 }

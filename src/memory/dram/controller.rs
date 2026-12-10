@@ -3,13 +3,14 @@ use super::refresh::Refresh;
 use super::scheduler::choose;
 use super::timing::{Burst, Command, Device, Direction, PreparedCommand};
 use crate::address::PhysicalAddress;
-use crate::clock::Tick;
+use crate::clock::{Tick, ticks_from_picoseconds};
 use crate::memory::{Fault, TargetRequestId};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, VecDeque};
 use std::num::NonZeroUsize;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ControllerSettings {
     pub read_buffer: NonZeroUsize,
     pub write_buffer: NonZeroUsize,
@@ -20,6 +21,60 @@ pub struct ControllerSettings {
     pub max_parent_requests: NonZeroUsize,
     pub frontend_latency: Tick,
     pub backend_latency: Tick,
+}
+
+impl ControllerSettings {
+    pub fn ddr4_2400_8x8(ticks_per_second: u64) -> Result<Self, String> {
+        const READ_BUFFER_SIZE: usize = 64;
+        const WRITE_BUFFER_SIZE: usize = 128;
+        const WRITE_LOW_THRESHOLD: usize = WRITE_BUFFER_SIZE * 50 / 100;
+        const WRITE_HIGH_THRESHOLD: usize = WRITE_BUFFER_SIZE * 85 / 100;
+
+        let latency = |name: &str| {
+            ticks_from_picoseconds(10_000, ticks_per_second).map_err(|error| {
+                format!("DRAM {name} latency at {ticks_per_second} ticks/s: {error:?}")
+            })
+        };
+        let settings = Self {
+            read_buffer: NonZeroUsize::new(READ_BUFFER_SIZE).expect("preset read buffer"),
+            write_buffer: NonZeroUsize::new(WRITE_BUFFER_SIZE).expect("preset write buffer"),
+            write_low_threshold: NonZeroUsize::new(WRITE_LOW_THRESHOLD)
+                .expect("preset write low threshold"),
+            write_high_threshold: NonZeroUsize::new(WRITE_HIGH_THRESHOLD)
+                .expect("preset write high threshold"),
+            min_reads_per_switch: 16,
+            min_writes_per_switch: 16,
+            max_parent_requests: NonZeroUsize::new(READ_BUFFER_SIZE + WRITE_BUFFER_SIZE)
+                .expect("preset parent bound"),
+            frontend_latency: latency("frontend")?,
+            backend_latency: latency("backend")?,
+        };
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.write_low_threshold.get() >= self.write_buffer.get() {
+            return Err(format!(
+                "DRAM write low threshold {} must be below write buffer {}",
+                self.write_low_threshold, self.write_buffer
+            ));
+        }
+        if self.write_high_threshold.get() < self.write_low_threshold.get() {
+            return Err(format!(
+                "DRAM write high threshold {} must not be below low threshold {}",
+                self.write_high_threshold, self.write_low_threshold
+            ));
+        }
+        if self.write_high_threshold.get() > self.write_buffer.get() {
+            return Err(format!(
+                "DRAM write high threshold {} must not exceed write buffer {}",
+                self.write_high_threshold, self.write_buffer
+            ));
+        }
+        ResponseLatency::new(self)?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,24 +299,7 @@ impl<Payload> Controller<Payload> {
         settings: ControllerSettings,
         start_tick: Tick,
     ) -> Result<Self, String> {
-        if settings.write_low_threshold.get() >= settings.write_buffer.get() {
-            return Err(format!(
-                "DRAM write low threshold {} must be below write buffer {}",
-                settings.write_low_threshold, settings.write_buffer
-            ));
-        }
-        if settings.write_high_threshold.get() < settings.write_low_threshold.get() {
-            return Err(format!(
-                "DRAM write high threshold {} must not be below low threshold {}",
-                settings.write_high_threshold, settings.write_low_threshold
-            ));
-        }
-        if settings.write_high_threshold.get() > settings.write_buffer.get() {
-            return Err(format!(
-                "DRAM write high threshold {} must not exceed write buffer {}",
-                settings.write_high_threshold, settings.write_buffer
-            ));
-        }
+        settings.validate()?;
         let timing = config.snapshot().timing;
         let command_offset = checked_add(timing.t_rp, timing.t_rcd.max(timing.t_rcd_wr))
             .ok_or_else(|| "DRAM startup timing overflow".to_string())?;
