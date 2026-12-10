@@ -18,6 +18,7 @@ from ._types import (
     CsrSnapshot,
     CycleHistogram,
     DifftestStatistics,
+    DramStatistics,
     Fault,
     HartSnapshot,
     InterconnectCounters,
@@ -404,6 +405,8 @@ def _layers(value: object) -> LayerStatistics:
                 service_ticks=Tick(stats["service_ticks"]),
                 completion_latency_ticks=Tick(stats["completion_latency_ticks"]),
             )
+        elif kind == "dram":
+            layers.drams[name] = DramStatistics(**stats)
         elif kind == "transactions":
             layers.transactions.update(stats)
         else:

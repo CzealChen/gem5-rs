@@ -45,6 +45,17 @@ class FixedRam:
     bandwidth: Bandwidth | None = field(default=None, kw_only=True)
 
 
+class RamulatorPreset(StrEnum):
+    DDR4_2400R_1CH = "ddr4_2400r_1ch"
+
+
+@dataclass(frozen=True, slots=True)
+class RamulatorRam:
+    size_bytes: int
+    ticks_per_second: int
+    preset: RamulatorPreset = RamulatorPreset.DDR4_2400R_1CH
+
+
 @dataclass(frozen=True, slots=True)
 class DualBankRam:
     size_bytes: int
@@ -552,12 +563,23 @@ class TargetStatistics:
 
 
 @dataclass(frozen=True, slots=True)
+class DramStatistics:
+    cycles: int
+    read_bursts: int
+    write_bursts: int
+    rejected_bursts: int
+    completed_bursts: int
+    synchronous_completions: int
+
+
+@dataclass(frozen=True, slots=True)
 class LayerStatistics:
     cpus: dict[str, CpuStatistics] = field(default_factory=dict)
     caches: dict[str, CacheStatistics] = field(default_factory=dict)
     interconnects: dict[str, InterconnectCounters] = field(default_factory=dict)
     targets: dict[str, TargetStatistics] = field(default_factory=dict)
     transactions: dict[str, int] = field(default_factory=dict)
+    drams: dict[str, DramStatistics] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

@@ -32,6 +32,6 @@
 
 ## 对本项目的接入方向
 
-[MemoryTarget](../../src/memory.rs)要求 `service_latency` 在接受时返回确定延迟，[accept](../../src/memory/system.rs)立即预排完成事件；接入应将统一内存目标协议改为接受/拒收与稍后完成，不能用一个平均延迟包裹动态 DRAM 控制器。功能字节仍只有一个宿主存储源，并显式定义写接受、可见性和控制器退休之间的关系。
+当前 [MemoryTarget](../../src/memory.rs) 将接受与完成分离。宿主数据访问和回调交付见 [RamulatorTarget](../../src/memory/ramulator/target.rs)。
 
 实施范围、接口设计判据和验收要求统一见 [P7 计划](../p7_plan.md)。当前原生 gem5/本项目对照边界见 [已有核验笔记](memory-model-gem5-reference.md)。

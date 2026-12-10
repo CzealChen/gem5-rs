@@ -522,6 +522,22 @@ impl<'a> System<'a> {
     }
 
     pub fn add_route(&mut self, Route { base, target }: Route) -> Result<(), String> {
+        if let Target::Ramulator {
+            size_bytes,
+            ticks_per_second,
+            preset,
+        } = target
+        {
+            let end = self.route_end(base, size_bytes)?;
+            let target = ramulator::RamulatorTarget::new(
+                preset,
+                ticks_per_second,
+                size_bytes,
+                self.storage.clone(),
+            )?;
+            self.mount(base, end, Box::new(target), true);
+            return Ok(());
+        }
         let bandwidth = match target {
             Target::FixedRam { bandwidth, .. } => bandwidth,
             _ => None,
@@ -557,7 +573,7 @@ impl<'a> System<'a> {
             ));
         }
         let end = self.route_end(base, size)?;
-        let atomic_memory = matches!(target, Target::FixedRam { .. } | Target::BankedRam { .. });
+        let atomic_memory = target.ram_size().is_some();
         let target: Box<dyn MemoryTarget + 'a> = match target {
             Target::ExitMmio { .. } => Box::new(FixedTarget::new(
                 &capacities,
@@ -566,25 +582,17 @@ impl<'a> System<'a> {
                     latency,
                 },
             )?),
-            _ => {
-                let mut bytes = Vec::new();
-                bytes
-                    .try_reserve_exact(size)
-                    .map_err(|err| err.to_string())?;
-                bytes.resize(size, 0);
-                Box::new(
-                    FixedTarget::new(
-                        &capacities,
-                        Ram {
-                            domain: self.storage.clone(),
-                            bytes,
-                            bank_bytes,
-                            latency,
-                        },
-                    )?
-                    .with_pacing(Tick(issue_interval), bandwidth),
-                )
-            }
+            _ => Box::new(
+                FixedTarget::new(
+                    &capacities,
+                    Ram {
+                        storage: RamStorage::new(self.storage.clone(), size)?,
+                        bank_bytes,
+                        latency,
+                    },
+                )?
+                .with_pacing(Tick(issue_interval), bandwidth),
+            ),
         };
         self.mount(base, end, target, atomic_memory);
         Ok(())
@@ -669,6 +677,14 @@ impl<'a> System<'a> {
         for (_, (first, id)) in std::mem::take(&mut self.starts) {
             self.queue
                 .schedule(Tick(first), SOURCE, Event::Private(id))?;
+        }
+        let first_target_wakes: Vec<_> = self
+            .routes
+            .iter()
+            .filter_map(|(&base, route)| route.target.first_wake().map(|at| (base, at)))
+            .collect();
+        for (base, at) in first_target_wakes {
+            self.schedule_target_wake(base, Some(at))?;
         }
         let mut events = 0;
         let mut tick = self.queue.now().0;
@@ -1034,6 +1050,9 @@ impl<'a> System<'a> {
         }
         for target in self.routes.values() {
             layers.insert(format!("target/{}", target.name), counters(&target.stats));
+            if let Some(counts) = target.target.dram_counters() {
+                layers.insert(format!("dram/{}", target.name), counts);
+            }
         }
         layers
     }

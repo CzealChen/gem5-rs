@@ -244,10 +244,26 @@ pub enum Target {
         latency: u64,
         bank_bytes: usize,
     },
+    Ramulator {
+        size_bytes: usize,
+        ticks_per_second: u64,
+        preset: ramulator::RamulatorPreset,
+    },
     ExitMmio {
         width: usize,
         latency: u64,
     },
+}
+
+impl Target {
+    pub(crate) const fn ram_size(self) -> Option<usize> {
+        match self {
+            Self::FixedRam { size_bytes, .. }
+            | Self::BankedRam { size_bytes, .. }
+            | Self::Ramulator { size_bytes, .. } => Some(size_bytes),
+            Self::ExitMmio { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,6 +323,10 @@ impl TargetContext {
 }
 
 pub trait MemoryTarget {
+    fn first_wake(&self) -> Option<Tick> {
+        None
+    }
+
     fn observe(&self, _offset: usize) -> Option<u8> {
         None
     }
@@ -330,6 +350,10 @@ pub trait MemoryTarget {
     fn advance(&mut self, ctx: &mut TargetContext) -> Result<(), String>;
 
     fn pending_work(&self) -> usize;
+
+    fn dram_counters(&self) -> Option<Counters> {
+        None
+    }
 
     fn initialize(&mut self, _offset: usize, _data: &[u8]) -> Result<(), String> {
         Err("initialization requires a writable RAM target".into())
@@ -467,19 +491,26 @@ pub struct RunFailure {
     pub message: String,
 }
 
-struct Ram {
+struct RamStorage {
     domain: StorageDomain,
     bytes: Vec<u8>,
-    bank_bytes: Option<usize>,
-    latency: NonZeroU64,
 }
 
-impl FixedDevice for Ram {
+impl RamStorage {
+    fn new(domain: StorageDomain, size: usize) -> Result<Self, String> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(size)
+            .map_err(|err| err.to_string())?;
+        bytes.resize(size, 0);
+        Ok(Self { domain, bytes })
+    }
+
     fn observe(&self, offset: usize) -> Option<u8> {
         self.bytes.get(offset).copied()
     }
 
-    fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
+    fn validate(request: &Request) -> Result<(), Fault> {
         if !request
             .address
             .0
@@ -487,6 +518,39 @@ impl FixedDevice for Ram {
         {
             return Err(Fault::Misaligned);
         }
+        Ok(())
+    }
+
+    fn access(&mut self, offset: usize, request: &Request) -> ResponseResult {
+        let area = &mut self.bytes[offset..offset + request.operation.size()];
+        self.domain
+            .access(
+                request.initiator,
+                request.address.0,
+                &request.operation,
+                area,
+            )
+            .0
+    }
+
+    fn initialize(&mut self, offset: usize, data: &[u8]) {
+        self.bytes[offset..offset + data.len()].copy_from_slice(data);
+    }
+}
+
+struct Ram {
+    storage: RamStorage,
+    bank_bytes: Option<usize>,
+    latency: NonZeroU64,
+}
+
+impl FixedDevice for Ram {
+    fn observe(&self, offset: usize) -> Option<u8> {
+        self.storage.observe(offset)
+    }
+
+    fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
+        RamStorage::validate(request)?;
         Ok(self.bank_bytes.map_or(0, |stripe| offset / stripe % 2))
     }
 
@@ -495,21 +559,11 @@ impl FixedDevice for Ram {
     }
 
     fn complete(&mut self, _at: Tick, offset: usize, request: &Request) -> TargetCompletion {
-        let area = &mut self.bytes[offset..offset + request.operation.size()];
-        TargetCompletion::Respond(
-            self.domain
-                .access(
-                    request.initiator,
-                    request.address.0,
-                    &request.operation,
-                    area,
-                )
-                .0,
-        )
+        TargetCompletion::Respond(self.storage.access(offset, request))
     }
 
     fn initialize(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        self.bytes[offset..offset + data.len()].copy_from_slice(data);
+        self.storage.initialize(offset, data);
         Ok(())
     }
 }

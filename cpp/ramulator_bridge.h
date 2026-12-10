@@ -35,6 +35,8 @@ void gem5rs_ramulator_destroy(Gem5RsRamulator* handle);
 
 uint32_t gem5rs_ramulator_tx_bytes(const Gem5RsRamulator* handle);
 uint64_t gem5rs_ramulator_tck_ps(const Gem5RsRamulator* handle);
+uint64_t gem5rs_ramulator_capacity_bytes(const Gem5RsRamulator* handle);
+uint64_t gem5rs_ramulator_write_bus_cycles(const Gem5RsRamulator* handle);
 uint64_t gem5rs_ramulator_cycle(const Gem5RsRamulator* handle);
 size_t gem5rs_ramulator_pending_completions(const Gem5RsRamulator* handle);
 

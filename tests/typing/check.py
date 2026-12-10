@@ -81,6 +81,9 @@ def main() -> None:
             "one.requests, two.requests", "one.requests, ram.input"
         )
         corrected = corrected.replace(
+            "dram.input, ram.input", "one.requests, dram.input"
+        )
+        corrected = corrected.replace(
             "router.inputs[0], banks.input", "router.outputs[0], banks.input"
         )
         corrected = corrected.replace(

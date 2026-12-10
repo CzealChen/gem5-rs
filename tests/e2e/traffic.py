@@ -15,6 +15,7 @@ from gem5rs import (
     Interconnect,
     L1Cache,
     Machine,
+    RamulatorRam,
     Read,
     RunLimit,
     RunResult,
@@ -681,8 +682,48 @@ def check_nonblocking_cache() -> None:
     assert not summary.cache_transfers and not summary.transactions
 
 
+def check_ramulator() -> None:
+    board = Board()
+    payload = bytes(range(128))
+    source = board.add(
+        Traffic(
+            [
+                Write(Tick(0), Address(4096), payload),
+                Read(Tick(100_000), Address(4096), 128),
+            ]
+        )
+    )
+    router = board.add(Interconnect(1, [AddressRange(Address(4096), 4096)]))
+    dram = board.add(RamulatorRam(4096, 1_000_000_000_000), name="dram")
+    board.connect(source.requests, router.inputs[0])
+    board.connect(router.outputs[0], dram.input)
+    machine = board.build()
+    instances = machine.snapshot()["instances"]
+    assert isinstance(instances, dict)
+    assert instances["dram"]["preset"] == "ddr4_2400r_1ch"
+    assert instances["dram"]["backend_config"]["memory_system"]["impl"] == "GenericDRAM"
+    limit = RunLimit(events=1000)
+    first = machine.run(limit)
+    assert first.stop_reason == StopReason.IDLE and first.drain_complete
+    assert [tx.data for tx in first.transactions] == [None, payload]
+    counts = first.layers.drams["dram.input"]
+    assert (counts.read_bursts, counts.write_bursts, counts.completed_bursts) == (
+        2,
+        2,
+        4,
+    )
+    assert machine.run(limit) == first
+
+    invalid = Board()
+    probe = invalid.add(Traffic([Read(Tick(0), Address(0), 1)]))
+    bad_dram = invalid.add(RamulatorRam(64, 1_000_000_000), name="bad_dram")
+    invalid.connect(probe.requests, bad_dram.input)
+    expect_graph_error(invalid.build, "bad_dram", "cannot be represented exactly")
+
+
 if __name__ == "__main__":
     check_nonblocking_cache()
+    check_ramulator()
     check_two_return_links()
     check_store_hit_and_observation()
     check_mmio_read_bypass()

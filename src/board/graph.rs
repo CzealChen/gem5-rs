@@ -74,6 +74,11 @@ enum Model {
         latency: u64,
         capacity: u64,
     },
+    Ramulator {
+        size_bytes: u64,
+        ticks_per_second: u64,
+        preset: memory::ramulator::RamulatorPreset,
+    },
     DualBankRam {
         size_bytes: u64,
         latency: u64,
@@ -308,6 +313,13 @@ impl Graph {
             if let Model::Cache { config } = &node.model {
                 model["replacement"] = "lru".into();
                 model["capacity_bytes"] = config.capacity_bytes()?.into();
+            }
+            if let Model::Ramulator { preset, .. } = node.model {
+                model["source_commit"] = memory::ramulator::RAMULATOR_SOURCE_COMMIT.into();
+                model["backend_config"] =
+                    serde_json::from_str(preset.config_json()).context(DecodeSnafu {
+                        location: "Ramulator preset",
+                    })?;
             }
             if instances.insert(&node.name, model).is_some() {
                 return Err(format!("duplicate instance name {}", node.name).into());
@@ -635,10 +647,7 @@ impl Graph {
             let mount = &routes[mounted[&downstream]];
             if !matches!(
                 mount.target,
-                MountTarget::Memory(memory::Route {
-                    target: memory::Target::FixedRam { .. } | memory::Target::BankedRam { .. },
-                    ..
-                })
+                MountTarget::Memory(memory::Route { target, .. }) if target.ram_size().is_some()
             ) || mount.range.start > range.start
                 || mount.range.end < range.end
                 || !mount.range.start.is_multiple_of(cfg.line_bytes as u64)
@@ -1154,6 +1163,23 @@ impl Node {
                     capacity: positive(capacity, "capacity")?,
                 },
             ),
+            Model::Ramulator {
+                size_bytes,
+                ticks_per_second,
+                preset,
+            } => {
+                let size = ram_size(size_bytes)?;
+                preset.instantiate(ticks_per_second, size).map_err(err)?;
+                (
+                    router_base,
+                    size_bytes,
+                    Target::Ramulator {
+                        size_bytes: size,
+                        ticks_per_second,
+                        preset,
+                    },
+                )
+            }
             Model::DualBankRam {
                 size_bytes,
                 latency,
@@ -1268,10 +1294,7 @@ fn image(
         .find(|mount| {
             matches!(
                 mount.target,
-                MountTarget::Memory(memory::Route {
-                    target: memory::Target::FixedRam { .. } | memory::Target::BankedRam { .. },
-                    ..
-                })
+                MountTarget::Memory(memory::Route { target, .. }) if target.ram_size().is_some()
             ) && mount.range.start <= bottom
                 && sp <= mount.range.end
         })

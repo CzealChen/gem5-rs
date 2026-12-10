@@ -15,6 +15,7 @@ Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial
 - [两个运行入口的真实环境验收](../tests/e2e/workflows.py)：`devenv shell -- python -m tests.e2e.workflows linux` 或 `benchmark`。
 - [AM 与默认性能配置](../tools/check-am.sh)、[内存参数](../tools/check-memory-profiles.sh)、[内存资源与 gem5 对照](../tools/check-memory-resources.sh)、[流水线时序](../tools/check-pipeline-timing.sh)、[预测器](../tools/check-pipeline-prediction.sh)。
 - [特权核与翻译](../tools/check-privileged-core.sh)、[参考镜像](../tools/check-linux-reference.sh)、[交互终端](../tools/check-linux-terminal.sh)、[Spike 协议](../tools/check-spike.sh)。
+- Ramulator 机制检查使用 `devenv shell -- cargo test --locked --test ramulator_bridge --test async_target_protocol`；安装包及真实裸机对照由 [CI 检查入口](../tools/check-all.sh)调用。
 - [完整 CI 检查](../tools/check-all.sh)及 [CI 编排](../.github/workflows/check.yml)。
 
 CI 的模型探针、gem5 参考对照与 Linux 验收独立运行，具体矩阵以[编排文件](../.github/workflows/check.yml)为准。Linux runner 的系统依赖见[参考环境](p6_reference.md)；失败时也上传已有的日志与报告。

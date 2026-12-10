@@ -1,3 +1,6 @@
+mod target;
+pub(super) use target::RamulatorTarget;
+
 use crate::address::PhysicalAddress;
 use crate::clock::Tick;
 use foldhash::HashMap;
@@ -11,6 +14,36 @@ pub const RAMULATOR_SOURCE_COMMIT: &str = "7bead6cb7c4b03e095c6d4769ae3181a8e0bf
 const PICOSECONDS_PER_SECOND: u128 = 1_000_000_000_000;
 const ERROR_BUFFER_BYTES: usize = 512;
 const MINIMAL_DDR4_CONFIG_JSON: &str = include_str!("../../configs/ramulator/ddr4_2400r_1ch.json");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum RamulatorPreset {
+    #[serde(rename = "ddr4_2400r_1ch")]
+    Ddr4_2400r1ch,
+}
+
+impl RamulatorPreset {
+    pub const fn config_json(self) -> &'static str {
+        match self {
+            Self::Ddr4_2400r1ch => MINIMAL_DDR4_CONFIG_JSON,
+        }
+    }
+
+    pub(crate) fn instantiate(
+        self,
+        ticks_per_second: u64,
+        size_bytes: usize,
+    ) -> Result<RamulatorBackend, String> {
+        let backend = RamulatorBackend::from_json(self.config_json(), ticks_per_second)
+            .map_err(|err| err.to_string())?;
+        let capacity = backend.capacity_bytes();
+        if size_bytes as u64 > capacity {
+            return Err(format!(
+                "RAM size {size_bytes} exceeds Ramulator capacity {capacity}"
+            ));
+        }
+        Ok(backend)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RamulatorToken(pub u64);
@@ -233,6 +266,8 @@ unsafe extern "C" {
     fn gem5rs_ramulator_destroy(handle: *mut RawHandle);
     fn gem5rs_ramulator_tx_bytes(handle: *const RawHandle) -> u32;
     fn gem5rs_ramulator_tck_ps(handle: *const RawHandle) -> u64;
+    fn gem5rs_ramulator_capacity_bytes(handle: *const RawHandle) -> u64;
+    fn gem5rs_ramulator_write_bus_cycles(handle: *const RawHandle) -> u64;
     fn gem5rs_ramulator_cycle(handle: *const RawHandle) -> u64;
     fn gem5rs_ramulator_pending_completions(handle: *const RawHandle) -> usize;
     fn gem5rs_ramulator_try_send(
@@ -276,7 +311,7 @@ pub struct RamulatorBackend {
 
 impl RamulatorBackend {
     pub const fn minimal_ddr4_config_json() -> &'static str {
-        MINIMAL_DDR4_CONFIG_JSON
+        RamulatorPreset::Ddr4_2400r1ch.config_json()
     }
 
     pub fn from_json(config_json: &str, ticks_per_second: u64) -> Result<Self, RamulatorError> {
@@ -337,6 +372,14 @@ impl RamulatorBackend {
 
     pub const fn clock(&self) -> DramClock {
         self.clock
+    }
+
+    fn capacity_bytes(&self) -> u64 {
+        unsafe { gem5rs_ramulator_capacity_bytes(self.handle.as_ptr()) }
+    }
+
+    fn write_bus_cycles(&self) -> u64 {
+        unsafe { gem5rs_ramulator_write_bus_cycles(self.handle.as_ptr()) }
     }
 
     pub fn cycle(&self) -> u64 {

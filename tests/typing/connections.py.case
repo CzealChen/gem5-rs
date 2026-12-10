@@ -1,5 +1,5 @@
 from pathlib import Path
-from gem5rs import P6Boot, LinuxPayload, ArrayPorts, Bandwidth, Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import P6Boot, LinuxPayload, ArrayPorts, Bandwidth, Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, RamulatorRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -11,6 +11,8 @@ def assemble() -> None:
     router = board.add(Interconnect(1, [AddressRange(Address(0), 64)]))
     board.connect(one.requests, two.requests)  # error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  [arg-type]
     board.connect(router.inputs[0], banks.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"  [arg-type]
+    dram = board.add(RamulatorRam(64, 1_000_000_000_000))
+    board.connect(dram.input, ram.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"  [arg-type]
     console = board.add(SimpleUart(Address(4096), 4096, Tick(3)))
     board.connect(one.requests, console)  # error: Argument 2 to "connect" of "Board" has incompatible type "TargetHandle"; expected "TargetIn"  [arg-type]
 

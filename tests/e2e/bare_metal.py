@@ -18,6 +18,7 @@ from gem5rs import (
     L1Cache,
     Machine,
     PipelineConfig,
+    RamulatorRam,
     Read,
     RequestOut,
     RunLimit,
@@ -55,6 +56,7 @@ def build(
     network: bool = False,
     l1: bool = False,
     l2: bool = False,
+    ramulator: RamulatorRam | None = None,
 ) -> Machine:
     board = Board()
     stack = Address(RAM_BASE + RAM_SIZE - 16)
@@ -66,7 +68,7 @@ def build(
         name="core",
     )
     outputs = (core.ifetch, core.daccess)
-    ram = board.add(FixedRam(RAM_SIZE, latency, capacity=1), name="ram")
+    ram = board.add(ramulator or FixedRam(RAM_SIZE, latency, capacity=1), name="ram")
     exit_port = board.add(Exit(Address(EXIT_ADDRESS), width_bytes=4), name="exit")
     ram_window = AddressRange(Address(RAM_BASE), RAM_SIZE)
     ranges = [ram_window, AddressRange(Address(EXIT_ADDRESS), 4)]
@@ -407,6 +409,30 @@ def check_pipeline(directory: Path) -> None:
                 assert compare_trace(reference, architectural_trace(delayed)) is None
 
 
+def check_ramulator(path: Path) -> None:
+    reference = run_spike(path)
+    for five_stage in (False, True):
+        for cached in (False, True):
+            machine = build(
+                path.read_bytes(),
+                Tick(7),
+                Tick(1000),
+                five_stage=five_stage,
+                l1=cached,
+                l2=cached,
+                ramulator=RamulatorRam(RAM_SIZE, 1_000_000_000_000),
+            )
+            run = machine.run(RunLimit(events=100_000))
+            assert (run.stop_reason, run.exit_code, run.drain_complete) == (
+                StopReason.EXIT,
+                0,
+                True,
+            ), run
+            diff = compare_trace(reference, architectural_trace(run))
+            assert diff is None, diff
+            assert run.layers.drams["ram.input"].read_bursts > 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf_dir", type=Path)
@@ -444,6 +470,7 @@ def main() -> None:
                 assert wrong.accepted_at is not None and wrong.delivered_at is not None
                 assert wrong.accepted_at < jump.at <= wrong.delivered_at
                 assert all(c.pc != wrong.addr for c in run.commits)
+    check_ramulator(directory / "rv64i.elf")
     check_pipeline(directory)
     check_cache_probes(directory)
     check_cpu_errors()

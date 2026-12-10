@@ -13,6 +13,7 @@ from gem5rs import (
     CoreHandle,
     CpuStatistics,
     DifftestStatistics,
+    DramStatistics,
     DualBankRam,
     Exit,
     Fault,
@@ -27,6 +28,7 @@ from gem5rs import (
     P6Boot,
     PipelineConfig,
     PipelineStatistics,
+    RamulatorRam,
     Read,
     RequestorHandle,
     RunLimit,
@@ -58,6 +60,16 @@ def experiment() -> tuple[int, ...]:
         for tx in result.transactions
         if tx.completed_at is not None
     )
+
+
+def ramulator_assembly() -> None:
+    board = Board()
+    source = board.add(Traffic([Read(Tick(0), Address(0), 1)]))
+    ram = board.add(RamulatorRam(64, 1_000_000_000_000), name="dram")
+    assert_type(ram, TargetHandle)
+    board.connect(source.requests, ram.input)
+    result = board.build().run(RunLimit(events=100))
+    assert_type(result.layers.drams["dram.input"], DramStatistics)
 
 
 def console_assembly() -> None:

@@ -36,7 +36,13 @@ struct SendScope {
   SendScope& operator=(const SendScope&) = delete;
 };
 
-uint64_t resolve_exact_tck_ps(const Ramulator::ConfigNode& config) {
+struct DramGeometry {
+  uint64_t tck_ps = 0;
+  uint64_t capacity_bytes = 0;
+  uint64_t write_bus_cycles = 0;
+};
+
+DramGeometry resolve_geometry(const Ramulator::ConfigNode& config) {
   const Ramulator::ConfigNode mem = config["memory_system"];
   if (!mem) {
     throw std::runtime_error("missing memory_system configuration");
@@ -45,7 +51,7 @@ uint64_t resolve_exact_tck_ps(const Ramulator::ConfigNode& config) {
   if (!controllers || !controllers.is_sequence() || controllers.seq().empty()) {
     throw std::runtime_error("memory_system.controllers must be a non-empty sequence");
   }
-  int64_t expected_tck_ps = -1;
+  DramGeometry geometry;
   for (const auto& ctrl : controllers.seq()) {
     const Ramulator::ConfigNode dram = ctrl["dram"];
     if (!dram) {
@@ -60,13 +66,36 @@ uint64_t resolve_exact_tck_ps(const Ramulator::ConfigNode& config) {
     if (tck_ps <= 0) {
       throw std::runtime_error("DRAM tCK_ps must be positive");
     }
-    if (expected_tck_ps < 0) {
-      expected_tck_ps = tck_ps;
-    } else if (expected_tck_ps != tck_ps) {
+    if (geometry.tck_ps != 0 && geometry.tck_ps != static_cast<uint64_t>(tck_ps)) {
       throw std::runtime_error("controllers disagree on DRAM tCK_ps");
     }
+    geometry.tck_ps = static_cast<uint64_t>(tck_ps);
+    if (spec->channel_width <= 0 || spec->channel_width % 8 != 0) {
+      throw std::runtime_error("invalid DRAM channel width");
+    }
+    uint64_t capacity = static_cast<uint64_t>(spec->channel_width / 8);
+    for (const int count : spec->organization.level_sizes) {
+      if (count <= 0 || capacity > std::numeric_limits<uint64_t>::max() / count) {
+        throw std::runtime_error("invalid DRAM organization capacity");
+      }
+      capacity *= static_cast<uint64_t>(count);
+    }
+    if (geometry.capacity_bytes > std::numeric_limits<uint64_t>::max() - capacity) {
+      throw std::runtime_error("DRAM capacity overflow");
+    }
+    geometry.capacity_bytes += capacity;
+    if (spec->has_timing("nCWL") && spec->has_timing("nBL")) {
+      const int cwl = spec->get_timing_value("nCWL");
+      const int burst = spec->get_timing_value("nBL");
+      if (cwl > 0 && burst > 0) {
+        const uint64_t cycles = static_cast<uint64_t>(cwl) + static_cast<uint64_t>(burst);
+        if (cycles > geometry.write_bus_cycles) {
+          geometry.write_bus_cycles = cycles;
+        }
+      }
+    }
   }
-  return static_cast<uint64_t>(expected_tck_ps);
+  return geometry;
 }
 
 }
@@ -75,7 +104,7 @@ struct Gem5RsRamulator {
   std::unique_ptr<Ramulator::IFrontEnd> frontend;
   std::unique_ptr<Ramulator::IMemorySystem> memory_system;
   uint32_t tx_bytes = 0;
-  uint64_t tck_ps = 0;
+  DramGeometry geometry;
   uint64_t cycle = 0;
   bool in_send = false;
   std::deque<Gem5RsRamulatorCompletion> completions;
@@ -97,7 +126,7 @@ int32_t gem5rs_ramulator_create(
   try {
     const std::string raw(config_json, config_len);
     const Ramulator::ConfigNode config = Ramulator::Config::parse_config_string(raw);
-    const uint64_t tck_ps = resolve_exact_tck_ps(config);
+    const DramGeometry geometry = resolve_geometry(config);
 
     auto handle = std::make_unique<Gem5RsRamulator>();
     handle->frontend.reset(Ramulator::Factory::create_frontend(config));
@@ -115,12 +144,12 @@ int32_t gem5rs_ramulator_create(
     }
     const double reported_ps =
         static_cast<double>(handle->memory_system->get_tCK()) * 1000.0;
-    if (std::fabs(reported_ps - static_cast<double>(tck_ps)) > 1e-2) {
+    if (std::fabs(reported_ps - static_cast<double>(geometry.tck_ps)) > 1e-2) {
       throw std::runtime_error("Ramulator get_tCK() does not match resolved tCK_ps");
     }
 
     handle->tx_bytes = static_cast<uint32_t>(tx_bytes);
-    handle->tck_ps = tck_ps;
+    handle->geometry = geometry;
     *out_handle = handle.release();
     return 0;
   } catch (const std::exception& exc) {
@@ -141,7 +170,15 @@ uint32_t gem5rs_ramulator_tx_bytes(const Gem5RsRamulator* handle) {
 }
 
 uint64_t gem5rs_ramulator_tck_ps(const Gem5RsRamulator* handle) {
-  return handle != nullptr ? handle->tck_ps : 0;
+  return handle != nullptr ? handle->geometry.tck_ps : 0;
+}
+
+uint64_t gem5rs_ramulator_capacity_bytes(const Gem5RsRamulator* handle) {
+  return handle != nullptr ? handle->geometry.capacity_bytes : 0;
+}
+
+uint64_t gem5rs_ramulator_write_bus_cycles(const Gem5RsRamulator* handle) {
+  return handle != nullptr ? handle->geometry.write_bus_cycles : 0;
 }
 
 uint64_t gem5rs_ramulator_cycle(const Gem5RsRamulator* handle) {

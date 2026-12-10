@@ -604,17 +604,17 @@ fn start_reference(
             }
             MountTarget::Timer { base, .. } => platform.timers.push(base),
             MountTarget::Console { base, .. } => platform.console.push(base),
-            MountTarget::Memory(memory::Route { base, target }) => match target {
-                memory::Target::FixedRam { size_bytes, .. }
-                | memory::Target::BankedRam { size_bytes, .. } => {
+            MountTarget::Memory(memory::Route { base, target }) => {
+                if let Some(size_bytes) = target.ram_size() {
                     if ram.replace(base..base + size_bytes as u64).is_some() {
                         return Err("difftest currently requires a single contiguous RAM"
                             .to_string()
                             .into());
                     }
+                } else if let memory::Target::ExitMmio { width, .. } = target {
+                    platform.exit.push((base, width));
                 }
-                memory::Target::ExitMmio { width, .. } => platform.exit.push((base, width)),
-            },
+            }
         }
     }
     let driver = crate::difftest::Driver::start(

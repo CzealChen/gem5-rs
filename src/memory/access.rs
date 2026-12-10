@@ -54,12 +54,13 @@ pub(crate) struct AccessPolicy {
 
 impl Target {
     pub(crate) fn access_policy(self) -> AccessPolicy {
-        match self {
-            Self::FixedRam { .. } | Self::BankedRam { .. } => AccessPolicy {
+        if self.ram_size().is_some() {
+            AccessPolicy {
                 read: ReadPolicy::Forward,
                 write: WritePolicy::Buffered,
-            },
-            Self::ExitMmio { .. } => AccessPolicy::default(),
+            }
+        } else {
+            AccessPolicy::default()
         }
     }
 }

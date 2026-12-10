@@ -77,6 +77,12 @@ P7.1 的探针复用最终桥接实现，定案后删除临时代码；若候选
 - 固定延迟适配迁移：`FixedDevice` / `FixedTarget`（[src/memory/fixed.rs](../src/memory/fixed.rs)），覆盖 FixedRam、BankedRam、ExitRegister、[SimpleUart](../src/console.rs)、[平台 MMIO](../src/devices.rs) 及 [Timer MMIO](../src/timer.rs)。
 - 协议验证测试：[tests/async_target_protocol.rs](../tests/async_target_protocol.rs)。
 
+### P7.3 后端索引
+
+- 后端及排空：[RamulatorTarget](../src/memory/ramulator/target.rs)、[事件内核接线](../src/memory/system.rs)、[DDR4 预设](../configs/ramulator/ddr4_2400r_1ch.json)。
+- 装配及观测：[Rust 板级入口](../src/board/graph.rs)、[Python 配置及统计类型](../python/gem5rs/_types.py)、[安装包装配示例](../tests/e2e/traffic.py)。
+- 验证：[真实库机制测试](../tests/async_target_protocol.rs)、[两种 CPU 模型裸机 Spike 对照](../tests/e2e/bare_metal.py)及[检查入口](workflows.md)。
+
 实现优先复用 [Board 装配](../src/board.rs)、[Linux 图](../src/board/graph/p6.rs)、[设备与中断](../src/devices.rs)、[现有内存验收](../tests/e2e/memory_resources.py)及[运行入口](workflows.md)。共享区属性和后端选择由具名平台配置派生，不在 Rust、Python、客户程序中分别硬编码。
 
 ## 最终验收

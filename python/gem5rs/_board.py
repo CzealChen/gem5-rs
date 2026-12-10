@@ -20,6 +20,7 @@ from ._types import (
     InterruptIn,
     InterruptOut,
     MachineTimer,
+    RamulatorRam,
     Read,
     RequestorHandle,
     RequestOut,
@@ -40,6 +41,7 @@ type _Model = (
     Traffic
     | Cache
     | FixedRam
+    | RamulatorRam
     | DualBankRam
     | Exit
     | SimpleUart
@@ -121,6 +123,13 @@ def _node(model: _Model) -> dict[str, object]:
                 "size_bytes": size_bytes,
                 "latency": latency,
                 "capacity": capacity,
+            }
+        case RamulatorRam(size_bytes, ticks_per_second, preset):
+            return {
+                "kind": "ramulator",
+                "size_bytes": size_bytes,
+                "ticks_per_second": ticks_per_second,
+                "preset": preset.value,
             }
         case DualBankRam(size_bytes, latency, bank_bytes):
             return {
@@ -220,7 +229,7 @@ class Board:
     @overload
     def add(
         self,
-        model: FixedRam | DualBankRam | Exit | SimpleUart,
+        model: FixedRam | DualBankRam | RamulatorRam | Exit | SimpleUart,
         *,
         name: str | None = None,
     ) -> TargetHandle: ...
