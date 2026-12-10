@@ -6,6 +6,8 @@ use crate::memory::dram::{Bank, Config, Row};
 use crate::memory::{ResponseResult, TargetRequestId};
 use std::num::NonZeroUsize;
 
+mod busy_write;
+
 fn config() -> Config {
     Config::ddr4_2400_8x8(
         PhysicalAddress(0)..PhysicalAddress(1 << 20),

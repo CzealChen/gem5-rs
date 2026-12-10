@@ -50,9 +50,11 @@ def expect_groups(
     text: str,
     expected: Sequence[tuple[int, ...]],
     label: str,
+    *,
+    base: int = 10,
 ) -> None:
     actual = [
-        tuple(int(group) for group in match.groups())
+        tuple(int(group, base) for group in match.groups())
         for match in pattern.finditer(text)
     ]
     if actual != list(expected):

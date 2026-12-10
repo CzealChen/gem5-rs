@@ -1,0 +1,332 @@
+{
+  "provenance": {
+    "gem5_commit": "fed0e07e930fecf1e73dce94dd44e69a5bf70c46",
+    "gem5_package": "/nix/store/95w12v23lgxnpns6cam3avhrii0ybs23-gem5-riscv-26.0.0.0",
+    "remote_output": "/work/output/native-busy-write-batch",
+    "input": "busy_write.txt",
+    "input_sha256": "d5093a9344d44d2ba65712b68b832652cdae56558347355f0d74acb93fee1dd2",
+    "debug_log": "batch-debug.log",
+    "debug_log_sha256": "bb92081fd7cfa5995476f70ecb1c7b1988707d90320160bd7fc9709aa7cf486b",
+    "config": "batch-config.ini",
+    "config_sha256": "2f3bdd859f49b90fc5df3f5118725e7781792df1225ce7110957c3c4abf057d6"
+  },
+  "stop_tick": 16000000,
+  "aperture": 131072,
+  "final_pending": 49,
+  "settings": {
+    "read_buffer": 64,
+    "write_buffer": 128,
+    "write_low_threshold": 64,
+    "write_high_threshold": 108,
+    "min_reads_per_switch": 16,
+    "min_writes_per_switch": 16,
+    "frontend_latency": 10000,
+    "backend_latency": 10000
+  },
+  "arrivals": [
+    {
+      "tick": 7780000,
+      "source": 0,
+      "sequence": 0,
+      "op": "write",
+      "address": 0,
+      "size": 4160,
+      "payload_fill": 49
+    },
+    {
+      "tick": 7800000,
+      "source": 1,
+      "sequence": 1,
+      "op": "read",
+      "address": 8192,
+      "size": 8
+    }
+  ],
+  "accepts": [
+    {
+      "tick": 7780000,
+      "source": 0,
+      "sequence": 0
+    },
+    {
+      "tick": 7800000,
+      "source": 1,
+      "sequence": 1
+    }
+  ],
+  "responses": [
+    {
+      "tick": 7790000,
+      "source": 0,
+      "sequence": 0
+    },
+    {
+      "tick": 8334956,
+      "source": 1,
+      "sequence": 1
+    }
+  ],
+  "activate": [
+    {
+      "bank": 0,
+      "row": 0,
+      "at": 7780000
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "at": 8210812
+    },
+    {
+      "bank": 1,
+      "row": 0,
+      "at": 8249984
+    }
+  ],
+  "columns": [
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 0,
+      "issued_at": 7794160
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 64,
+      "issued_at": 7799160
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 128,
+      "issued_at": 7804160
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 192,
+      "issued_at": 7809160
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 256,
+      "issued_at": 7814160
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 320,
+      "issued_at": 8224972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 384,
+      "issued_at": 8229972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 448,
+      "issued_at": 8234972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 512,
+      "issued_at": 8239972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 576,
+      "issued_at": 8244972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 640,
+      "issued_at": 8249972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 704,
+      "issued_at": 8254972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 768,
+      "issued_at": 8259972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 832,
+      "issued_at": 8264972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 896,
+      "issued_at": 8269972
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "write",
+      "address": 960,
+      "issued_at": 8274972
+    },
+    {
+      "bank": 1,
+      "row": 0,
+      "direction": "read",
+      "address": 8192,
+      "issued_at": 8297464
+    }
+  ],
+  "ready": [
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 0,
+      "ready_at": 7811652
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 64,
+      "ready_at": 7816652
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 128,
+      "ready_at": 7821652
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 192,
+      "ready_at": 7826652
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 256,
+      "ready_at": 7831652
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 320,
+      "ready_at": 8242464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 384,
+      "ready_at": 8247464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 448,
+      "ready_at": 8252464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 512,
+      "ready_at": 8257464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 576,
+      "ready_at": 8262464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 640,
+      "ready_at": 8267464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 704,
+      "ready_at": 8272464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 768,
+      "ready_at": 8277464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 832,
+      "ready_at": 8282464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 896,
+      "ready_at": 8287464
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 960,
+      "ready_at": 8292464
+    },
+    {
+      "bank": 1,
+      "row": 0,
+      "address": 8192,
+      "ready_at": 8314956
+    }
+  ],
+  "refreshes": [
+    {
+      "due": 7785840,
+      "refresh_at": 7860812,
+      "done_at": 8210812,
+      "precharge_at": 7846652,
+      "precharge_banks": [
+        0
+      ]
+    },
+    {
+      "due": 15571680,
+      "refresh_at": 15585840,
+      "done_at": 15935840,
+      "precharge_at": 15571680,
+      "precharge_banks": [
+        0,
+        1
+      ]
+    }
+  ]
+}
