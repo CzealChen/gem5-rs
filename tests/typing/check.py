@@ -72,6 +72,9 @@ def main() -> None:
             )
 
         source = source.replace("ticks=Address(3)", "ticks=Tick(3)")
+        source = source.replace(
+            'ramulator="ddr4_2400r_1ch"', "ramulator=RamulatorPreset.DDR4_2400R_1CH"
+        )
         source = source.replace("period=Address(1000)", "period=Tick(1000)")
         source = source.replace(
             "issue_interval=Address(1000)", "issue_interval=Tick(1000)"

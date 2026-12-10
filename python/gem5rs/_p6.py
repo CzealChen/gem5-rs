@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from . import _defaults, _native
-from ._types import PipelineConfig, RunResult, Sv39Config, Tick
+from ._types import PipelineConfig, RamulatorPreset, RunResult, Sv39Config, Tick
 from ._wire import decode_result
 
 
@@ -37,6 +37,7 @@ class P6Boot:
     rx_after_tx: bytes = b""
     pipeline: PipelineConfig = field(default_factory=PipelineConfig.performance)
     sv39: Sv39Config = field(default_factory=Sv39Config)
+    ramulator: RamulatorPreset | None = None
 
     def configuration_json(self) -> str:
         payload: dict[str, object]
@@ -49,13 +50,20 @@ class P6Boot:
             }
         else:
             payload = {"supervisor_elf": str(self.payload.elf)}
+        memory: dict[str, object]
+        if self.ramulator is None:
+            memory = {"ram_latency": self.ram_latency}
+        else:
+            if self.ram_latency != _defaults.BOOT_RAM_LATENCY:
+                raise ValueError("ram_latency applies to the fixed RAM backend")
+            memory = {"ramulator": self.ramulator.value}
         return json.dumps(
             {
                 "firmware": str(self.firmware),
                 "dtb": str(self.dtb),
                 "payload": payload,
                 "cpu_period": self.cpu_period,
-                "ram_latency": self.ram_latency,
+                **memory,
                 "pio_latency": self.pio_latency,
                 "events": self.events,
                 "ticks": self.ticks,

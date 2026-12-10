@@ -38,14 +38,22 @@ impl Graph {
                 forward_latency: 0,
             },
         });
+        let size_bytes = boot.platform.ram.end - boot.platform.ram.start;
         nodes.push(Node {
             name: "ram".into(),
-            model: Model::FixedRam {
-                bandwidth: Some(memory.ram_bandwidth),
-                issue_interval: memory.ram_issue_interval,
-                size_bytes: boot.platform.ram.end - boot.platform.ram.start,
-                latency: boot.ram_latency.get(),
-                capacity: memory.ram_capacity,
+            model: match boot.ramulator {
+                Some(preset) => Model::Ramulator {
+                    size_bytes,
+                    ticks_per_second: memory.ticks_per_second.get(),
+                    preset,
+                },
+                None => Model::FixedRam {
+                    bandwidth: Some(memory.ram_bandwidth),
+                    issue_interval: memory.ram_issue_interval,
+                    size_bytes,
+                    latency: boot.ram_latency.get(),
+                    capacity: memory.ram_capacity,
+                },
             },
         });
         for (device, _) in &boot.platform.devices {

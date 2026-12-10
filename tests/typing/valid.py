@@ -30,6 +30,7 @@ from gem5rs import (
     P6Boot,
     PipelineConfig,
     PipelineStatistics,
+    RamulatorPreset,
     RamulatorRam,
     Read,
     RequestorHandle,
@@ -247,5 +248,6 @@ def linux_boot(directory: Path) -> None:
         events=2000,
         instructions=100,
         sv39=Sv39Config(walkers=1),
+        ramulator=RamulatorPreset.DDR4_2400R_1CH,
     )
     assert_type(config.configuration_json(), str)

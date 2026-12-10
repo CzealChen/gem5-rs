@@ -17,6 +17,7 @@ Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial
 - [特权核与翻译](../tools/check-privileged-core.sh)、[参考镜像](../tools/check-linux-reference.sh)、[交互终端](../tools/check-linux-terminal.sh)、[Spike 协议](../tools/check-spike.sh)。
 - Ramulator 机制检查使用 `devenv shell -- cargo test --locked --test ramulator_bridge --test async_target_protocol`；安装包及真实裸机对照由 [CI 检查入口](../tools/check-all.sh)调用。
 - DMA 机制检查使用 `devenv shell -- cargo test --locked --test dma`；[裸机验收](../tests/e2e/dma.py)由 [CI 检查入口](../tools/check-all.sh)运行并归档竞争记录。
+- [P7 Linux 冷启动与终端验收](../.github/workflows/check.yml)复用同一入口选择 FixedRam 或 Ramulator，归档镜像身份、后端配置、串口、排空与耗时。
 - [验证用 wheel 构建与安装](../tools/install-wheel.sh)由各检查入口共用。
 - [完整 CI 检查](../tools/check-all.sh)及 [CI 编排](../.github/workflows/check.yml)。
 

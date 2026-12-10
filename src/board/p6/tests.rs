@@ -52,6 +52,7 @@ fn boot_registers_and_standard_isa_apply_under_all_three_limits() {
         tick_period: 100,
         cpu_period: super::super::performance::MEMORY.cpu_period,
         ram_latency: NonZeroU64::MIN,
+        ramulator: None,
         pio_latency: NonZeroU64::MIN,
         instructions: NonZeroU64::new(18).unwrap(),
         archive: None,

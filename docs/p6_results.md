@@ -16,7 +16,7 @@ devenv --profile linux shell -- just linux
 target/release/linux-boot --stdio target/linux/system/shell.config.json target/linux/system/terminal.json
 ```
 
-交互模式从终端接收输入，UART 输出立即显示，结束报告写入最后一个参数指定的文件。脚本模式使用配置中的输入，在 `target/linux/system/` 保存配置、逐字节串口记录和结构化报告。[冷启动检查](../tests/e2e/linux_loader.py)与[双命令终端测试](../tests/e2e/linux_terminal.py)从安装后的 Python wheel 运行。以下入口在缺少 shell 配置时会生成并验收 shell 配置。
+交互模式从终端接收输入，UART 输出立即显示，结束报告写入最后一个参数指定的文件。脚本模式使用配置中的输入，在 `target/linux/system/` 保存配置、逐字节串口记录和结构化报告。[冷启动检查](../tests/e2e/linux_loader.py)与[双命令终端验收](../tools/check-linux-terminal.sh)分别验证安装包和真实串口。
 
 ```sh
 devenv --profile linux shell -- bash tools/check-linux-terminal.sh

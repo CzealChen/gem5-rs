@@ -43,12 +43,91 @@ static void handler(void)
     ++interrupts;
 }
 
+static void enable_interrupt_wait(void)
+{
+    asm volatile("csrw mtvec, %0" :: "r"(handler) : "memory");
+    asm volatile("csrci mstatus, 8\n\tcsrs mie, %0" :: "r"(UINT64_C(1) << 11) : "memory");
+}
+
+static int finish_interrupt_wait(void)
+{
+    asm volatile("wfi\n\tcsrsi mstatus, 8" ::: "memory");
+    while (!interrupts) {}
+    asm volatile("csrci mstatus, 8" ::: "memory");
+    return !bad_interrupt && interrupts == 1 && wait_for_copy() == DMA_DONE;
+}
+
+static int sample(uint64_t mode, volatile uint8_t *source, volatile uint8_t *destination)
+{
+    volatile uint64_t *scratch = (volatile uint64_t *)(uintptr_t)SCRATCH_BASE;
+    if (mode != MODE_CPU) {
+        enable_interrupt_wait();
+        start((uintptr_t)source, (uintptr_t)destination, COPY_BYTES);
+    }
+    if (mode == MODE_CPU || mode == MODE_BOTH) {
+        for (unsigned index = 0; index < CPU_ITERATIONS; ++index)
+            *scratch = *scratch + 1;
+        if (*scratch != CPU_ITERATIONS)
+            return 20;
+    }
+    if (mode != MODE_CPU && !finish_interrupt_wait())
+        return 21;
+    if (mode == MODE_CORRUPT)
+        destination[0] ^= 1;
+    for (unsigned index = 0; index < COPY_BYTES; ++index) {
+        if (source[index] != (uint8_t)(3 * index + 1) ||
+            destination[index] != (mode == MODE_CPU ? 0 : source[index]))
+            return 22;
+    }
+    if (destination[-1] != 0xfe || destination[COPY_BYTES] != 0xfd)
+        return 23;
+    return 0;
+}
+
+static int reset_copy(void)
+{
+    volatile uint8_t *source = (volatile uint8_t *)(uintptr_t)RESET_SOURCE;
+    volatile uint8_t *destination = (volatile uint8_t *)(uintptr_t)RESET_DESTINATION;
+    for (unsigned index = 0; index < RESET_BYTES; ++index) {
+        source[index] = 0x27;
+        destination[index] = 0x58;
+    }
+    start((uintptr_t)source, (uintptr_t)destination, RESET_BYTES);
+    if (*reg(DMA_STATUS) != DMA_BUSY)
+        return 10;
+    *reg(DMA_COMMAND) = DMA_RESET;
+    if (wait_for_copy() != DMA_RESET_DONE)
+        return 11;
+
+    unsigned checked = 0;
+    uint64_t ranges = *reg(DMA_RANGE_COUNT);
+    for (uint64_t range = 0; range < ranges; ++range) {
+        *reg(DMA_RANGE_INDEX) = range;
+        uint64_t offset = *reg(DMA_RANGE_OFFSET);
+        uint64_t width = *reg(DMA_RANGE_LENGTH);
+        if (offset < checked || offset >= RESET_BYTES || width == 0 ||
+            width > RESET_BYTES - offset)
+            return 12;
+        while (checked < offset)
+            if (destination[checked++] != 0x58)
+                return 13;
+        while (checked < offset + width)
+            if (destination[checked++] != 0x27)
+                return 14;
+    }
+    while (checked < RESET_BYTES)
+        if (destination[checked++] != 0x58)
+            return 15;
+    *reg(DMA_COMMAND) = DMA_ACKNOWLEDGE;
+    return 0;
+}
+
 int workload_main(void)
 {
-    volatile uint8_t *source = (volatile uint8_t *)(uintptr_t)(SHARED_BASE + 0x83);
-    volatile uint8_t *destination = (volatile uint8_t *)(uintptr_t)(SHARED_BASE + 0x203);
+    volatile uint8_t *source = (volatile uint8_t *)(uintptr_t)COPY_SOURCE;
+    volatile uint8_t *destination = (volatile uint8_t *)(uintptr_t)COPY_DESTINATION;
     volatile uint64_t *scratch = (volatile uint64_t *)(uintptr_t)SCRATCH_BASE;
-    const unsigned length = 139;
+    const unsigned length = COPY_BYTES;
 
     for (unsigned index = 0; index < length; ++index) {
         source[index] = (uint8_t)(3 * index + 1);
@@ -56,10 +135,13 @@ int workload_main(void)
     }
     destination[-1] = 0xfe;
     destination[length] = 0xfd;
+    uint64_t mode = *(volatile uint64_t *)(uintptr_t)MODE_ADDRESS;
+    if (mode != 0)
+        return sample(mode, source, destination);
     start((uintptr_t)source, (uintptr_t)destination, length);
-    for (unsigned index = 0; index < 20; ++index)
+    for (unsigned index = 0; index < CPU_ITERATIONS; ++index)
         *scratch = *scratch + 1;
-    if (wait_for_copy() != DMA_DONE || *scratch != 20)
+    if (wait_for_copy() != DMA_DONE || *scratch != CPU_ITERATIONS)
         return 1;
     if (*reg(DMA_RANGE_COUNT) != 1 || *reg(DMA_RANGE_OFFSET) != 0 ||
         *reg(DMA_RANGE_LENGTH) != length)
@@ -91,13 +173,12 @@ int workload_main(void)
         return 7;
     *reg(DMA_COMMAND) = DMA_ACKNOWLEDGE;
 
-    asm volatile("csrw mtvec, %0" :: "r"(handler) : "memory");
-    asm volatile("csrci mstatus, 8\n\tcsrs mie, %0" :: "r"(UINT64_C(1) << 11) : "memory");
+    int reset = reset_copy();
+    if (reset)
+        return reset;
+    enable_interrupt_wait();
     start((uintptr_t)source, (uintptr_t)destination, 17);
-    asm volatile("wfi\n\tcsrsi mstatus, 8" ::: "memory");
-    while (!interrupts) {}
-    asm volatile("csrci mstatus, 8" ::: "memory");
-    if (bad_interrupt || interrupts != 1 || wait_for_copy() != DMA_DONE)
+    if (!finish_interrupt_wait())
         return 8;
     for (unsigned index = 0; index < 17; ++index) {
         if (source[index] != destination[index])

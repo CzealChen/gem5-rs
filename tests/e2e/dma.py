@@ -1,10 +1,13 @@
+import hashlib
 import json
 import os
 import subprocess
 import sys
-from dataclasses import asdict
-from itertools import accumulate
+from collections.abc import Callable
+from dataclasses import asdict, replace
+from enum import IntEnum
 from pathlib import Path
+from time import perf_counter
 
 from gem5rs import (
     AccessKind,
@@ -22,8 +25,14 @@ from gem5rs import (
     MemoryMover,
     RamulatorRam,
     RunLimit,
+    RunResult,
     StopReason,
     Tick,
+    Traffic,
+    Transaction,
+    TransactionState,
+    Write,
+    _native,
     dma_registers,
 )
 
@@ -33,6 +42,23 @@ SCRATCH = Address(RAM + 0x2000)
 MMIO = Address(0x1000_0000)
 EXIT = Address(0x10_0000)
 RAM_BYTES = 0x4000
+COPY_SOURCE = Address(SHARED.start + 0x83)
+COPY_DESTINATION = Address(SHARED.start + 0x203)
+COPY_BYTES = 139
+RESET_SOURCE = Address(SHARED.start + 0x500)
+RESET_DESTINATION = Address(SHARED.start + 0x800)
+RESET_BYTES = 256
+CPU_ITERATIONS = 20
+ROUTER_CAPACITY = 3
+MODE_ADDRESS = Address(SCRATCH + 8)
+TICKS_PER_SECOND = 10**12
+
+
+class Mode(IntEnum):
+    CPU = 1
+    DMA = 2
+    BOTH = 3
+    CORRUPT = 4
 
 
 def assemble(
@@ -41,6 +67,8 @@ def assemble(
     *,
     pipeline: bool,
     shared: AddressRange = SHARED,
+    window: int = 4,
+    mode: Mode | None = None,
 ) -> Machine:
     board = Board()
     stack = Address(RAM + 0x1000 - 16)
@@ -50,20 +78,21 @@ def assemble(
         else BlockingCore(elf, stack, Tick(1000), machine_mode=True),
         name="cpu",
     )
-    mover = board.add(MemoryMover(MMIO, Tick(1000), shared, 4), name="dma")
+    mover = board.add(MemoryMover(MMIO, Tick(1000), shared, window), name="dma")
     cached = AddressRange(RAM, 0x1000)
     icache = board.add(L1Cache(cached, read_only=True), name="icache")
     dcache = board.add(L1Cache(cached), name="dcache")
     router = board.add(
         Interconnect(
-            3,
+            3 if mode is None else 4,
             [
                 AddressRange(RAM, RAM_BYTES),
                 AddressRange(MMIO, dma_registers()["span"]),
                 AddressRange(EXIT, 4),
             ],
-            capacity=3,
-        )
+            capacity=ROUTER_CAPACITY,
+        ),
+        name="fabric",
     )
     memory = board.add(ram, name="memory")
     exit_port = board.add(Exit(EXIT, width_bytes=4))
@@ -72,6 +101,11 @@ def assemble(
     board.connect(icache.requests, router.inputs[0])
     board.connect(dcache.requests, router.inputs[1])
     board.connect(mover.requests, router.inputs[2])
+    if mode is not None:
+        config = board.add(
+            Traffic([Write(Tick(0), MODE_ADDRESS, mode.to_bytes(8, "little"))])
+        )
+        board.connect(config.requests, router.inputs[3])
     board.connect(router.outputs[0], memory.input)
     board.connect(router.outputs[1], mover.input)
     board.connect(router.outputs[2], exit_port.input)
@@ -79,13 +113,146 @@ def assemble(
     return board.build()
 
 
+def require_shutdown(result: RunResult) -> None:
+    if (
+        result.stop_reason != StopReason.EXIT
+        or result.exit_code != 0
+        or result.fault is not None
+        or result.failure is not None
+        or not result.drain_complete
+        or result.outstanding != 0
+    ):
+        raise ValueError(
+            f"guest shutdown failed: {result.stop_reason}, exit={result.exit_code}, "
+            f"fault={result.fault}, failure={result.failure}, outstanding={result.outstanding}"
+        )
+
+
+def delivered(tx: Transaction) -> tuple[int, int, int]:
+    accepted, completed, received = tx.accepted_at, tx.completed_at, tx.delivered_at
+    if (
+        accepted is None
+        or completed is None
+        or received is None
+        or not 0 <= accepted <= completed <= received
+        or tx.state != TransactionState.DELIVERED
+        or tx.fault is not None
+    ):
+        raise ValueError(f"invalid completion for {tx.source} request {tx.id}")
+    return int(accepted), int(completed), int(received)
+
+
+def validate_copy(transfers: list[Transaction]) -> None:
+    identities = {tx.id for tx in transfers}
+    if len(identities) != len(transfers):
+        raise ValueError("duplicate DMA transaction")
+    for tx in transfers:
+        delivered(tx)
+    for kind, address in (
+        (AccessKind.READ, COPY_SOURCE),
+        (AccessKind.WRITE, COPY_DESTINATION),
+    ):
+        end = int(address)
+        for part in sorted(
+            (tx for tx in transfers if tx.kind == kind), key=lambda tx: tx.addr
+        ):
+            if part.addr != end or part.size_bytes <= 0:
+                raise ValueError(f"noncontiguous DMA {kind} coverage")
+            end += part.size_bytes
+        if end != address + COPY_BYTES:
+            raise ValueError(f"incomplete DMA {kind} coverage")
+
+
+def measure(transfers: list[Transaction], byte_count: int) -> dict[str, object] | None:
+    if not transfers:
+        return None
+    timings = [delivered(tx) for tx in transfers]
+    start = min(t[0] for t in timings)
+    end = max(t[2] for t in timings)
+    if end <= start:
+        raise ValueError("zero-latency transfer window")
+    transitions = sorted(
+        edge
+        for accepted, _, received in timings
+        if accepted < received
+        for edge in ((accepted, 1), (received, -1))
+    )
+    pending = 0
+    peak = 0
+    for _, change in transitions:
+        pending += change
+        peak = max(peak, pending)
+    return {
+        "first_accepted_tick": start,
+        "last_delivered_tick": end,
+        "duration_ticks": end - start,
+        "bytes": byte_count,
+        "peak_in_flight": peak,
+        "bytes_per_second": byte_count * TICKS_PER_SECOND / (end - start),
+        "transactions": [
+            {
+                "id": tx.id,
+                "address": tx.addr,
+                "kind": tx.kind,
+                "bytes": tx.size_bytes,
+                "accepted_tick": accepted,
+                "completed_tick": completed,
+                "delivered_tick": received,
+            }
+            for tx, (accepted, completed, received) in zip(
+                transfers, timings, strict=True
+            )
+        ],
+    }
+
+
+def rejects[T](action: Callable[[T], None], evidence: T) -> None:
+    try:
+        action(evidence)
+    except ValueError:
+        return
+    raise AssertionError("acceptance gate approved invalid evidence")
+
+
+def snapshot_record(
+    machine: Machine, result: RunResult, host_seconds: float
+) -> dict[str, object]:
+    return {
+        "configuration": machine.snapshot(),
+        "stop_reason": result.stop_reason,
+        "exit_code": result.exit_code,
+        "drain_complete": result.drain_complete,
+        "outstanding": result.outstanding,
+        "final_tick": result.final_tick,
+        "host_seconds": host_seconds,
+        "interconnects": {
+            name: asdict(counts) for name, counts in result.layers.interconnects.items()
+        },
+        "dram": {name: asdict(counts) for name, counts in result.layers.drams.items()},
+    }
+
+
 def main(output: Path) -> None:
     root = Path(os.environ["GEM5RS_REPO_ROOT"])
     output.parent.mkdir(parents=True, exist_ok=True)
+    output.unlink(missing_ok=True)
     elf = output.with_suffix(".elf")
     registers = dma_registers()
     defines = {f"DMA_{name.upper()}": value for name, value in registers.items()}
-    defines.update(DMA_BASE=MMIO, SHARED_BASE=SHARED.start, SCRATCH_BASE=SCRATCH)
+    defines.update(
+        DMA_BASE=MMIO,
+        SHARED_BASE=SHARED.start,
+        SCRATCH_BASE=SCRATCH,
+        MODE_ADDRESS=MODE_ADDRESS,
+        COPY_SOURCE=COPY_SOURCE,
+        COPY_DESTINATION=COPY_DESTINATION,
+        COPY_BYTES=COPY_BYTES,
+        CPU_ITERATIONS=CPU_ITERATIONS,
+        RESET_SOURCE=RESET_SOURCE,
+        RESET_DESTINATION=RESET_DESTINATION,
+        RESET_BYTES=RESET_BYTES,
+        **{f"MODE_{mode.name}": mode.value for mode in Mode},
+    )
     subprocess.run(
         [
             "riscv64-none-elf-gcc",
@@ -113,7 +280,7 @@ def main(output: Path) -> None:
     fixed = FixedRam(RAM_BYTES, Tick(1000), 1)
     backends: dict[str, FixedRam | RamulatorRam] = {
         "fixed": fixed,
-        "ramulator": RamulatorRam(RAM_BYTES, 10**12),
+        "ramulator": RamulatorRam(RAM_BYTES, TICKS_PER_SECOND),
     }
     try:
         assemble(image, fixed, pipeline=False, shared=AddressRange(RAM, 32))
@@ -121,81 +288,171 @@ def main(output: Path) -> None:
         assert "overlaps cache coverage" in str(exc)
     else:
         raise AssertionError("DMA accepted a cacheable shared region")
-    results: dict[str, object] = {}
-    for backend, ram in backends.items():
-        for pipeline in (False, True):
-            label = f"{backend}-{'five-stage' if pipeline else 'blocking'}"
-            machine = assemble(image, ram, pipeline=pipeline)
-            result = machine.run(RunLimit(events=2_000_000, ticks=Tick(200_000_000)))
-            assert result.stop_reason == StopReason.EXIT, (
-                label,
-                result.stop_reason,
-                result.fault,
-            )
-            assert result.exit_code == 0 and result.drain_complete, (
-                label,
-                result.exit_code,
-            )
-            transfers = [tx for tx in result.transactions if tx.source == "dma"]
-            writes = [tx for tx in transfers if tx.kind == AccessKind.WRITE]
-            assert sum(tx.size_bytes for tx in writes) == 139 + 8 + 17
-            assert all(tx.delivered_at is not None for tx in transfers)
-            first_end = next(
-                tx.id
-                for tx, written in zip(
-                    writes, accumulate(tx.size_bytes for tx in writes), strict=True
+
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip()
+    dirty = bool(
+        subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=root, text=True
+        ).strip()
+    )
+    native = _native.__file__
+    assert native is not None
+    functional: dict[str, object] = {}
+    samples: dict[str, object] = {}
+    gates: dict[str, object] = {}
+    report: dict[str, object] = {
+        "passed": False,
+        "source_commit": revision,
+        "working_tree_dirty": dirty,
+        "elf_sha256": hashlib.sha256(image).hexdigest(),
+        "native_sha256": hashlib.sha256(Path(native).read_bytes()).hexdigest(),
+        "ticks_per_second": TICKS_PER_SECOND,
+        "functional": functional,
+        "samples": samples,
+        "error_injection": gates,
+    }
+    limit = RunLimit(events=2_000_000, ticks=Tick(200_000_000))
+    try:
+        for backend, ram in backends.items():
+            for pipeline in (False, True):
+                label = f"{backend}-{'five-stage' if pipeline else 'blocking'}"
+                machine = assemble(image, ram, pipeline=pipeline)
+                start = perf_counter()
+                result = machine.run(limit)
+                case = snapshot_record(machine, result, perf_counter() - start)
+                functional[label] = case
+                require_shutdown(result)
+                requests = [tx for tx in result.transactions if tx.source == "dma"]
+                reset_reads = [
+                    tx
+                    for tx in requests
+                    if tx.kind == AccessKind.READ
+                    and RESET_SOURCE <= tx.addr < RESET_SOURCE + RESET_BYTES
+                ]
+                reset_writes = [
+                    tx
+                    for tx in requests
+                    if tx.kind == AccessKind.WRITE
+                    and RESET_DESTINATION <= tx.addr < RESET_DESTINATION + RESET_BYTES
+                ]
+                if (
+                    not reset_reads
+                    or sum(
+                        tx.size_bytes
+                        for tx in reset_writes
+                        if tx.delivered_at is not None
+                    )
+                    >= RESET_BYTES
+                ):
+                    raise ValueError("guest did not reset a live DMA command")
+                for tx in requests:
+                    if tx.state != TransactionState.WITHDRAWN:
+                        delivered(tx)
+                    elif tx not in reset_reads and tx not in reset_writes:
+                        raise ValueError("transaction withdrawn outside the reset case")
+                    if not SHARED.start <= tx.addr < SHARED.start + SHARED.size_bytes:
+                        raise ValueError("DMA accessed an address outside shared RAM")
+                normal_writes = [
+                    tx
+                    for tx in requests
+                    if tx.kind == AccessKind.WRITE and tx not in reset_writes
+                ]
+                if sum(tx.size_bytes for tx in normal_writes) != COPY_BYTES + 8 + 17:
+                    raise ValueError(
+                        "functional guest did not complete the expected copies"
+                    )
+                case["dma_requests"] = len(requests)
+                case["reset_writes"] = measure(
+                    [tx for tx in reset_writes if tx.delivered_at is not None],
+                    sum(
+                        tx.size_bytes
+                        for tx in reset_writes
+                        if tx.delivered_at is not None
+                    ),
                 )
-                if written == 139
-            )
-            first_copy = [tx for tx in transfers if tx.id <= first_end]
-            begin = min(
-                int(tx.accepted_at) for tx in first_copy if tx.accepted_at is not None
-            )
-            end = max(
-                int(tx.delivered_at) for tx in first_copy if tx.delivered_at is not None
-            )
-            competing = [
-                int(tx.accepted_at)
-                for tx in result.transactions
-                if tx.source == "cpu"
-                and tx.addr == SCRATCH
-                and tx.accepted_at is not None
-                and begin <= tx.accepted_at <= end
-            ]
-            assert competing
-            for tx in transfers:
-                assert SHARED.start <= tx.addr < SHARED.start + SHARED.size_bytes
-            results[label] = {
-                "configuration": machine.snapshot(),
-                "tick": result.final_tick,
-                "bytes_copied": sum(tx.size_bytes for tx in writes),
-                "first_copy": {
-                    "accepted_tick": begin,
-                    "delivered_tick": end,
-                    "bytes": 139,
-                    "competing_cpu_accept_ticks": competing,
-                    "transactions": [
-                        {
-                            "id": tx.id,
-                            "address": tx.addr,
-                            "kind": tx.kind,
-                            "bytes": tx.size_bytes,
-                            "accepted_tick": tx.accepted_at,
-                            "completed_tick": tx.completed_at,
-                            "delivered_tick": tx.delivered_at,
-                        }
-                        for tx in first_copy
-                    ],
-                },
-                "interconnects": {
-                    name: asdict(counts)
-                    for name, counts in result.layers.interconnects.items()
-                },
-                "dma_requests": len(transfers),
-                "drain_complete": result.drain_complete,
-            }
-            print(f"{label}: {len(transfers)} DMA requests, tick {result.final_tick}")
-    output.write_text(json.dumps(results, indent=2) + "\n")
+                print(
+                    f"{label}: {len(requests)} DMA requests, tick {result.final_tick}"
+                )
+
+            for window in (1, 4):
+                for mode in (Mode.CPU, Mode.DMA, Mode.BOTH):
+                    label = f"{backend}-window-{window}-{mode.name.lower()}"
+                    machine = assemble(
+                        image, ram, pipeline=True, window=window, mode=mode
+                    )
+                    start = perf_counter()
+                    result = machine.run(limit)
+                    case = snapshot_record(machine, result, perf_counter() - start)
+                    samples[label] = case
+                    require_shutdown(result)
+                    dma = [tx for tx in result.transactions if tx.source == "dma"]
+                    cpu = [
+                        tx
+                        for tx in result.transactions
+                        if tx.source == "cpu" and tx.addr == SCRATCH
+                    ]
+                    if mode != Mode.CPU:
+                        validate_copy(dma)
+                    elif dma:
+                        raise ValueError("CPU-only sample sent DMA requests")
+                    if (
+                        mode != Mode.DMA
+                        and sum(tx.kind == AccessKind.WRITE for tx in cpu)
+                        != CPU_ITERATIONS
+                    ):
+                        raise ValueError("missing CPU foreground writes")
+                    if mode == Mode.DMA and cpu:
+                        raise ValueError(
+                            "DMA-only sample accessed the CPU working address"
+                        )
+                    if mode == Mode.BOTH:
+                        dma_start = min(delivered(tx)[0] for tx in dma)
+                        dma_end = max(delivered(tx)[2] for tx in dma)
+                        if not any(
+                            delivered(tx)[0] < dma_end and delivered(tx)[2] > dma_start
+                            for tx in cpu
+                        ):
+                            raise ValueError("CPU and DMA did not overlap")
+                    case["cpu"] = measure(cpu, sum(tx.size_bytes for tx in cpu))
+                    dma_measurement = measure(dma, COPY_BYTES)
+                    case["dma"] = dma_measurement
+                    if mode == Mode.DMA:
+                        assert dma_measurement is not None
+                        if dma_measurement["peak_in_flight"] != min(
+                            window, ROUTER_CAPACITY
+                        ):
+                            raise ValueError("DMA did not reach the expected window")
+                        retries = result.layers.interconnects["fabric"].retries
+                        if (retries > 0) != (window > ROUTER_CAPACITY):
+                            raise ValueError(
+                                "unexpected backpressure at the shared router"
+                            )
+                    if mode == Mode.BOTH and window == 4:
+                        rejects(validate_copy, dma[1:])
+                        rejects(
+                            validate_copy,
+                            [replace(dma[0], delivered_at=None), *dma[1:]],
+                        )
+                        rejects(
+                            validate_copy,
+                            [replace(dma[0], completed_at=Tick(0)), *dma[1:]],
+                        )
+                        gates[f"{backend}-trace"] = [
+                            "missing request",
+                            "missing completion",
+                            "invalid timing",
+                        ]
+
+        corrupt = assemble(image, fixed, pipeline=True, mode=Mode.CORRUPT).run(limit)
+        if corrupt.stop_reason != StopReason.EXIT or corrupt.exit_code != 22:
+            raise ValueError("corrupted payload did not fail the guest data check")
+        rejects(require_shutdown, corrupt)
+        gates["guest_data"] = {"exit_code": corrupt.exit_code}
+        report["passed"] = True
+    finally:
+        output.write_text(json.dumps(report, indent=2) + "\n")
 
 
 if __name__ == "__main__":

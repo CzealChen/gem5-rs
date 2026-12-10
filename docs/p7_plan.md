@@ -88,6 +88,11 @@ P7.1 的探针复用最终桥接实现，定案后删除临时代码；若候选
 - [DMA 引擎](../src/devices/dma/engine.rs)、[MMIO 寄存器与中断输出](../src/devices/dma.rs)、[板级装配与共享区校验](../src/board/graph.rs)。
 - [Rust 事务验收](../tests/dma.rs)、[裸机客户程序](../workloads/dma_copy.c)、[Python 装配与竞争观测](../tests/e2e/dma.py)及[检查入口](workflows.md)。
 
+### P7.5 验收索引
+
+- [双后端 Linux 装配](../src/board/graph/p6.rs)、[串口及冷启动门禁](../tools/linux.py)、[误判成功测试](../tests/e2e/linux_acceptance.py)。
+- [DMA 对照工作负载及故障注入](../tests/e2e/dma.py)、[运行与归档入口](workflows.md)。
+
 实现优先复用 [Board 装配](../src/board.rs)、[Linux 图](../src/board/graph/p6.rs)、[设备与中断](../src/devices.rs)、[现有内存验收](../tests/e2e/memory_resources.py)及[运行入口](workflows.md)。共享区属性和后端选择由具名平台配置派生，不在 Rust、Python、客户程序中分别硬编码。
 
 ## 最终验收

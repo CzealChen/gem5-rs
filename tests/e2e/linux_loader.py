@@ -1,10 +1,12 @@
 import argparse
 from pathlib import Path
 
-from gem5rs import LinuxPayload, P6Boot, StopReason, Tick
+from gem5rs import LinuxPayload, P6Boot, RamulatorPreset, StopReason, Tick
 
 
-def check_firmware_reset(reference: Path) -> None:
+def check_firmware_reset(
+    reference: Path, ramulator: RamulatorPreset | None = None
+) -> None:
     result = P6Boot(
         firmware=reference / "fw_jump.bin",
         payload=LinuxPayload(reference / "Image", reference / "initramfs.cpio"),
@@ -12,8 +14,10 @@ def check_firmware_reset(reference: Path) -> None:
         events=2,
         ticks=Tick(16),
         instructions=8,
+        ramulator=ramulator,
     ).run()
     assert result.stop_reason == StopReason.EVENT_LIMIT
+    assert bool(result.layers.drams) == (ramulator is not None)
     assert result.stats.events == 2 and result.stats.committed == 0
     assert result.boot is not None and result.boot.stopped_hart is not None
     hart = result.boot.stopped_hart
@@ -27,4 +31,6 @@ def check_firmware_reset(reference: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("reference", type=Path)
-    check_firmware_reset(parser.parse_args().reference)
+    reference = parser.parse_args().reference
+    check_firmware_reset(reference)
+    check_firmware_reset(reference, RamulatorPreset.DDR4_2400R_1CH)

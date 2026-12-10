@@ -1,4 +1,7 @@
-use crate::{cpu::PipelineConfig, devices::Kind, elf, machine::Sv39Config};
+use crate::{
+    cpu::PipelineConfig, devices::Kind, elf, machine::Sv39Config,
+    memory::ramulator::RamulatorPreset,
+};
 use serde::Deserialize;
 use std::{fs, num::NonZeroU64, ops::Range, path::PathBuf};
 
@@ -42,8 +45,10 @@ struct Config {
     payload: Payload,
     #[serde(default = "cpu_period")]
     cpu_period: NonZeroU64,
-    #[serde(default = "ram_latency")]
-    ram_latency: NonZeroU64,
+    #[serde(default)]
+    ram_latency: Option<NonZeroU64>,
+    #[serde(default)]
+    ramulator: Option<RamulatorPreset>,
     #[serde(default = "pio_latency")]
     pio_latency: NonZeroU64,
     events: NonZeroU64,
@@ -86,6 +91,7 @@ pub(super) struct Boot {
     pub tick_period: u64,
     pub cpu_period: NonZeroU64,
     pub ram_latency: NonZeroU64,
+    pub ramulator: Option<RamulatorPreset>,
     pub pio_latency: NonZeroU64,
     pub instructions: NonZeroU64,
     pub archive: Option<Range<u64>>,
@@ -151,6 +157,9 @@ fn check_ranges(
 
 impl Config {
     fn load(self) -> Result<(Boot, elf::Image), String> {
+        if self.ramulator.is_some() && self.ram_latency.is_some() {
+            return Err("ram_latency applies to the fixed RAM backend".into());
+        }
         let read = |path: &PathBuf| fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
         let dtb = read(&self.dtb)?;
         let platform = Platform::parse(&dtb)?;
@@ -231,7 +240,8 @@ impl Config {
                 rx_after_tx: self.rx_after_tx,
                 tick_period: super::performance::MEMORY.ticks_per_second.get() / timebase,
                 cpu_period: self.cpu_period,
-                ram_latency: self.ram_latency,
+                ram_latency: self.ram_latency.unwrap_or_else(ram_latency),
+                ramulator: self.ramulator,
                 pio_latency: self.pio_latency,
                 instructions: self.instructions,
                 archive,

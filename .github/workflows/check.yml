@@ -89,6 +89,10 @@ jobs:
         run: nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- python -m tests.e2e.workflows linux
       - name: Validate installed loader and interactive terminal
         run: nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- bash tools/check-linux-terminal.sh
+      - name: Validate Ramulator cold boot and interactive shutdown
+        run: |
+          nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- bash tools/run-linux.sh linux --ramulator ddr4_2400r_1ch --out target/linux/p7/ramulator/linux
+          nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- bash tools/run-linux.sh shell --live --ramulator ddr4_2400r_1ch --out target/linux/p7/ramulator/terminal
       - uses: actions/upload-artifact@v4
         if: always()
         with:
