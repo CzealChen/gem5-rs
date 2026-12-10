@@ -353,7 +353,7 @@ fn retry_can_lose_again_and_round_robin_rotates_between_ports() {
 }
 
 #[test]
-fn reads_sample_at_completion_even_when_admitted_before_the_write_completes() {
+fn reads_sample_at_acceptance_after_an_earlier_accepted_write() {
     let mut source = Probe {
         actions: vec![read(0, 0, 0, 1), write(3, 1, 0, b"X"), read(4, 2, 0, 1)],
         ..Probe::default()

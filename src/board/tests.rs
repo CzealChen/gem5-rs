@@ -793,7 +793,7 @@ fn cache_resource_configuration_rejects_zero_and_overflow() {
 }
 
 #[test]
-fn a_final_ram_grant_does_not_require_a_representable_next_issue() {
+fn fixed_ram_issue_interval_overflow_is_reported_before_admission() {
     let board = graph(
         vec![
             traffic("probe", vec![read(1, 0)]),
@@ -801,7 +801,8 @@ fn a_final_ram_grant_does_not_require_a_representable_next_issue() {
         ],
         vec![edge(0, 0, 1, 0)],
     );
-    assert_eq!(run_board(&board, 50)["final_tick"], 2);
+    let error = run(&board.to_string(), 50).unwrap_err();
+    assert!(error.to_string().contains("issue tick overflow"));
 }
 
 #[test]

@@ -2,6 +2,8 @@ pub(crate) mod access;
 mod atomic;
 mod data;
 mod fixed;
+mod ram;
+mod store;
 use atomic::StorageDomain;
 pub use atomic::{AtomicKind, AtomicWidth};
 pub use data::ReadData;
@@ -128,6 +130,7 @@ pub enum SourceAction {
     },
     WakeAt(u64),
     WaitForInterrupt,
+    FinishInput,
     Withdraw {
         id: u64,
         output: usize,
@@ -338,10 +341,6 @@ impl TargetContext {
 }
 
 pub trait MemoryTarget {
-    fn first_wake(&self) -> Option<Tick> {
-        None
-    }
-
     fn observe(&self, _offset: usize) -> Option<u8> {
         None
     }
@@ -372,6 +371,14 @@ pub trait MemoryTarget {
 
     fn initialize(&mut self, _offset: usize, _data: &[u8]) -> Result<(), String> {
         Err("initialization requires a writable RAM target".into())
+    }
+
+    fn start(&mut self, _ctx: &mut TargetContext) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn begin_drain(&mut self, _ctx: &mut TargetContext) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -504,83 +511,6 @@ pub struct RunFailure {
     pub address: u64,
     pub writeback_address: Option<u64>,
     pub message: String,
-}
-
-struct RamStorage {
-    domain: StorageDomain,
-    bytes: Vec<u8>,
-}
-
-impl RamStorage {
-    fn new(domain: StorageDomain, size: usize) -> Result<Self, String> {
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
-            .map_err(|err| err.to_string())?;
-        bytes.resize(size, 0);
-        Ok(Self { domain, bytes })
-    }
-
-    fn observe(&self, offset: usize) -> Option<u8> {
-        self.bytes.get(offset).copied()
-    }
-
-    fn validate(request: &Request) -> Result<(), Fault> {
-        if !request
-            .address
-            .0
-            .is_multiple_of(request.operation.size() as u64)
-        {
-            return Err(Fault::Misaligned);
-        }
-        Ok(())
-    }
-
-    fn access(&mut self, offset: usize, request: &Request) -> ResponseResult {
-        let area = &mut self.bytes[offset..offset + request.operation.size()];
-        self.domain
-            .access(
-                request.initiator,
-                request.address.0,
-                &request.operation,
-                area,
-            )
-            .0
-    }
-
-    fn initialize(&mut self, offset: usize, data: &[u8]) {
-        self.bytes[offset..offset + data.len()].copy_from_slice(data);
-    }
-}
-
-struct Ram {
-    storage: RamStorage,
-    bank_bytes: Option<usize>,
-    latency: NonZeroU64,
-}
-
-impl FixedDevice for Ram {
-    fn observe(&self, offset: usize) -> Option<u8> {
-        self.storage.observe(offset)
-    }
-
-    fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
-        RamStorage::validate(request)?;
-        Ok(self.bank_bytes.map_or(0, |stripe| offset / stripe % 2))
-    }
-
-    fn service_latency(&self, _at: Tick, _offset: usize, _request: &Request) -> NonZeroU64 {
-        self.latency
-    }
-
-    fn complete(&mut self, _at: Tick, offset: usize, request: &Request) -> TargetCompletion {
-        TargetCompletion::Respond(self.storage.access(offset, request))
-    }
-
-    fn initialize(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        self.storage.initialize(offset, data);
-        Ok(())
-    }
 }
 
 struct ExitRegister {

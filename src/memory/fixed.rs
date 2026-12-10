@@ -32,7 +32,7 @@ pub trait FixedDevice {
 struct FixedLane {
     capacity: usize,
     occupied: usize,
-    next_issue: Option<u64>,
+    next_issue: u64,
     issue_interval: u64,
     bandwidth: Option<Bandwidth>,
     retry_armed: bool,
@@ -43,7 +43,7 @@ impl FixedLane {
         Self {
             capacity,
             occupied: 0,
-            next_issue: Some(0),
+            next_issue: 0,
             issue_interval: 0,
             bandwidth: None,
             retry_armed: false,
@@ -51,44 +51,49 @@ impl FixedLane {
     }
 }
 
-struct ScheduledCompletion {
+struct ScheduledCompletion<T> {
     complete_at: u64,
     seq: u64,
     lane: usize,
     id: TargetRequestId,
-    offset: usize,
-    request: Request,
+    payload: T,
 }
 
-impl PartialEq for ScheduledCompletion {
+impl<T> PartialEq for ScheduledCompletion<T> {
     fn eq(&self, other: &Self) -> bool {
         (self.complete_at, self.seq) == (other.complete_at, other.seq)
     }
 }
 
-impl Eq for ScheduledCompletion {}
+impl<T> Eq for ScheduledCompletion<T> {}
 
-impl Ord for ScheduledCompletion {
+impl<T> Ord for ScheduledCompletion<T> {
     fn cmp(&self, other: &Self) -> Ordering {
         (self.complete_at, self.seq).cmp(&(other.complete_at, other.seq))
     }
 }
 
-impl PartialOrd for ScheduledCompletion {
+impl<T> PartialOrd for ScheduledCompletion<T> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-pub struct FixedTarget<D> {
+pub(crate) struct Admission {
+    lane: usize,
+    seq: u64,
+    complete_at: u64,
+    next_issue: u64,
+}
+
+pub(crate) struct FixedScheduler<Payload> {
     lanes: Vec<FixedLane>,
-    device: D,
-    scheduled: BinaryHeap<Reverse<ScheduledCompletion>>,
+    scheduled: BinaryHeap<Reverse<ScheduledCompletion<Payload>>>,
     next_seq: u64,
 }
 
-impl<D: FixedDevice> FixedTarget<D> {
-    pub fn new(lane_capacities: &[usize], device: D) -> Result<Self, String> {
+impl<Payload> FixedScheduler<Payload> {
+    pub(crate) fn new(lane_capacities: &[usize]) -> Result<Self, String> {
         if lane_capacities.is_empty() || lane_capacities.contains(&0) {
             return Err("fixed target needs lanes with positive capacities".into());
         }
@@ -98,13 +103,16 @@ impl<D: FixedDevice> FixedTarget<D> {
                 .copied()
                 .map(FixedLane::new)
                 .collect(),
-            device,
             scheduled: BinaryHeap::new(),
             next_seq: 0,
         })
     }
 
-    pub fn with_pacing(mut self, issue_interval: Tick, bandwidth: Option<Bandwidth>) -> Self {
+    pub(crate) fn with_pacing(
+        mut self,
+        issue_interval: Tick,
+        bandwidth: Option<Bandwidth>,
+    ) -> Self {
         for lane in &mut self.lanes {
             lane.issue_interval = issue_interval.0;
             lane.bandwidth = bandwidth;
@@ -112,20 +120,149 @@ impl<D: FixedDevice> FixedTarget<D> {
         self
     }
 
-    fn schedule_next_wake(&self, ctx: &mut TargetContext) -> Result<(), String> {
+    pub(crate) fn earliest_send(&self, now: Tick) -> Tick {
+        let earliest = self
+            .lanes
+            .iter()
+            .map(|lane| lane.next_issue)
+            .min()
+            .unwrap_or(0);
+        Tick(now.0.max(earliest))
+    }
+
+    pub(crate) fn preflight(
+        &mut self,
+        lane: usize,
+        now: Tick,
+        latency: u64,
+        bytes: u64,
+        ctx: &mut TargetContext,
+    ) -> Result<Option<Admission>, String> {
+        if lane >= self.lanes.len() {
+            return Err(format!("target selected unconfigured lane {lane}"));
+        }
+        let capacity = self.lanes[lane].capacity;
+        let occupied = self.lanes[lane].occupied;
+        let next_issue = self.lanes[lane].next_issue;
+        if occupied >= capacity || now.0 < next_issue {
+            self.lanes[lane].retry_armed = true;
+            self.schedule_next_wake(ctx);
+            return Ok(None);
+        }
+        let complete_at = now
+            .0
+            .checked_add(latency)
+            .ok_or_else(|| format!("completion tick overflow at {}", now.0))?;
+        let duration = match self.lanes[lane].bandwidth {
+            Some(rate) => rate.duration(bytes)?,
+            None => 0,
+        }
+        .max(self.lanes[lane].issue_interval);
+        let next_issue = now
+            .0
+            .checked_add(duration)
+            .ok_or_else(|| format!("issue tick overflow at {}", now.0))?;
+        let seq = self.next_seq;
+        self.next_seq
+            .checked_add(1)
+            .ok_or("target completion sequence exhausted")?;
+        Ok(Some(Admission {
+            lane,
+            seq,
+            complete_at,
+            next_issue,
+        }))
+    }
+
+    pub(crate) fn commit(
+        &mut self,
+        admission: Admission,
+        id: TargetRequestId,
+        payload: Payload,
+        ctx: &mut TargetContext,
+    ) {
+        let lane = &mut self.lanes[admission.lane];
+        lane.occupied += 1;
+        lane.next_issue = admission.next_issue;
+        self.next_seq = admission.seq + 1;
+        self.scheduled.push(Reverse(ScheduledCompletion {
+            complete_at: admission.complete_at,
+            seq: admission.seq,
+            lane: admission.lane,
+            id,
+            payload,
+        }));
+        self.schedule_next_wake(ctx);
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        ctx: &mut TargetContext,
+        mut on_due: impl FnMut(&mut TargetContext, TargetRequestId, Payload),
+    ) {
         let now = ctx.now().0;
+        while self
+            .scheduled
+            .peek()
+            .is_some_and(|Reverse(entry)| entry.complete_at <= now)
+        {
+            let Reverse(entry) = self.scheduled.pop().unwrap();
+            self.lanes[entry.lane].occupied -= 1;
+            on_due(ctx, entry.id, entry.payload);
+        }
+        let mut retry = false;
+        for lane in &mut self.lanes {
+            if lane.retry_armed && lane.occupied < lane.capacity && now >= lane.next_issue {
+                lane.retry_armed = false;
+                retry = true;
+            }
+        }
+        if retry {
+            ctx.notify_retry();
+        }
+        self.schedule_next_wake(ctx);
+    }
+
+    pub(crate) fn pending(&self) -> usize {
+        self.scheduled.len()
+    }
+
+    fn schedule_next_wake(&self, ctx: &mut TargetContext) {
         if let Some(Reverse(entry)) = self.scheduled.peek() {
             ctx.wake_at(Tick(entry.complete_at));
         }
+        let now = ctx.now().0;
         for lane in &self.lanes {
-            if lane.retry_armed && lane.occupied < lane.capacity {
-                let next_issue = lane.next_issue.ok_or("RAM issue tick overflow")?;
-                if next_issue > now {
-                    ctx.wake_at(Tick(next_issue));
-                }
+            if lane.retry_armed && lane.occupied < lane.capacity && lane.next_issue > now {
+                ctx.wake_at(Tick(lane.next_issue));
             }
         }
-        Ok(())
+    }
+}
+
+struct FixedRequest {
+    offset: usize,
+    request: Request,
+}
+
+pub struct FixedTarget<D: FixedDevice> {
+    device: D,
+    scheduler: FixedScheduler<FixedRequest>,
+}
+
+impl<D: FixedDevice> FixedTarget<D> {
+    pub fn new(lane_capacities: &[usize], device: D) -> Result<Self, String> {
+        Ok(Self {
+            device,
+            scheduler: FixedScheduler::new(lane_capacities)?,
+        })
+    }
+
+    pub fn with_pacing(self, issue_interval: Tick, bandwidth: Option<Bandwidth>) -> Self {
+        Self {
+            device: self.device,
+            scheduler: self.scheduler.with_pacing(issue_interval, bandwidth),
+        }
     }
 }
 
@@ -139,15 +276,7 @@ impl<D: FixedDevice> MemoryTarget for FixedTarget<D> {
     }
 
     fn earliest_send(&self, now: Tick) -> Result<Tick, String> {
-        let mut earliest: Option<u64> = None;
-        for lane in &self.lanes {
-            let next_issue = lane.next_issue.ok_or("RAM issue tick overflow")?;
-            earliest = Some(match earliest {
-                Some(current) => current.min(next_issue),
-                None => next_issue,
-            });
-        }
-        Ok(Tick(now.0.max(earliest.unwrap_or(0))))
+        Ok(self.scheduler.earliest_send(now))
     }
 
     fn try_send(
@@ -157,89 +286,42 @@ impl<D: FixedDevice> MemoryTarget for FixedTarget<D> {
         request: &Request,
         ctx: &mut TargetContext,
     ) -> Result<TargetSend, String> {
-        let lane_idx = match self.device.select_lane(offset, request) {
-            Ok(idx) => idx,
+        let lane = match self.device.select_lane(offset, request) {
+            Ok(lane) => lane,
             Err(fault) => return Ok(TargetSend::Fault(fault)),
         };
-        if lane_idx >= self.lanes.len() {
-            return Err(format!("target selected unconfigured lane {lane_idx}"));
-        }
-        let now = ctx.now().0;
-        let lane = &mut self.lanes[lane_idx];
-        let next_issue = lane.next_issue.ok_or("RAM issue tick overflow")?;
-        if lane.occupied >= lane.capacity || now < next_issue {
-            lane.retry_armed = true;
-            self.schedule_next_wake(ctx)?;
+        let now = ctx.now();
+        let latency = self.device.service_latency(now, offset, request).get();
+        let bytes = request.operation.size() as u64;
+        let Some(admission) = self.scheduler.preflight(lane, now, latency, bytes, ctx)? else {
             return Ok(TargetSend::Rejected);
-        }
-        let latency = self
-            .device
-            .service_latency(Tick(now), offset, request)
-            .get();
-        let complete_at = now
-            .checked_add(latency)
-            .ok_or_else(|| format!("completion tick overflow at {now}"))?;
-        lane.occupied += 1;
-        if lane.issue_interval > 0 || lane.bandwidth.is_some() {
-            let bytes = request.operation.size() as u64;
-            let duration = lane
-                .bandwidth
-                .map(|rate| rate.duration(bytes))
-                .transpose()?
-                .unwrap_or(0)
-                .max(lane.issue_interval);
-            lane.next_issue = now.checked_add(duration);
-        }
-        self.device.on_accept(Tick(now), offset, request);
-        let seq = self.next_seq;
-        self.next_seq = seq
-            .checked_add(1)
-            .ok_or("target completion sequence exhausted")?;
-        self.scheduled.push(Reverse(ScheduledCompletion {
-            complete_at,
-            seq,
-            lane: lane_idx,
+        };
+        self.device.on_accept(now, offset, request);
+        self.scheduler.commit(
+            admission,
             id,
-            offset,
-            request: request.clone(),
-        }));
-        self.schedule_next_wake(ctx)?;
+            FixedRequest {
+                offset,
+                request: request.clone(),
+            },
+            ctx,
+        );
         Ok(TargetSend::Accepted)
     }
 
     fn advance(&mut self, ctx: &mut TargetContext) -> Result<(), String> {
-        let now = ctx.now().0;
-        while self
-            .scheduled
-            .peek()
-            .is_some_and(|Reverse(entry)| entry.complete_at <= now)
-        {
-            let Reverse(entry) = self.scheduled.pop().unwrap();
-            self.lanes[entry.lane].occupied -= 1;
-            let completion = self
-                .device
-                .complete(Tick(now), entry.offset, &entry.request);
-            ctx.complete(entry.id, completion);
-            ctx.source_wakes.extend(self.device.take_source_wake());
-        }
-        let mut retry = false;
-        for lane in &mut self.lanes {
-            if lane.retry_armed && lane.occupied < lane.capacity {
-                let next_issue = lane.next_issue.ok_or("RAM issue tick overflow")?;
-                if now >= next_issue {
-                    lane.retry_armed = false;
-                    retry = true;
-                }
-            }
-        }
-        if retry {
-            ctx.notify_retry();
-        }
-        self.schedule_next_wake(ctx)
+        let Self { device, scheduler } = self;
+        scheduler.advance(ctx, |ctx, id, payload| {
+            let at = ctx.now();
+            let completion = device.complete(at, payload.offset, &payload.request);
+            ctx.complete(id, completion);
+            ctx.source_wakes.extend(device.take_source_wake());
+        });
+        Ok(())
     }
 
     fn pending_work(&self) -> usize {
-        self.scheduled.len()
+        self.scheduler.pending()
     }
 
     fn initialize(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {

@@ -19,6 +19,8 @@ Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial
 - DMA 机制检查使用 `devenv shell -- cargo test --locked --test dma`；[裸机验收](../tests/e2e/dma.py)由 [CI 检查入口](../tools/check-all.sh)运行并归档竞争记录。
 - [P7 Linux 冷启动与终端验收](../.github/workflows/check.yml)复用同一入口选择 FixedRam 或 Ramulator，归档镜像身份、后端配置、串口、排空与耗时。
 - [验证用 wheel 构建与安装](../tools/install-wheel.sh)由各检查入口共用。
+- Ramulator：[Nix 打包与安装验收](../vendor/ramulator/default.nix)由 [devenv](../devenv.nix)引入；[隔离消费者验证](../vendor/ramulator/tests/default.nix)使用 `devenv build outputs.ramulator-consumer-test`；[真实库 FFI 验证](../tests/ramulator_bridge.rs)使用 `devenv shell -- cargo test --locked --test ramulator_bridge`。
+- 内存目标：[异步协议与生命周期验收](../tests/async_target_protocol.rs)、[RAM 事务验收](../tests/memory_transactions.rs)与[原子访问验收](../tests/memory_transactions/atomic.rs)。
 - [完整 CI 检查](../tools/check-all.sh)及 [CI 编排](../.github/workflows/check.yml)。
 
 CI 的模型探针、gem5 参考对照与 Linux 验收独立运行，具体矩阵以[编排文件](../.github/workflows/check.yml)为准。Linux runner 的系统依赖见[参考环境](p6_reference.md)；失败时也上传已有的日志与报告。

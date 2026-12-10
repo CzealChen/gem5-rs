@@ -62,7 +62,7 @@ fn value(result: &RunResult, source: usize, id: u64) -> u64 {
 }
 
 #[test]
-fn simultaneous_read_modify_writes_observe_each_other_at_service_completion() {
+fn simultaneous_read_modify_writes_observe_each_other_at_acceptance() {
     let result = run(
         vec![atomic(0, 0, 0, AtomicKind::Add, 3), read(5, 1, 0, 8)],
         vec![atomic(0, 0, 0, AtomicKind::Add, 5)],

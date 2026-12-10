@@ -2,7 +2,7 @@ use super::{RamulatorAccessKind, RamulatorBackend, RamulatorPreset, RamulatorTok
 use crate::address::PhysicalAddress;
 use crate::clock::Tick;
 use crate::memory::{
-    Counters, Fault, MemoryTarget, RamStorage, Request, ResponseResult, StorageDomain,
+    Counters, Fault, MemoryTarget, store::RamStore, Request, ResponseResult, StorageDomain,
     TargetCompletion, TargetContext, TargetRequestId, TargetSend, counters,
 };
 use foldhash::HashMap;
@@ -31,7 +31,7 @@ struct DramCounters {
 
 pub(in crate::memory) struct RamulatorTarget {
     backend: RamulatorBackend,
-    storage: RamStorage,
+    storage: RamStore,
     burst_bytes: usize,
     write_bus_cycles: u64,
     write_bus_until: u64,
@@ -58,7 +58,7 @@ impl RamulatorTarget {
         Ok(Self {
             burst_bytes: backend.tx_bytes() as usize,
             backend,
-            storage: RamStorage::new(domain, size_bytes)?,
+            storage: RamStore::new(size_bytes, domain)?,
             write_bus_cycles,
             write_bus_until: 0,
             parents: HashMap::default(),
@@ -150,8 +150,9 @@ impl RamulatorTarget {
 }
 
 impl MemoryTarget for RamulatorTarget {
-    fn first_wake(&self) -> Option<Tick> {
-        Some(self.backend.clock().cycle_ticks())
+    fn start(&mut self, ctx: &mut TargetContext) -> Result<(), String> {
+        ctx.wake_at(self.backend.clock().cycle_ticks());
+        Ok(())
     }
 
     fn observe(&self, offset: usize) -> Option<u8> {
@@ -159,7 +160,11 @@ impl MemoryTarget for RamulatorTarget {
     }
 
     fn validate(&self, _offset: usize, request: &Request) -> Result<(), Fault> {
-        RamStorage::validate(request)
+        if request.address.0.is_multiple_of(request.operation.size() as u64) {
+            Ok(())
+        } else {
+            Err(Fault::Misaligned)
+        }
     }
 
     fn try_send(
@@ -197,7 +202,7 @@ impl MemoryTarget for RamulatorTarget {
             id,
             Parent {
                 remaining: (end - 1) / self.burst_bytes - offset / self.burst_bytes + 1,
-                response: self.storage.access(offset, request),
+                response: self.storage.apply(offset, request)?,
             },
         );
         self.send_tail(tail)?;
@@ -237,7 +242,6 @@ impl MemoryTarget for RamulatorTarget {
     }
 
     fn initialize(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        self.storage.initialize(offset, data);
-        Ok(())
+        self.storage.initialize(offset, data)
     }
 }
