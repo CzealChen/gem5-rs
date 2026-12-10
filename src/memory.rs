@@ -10,6 +10,7 @@ pub use data::ReadData;
 pub use fixed::{FixedDevice, FixedTarget};
 pub mod bandwidth;
 pub mod cache;
+pub mod dram;
 pub(crate) mod fabric;
 pub mod ramulator;
 use crate::address::PhysicalAddress;

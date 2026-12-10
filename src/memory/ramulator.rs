@@ -2,7 +2,7 @@ mod target;
 pub(super) use target::RamulatorTarget;
 
 use crate::address::PhysicalAddress;
-use crate::clock::Tick;
+use crate::clock::{PicosecondTickError, Tick, ticks_from_picoseconds};
 use foldhash::HashMap;
 use snafu::Snafu;
 use std::ffi::{CStr, c_char};
@@ -11,7 +11,6 @@ use std::ptr::NonNull;
 
 pub const RAMULATOR_SOURCE_COMMIT: &str = env!("RAMULATOR_SOURCE_COMMIT");
 
-const PICOSECONDS_PER_SECOND: u128 = 1_000_000_000_000;
 const ERROR_BUFFER_BYTES: usize = 512;
 const MINIMAL_DDR4_CONFIG_JSON: &str = include_str!("../../configs/ramulator/ddr4_2400r_1ch.json");
 
@@ -126,16 +125,19 @@ impl DramClock {
                 ticks_per_second,
             });
         };
-        let numerator = u128::from(tck_ps) * u128::from(ticks_per_second);
-        if !numerator.is_multiple_of(PICOSECONDS_PER_SECOND) {
-            return Err(RamulatorError::InexactClockPeriod {
-                tck_ps,
-                ticks_per_second,
-            });
-        }
-        let ticks = numerator / PICOSECONDS_PER_SECOND;
-        let ticks_u64 = u64::try_from(ticks).map_err(|_| RamulatorError::TickOverflow)?;
-        let cycle_ticks = NonZeroU64::new(ticks_u64).ok_or(RamulatorError::InexactClockPeriod {
+        let ticks =
+            ticks_from_picoseconds(tck_ps, ticks_per_second).map_err(|error| match error {
+                PicosecondTickError::ZeroTicksPerSecond => RamulatorError::InvalidClock {
+                    tck_ps,
+                    ticks_per_second,
+                },
+                PicosecondTickError::Inexact { .. } => RamulatorError::InexactClockPeriod {
+                    tck_ps,
+                    ticks_per_second,
+                },
+                PicosecondTickError::Overflow => RamulatorError::TickOverflow,
+            })?;
+        let cycle_ticks = NonZeroU64::new(ticks.0).ok_or(RamulatorError::InexactClockPeriod {
             tck_ps,
             ticks_per_second,
         })?;

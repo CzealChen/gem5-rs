@@ -30,6 +30,37 @@ impl CpuClock {
     }
 }
 
+const PICOSECONDS_PER_SECOND: u128 = 1_000_000_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PicosecondTickError {
+    ZeroTicksPerSecond,
+    Inexact {
+        picoseconds: u64,
+        ticks_per_second: u64,
+    },
+    Overflow,
+}
+
+pub(crate) fn ticks_from_picoseconds(
+    picoseconds: u64,
+    ticks_per_second: u64,
+) -> Result<Tick, PicosecondTickError> {
+    if ticks_per_second == 0 {
+        return Err(PicosecondTickError::ZeroTicksPerSecond);
+    }
+    let numerator = u128::from(picoseconds) * u128::from(ticks_per_second);
+    if !numerator.is_multiple_of(PICOSECONDS_PER_SECOND) {
+        return Err(PicosecondTickError::Inexact {
+            picoseconds,
+            ticks_per_second,
+        });
+    }
+    u64::try_from(numerator / PICOSECONDS_PER_SECOND)
+        .map(Tick)
+        .map_err(|_| PicosecondTickError::Overflow)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,5 +83,37 @@ mod tests {
         assert_eq!(clock.edge_at_or_after(last), Some(last));
         let slow = CpuClock::new(Tick(u64::MAX)).unwrap();
         assert_eq!(slow.edge_at_or_after(Tick(1)), Some(Tick(u64::MAX)));
+    }
+
+    #[test]
+    fn picosecond_conversion_is_exact_and_reports_zero_frequency_and_overflow() {
+        assert_eq!(
+            ticks_from_picoseconds(833, 1_000_000_000_000),
+            Ok(Tick(833))
+        );
+        assert_eq!(
+            ticks_from_picoseconds(14_160, 1_000_000_000_000),
+            Ok(Tick(14_160))
+        );
+        assert_eq!(ticks_from_picoseconds(0, 1_000_000_000_000), Ok(Tick(0)));
+        assert_eq!(
+            ticks_from_picoseconds(833, 2_000_000_000_000),
+            Ok(Tick(1_666))
+        );
+        assert_eq!(
+            ticks_from_picoseconds(833, 0),
+            Err(PicosecondTickError::ZeroTicksPerSecond)
+        );
+        assert_eq!(
+            ticks_from_picoseconds(833, 1_000_000_000),
+            Err(PicosecondTickError::Inexact {
+                picoseconds: 833,
+                ticks_per_second: 1_000_000_000,
+            })
+        );
+        assert_eq!(
+            ticks_from_picoseconds(u64::MAX, 2_000_000_000_000),
+            Err(PicosecondTickError::Overflow)
+        );
     }
 }
