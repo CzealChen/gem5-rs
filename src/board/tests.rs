@@ -61,7 +61,7 @@ fn ingress_priority_controls_read_visibility_and_backpressure() {
     );
     assert_eq!(
         result["stats"],
-        json!({"events": 10, "accepted": 2, "rejected": 1, "retries": 1,
+        json!({"events": 11, "accepted": 2, "rejected": 1, "retries": 1,
                                     "fetches": 0, "reads": 1, "writes": 1, "committed": 0, "timer_interrupts": 0})
     );
     assert_eq!(run_board(&board, 100), result);
@@ -226,14 +226,14 @@ fn event_budget_counts_acceptance_before_response_delivery() {
         vec![traffic("probe", vec![read(0, 0)]), fix_ram("memory")],
         vec![edge(0, 0, 1, 0)],
     );
-    let before = run_board(&board, 4);
+    let before = run_board(&board, 5);
     assert_eq!(before["stop_reason"], "event_limit");
     assert_eq!(before["final_tick"], 10);
     assert_eq!(before["stats"]["reads"], 1);
     assert_eq!(before["transactions"][0]["id"], 0);
     assert_eq!(before["transactions"][0]["state"], "completed");
     assert_eq!(before["transactions"][0]["delivered_at"], json!(null));
-    let delivered = run_board(&board, 5);
+    let delivered = run_board(&board, 6);
     assert_eq!(delivered["stop_reason"], "idle");
     assert_eq!(delivered["transactions"][0]["data"], json!([0]));
 }

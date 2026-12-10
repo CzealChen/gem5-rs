@@ -82,6 +82,7 @@ impl memory::Source for Traffic {
                     address: crate::address::PhysicalAddress(op.address),
                     operation: op.operation,
                 })
+                .chain(std::iter::once(memory::SourceAction::FinishInput))
                 .collect(),
             memory::SourceEvent::Response(_) => Vec::new(),
         }
@@ -669,3 +670,6 @@ fn start_reference(
     )?;
     Ok(Some(std::rc::Rc::new(RefCell::new(driver))))
 }
+
+#[cfg(test)]
+mod tests;
