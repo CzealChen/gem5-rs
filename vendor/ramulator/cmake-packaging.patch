@@ -1,0 +1,206 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6d1823c..afbc8af 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -23,37 +23,12 @@ set(CMAKE_CXX_STANDARD 20)
+ set(CMAKE_CXX_STANDARD_REQUIRED True)
+ set(CMAKE_CXX_EXTENSIONS OFF)
+ 
+-#### External libraries ####
+-include(FetchContent)
+-set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "Skip updating the external dependencies after populating them for the first time")
+-
+-message("Configuring yaml-cpp...")
+-option(YAML_CPP_BUILD_CONTRIB "Enable yaml-cpp contrib in library" OFF)
+-option(YAML_CPP_BUILD_TOOLS "Enable parse tools" OFF)
+-option(YAML_BUILD_SHARED_LIBS "Build yaml-cpp as a shared library" OFF)
+-FetchContent_Declare(
+-  yaml-cpp                             
+-  GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+-  GIT_TAG        yaml-cpp-0.9.0                        
+-  SOURCE_DIR     ${CMAKE_CURRENT_SOURCE_DIR}/ext/yaml-cpp
+-)
+-FetchContent_MakeAvailable(yaml-cpp)
+-include_directories(${yaml-cpp_SOURCE_DIR}/include)
+-message("Done configuring yaml-cpp.")
+-
+-message("Configuring fmt...")
+-FetchContent_Declare(
+-  fmt
+-  GIT_REPOSITORY https://github.com/fmtlib/fmt.git
+-  GIT_TAG        10.2.1
+-  SOURCE_DIR     ${CMAKE_CURRENT_SOURCE_DIR}/ext/fmt
+-)
+-FetchContent_MakeAvailable(fmt)
+-include_directories(${fmt_SOURCE_DIR}/include)
+-message("Done configuring fmt.")
++find_package(fmt CONFIG REQUIRED)
++find_package(yaml-cpp CONFIG REQUIRED)
+ 
+ option(RAMULATOR_PYTHON_BINDINGS "Build Python nanobind bindings" ON)
+ if(RAMULATOR_PYTHON_BINDINGS)
++  include(FetchContent)
+   find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
+ 
+   message("Configuring nanobind...")
+@@ -72,13 +47,19 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
+ 
+ add_library(ramulator SHARED)
+ set_target_properties(ramulator PROPERTIES
+-  LIBRARY_OUTPUT_DIRECTORY  ${PROJECT_SOURCE_DIR}
++  VERSION ${PROJECT_VERSION}
++  SOVERSION ${PROJECT_VERSION_MAJOR}
++)
++include(GNUInstallDirs)
++include(CMakePackageConfigHelpers)
++target_compile_features(ramulator PUBLIC cxx_std_20)
++target_include_directories(ramulator PUBLIC
++  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
++  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+ )
+-# PUBLIC so consumers of the ramulator target get the include path transitively
+-target_include_directories(ramulator PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+ target_link_libraries(
+   ramulator
+-  PRIVATE fmt::fmt
++  PUBLIC fmt::fmt
+   PRIVATE yaml-cpp::yaml-cpp
+ )
+ 
+@@ -123,4 +104,33 @@ if(RAMULATOR_PYTHON_BINDINGS)
+   set_target_properties(_ramulator_test PROPERTIES
+     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/python/ramulator
+   )
+-endif()
+\ No newline at end of file
++endif()
++
++install(TARGETS ramulator EXPORT ramulatorTargets
++  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
++  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
++  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
++)
++install(DIRECTORY src/ramulator DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
++  FILES_MATCHING PATTERN "*.h"
++)
++install(EXPORT ramulatorTargets NAMESPACE ramulator::
++  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ramulator
++)
++configure_package_config_file(cmake/ramulatorConfig.cmake.in
++  ${CMAKE_CURRENT_BINARY_DIR}/ramulatorConfig.cmake
++  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ramulator
++)
++write_basic_package_version_file(
++  ${CMAKE_CURRENT_BINARY_DIR}/ramulatorConfigVersion.cmake
++  VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion
++)
++install(FILES
++  ${CMAKE_CURRENT_BINARY_DIR}/ramulatorConfig.cmake
++  ${CMAKE_CURRENT_BINARY_DIR}/ramulatorConfigVersion.cmake
++  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ramulator
++)
++configure_file(cmake/ramulator.pc.in ramulator.pc @ONLY)
++install(FILES ${CMAKE_CURRENT_BINARY_DIR}/ramulator.pc
++  DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
++)
+diff --git a/cmake/ramulator.pc.in b/cmake/ramulator.pc.in
+new file mode 100644
+index 0000000..dc0122c
+--- /dev/null
++++ b/cmake/ramulator.pc.in
+@@ -0,0 +1,12 @@
++prefix=@CMAKE_INSTALL_PREFIX@
++libdir=@CMAKE_INSTALL_FULL_LIBDIR@
++includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
++source_revision=@RAMULATOR_SOURCE_REVISION@
++
++Name: Ramulator
++Description: Cycle-level DRAM simulator library
++Version: @PROJECT_VERSION@
++Libs: -L${libdir} -lramulator
++Requires: fmt
++Requires.private: yaml-cpp
++Cflags: -I${includedir}
+diff --git a/cmake/ramulatorConfig.cmake.in b/cmake/ramulatorConfig.cmake.in
+new file mode 100644
+index 0000000..c954391
+--- /dev/null
++++ b/cmake/ramulatorConfig.cmake.in
+@@ -0,0 +1,7 @@
++@PACKAGE_INIT@
++
++include(CMakeFindDependencyMacro)
++find_dependency(fmt CONFIG)
++find_dependency(yaml-cpp CONFIG)
++include("${CMAKE_CURRENT_LIST_DIR}/ramulatorTargets.cmake")
++check_required_components(ramulator)
+diff --git a/src/ramulator/base/CMakeLists.txt b/src/ramulator/base/CMakeLists.txt
+index dc12711..14dd393 100644
+--- a/src/ramulator/base/CMakeLists.txt
++++ b/src/ramulator/base/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ramulator-base OBJECT)
++target_link_libraries(ramulator-base PRIVATE fmt::fmt yaml-cpp::yaml-cpp)
+ 
+ target_sources(
+   ramulator-base PRIVATE
+diff --git a/src/ramulator/controller/CMakeLists.txt b/src/ramulator/controller/CMakeLists.txt
+index a8a3ac5..fac2307 100644
+--- a/src/ramulator/controller/CMakeLists.txt
++++ b/src/ramulator/controller/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ramulator-controller OBJECT)
++target_link_libraries(ramulator-controller PRIVATE fmt::fmt)
+ 
+ target_sources(
+   ramulator-controller PRIVATE
+diff --git a/src/ramulator/dram/CMakeLists.txt b/src/ramulator/dram/CMakeLists.txt
+index ce8046f..7dba651 100644
+--- a/src/ramulator/dram/CMakeLists.txt
++++ b/src/ramulator/dram/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ramulator-dram OBJECT)
++target_link_libraries(ramulator-dram PRIVATE fmt::fmt)
+ 
+ target_sources(
+   ramulator-dram PRIVATE
+diff --git a/src/ramulator/frontend/CMakeLists.txt b/src/ramulator/frontend/CMakeLists.txt
+index e2b4a1d..439a547 100644
+--- a/src/ramulator/frontend/CMakeLists.txt
++++ b/src/ramulator/frontend/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ramulator-frontend OBJECT)
++target_link_libraries(ramulator-frontend PRIVATE fmt::fmt)
+ 
+ target_sources(
+   ramulator-frontend PRIVATE
+diff --git a/src/ramulator/memory_system/CMakeLists.txt b/src/ramulator/memory_system/CMakeLists.txt
+index d55d707..2c389d8 100644
+--- a/src/ramulator/memory_system/CMakeLists.txt
++++ b/src/ramulator/memory_system/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ramulator-memorysystem OBJECT)
++target_link_libraries(ramulator-memorysystem PRIVATE fmt::fmt)
+ 
+ target_sources(
+   ramulator-memorysystem PRIVATE
+diff --git a/src/ramulator/power/CMakeLists.txt b/src/ramulator/power/CMakeLists.txt
+index 40bc897..ead3ebf 100644
+--- a/src/ramulator/power/CMakeLists.txt
++++ b/src/ramulator/power/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ramulator-power OBJECT)
++target_link_libraries(ramulator-power PRIVATE fmt::fmt)
+ 
+ target_sources(
+   ramulator-power PRIVATE
+diff --git a/src/ramulator/translation/CMakeLists.txt b/src/ramulator/translation/CMakeLists.txt
+index 936e8de..e403ee3 100644
+--- a/src/ramulator/translation/CMakeLists.txt
++++ b/src/ramulator/translation/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ramulator-translation OBJECT)
++target_link_libraries(ramulator-translation PRIVATE fmt::fmt)
+ 
+ target_sources(
+   ramulator-translation PRIVATE

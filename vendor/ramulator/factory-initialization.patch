@@ -1,0 +1,75 @@
+diff --git a/src/ramulator/base/factory.cpp b/src/ramulator/base/factory.cpp
+index b8db62e..d951087 100644
+--- a/src/ramulator/base/factory.cpp
++++ b/src/ramulator/base/factory.cpp
+@@ -7,25 +7,30 @@
+ 
+ namespace Ramulator {
+ 
++auto Factory::registry() -> Registry_t<InterfaceInfo>& {
++  static Registry_t<InterfaceInfo> instance;
++  return instance;
++}
++
+ bool Factory::register_interface(std::string ifce_name) {
+   DEBUG_LOG(Logger("Base"), "Registering interface {}...", ifce_name);
+ 
+-  if (auto it = m_registry.find(ifce_name); it == m_registry.end()) {
+-    m_registry[ifce_name] = {ifce_name};
++  if (auto it = registry().find(ifce_name); it == registry().end()) {
++    registry()[ifce_name] = {ifce_name};
+   }
+   // Already registered is OK — idempotent for shared library reloads
+   return true;
+ }
+ 
+ bool Factory::query_interface(std::string ifce_name) {
+-  return m_registry.find(ifce_name) != m_registry.end();
++  return registry().find(ifce_name) != registry().end();
+ }
+ 
+ bool Factory::register_implementation(std::string ifce_name, std::string impl_name, const Constructor_t& cstr) {
+   DEBUG_LOG(Logger("Base"), "Registering implementation {} to interface {}...", impl_name, ifce_name);
+ 
+-  auto ifce_it = m_registry.find(ifce_name);
+-  if (ifce_it == m_registry.end()) {
++  auto ifce_it = registry().find(ifce_name);
++  if (ifce_it == registry().end()) {
+     throw std::logic_error(
+         fmt::format("Interface class {} of implementation {} is not yet registered!", ifce_name, impl_name));
+   }
+@@ -42,8 +47,8 @@ Implementation* Factory::create_implementation(std::string ifce_name, std::strin
+                                                Implementation* parent) {
+   DEBUG_LOG(Logger("Base"), "Creating implementation {} of interface {}...", impl_name, ifce_name);
+ 
+-  auto ifce_it = m_registry.find(ifce_name);
+-  if (ifce_it == m_registry.end()) {
++  auto ifce_it = registry().find(ifce_name);
++  if (ifce_it == registry().end()) {
+     throw std::logic_error(fmt::format(
+         "Trying to create an implementation of interface \"{}\", but the interface is not registered!", ifce_name));
+   }
+@@ -67,8 +72,8 @@ Implementation* Factory::create_implementation(std::string ifce_name, const Conf
+     throw std::logic_error(fmt::format("Interface {} not found in the configuration!", ifce_name));
+   }
+ 
+-  auto ifce_it = m_registry.find(ifce_name);
+-  if (ifce_it == m_registry.end()) {
++  auto ifce_it = registry().find(ifce_name);
++  if (ifce_it == registry().end()) {
+     throw std::logic_error(fmt::format(
+         "Trying to create an implementation of interface \"{}\", but the interface is not registered!", ifce_name));
+   }
+diff --git a/src/ramulator/base/factory.h b/src/ramulator/base/factory.h
+index 1146041..16b5d97 100644
+--- a/src/ramulator/base/factory.h
++++ b/src/ramulator/base/factory.h
+@@ -33,7 +33,7 @@ class Factory {
+   };
+ 
+  private:
+-  inline static Registry_t<InterfaceInfo> m_registry;
++  static auto registry() -> Registry_t<InterfaceInfo>&;
+ 
+  public:
+   /**
