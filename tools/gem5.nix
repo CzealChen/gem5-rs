@@ -11,6 +11,8 @@ stdenv.mkDerivation (finalAttrs: {
     shallow = true;
   };
 
+  patches = [ ../vendor/gem5/0001-s2-replaygen.patch ];
+
   nativeBuildInputs = [ scons m4 ];
   buildInputs = [ scons.python zlib ];
   NIX_CFLAGS_COMPILE = "-g0";

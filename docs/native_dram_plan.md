@@ -1,6 +1,8 @@
 # 原生 Rust DRAM 实施计划
 
-状态：待确认，不代表已实现。目标是在 Rust 中建立对应 gem5 `MemCtrl + DRAMInterface` 的详细内存时序能力。沿用当前 Ramulator 打包和 [P7 接入](p7_plan.md)；原生后端依赖统一事务与功能存储契约就绪，D0/D1 不要求等待全部 DMA 交付。Ramulator 保留为可选外部后端。本页是原生 DRAM 的范围、阶段和验收判据唯一入口，不另建缓存、互连、DMA 或事件内核计划。
+状态：已授权实现，D0–D5 阶段门禁均未完成。已独立验证配置与地址映射、设备命令时序（含 PREA/REF 合法性）、共享 RAM 功能存储和固定调度器；控制器已验证冷读、准入/重试、读侧 FR-FCFS、早期写确认与后台排空、写批处理、一次混合读写切换、写合并、单片段精确前递及跨 burst 部分前递；空闲、开行刷新及刷新失败不提交部分设备状态已验证，System 有限输入终止与排空边界已验证；固定版本 gem5 的冷读、两种刷新和单写探针已实际运行通过；完整控制器、原生运行时及全范围参考差分尚未完成，不能宣称整体时序等价。实现入口见[配置](../src/memory/dram/config.rs)、[设备时序](../src/memory/dram/timing.rs)、[RAM 目标](../src/memory/ram.rs)和[固定调度器](../src/memory/fixed.rs)。参数事实以 `Config::snapshot()` 为准。
+
+本页是原生 DRAM 的范围、设计决策和验收判据唯一入口。沿用 [P7 接入](p7_plan.md)，不另建缓存、互连、DMA 或事件内核计划；D0/D1 不等待全部 DMA 交付，Ramulator 保留为可选外部后端。
 
 ## 参照与能力边界
 
@@ -10,6 +12,7 @@
 | --- | --- |
 | [mem_ctrl.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/mem_ctrl.cc) | 接受/拒收、burst 拆分、读写队列、写合并、读前递、读写切换、请求调度、响应和排空 |
 | [dram_interface.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/dram_interface.cc) | FR-FCFS 候选选择、bank/rank 状态、预充电与激活、列访问、总线约束和刷新 |
+| [drain.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/sim/drain.cc)、[simulate.py](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/python/m5/simulate.py) | 系统排空、上下游继续产生工作时的重复确认；checkpoint 排空与普通停止的区别 |
 | [MemCtrl.py](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/MemCtrl.py) | 控制器参数及其约束 |
 | [DRAMInterface.py](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/DRAMInterface.py) | 设备组织、DDR4 预设、页策略和时序参数 |
 
@@ -17,70 +20,186 @@
 
 首版范围：
 
-- 单通道、单 rank DDR4；以 `DDR4_2400_8x8` 为参数来源，显式将参考机与 Rust 配置的 rank 数均设为一。不能把 gem5 预设继承的双 rank 默认值当作单 rank。
-- 一种显式地址映射、open-page 策略、FR-FCFS 调度；读写队列、写排空阈值及切换参数显式固定，不依赖参考机隐式默认值。
-- 包含 bank group 时序、读写总线竞争、写合并、读前递、部分 burst、跨 burst 聚合和周期性 all-bank refresh。支持两个请求方产生实际竞争。
-- 用受限配置显式关闭低功耗和自刷新；不实现功耗统计、QoS 优先级、多 rank、多通道、DDR5/HBM、Ruby 或 checkpoint。这些是后续扩展，不用占位实现冒充支持。
-- FixedRam 保留作快速基线；原生 DRAM 验收完成前不替换已可用的默认后端，也不删除 Ramulator。
+- 单通道、单 rank DDR4；以 `DDR4_2400_8x8` 为参数来源，参考机与 Rust 配置的 rank 数均显式设为一，不能沿用预设继承的双 rank 默认值。
+- RoRaBaCoCh 地址映射、open-page 策略、FR-FCFS 调度；读写队列、写排空阈值及切换参数显式固定，不依赖参考机隐式默认值。
+- 包含 bank group 时序、读写总线竞争、写合并、读前递、部分 burst、跨 burst 聚合和周期性 all-bank refresh；两个请求方产生实际竞争。
+- 用受限配置显式关闭低功耗和自刷新；不实现功耗统计、QoS 优先级、多 rank、多通道、DDR5/HBM、Ruby 或 checkpoint。不用占位实现冒充支持。
+- FixedRam 保留作快速基线；原生 DRAM 验收完成前不替换默认后端，也不删除 Ramulator。mapped aperture 可小于物理容量，允许高物理基址，解码使用相对 offset。
 
 ## 现有基础与设计约束
 
 | 现有实现 | 复用方式 |
 | --- | --- |
-| [MemoryTarget、TargetContext](../src/memory.rs) | 唯一外部 Interface；通过 `try_send`、`advance`、完成和 retry 通知接入，不增加专用 CPU/DMA 运行器 |
-| [System 事件集成](../src/memory/system.rs) | 复用目标唤醒、事务身份、同 tick 排序和响应交付 |
-| [FixedTarget](../src/memory/fixed.rs) | 保留固定延迟模型；原生 DRAM 不套用其额外队列、固定带宽或服务延迟 |
-| [功能访问](../src/memory/access.rs)、[原子操作与 StorageDomain](../src/memory/atomic.rs) | 复用已有字节访问与 reservation 语义；StorageDomain 当前管理共享原子性状态，不另造 DRAM 字节副本 |
-| [Ramulator 封装](../src/memory/ramulator.rs) | 保留外部 Adapter；仅在真实复用时将时钟/粒度领域逻辑迁到共同 Module，移除旧定义，公共错误类型不得依赖 Ramulator |
-| [Board 装配](../src/board.rs)、[Python 包](../python/gem5rs) | 继续用具名配置、带方向的端口和类型化结果选择后端 |
+| [MemoryTarget、TargetContext](../src/memory.rs) | 唯一外部 Interface；启动与终止排空钩子沿用目标上下文，不改 `try_send/advance` 协议 |
+| [System 事件集成](../src/memory/system.rs) | 复用目标唤醒、事务身份、同 tick 排序、响应交付和空闲判定；`StorageDomain` 由 System 注入 |
+| [FixedTarget](../src/memory/fixed.rs) | 保留为 MMIO 适配器；抽出可复用固定调度状态，供 Fixed RAM 与 MMIO 共用 |
+| [功能访问](../src/memory/access.rs)、[原子操作与 StorageDomain](../src/memory/atomic.rs) | 每个物理 RAM 区间一份字节，全部区间共用 System 注入的唯一 reservation 域；不按后端另建 |
+| [Ramulator 封装](../src/memory/ramulator.rs) | 保留外部 Adapter；通过内部 `TimingBackend` 变体接入，公共错误类型不依赖 Ramulator |
+| [Board 装配](../src/board.rs)、[Python 包](../python/gem5rs) | 用具名配置、带方向的端口和类型化结果选择后端 |
 
-拟以 `src/memory/dram/` 承载原生实现，仍位于现有 Cargo package。按职责形成配置/地址解码、控制器、设备时序三个内部 Module，入口只暴露配置及 `MemoryTarget` 实现。测试通过真实 Interface 驱动，不为测试增加生产可变入口；暂不增加只有一个实现的调度器 trait 或插件注册机制。
+配置位于 [config.rs](../src/memory/dram/config.rs)，设备时序位于 [timing.rs](../src/memory/dram/timing.rs)，由 [mod.rs](../src/memory/dram/mod.rs) 导出；[控制器](../src/memory/dram/controller.rs)尚未接入 RAM 运行时，写合并与前递已通过内部定向测试，原子事务时序和完整运行时仍待实现验收；周期刷新已覆盖空闲 rank 和开行后再次访问，临近刷新期限的排队流量尚待验收；调度入口见 [scheduler.rs](../src/memory/dram/scheduler.rs)。
 
-- 复用 `Tick`、`PhysicalAddress`、`TargetRequestId`；内部用明确类型区分 bank、bank group、row 和 burst 身份。Python 不持有运行时队列或设备状态。
-- 配置在构造时校验组织容量、地址范围、burst 粒度、队列容量、阈值与时间表示；不支持的组合直接拒绝。
-- 参数表只有一个运行时定义源，快照与 Python 默认值从它派生；文档不维护第二份时序数值表。
-- 地址解码仅一处；控制器调度和诊断记录复用解码结果。时序约束仅由设备时序 Module 更新，调度器查询它，不复制一套合法性判断。
+## 内部结构、所有权与挂载
 
-## 必须定案的语义
+```mermaid
+flowchart LR
+  S[System] -->|Box<dyn MemoryTarget>| R[RamTarget]
+  S -->|Box<dyn MemoryTarget>| M[FixedTarget MMIO]
+  R --> ST[RamStore 每区间字节+共享StorageDomain]
+  R --> TB{TimingBackend}
+  TB --> F[FixedScheduler]
+  TB --> N[Native Controller+Timing]
+  TB --> RA[Ramulator Adapter]
+```
 
-1. **接受与完成**：按实际 burst 需求核算容量。一次请求要么完整接受，要么无副作用拒收；不能先提交部分 burst 再把父请求返回为拒收。合并和前递仍保留每个宿主事务的唯一终结身份。
-2. **功能字节**：沿用 [P7 功能数据契约](p7_plan.md)，实施前核验该契约已落到统一宿主路径。不能因切换时序后端改变 AMO、LR/SC 或 DMA 冲突失效规则。
-3. **响应含义**：分别定义宿主响应、读数据 ready、写队列退休和数据总线结束。gem5 的写响应、Ramulator 的写 callback 与本项目 WriteAck 不能直接视为同一时点。D0 必须确定对照事件，保留原始时间；禁止用任意时间偏移把不同语义“对齐”。
-4. **时间表示**：使用整数 tick，控制时钟边沿和时序间隔分别处理。gem5 预设的全部间隔不保证都是 `tCK` 整数倍，不能先换成整周期再舍入。D0 固定 tick 单位、转换及边沿规则，并对无法精确表示的配置报错。
-5. **调度**：以 gem5 的实际 `chooseNextFRFCFS` 及读写切换逻辑为参照，包括无额外总线空隙的行命中、bank preparation 和稳定平局规则，不能用简单“行命中优先”排序替代。持续行命中负载需报告等待情况；若参考策略不能保证有界等待，须明确与 P7 前进性要求的处理方式，不能暗加 aging 后声称等价。
-6. **事件推进**：按最早可执行动作、读完成或刷新期限唤醒，不每 tick 空转；每次状态变化后重新计算下一事件。优化跳跃必须与慢速参考推进在同一输入下等价，不跳过刷新或改变同 tick 排序。
-7. **停止与排空**：区分停止接收、排完已接受请求及设备时序收尾。周期刷新不能造成永不退出，也不能在正常运行时因请求暂时为空而停止刷新；内部完成队列和已排定写总线动作属于排空检查。
+- **单一 RAM 目标**：内部 `RamTarget` 持有该物理 RAM 区间唯一的 `RamStore`（本区间字节 + 注入的共享 `StorageDomain`）并复用 `FixedScheduler`。`System` 仍只见 `Box<dyn MemoryTarget>`；待第二后端出现再引入内部 `TimingBackend` 枚举（`Native`/`Ramulator`，后者受 feature 门控），不提前建单变体枚举，也不形成第四套 System 分派。不同物理区间各有自己的字节，但共享同一个 reservation 域。
+- **共享调度与独立存储**：所有权与同步准入入口见 [RamTarget](../src/memory/ram.rs) 和 [FixedScheduler](../src/memory/fixed.rs)。MMIO 保留各设备既有 `on_accept`/`complete` 时点；RAM 的受理快照由调度载荷持有。原生后端复用 `RamStore`，不建立第二份功能字节。
+- **挂载一致性**：由一次具名 `MemoryKind`（FixedRam/NativeDram/RamulatorRam/MmioDevice）加对应配置决定 `atomic_memory` 与 `AccessPolicy`，在装配点计算一次。移除调用点各自传布尔、默认 `add_target(..., false)` 和并行 `add_ram_target` 之类的分叉入口；`System` 接收统一的内存挂载描述，不做影子 admission。均为提议命名，待实现。
+- **挂载顺序**：System 用注入的 `StorageDomain` 构造本区间唯一 `RamStore` → 由 `MemoryKind` 计算一次策略/原子标志 → 校验并初始化 → 以 `queue.now()` 建临时 `TargetContext` 调 `start` → 成功后可见注册并排入首个唤醒。`start` 失败时丢弃临时目标与上下文，不留下路由或事件。构造期不得直接访问事件队列，刷新/启动唤醒只经 `TargetContext`。
+
+内部 Interface 契约：
+
+| 组件 | 契约 | 约束 |
+| --- | --- | --- |
+| `RamStore`（每物理 RAM 区间一个） | `apply`（受理时功能读写/原子）、`initialize`、`observe` | 本区间唯一字节；共用 System 注入的 `StorageDomain`；无第二功能入口 |
+| `TimingBackend`（`RamTarget` 内部枚举） | `admission`、`advance`、`next_wake`、`pending` | 只服务本 `RamTarget`；不做 System 级准入 |
+| `DramTiming`（Native） | `query`（只读候选/最早时刻）、`commit`（唯一时序状态写者） | 控制器与诊断不得复制合法性判断 |
+
+准入提交前完成入口可判定的地址、容量和时间运算校验，再产生受理快照等下游可见副作用；拒绝/故障不得留下已提交子项。排队后才能确定的响应时刻在对应命令提交前校验，超出 tick 范围报告仿真错误；准入不承诺对无限 FR-FCFS 竞争预留最坏延迟。
+
+## 功能数据与响应语义
+
+- 功能读写/原子/LR-SC 在 `try_send` 返回 `Accepted` 时按仲裁顺序经 `RamStore::apply` 于宿主 `StorageDomain` 序列化；拒收零副作用。功能字节一律在受理时采样，前递与否不改变结果。
+- **Native ReadData**：非全前递读在最后一个非前递 burst 的设备读就绪 tick 上加显式 `frontend_latency + backend_latency`；全前递读为受理 tick 加 `frontend_latency`。两个延迟是记录的显式宿主配置，不隐式取 gem5 默认值。
+- **Native WriteAck**：写受理 tick 加显式 `frontend_latency`，对应固定版本 `MemCtrl::addToWriteQueue` 的 `accessAndRespond`。受理表示控制器承担写入责任，不表示已经发出 WR；物理数据结束另记为 WR 加 `tCWL + tBURST`。Ramulator callback 保留自己的含义，不冒充相同事件。
+- **写进展**：保留参考配置的正低水位；正常运行按阈值和读写切换策略调度，系统进入排空后绕过启动写处理的低水位条件。有限工作负载通过显式排空完成，不用阈值零、请求老化或空闲强制写出替代生命周期。
+- **写退休与响应分开**：写退休是最后一个组成 WR 的发出 tick。响应 payload 在交付时释放；后台写项独立持有仍需执行的 burst 和有界诊断身份，不能引用已释放或复用的父槽。写合并不能无限积累已确认父请求列表；诊断 sink 在受理时记录父请求与 burst 的关联，队列仅保留必要调度信息。
+- **启动偏移**：初始 `nextBurstAt` 按固定版本由 `tRP + max(tRCD_RD, tRCD_WR)` 派生，不是用户可调的对齐偏移。
+
+## 事务、接受与转发
+
+- 复用 `Tick`、`PhysicalAddress`、`TargetRequestId`；内部用明确类型区分 bank、bank group、row、burst、column。父身份、来源与序号不可变；每个 burst 以对齐键与原始片段范围标识；读父项只聚合非前递子项，写响应与后台写项独立计数，各父项仅交付一次；已发出的 burst 不得吸收新合并；错误不得孤立已受理子项。Python 不持有运行时队列或设备状态。
+- **保守的合并前容量检查**：受理前按 gem5 口径做全有或全无检查。读：`已有读条目 + 响应 burst + 本次 burst 数 > read_buffer` 即拒；写：`已有写条目 + 本次 burst 数 > write_buffer` 即拒，即使部分 burst 会合并也不削减该计数。读响应 burst 占用持续到设备 ready 出队，不延长到附加 `frontend/backend` 后的宿主交付，使容量口径与 gem5 响应队列一致。拒收发生在任何功能变更之前。
+- **同步准备计划**：先离线计算经校验的 burst 拆分/地址范围计划，校验通过后同步提交；不暴露可投机的公共 reservation API。写合并沿用对齐 burst 键，合并事实不扩大任何既有写片段的原始范围。
+- **有界父槽**：`max_parent_requests` 默认 `read_buffer + write_buffer`，必须为正并在挂载时校验；受理快照就是其 scheduled completion 的 payload，唯一所有权随 `ctx.complete` 交付释放，不建额外 id→快照表、不复制 payload；后台写队列不保存已确认的合并成员列表。D4 前置条件是该上限**绝不导致拒收**：记录 high water 与触发原因，一旦触界该次运行即判为不满足等价资格。
+- **资源拒收与重试**：容量拒绝只 arm retry；资源释放时通知 eligibility，不轮询。若某父请求的 burst 数永久超过任一缓冲可容纳上限，返回共享内存域静态 `Fault`（必要时新增共享 `Fault` 变体），禁止无限 `Rejected` 或用伪 `InvalidMmioAccess` 冒充。
+- **RMW**：原子/CAS/SC 在功能访问前按最坏情况预留读+写容量；受理并采样后据 SC/CAS 结果释放未用写预留。成功 RMW 走读后写时序，LR 仅读，失败条件仅读。这些合成原子时序为宿主专有，排除在 gem5 时序等价之外，只由共享功能测试覆盖。
+- **前递精确性**：读片段仅当完全包含在**单个**既有写 MemPacket 的原始 `[addr, addr+size)` 内才算前递；合并写不扩宽该范围。不发明 union-byte-mask 前递并声称等价；部分 burst 被单个写片段覆盖即可前递，不要求整 burst。功能字节始终由受理存储保证正确。用例覆盖两个不相交合并写、部分重叠、父请求跨 burst 片段。
+
+## 设备时序、调度与公平
+
+- `DramTiming` 独占 rank/bank 状态与各 `*AllowedAt`，调度器只做非变异的候选查询，提交精确选中的命令序列，单线程下状态不变。控制器不复制一套合法性判断。读写与刷新复用 [Device 命令准备入口](../src/memory/dram/timing.rs)，持有设备独占借用的计划仅在全部时刻运算通过后提交；刷新后继期限也须在设备提交前校验。失败原子性验收见 [控制器测试](../src/memory/dram/controller/tests.rs) 与 [设备测试](../src/memory/dram/timing/tests.rs)。
+- FR-FCFS 按固定版本：优先无缝行命中（`col_allowed_at <= min_col_at`，队列内先到先得）；否则 `minBankPrep` 处理可隐藏的 PRE/ACT 与闭合行；否则最早可执行。平局保持先遇到者。bank group、`tXAW`/`tRRD`、读写 turnaround、命令窗口均由设备负责。参考与原生均显式设置 `page_policy=open`、`max_accesses_per_row=0`，关闭自适应和访问次数触发的自动预充电；连续同行请求超过上游默认次数仍保持开行。依据见固定版本 `doBurstAccess` 的 `auto_precharge` 条件。
+- **公平边界（已定的原生资格限定）**：有限工作负载保证排空；任意对抗性无限 FR-FCFS 流**不承诺有界延迟**。这是对 [P7 前进性](p7_plan.md)的显式限定，不是待定 aging；若未来需要更强保证应单独立项，不在本计划暗加。读写 high/low 阈值与 `minReadsPerSwitch`/`minWritesPerSwitch` 只抑制持续读下的写饥饿，并报告每请求方/每 bank 等待、最大等待与占用。
+
+## 事件生命周期与刷新
+
+- `MemoryTarget::start(&mut TargetContext) -> Result<(), String>` 已由 System 接入，由 System 在挂载可见注册前以当前 tick 调用，成功后提交首次刷新与派生 `nextBurstAt` 的唤醒；构造器不直接调用 `wake_at`。排空生命周期见下条。
+- **终止排空**：`MemoryTarget::begin_drain(&mut TargetContext) -> Result<(), String>` 默认无操作，经现有上下文提交唤醒与完成；System 接入与回归入口见 [system.rs](../src/memory/system.rs) 和 [async_target_protocol.rs](../tests/async_target_protocol.rs)。System 在显式停止、或所有请求源与非维护事件均已结束时统一进入终止排空；后者不能以目标 `pending_work == 0` 为前提，否则低水位写会阻止进入排空。只有未来请求尚未到达时不进入排空。仍有义务时，通知通过下一 tick 的 COMPLETE 阶段事件交付，避免从 SOURCE/RESPOND 阶段倒退调度同 tick 完成；已完全清空时直接结束，不为无操作通知增加 tick。通知排队和已开始是不同生命周期状态，通知事件计入运行预算。参考差分显式记录并对齐 drain 通知输入 tick，不用任意偏移改写结果。目标保持排空模式到本次运行结束；上游缓冲写、已承诺事务和重试仍可进入目标，并继续触发处理。每轮重新检查来源、路由等待者、在途请求与目标工作，全部为空才退出，不缓存某个目标曾经为空的结论。首版仅支持终止排空，不引入 checkpoint/resume 状态机。
+- **有限输入结束信号**：增加 `SourceAction::FinishInput`，表示该来源不再产生新请求，已排定的未来到达、拒收等待和已受理请求全部保留；它不同于撤回未受理事务的 `Stop`。所有来源声明结束且未来输入事件已到达后，System 可以进入终止排空，不等待目标拒收队列先清空；排空完成仍要求所有已发请求、上游缓冲及目标工作归零。结束声明按来源 owner 计数，分离输出端口共享声明；重复声明幂等，结束后新增 `Send` 或 `SynchronizeInstructions` 为协议错误，响应处理仍继续。已安排的来源唤醒和私有组件事件也必须执行。验收入口见 [async_target_protocol.rs](../tests/async_target_protocol.rs) 的 `finish_input_*` 与 `finished_source_*` 用例。没有结束声明的来源沿用现有全局空闲判定。此项是有限负载进展门禁：例如写容量 2、低水位 1，已有一项后台写时，后续两 burst 写会被拒收；若同时等待拒收请求消失才通知 drain，则无法前进。不能靠无关 ACK 提前 retry、修改低水位或静默取消该请求解决。
+- **刷新时序**：启动时首次准备安排在 `now + tREFI - tRP`，不是固定 `tREFI` 绝对纪元。准备义务递推为 `p_next = p_current + tREFI - tRP`；实际 `REF` 以 `refreshDueAt` 为准：`REF_IDLE` 置 `refreshDueAt = curTick`，`REF_START` 加上 `tREFI`，`REF_RUN` 再按 `refreshDueAt - tRP` 安排下一次准备。闭合且空闲的 rank 立即 `REF`；活动 rank 在 `PREA + tRP` 或未完成数据之后执行。实际 `REF` 因总线/排空延迟时不把到期点重置到完成时刻。`PREA`/`REF` 绕过上游命令窗口预算。固定版本运行验证入口见 [check_refresh.py](../tools/reference/check_refresh.py)，已验证空闲与开行重访两种情形；繁忙排空路径仍待参考验证，不据此宣称 JEDEC 违例。只要 System 仍在运行（包括只有未来请求、当前无在途访问），周期刷新继续；真正全局空闲才结束，纯未来周期期限不阻止排空。
+- **同 tick 顺序**：在同一 tick 内先按确定的优先级/序号处理**全部到期工作**（包括同时到期的完成与总线/数据结束），再调度下一个真实状态转移；不得以“每 tick 只做一件事”为由阻塞可同时排空的完成。内部顺序为“完成到期总线/数据 → 处理刷新阻塞 → 计算下一条命令”，System 侧完成交付先于同 tick 仲裁；具体阶段常数以固定源与参考 trace 为准，未验证前不声称时序相等。
+- **排空工作**：`pending_work` 覆盖未交付响应、尚未发出的读写项、在途 burst、已提交命令/数据结束和进行中刷新；已确认但尚未执行的写仍是工作；不计纯未来周期刷新期限。过期唤醒通过重算重评估，不能仅因 tick 在过去就丢弃未处理的到期工作。
+- **受理后仲裁**：目标在 `try_send` 请求 `wake_at(now)` 时，System 将其作为本批受理后的仲裁阶段延续，待本轮请求全部受理后调用 `advance`；未来定时唤醒仍进入 COMPLETE。延续中返回的即时完成复用现有受理同步完成规则，下一 tick 交付目标完成事件；正常定时完成不增加延迟。阶段选择封装在 System 内，`MemoryTarget` 不暴露内核 phase。接入门禁是通过真实 System 测试验证批量受理、同 tick 延续与响应顺序，不能放宽 Queue 的阶段检查或静默移动命令 tick。
+- **有界事件记录**：刷新期限、总线占用与每 bank `*AllowedAt` 是标量状态；待办命令/完成记录以已受理在途项为界，不按合并次数或历史事件累积日志。禁止用会改变 gem5 选择时序的“advance until blocked”代替逐事件语义。
+- **跳跃等价**：先在相同输入下与逐事件参考推进对齐；任何未来算术跳批都必须先证明不跳过刷新、不改变同 tick 排序与 selected command，再启用。
+- 时间使用整数 tick，`tCK_ps` 与 `ticks_per_second` 精确整除，各间隔从 ps 分别精确换算，不先舍入到周期，不可表示/溢出即拒绝（[clock.rs](../src/clock.rs)）。
+
+## 配置、地址与诊断
+
+- 强类型配置以 `Config::ddr4_2400_8x8` 为唯一运行时预设源，`snapshot()` 为唯一报告源，Python 默认值从此派生。几何（物理容量）与映射 aperture 分离：aperture 非空、对齐、`<= capacity`，允许高物理基址。
+- **地址映射**：固定 RoRaBaCoCh（高→低 Row/Rank/Bank/Column/Channel）；单通道单 rank 下有效位为相对 offset 内的 burst offset、column、bank、row，bank-group = bank % groups。映射只有一处实现，控制器调度与诊断复用解码结果；文档不复制数值时序表。
+- **参考 aperture 约束**：固定版本 `DRAMInterface` 按映射长度向上取二次幂后推导有效 `rowsPerBank`，不直接使用设备物理容量。D0 参考负载使用双方相同的二次幂 aperture，至少覆盖每个 bank 的一行且不超过设备容量；分别报告物理行数和参考有效行数。逐地址验证该 aperture 内可达行的解码一致，不要求不可达行上界相等，也不修改设备大小来消除上游容量警告。极小或非二次幂 aperture 先作为宿主配置能力测试，不进入首版参考集合。
+- 控制器策略、队列阈值等字段仅在真正实现时加入配置，不预建巨型配置类型。D0 从固定 gem5 实际运行导出 `config.ini` fixture，并区分“运行生成 fixture”与“源码数值”；不一致或 scope 不同即硬失败。
+- 诊断是只读、可选、有界 sink 加类型化计数；生产接口无 test-only 可变入口；测试验证 accepted/completed/pending、burst/字节守恒。
+
+## D4 参考差分（ssh lizhirui）
+
+- 事实：参考机为 Linux x86_64；现有 `/home/cjchen/gem5/build/RISCV/gem5.opt` 的 checkout `d22064c1` 既非固定 `fed0e07e…`，也**不能**由 checkout 证明二进制 revision，故不得作为等价 oracle。Nix 可用性是前置条件，不是改用未管理参考包的借口。
+- **不覆盖现有 checkout**：在独立目录用固定 `fetchGit` 的 Nix derivation 构建参考 `gem5.opt` 与驱动；现有二进制仅可做冒烟。
+- **具体重放器**：`MemCtrl` 只有一个端口，不能直接接两个端口。用一个 replay SimObject 确定性合并两条请求流并保留 requestor ID，输入仲裁 tie-break 与 retry 策略和 Rust 使用同一冻结序号；保持被阻塞包与 `recvReqRetry`，默认不接 cache/bus；若加 bus 必须显式建模。驱动/观测若无现有等价，则在 `vendor/gem5/` 放 Nix 声明的只读 instrument，不改变控制器逻辑。
+- **两种排空语义**：固定版本 `allRanksDrained()` 调用 `inPwrIdleState()` 与 `inRefIdleState()`；[dram_interface.hh](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/dram_interface.hh) 的 `inPwrIdleState()` 在本配置关闭低功耗时直接返回 true。因此不能推断 checkpoint drain 等待关行，也不能以它替代物理写数据结束的观测。原生正常停止排完已承诺命令/数据和响应，允许保留开行；参考分别记录 source 完成、命令调度/设备 ready 与 checkpoint drain。D4 比较相同义务集合，checkpoint drain 仅作独立诊断，不用时间偏移改写原生退出时刻。
+- **已运行切片**：Linux Nix 构建产物 `/nix/store/95w12v23lgxnpns6cam3avhrii0ybs23-gem5-riscv-26.0.0.0` 已通过[冷读探针](../tools/reference/check_single_read.py)两次重放、[刷新探针](../tools/reference/check_refresh.py)的 idle/reopen 场景和[单写探针](../tools/reference/check_write.py)。原始日志与配置位于参考机 `~/.cache/gem5rs-dram-reference/output/write-reference/{cold,cold-repeat,idle,reopen,write}`。单写日志确认 checkpoint drain 在 ACK 时返回，早于已调度 WR 及计划数据结束；`ready at` 是计划时刻，不是物理完成事件的实际观测。此结果不涵盖拥塞/重试、混合负载及完整配置导出对比，D0/D4 门禁尚未完成。
+- **流程**：先导出并匹配配置，再重放。按请求身份与事件种类对齐，全部用原始 tick，不用任意时间偏移；输入流不一致时报告为输入不匹配而非时序差异。先手算机制，再冻结流逐项归因。未跑参考机前不进入时序等价验收。
+
+| 比较项 | Native | gem5 参考 | 规则 |
+| --- | --- | --- | --- |
+| 到达/合格性 | 计划到达 + 实际合格受理 | 对应 tick | 原始 tick；输入不一致即失败 |
+| 受理/retry | 接受、拒收、retry 序号 | 同输入仲裁 | tie-break/retry 用同一冻结序号 |
+| 解码与命令发出 | 解码地址、选中命令与发出 tick | 对应命令 trace | 逐命令比较 |
+| 读 ready/前递 | 各 burst 设备 ready、是否前递 | 读命令/前递事件 | 前递按单片段原始范围 |
+| 读响应 | 按上文聚合 ready 与显式延迟产生 | 参考读响应 | 比较实际响应 tick；全前递与部分前递分别覆盖 |
+| 写退休 | 最后一个组成 WR 发出 tick | WRITE 命令/调度 trace | 对照原始命令时刻 |
+| 宿主 WriteAck | 受理 + `frontend` | gem5 入站 ack | 直接连接且无包传输延迟时比较响应 tick；与 WR 发出分别记录 |
+| 数据总线结束 | 同一 WR + `tCWL + tBURST` | 单独数据结束 | 不作为 WriteAck |
+| 必需工作排空 | 无未响应父项、在途数据/命令或进行中刷新 | 相同工作集合的完成事件 | 排除纯未来刷新期限；不把开行本身算在途工作 |
+| gem5 checkpoint drain | 单独记录，不等同原生退出 | `m5.drain()` 返回 tick | 低功耗关闭时 power-idle 检查短路；不作为关行或物理数据结束的证明 |
+| 重叠写功能数据 | 受理时采样 | 不同采样时点 | 仅宿主功能测试，不参与时序等价 |
 
 ## 实施阶段
 
-每阶段采用 TDD：先以公开 Interface 驱动真实下一层依赖，观察失败，再实现。只运行与该阶段相关的检查。每阶段结束审查职责、重复定义和无价值抽象；经人类允许并完成 Code Review 后再提交。
+每阶段 TDD：先以公开 Interface 驱动真实下一层依赖观察失败，再实现；只跑相关检查。阶段末审查职责、重复定义与无价值抽象，经人工允许和 Code Review 后提交。
 
 | 阶段 | 交付 | 完成判据 |
 | --- | --- | --- |
-| D0：范围与参考定案 | 核验 P7 集成状态；建立固定版本 gem5 的最小请求驱动，导出实际生效配置；确定上述语义及首版映射 | 同一冻结请求流在参考机可重复运行；记录接受、拒收、调度与完成的含义；明确一致项和刻意不同项。未完成 Linux 参考机真实运行不能进入时序等价验收 |
-| D1：配置与设备时序 | 强类型配置、地址解码、bank/rank/bank-group 状态和时序合法性；参数转换 | 覆盖行命中/行冲突、ACT/PRE/RD/WR、激活窗口、同/异 bank group、读写切换、溢出与非法配置；边界前一个 tick 拒绝、边界 tick 可执行 |
-| D2：控制器闭环 | 有界读写队列、FR-FCFS、写排空、前递/合并、burst 拆分聚合；接入统一事务路径 | 两请求方下无丢失、重复完成或丢失 retry；拒收无功能副作用；容量不足不留下部分请求；覆盖部分写与同地址读写 |
-| D3：刷新与事件生命周期 | all-bank refresh、最早事件唤醒、停止与排空 | 长空闲、刷新边界、刷新与写排空竞争均正确；事件跳跃与慢速推进对照一致；无无限同 tick 自调度或假排空 |
-| D4：参考差分 | 与 gem5 同配置、同冻结请求流的自动差分及失败最小化 | 先通过手算机制测试，再核对选定粒度的发起顺序、ready tick、拒收/重试和排空；差异逐项归因。对已声明等价的离散事件不采用宽泛误差容忍 |
-| D5：板级与交付 | Rust/Python 配置装配、统计、可选 Ramulator 构建能力、实际工作负载 | 两种 CPU、已有内存功能测试、真实 CPU/DMA 争用和 Linux 冷启动通过；原生路径可在不构建/链接 Ramulator 的环境运行，启用 Ramulator 后继续通过其相关验收 |
+| D0：范围与参考定案 | 核验 P7 集成；固定版本最小重放器与配置导出；定案上述语义 | 冻结流可重复运行；记录接受/拒收/调度/完成含义；明确一致项与刻意不同项；未跑参考机不得进入时序等价 |
+| D1：配置与设备时序 | 强类型配置、RoRaBaCoCh 相对解码、bank/rank/bank-group 状态与合法性 | 行命中/冲突、ACT/PRE/RD/WR、激活窗口、同/异 bank group、读写切换、非法配置；边界前一 tick 拒绝、边界 tick 可执行 |
+| D2：控制器闭环 | 有界读写队列、FR-FCFS、写排空、精确前递/合并、burst 拆分聚合；接入统一事务路径 | 两请求方无丢失/重复完成/丢 retry；拒收无副作用；容量不足不留部分请求；部分写与同地址读写 |
+| D3：刷新与事件生命周期 | all-bank refresh、`start`、最早事件唤醒、停止与排空 | 长空闲、刷新边界、刷新与写排空竞争；跳跃与逐事件推进一致；无同 tick 自旋或假排空 |
+| D4：参考差分 | 同配置、同冻结流自动差分与失败最小化 | 手算机制通过后按事件表核对、拒收/重试和排空；差异逐项归因；声明等价处不用宽泛误差容忍；父槽上限未触发 |
+| D5：板级与交付 | Rust/Python 装配、统计、可选 Ramulator、实际负载 | 两种 CPU、已有内存测试、Linux 冷启动（CPU 启动不依赖 DMA）通过；真实 CPU/DMA 争用待 P7.4 后作为必检项；原生路径不建/链 Ramulator 可运行，启用后相关验收通过 |
 
-D1、D2 可按可运行的纵向切片交错推进，但无刷新模型不能标记为详细 DRAM 已完成。不得将中间模型静默用于正式实验。
+D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 完成，也不得静默用于正式实验。
 
 ## 验证与观测
 
-- **机制用例**：顺序行命中、交替行冲突、bank 并行、同/异 bank group、连续激活、读写方向切换、队列满、写合并、部分字节前递、跨 burst、刷新阻塞及排空。预期值由独立推导或固定参考运行给出，不从待测实现回算。
-- **调度输入**：冻结到达时间、请求身份、地址、尺寸、方向和请求方；背压后保留原始请求，仅按 retry 契约重试。比较时同时保存计划到达时间和实际接受时间，避免不同拒收行为改变了实验输入却未被发现。
-- **参考观测**：优先使用 gem5 现有 trace/统计；若所需事件不可见，在独立参考驱动增加只读观测，补丁放入 `vendor/gem5/` 并由 Nix 声明，不改变被比较的调度行为。不能只比较总运行时间。
-- **配置来源**：从固定 gem5 运行的实际配置生成首版参考 fixture，记录源码 revision、参数覆盖项和摘要。只导入时序与组织参数，不引入其 Python 配置运行时作为原生后端依赖。
-- **宿主功能验证**：复用项目的原子操作、可见性和事务测试；gem5 与本项目功能采样时点存在差别时，使用明确的对照负载及宿主契约测试，不让该差别污染时序结论。
-- **Ramulator 对照**：用于合法时序、负载趋势和系统功能交叉检查；不同控制器模型之间不要求逐周期相等，不以“与 Ramulator 相同”替代 gem5 对照。
-- **统计**：统一输出请求/burst 数、读写队列占用、行命中/冲突、拒收次数、等待/服务时间、刷新阻塞及读写切换。口径由代码和类型化结果定义，测试验证计数守恒。
-- **性能**：用相同工作负载记录宿主耗时、事件数、峰值内存和仿真结果，单独覆盖空闲与饱和场景。优化必须保留已验收轨迹；不预先承诺比 gem5 或 Ramulator 快多少。
+- **机制用例**：顺序行命中、交替冲突、bank 并行、同/异 bank group、连续激活、读写切换、队列满、写合并、精确片段前递、跨 burst、刷新阻塞与排空。预期值来自独立推导或固定参考运行，不从待测实现回算。
+- **调度输入**：冻结到达时间、身份、地址、尺寸、方向、请求方；背压保留原请求仅按 retry 重试；同时保存计划到达与实际受理。优先用 gem5 现有 trace；不足时仅加只读观测，补丁入 `vendor/gem5/` 并 Nix 声明。
+- **配置来源**：从固定 gem5 运行生成首版 fixture，记录 revision、覆盖项与摘要；只导入时序与组织参数，不引入其 Python 运行时。
+- **宿主功能**：复用原子、可见性与事务测试；功能采样与 gem5 的差异用明确负载和宿主契约测试隔离，不污染时序结论。
+- **Ramulator**：仅作合法时序/趋势/功能交叉检查，不要求逐周期相等，不以相同于 Ramulator 替代 gem5 对照。
+- **统计**：请求/burst 数、读写队列占用、命中/冲突、拒收、等待/服务、刷新阻塞、读写切换；口径由类型化结果定义并验证守恒。
+- **性能**：同负载记录宿主耗时、事件数、峰值内存与结果，覆盖空闲/饱和；优化必须保留已验收轨迹，不预先承诺超越 gem5/Ramulator。
 
 ## 交付与扩展
 
-原生路径与 Ramulator 共享宿主协议、功能存储和装配入口，后端内部实现保持独立。到 D5 才根据真实构建需求隔离外部依赖；优先使用 Cargo feature，只有确有独立复用价值时才拆 crate。禁用外部后端时不探测 pkg-config、不编译其 C++ 桥接；显式启用却缺库时直接构建失败。
+原生路径与 Ramulator 共享宿主协议、功能存储和装配入口，后端实现独立。D5 前不改变默认后端；D5 用 Cargo feature 隔离 Ramulator：关闭时不探测 pkg-config、不编译 C++ 桥接且原生路径可单独构建验证，启用却缺库时直接失败。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
 
-Python 变更须同步 `.pyi`，提供接线应通过/应拒绝的类型用例，并在 devenv 的已安装包上运行严格类型检查及 Python 格式检查。运行命令统一加入 [工作流索引](workflows.md)，不得建立平行测试入口或私有工具链。
+首版后按需求推进多 rank/多通道、其他页策略、DDR5/HBM、功耗与 checkpoint；复用现有职责，不重建地址解码/时钟/功能内存。缓存一致性与双核范围仍以[后续路线](next_plan.md)为准。
 
-首版交付后按需求推进多 rank/多通道、其他页策略、DDR5/HBM、功耗和 checkpoint。新增能力应复用已有职责划分，不能借扩展重建一套地址解码、时钟或功能内存。缓存一致性及双核范围仍以 [后续路线](next_plan.md)为准。
+## 执行切片 S1–S14
+
+每片是一串单个红/绿循环：每轮只加一个失败测试，再实现并运行相关回归，不跑全量；达到本片验收证据即停待审。文件按当前模块名，S3 迁移目录时同步修改模块声明与文档索引，删除旧路径。
+
+| # | 允许路径 | 种子失败测试 | 覆盖与验收证据 / 停止条件 | 依赖 |
+| --- | --- | --- | --- | --- |
+| S1 | `src/memory/dram.rs`、`tests/native_dram.rs` | 新增 RoRaBaCoCh 已知向量失败；既有配置测试作回归 | 映射向量、aperture<=capacity、高基址；单轮后停 | 现有切片 |
+| S2 | `tools/reference/`、`vendor/gem5/`、Nix | 冻结流重跑一致 | 导出 fixture 与事件定义表；未跑参考机即停 | 无 |
+| S3 | `src/memory/dram/{config,timing}.rs`、`tests/native_dram.rs` | ACT/PRE/RD/WR 边界、同/异 BG、tXAW | 设备合法性；不接调度 | S1 |
+| S4 | `src/memory/store.rs`、`src/memory.rs` | 既有 RAM 字节/原子功能契约通过抽取后的真实存储 | 每区间一份存储，暂保持执行时点；新增后端接入时复用同一组契约测试 | 无 |
+| S5 | `src/memory.rs`、`src/memory/{fixed,system}.rs`、新增 `RamTarget` 文件、回归 | 迟写不改已受理读、拒收零副作用 | 构造统一 `RamTarget`/backend 并注入 storage；删旧 `Ram` | S4 |
+| S6 | `src/memory/dram/controller.rs`、配置+测试 | 合并前容量整拒 | 同步准备、`max_parent_requests`、包络 | S3,S5 |
+| S7 | `src/memory/dram/scheduler.rs`+测试 | 无缝命中 vs 冲突、稳定平局 | FR-FCFS + high/low + `minReads/minWritesPerSwitch` 切换 | S3,S6 |
+| S8 | 控制器/调度测试 | RMW 预留释放、片段前递 | 两不相交合并写、部分重叠、跨 burst | S7 |
+| S9 | `src/memory.rs`、`src/memory/system.rs`、`src/memory/dram/{controller,scheduler,refresh}.rs`、生命周期测试 | 长空闲、刷新/写排空竞争、无自旋 | `start` + 逐事件等价；跳跃需证明 | S7 |
+| S10 | `tools/reference/`、`vendor/gem5/` | 手算机制差异为零 | replay 合并两流、配置先匹配 | S2,S9 |
+| S11 | 差分报告工具 | 注入篡改被拒 | 失败最小化与归因；scope 不匹配硬失败 | S10 |
+| S12 | `src/memory/system.rs`、`src/board.rs`、`src/board/*` | 双 CPU 走 native、默认仍 Fixed | CPU/Linux 冷启动（不依赖 DMA）；CPU-DMA 争用另列 D5 | S9 |
+| S13 | `src/native.rs`、`src/lib.rs`、`python/gem5rs/*`、`_native.pyi`、typing 测试 | 应过/应拒两例 | 实际原生绑定+`.pyi`；devenv 安装包跑 `ruff check`、`ruff format --check`、`mypy --strict` | S12 |
+| S14 | `Cargo.toml`、`build.rs`、`ramulator.rs`（仅在需要时含 `Cargo.lock`/模块门控） | 关 feature 不探测/不编译；开则回归 | 原生单独构建验证；默认后端 D5 前不变 | S12 |
+
+## 实现不变式
+
+- 每个已受理父事务恰好终结一次；拒收在任何功能、预留或时序副作用之前发生；错误不得孤立已受理子项。
+- 每个物理 RAM 区间恰好一份字节；所有区间共享唯一 reservation 域；任何后端都不得复制第二功能路径。
+- 时序合法性只由设备层判定，控制器/调度器只查询并按选中序列提交。
+- 同 tick 处理全部到期工作；过期唤醒只触发重评估，不静默丢弃未处理工作。
+- 未进入声明等价集合的差异必须显式标注，不用误差容忍或时间偏移掩盖。
+- D5 验收完成前默认后端保持 Fixed，原生或 Ramulator 不得被静默设为默认。
+
+## 未决操作前提
+
+- 参考机 Nix 可用性与独立构建目录需监督确认；现有远程二进制 revision 未知，不能作 oracle。
+- 真实 CPU/DMA 争用是 D5 必检项，依赖尚未实现的 P7.4 DMA；Linux 的 CPU 冷启动不依赖它，不被此阻塞。
+- 现有 gem5 trace 是否足以覆盖事件表、避免新增只读补丁，需在 D4 验证。
+- 候选源码差异：固定版本 `activateBank` 以 `actTicks.back()` 的真值判断窗口最旧项，tick 0 会被误当空哨兵而跳过 tXAW；原生用 `Option`/deque 正确记录 0，须以参考运行验证该零 tick 差异，暂不宣称此点等价。
