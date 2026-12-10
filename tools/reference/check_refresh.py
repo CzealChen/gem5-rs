@@ -5,19 +5,46 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from checklib import (
+    ACCEPT_PATTERN,
+    RESPONSE_PATTERN,
+    expect_all_ticks,
+    expect_groups,
+)
 from fixture import Entry, Fixture, Op, load
 from runner import run_gem5
 
 STOP_TICK = 16_000_000
 FIXTURES = Path(__file__).resolve().with_name("fixtures")
 REFRESH_PATTERN = re.compile(r"^\s*(\d+): .*Refreshing[ \t]*$", re.MULTILINE)
+REFRESH_PREPARE_PATTERN = re.compile(r"^\s*(\d+): .*Refresh due", re.MULTILINE)
+REFRESH_DONE_PATTERN = re.compile(r"Refresh done at (\d+)")
 STOP_TICK_PATTERN = re.compile(r"^STOP_TICK (\d+)$", re.MULTILINE)
+ACTIVATE_PATTERN = re.compile(r"Activate bank (\d+), rank \d+ at tick (\d+)")
+PRECHARGE_PATTERN = re.compile(r"Precharging bank (\d+), rank \d+ at tick (\d+)")
+COLUMN_PATTERN = re.compile(r"Schedule RD/WR burst at tick (\d+)")
+READY_PATTERN = re.compile(r"Access to \S+, ready at (\d+)")
+
+
+@dataclass(frozen=True)
+class Identity:
+    tick: int
+    source: int
+    sequence: int
 
 
 @dataclass(frozen=True)
 class Scenario:
     entries: Fixture
-    expected_refresh: tuple[int, int]
+    refresh: tuple[int, ...]
+    accepts: tuple[Identity, ...] | None = None
+    responses: tuple[Identity, ...] | None = None
+    activate: tuple[tuple[int, int], ...] | None = None
+    precharge: tuple[tuple[int, int], ...] | None = None
+    column: tuple[int, ...] | None = None
+    ready: tuple[int, ...] | None = None
+    refresh_prepare: tuple[int, ...] | None = None
+    refresh_done: tuple[int, ...] | None = None
 
 
 SCENARIOS: dict[str, Scenario] = {
@@ -30,6 +57,23 @@ SCENARIOS: dict[str, Scenario] = {
             )
         ),
         (7_800_000, 15_585_840),
+    ),
+    "busy_read": Scenario(
+        Fixture(
+            entries=(
+                Entry(7_780_000, 0, 0, Op.READ, 0, 8, b""),
+                Entry(7_800_000, 1, 1, Op.READ, 0x2000, 8, b""),
+            )
+        ),
+        refresh=(7_826_160, 15_585_840),
+        accepts=(Identity(7_780_000, 0, 0), Identity(7_800_000, 1, 1)),
+        responses=(Identity(7_831_652, 0, 0), Identity(8_227_812, 1, 1)),
+        activate=((0, 7_780_000), (1, 8_176_160)),
+        precharge=((0, 7_812_000), (1, 15_571_680)),
+        column=(7_794_160, 8_190_320),
+        ready=(7_811_652, 8_207_812),
+        refresh_prepare=(7_785_840, 15_571_680),
+        refresh_done=(8_176_160, 15_935_840),
     ),
 }
 
@@ -64,13 +108,53 @@ def check(gem5: Path, scenario_name: str, output: Path) -> None:
         output / scenario_name,
         STOP_TICK,
     )
-    stop = [int(value) for value in STOP_TICK_PATTERN.findall(stdout)]
-    if stop != [STOP_TICK]:
-        raise AssertionError(f"{scenario_name}: expected stop {STOP_TICK}, got {stop}")
-    actual = tuple(int(value) for value in REFRESH_PATTERN.findall(debug_text))
-    if actual != scenario.expected_refresh:
-        raise AssertionError(
-            f"{scenario_name}: expected REF {scenario.expected_refresh}, got {actual}"
+    expect_all_ticks(STOP_TICK_PATTERN, stdout, (STOP_TICK,), f"{scenario_name} stop")
+    expect_all_ticks(
+        REFRESH_PATTERN, debug_text, scenario.refresh, f"{scenario_name} REF"
+    )
+    if scenario.accepts is not None:
+        expect_groups(
+            ACCEPT_PATTERN,
+            debug_text,
+            [(item.tick, item.source, item.sequence) for item in scenario.accepts],
+            f"{scenario_name} accept",
+        )
+    if scenario.responses is not None:
+        expect_groups(
+            RESPONSE_PATTERN,
+            debug_text,
+            [(item.tick, item.source, item.sequence) for item in scenario.responses],
+            f"{scenario_name} response",
+        )
+    if scenario.activate is not None:
+        expect_groups(
+            ACTIVATE_PATTERN, debug_text, scenario.activate, f"{scenario_name} ACT"
+        )
+    if scenario.precharge is not None:
+        expect_groups(
+            PRECHARGE_PATTERN, debug_text, scenario.precharge, f"{scenario_name} PRE"
+        )
+    if scenario.column is not None:
+        expect_all_ticks(
+            COLUMN_PATTERN, debug_text, scenario.column, f"{scenario_name} column"
+        )
+    if scenario.ready is not None:
+        expect_all_ticks(
+            READY_PATTERN, debug_text, scenario.ready, f"{scenario_name} ready"
+        )
+    if scenario.refresh_prepare is not None:
+        expect_all_ticks(
+            REFRESH_PREPARE_PATTERN,
+            debug_text,
+            scenario.refresh_prepare,
+            f"{scenario_name} refresh prepare",
+        )
+    if scenario.refresh_done is not None:
+        expect_all_ticks(
+            REFRESH_DONE_PATTERN,
+            debug_text,
+            scenario.refresh_done,
+            f"{scenario_name} refresh done",
         )
 
 

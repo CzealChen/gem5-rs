@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 ARRIVE_PATTERN = re.compile(r"EV ARRIVE tick=(\d+) src=(\d+) seq=(\d+)")
@@ -36,20 +37,35 @@ def ticks(pattern: re.Pattern[str], text: str) -> list[int]:
     return [int(value) for value in pattern.findall(text)]
 
 
-def expect_ticks(
-    pattern: re.Pattern[str], text: str, expected: int, label: str
+def expect_all_ticks(
+    pattern: re.Pattern[str], text: str, expected: Sequence[int], label: str
 ) -> None:
     actual = ticks(pattern, text)
-    if actual != [expected]:
-        raise AssertionError(f"{label}: expected [{expected}], got {actual}")
+    if actual != list(expected):
+        raise AssertionError(f"{label}: expected {list(expected)}, got {actual}")
 
 
-def expect_triple(
-    pattern: re.Pattern[str], text: str, expected: tuple[int, int, int], label: str
+def expect_groups(
+    pattern: re.Pattern[str],
+    text: str,
+    expected: Sequence[tuple[int, ...]],
+    label: str,
 ) -> None:
     actual = [
         tuple(int(group) for group in match.groups())
         for match in pattern.finditer(text)
     ]
-    if actual != [expected]:
-        raise AssertionError(f"{label}: expected exactly [{expected}], got {actual}")
+    if actual != list(expected):
+        raise AssertionError(f"{label}: expected {list(expected)}, got {actual}")
+
+
+def expect_ticks(
+    pattern: re.Pattern[str], text: str, expected: int, label: str
+) -> None:
+    expect_all_ticks(pattern, text, [expected], label)
+
+
+def expect_triple(
+    pattern: re.Pattern[str], text: str, expected: tuple[int, int, int], label: str
+) -> None:
+    expect_groups(pattern, text, [expected], label)

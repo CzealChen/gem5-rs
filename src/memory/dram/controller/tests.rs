@@ -1664,3 +1664,146 @@ fn scheduled_read_response_overflow_keeps_request_and_device_legality() {
         legality
     );
 }
+
+#[test]
+fn busy_refresh_two_sources_matches_pinned_reference_sequence() {
+    let mut controller = Controller::new(config(), settings(), Tick(0)).unwrap();
+    let payload0 = ResponseResult::ReadData([0x31; 8].into());
+    let payload1 = ResponseResult::ReadData([0x72; 8].into());
+    let arrivals = [
+        (
+            Tick(7_780_000),
+            TargetRequestId(0),
+            PhysicalAddress(0),
+            payload0.clone(),
+        ),
+        (
+            Tick(7_800_000),
+            TargetRequestId(1),
+            PhysicalAddress(0x2000),
+            payload1.clone(),
+        ),
+    ];
+    let end = Tick(15_935_840);
+    let mut next_arrival = 0;
+    let mut last_tick = Tick(0);
+    let mut advance_ticks = Vec::new();
+    let mut commands = Vec::new();
+    let mut responses = Vec::new();
+
+    loop {
+        let wake = controller.next_wake();
+        let arrival = arrivals.get(next_arrival).cloned();
+        let admit_now = match arrival {
+            Some((tick, ..)) => tick.0 <= end.0 && wake.is_none_or(|wake| tick.0 < wake.0),
+            None => false,
+        };
+        if admit_now {
+            let (tick, id, address, payload) = arrival.expect("arrival was checked");
+            assert!(
+                tick.0 >= last_tick.0,
+                "arrival must not precede the advanced controller time"
+            );
+            controller
+                .admit_read(tick, address, 8)
+                .unwrap()
+                .expect("busy-read request should be admitted")
+                .commit(id, payload);
+            next_arrival += 1;
+            continue;
+        }
+        match wake {
+            Some(tick) if tick.0 <= end.0 => {
+                assert!(
+                    tick.0 >= last_tick.0,
+                    "controller time must advance monotonically"
+                );
+                let advance = controller.advance(tick).unwrap();
+                last_tick = tick;
+                advance_ticks.push(tick);
+                commands.extend(advance.commands);
+                responses.extend(
+                    advance
+                        .due
+                        .into_iter()
+                        .map(|(id, payload)| (tick, id, payload)),
+                );
+            }
+            _ => break,
+        }
+    }
+
+    assert_eq!(
+        advance_ticks,
+        vec![
+            Tick(7_780_000),
+            Tick(7_785_840),
+            Tick(7_800_000),
+            Tick(7_811_652),
+            Tick(7_831_652),
+            Tick(8_176_160),
+            Tick(8_207_812),
+            Tick(8_227_812),
+            Tick(15_571_680),
+            Tick(15_935_840),
+        ]
+    );
+    assert_eq!(
+        commands,
+        vec![
+            PreparedCommand {
+                command: Command::Activate {
+                    bank: Bank(0),
+                    row: Row(0),
+                },
+                issue_at: Tick(7_780_000),
+            },
+            PreparedCommand {
+                command: Command::Read {
+                    bank: Bank(0),
+                    row: Row(0),
+                },
+                issue_at: Tick(7_794_160),
+            },
+            PreparedCommand {
+                command: Command::PrechargeAll,
+                issue_at: Tick(7_812_000),
+            },
+            PreparedCommand {
+                command: Command::Refresh,
+                issue_at: Tick(7_826_160),
+            },
+            PreparedCommand {
+                command: Command::Activate {
+                    bank: Bank(1),
+                    row: Row(0),
+                },
+                issue_at: Tick(8_176_160),
+            },
+            PreparedCommand {
+                command: Command::Read {
+                    bank: Bank(1),
+                    row: Row(0),
+                },
+                issue_at: Tick(8_190_320),
+            },
+            PreparedCommand {
+                command: Command::PrechargeAll,
+                issue_at: Tick(15_571_680),
+            },
+            PreparedCommand {
+                command: Command::Refresh,
+                issue_at: Tick(15_585_840),
+            },
+        ]
+    );
+    assert_eq!(
+        responses,
+        vec![
+            (Tick(7_831_652), TargetRequestId(0), payload0),
+            (Tick(8_227_812), TargetRequestId(1), payload1),
+        ]
+    );
+    assert_eq!(controller.pending(), 0);
+    assert_eq!(controller.next_wake(), Some(Tick(23_357_520)));
+}
