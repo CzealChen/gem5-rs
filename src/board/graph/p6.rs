@@ -1,5 +1,9 @@
 use super::*;
-use crate::{board::p6::Boot, cpu::PipelineConfig, machine::Sv39Config};
+use crate::{
+    board::p6::{Boot, Memory},
+    cpu::PipelineConfig,
+    machine::Sv39Config,
+};
 
 impl Graph {
     pub(in crate::board) fn p6(boot: &Boot, pipeline: PipelineConfig, sv39: Sv39Config) -> Self {
@@ -41,18 +45,24 @@ impl Graph {
         let size_bytes = boot.platform.ram.end - boot.platform.ram.start;
         nodes.push(Node {
             name: "ram".into(),
-            model: match boot.ramulator {
-                Some(preset) => Model::Ramulator {
+            model: match boot.memory {
+                Memory::Fixed { latency } => Model::FixedRam {
+                    bandwidth: Some(memory.ram_bandwidth),
+                    issue_interval: memory.ram_issue_interval,
+                    size_bytes,
+                    latency: latency.get(),
+                    capacity: memory.ram_capacity,
+                },
+                #[cfg(feature = "ramulator")]
+                Memory::Ramulator { preset } => Model::Ramulator {
                     size_bytes,
                     ticks_per_second: memory.ticks_per_second.get(),
                     preset,
                 },
-                None => Model::FixedRam {
-                    bandwidth: Some(memory.ram_bandwidth),
-                    issue_interval: memory.ram_issue_interval,
+                Memory::NativeDram { controller } => Model::NativeDram {
                     size_bytes,
-                    latency: boot.ram_latency.get(),
-                    capacity: memory.ram_capacity,
+                    ticks_per_second: memory.ticks_per_second.get(),
+                    controller,
                 },
             },
         });
@@ -83,7 +93,7 @@ impl Graph {
                 inputs: 1,
                 ranges: vec![Window {
                     start: boot.platform.ram.start,
-                    size_bytes: boot.platform.ram.end - boot.platform.ram.start,
+                    size_bytes,
                 }],
                 priority: vec![0],
                 response_latency: 0,

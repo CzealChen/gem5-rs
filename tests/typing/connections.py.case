@@ -53,4 +53,4 @@ def assemble() -> None:
 
 def boot_types(payload: LinuxPayload) -> None:
     P6Boot(firmware=Path("fw"), dtb=Path("dtb"), payload=payload, ticks=Address(3), events=3, instructions=3)  # error: Argument "ticks" to "P6Boot" has incompatible type "Address"; expected "Tick"  [arg-type]
-    P6Boot(firmware=Path("fw"), dtb=Path("dtb"), payload=payload, ticks=Tick(3), events=3, instructions=3, ramulator="ddr4_2400r_1ch")  # error: Argument "ramulator" to "P6Boot" has incompatible type "str"; expected "RamulatorPreset | None"  [arg-type]
+    P6Boot(firmware=Path("fw"), dtb=Path("dtb"), payload=payload, ticks=Tick(3), events=3, instructions=3, memory="ddr4_2400r_1ch")  # error: Argument "memory" to "P6Boot" has incompatible type "str"; expected "P6FixedMemory | P6NativeMemory | RamulatorPreset"  [arg-type]

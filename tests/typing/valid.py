@@ -30,6 +30,8 @@ from gem5rs import (
     MemoryMover,
     NativeDram,
     P6Boot,
+    P6FixedMemory,
+    P6NativeMemory,
     PipelineConfig,
     PipelineStatistics,
     RamulatorPreset,
@@ -274,6 +276,32 @@ def linux_boot(directory: Path) -> None:
         events=2000,
         instructions=100,
         sv39=Sv39Config(walkers=1),
-        ramulator=RamulatorPreset.DDR4_2400R_1CH,
+        memory=RamulatorPreset.DDR4_2400R_1CH,
     )
+    assert_type(config.memory, P6FixedMemory | P6NativeMemory | RamulatorPreset)
+    assert_type(config.configuration_json(), str)
+
+
+def linux_native_boot(directory: Path) -> None:
+    controller = DramControllerConfig(
+        read_buffer=64,
+        write_buffer=128,
+        write_low_threshold=64,
+        write_high_threshold=108,
+        min_reads_per_switch=16,
+        min_writes_per_switch=16,
+        max_parent_requests=192,
+        frontend_latency=Tick(10_000),
+        backend_latency=Tick(10_000),
+    )
+    config = P6Boot(
+        firmware=directory / "fw_jump.bin",
+        dtb=directory / "platform.dtb",
+        payload=LinuxPayload(directory / "Image", directory / "initramfs.cpio"),
+        ticks=Tick(1000),
+        events=2000,
+        instructions=100,
+        memory=P6NativeMemory(controller=controller),
+    )
+    assert_type(config.memory, P6FixedMemory | P6NativeMemory | RamulatorPreset)
     assert_type(config.configuration_json(), str)

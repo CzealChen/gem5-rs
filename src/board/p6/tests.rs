@@ -1,5 +1,79 @@
 use super::*;
 
+fn fixture(memory: Memory) -> (Boot, elf::Image) {
+    let boot = Boot {
+        platform: Platform {
+            ram: 0x8000_0000..0x8000_4000,
+            devices: [
+                (Kind::Uart, 0x1000..0x1100),
+                (Kind::Clint, 0x2000..0x3000),
+                (Kind::Plic, 0x4000..0x5000),
+                (Kind::Finisher, 0x6000..0x7000),
+            ],
+            reserved: Vec::new(),
+            timebase: NonZeroU64::new(10_000_000).unwrap(),
+            uart_hz: NonZeroU64::new(3_686_400).unwrap(),
+            uart_source: 3,
+            plic_sources: 5,
+            hart: 0,
+        },
+        dtb: 0x8000_1000,
+        payload_entry: 0x8000_2000,
+        rx: vec![],
+        rx_after_tx: vec![],
+        tick_period: 100,
+        cpu_period: super::super::performance::MEMORY.cpu_period,
+        pio_latency: NonZeroU64::MIN,
+        instructions: NonZeroU64::new(18).unwrap(),
+        archive: None,
+        memory,
+    };
+    let instructions = [
+        0x00000297,
+        0x02428293,
+        0x30529073,
+        0x00051363,
+        0x00001297,
+        0xff028293,
+        0x00559663,
+        crate::m5::Operation::Exit.instruction(),
+        0x00100073,
+        0x0000006f,
+    ];
+    let image = elf::Image {
+        entry: boot.platform.ram.start,
+        stack: 0..0,
+        segments: vec![elf::Segment {
+            address: boot.platform.ram.start,
+            data: instructions
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect(),
+            zero_fill: 0,
+        }],
+    };
+    (boot, image)
+}
+
+fn config_value(memory: Option<serde_json::Value>) -> serde_json::Value {
+    let mut value = serde_json::json!({
+        "firmware": "firmware.bin",
+        "dtb": "board.dtb",
+        "payload": {"supervisor_elf": "payload.elf"},
+        "events": 1,
+        "ticks": 1,
+        "instructions": 1,
+    });
+    if let Some(memory) = memory {
+        value["memory"] = memory;
+    }
+    value
+}
+
+fn parse(memory: Option<serde_json::Value>) -> Result<Config, serde_json::Error> {
+    serde_json::from_value(config_value(memory))
+}
+
 #[test]
 fn linux_layout_includes_bss_and_embedded_archive() {
     let mut image = [0_u8; 128];
@@ -29,58 +103,9 @@ fn disjoint_footprints_must_fit_in_ram() {
 
 #[test]
 fn boot_registers_and_standard_isa_apply_under_all_three_limits() {
-    let boot = Boot {
-        platform: Platform {
-            ram: 0x8000_0000..0x8000_4000,
-            devices: [
-                (Kind::Uart, 0x1000..0x1100),
-                (Kind::Clint, 0x2000..0x3000),
-                (Kind::Plic, 0x4000..0x5000),
-                (Kind::Finisher, 0x6000..0x7000),
-            ],
-            reserved: Vec::new(),
-            timebase: NonZeroU64::new(10_000_000).unwrap(),
-            uart_hz: NonZeroU64::new(3_686_400).unwrap(),
-            uart_source: 3,
-            plic_sources: 5,
-            hart: 0,
-        },
-        dtb: 0x8000_1000,
-        payload_entry: 0x8000_2000,
-        rx: vec![],
-        rx_after_tx: vec![],
-        tick_period: 100,
-        cpu_period: super::super::performance::MEMORY.cpu_period,
-        ram_latency: NonZeroU64::MIN,
-        ramulator: None,
-        pio_latency: NonZeroU64::MIN,
-        instructions: NonZeroU64::new(18).unwrap(),
-        archive: None,
-    };
-    let instructions = [
-        0x00000297,
-        0x02428293,
-        0x30529073,
-        0x00051363,
-        0x00001297,
-        0xff028293,
-        0x00559663,
-        crate::m5::Operation::Exit.instruction(),
-        0x00100073,
-        0x0000006f,
-    ];
-    let image = elf::Image {
-        entry: boot.platform.ram.start,
-        stack: 0..0,
-        segments: vec![elf::Segment {
-            address: boot.platform.ram.start,
-            data: instructions
-                .into_iter()
-                .flat_map(u32::to_le_bytes)
-                .collect(),
-            zero_fill: 0,
-        }],
-    };
+    let (boot, image) = fixture(Memory::Fixed {
+        latency: NonZeroU64::MIN,
+    });
     let graph = super::super::Graph::p6(&boot, PipelineConfig::default(), Sv39Config::default());
     let plan = graph.plan_with_image(Some(image)).unwrap();
     let snapshot: serde_json::Value =
@@ -119,6 +144,121 @@ fn boot_registers_and_standard_isa_apply_under_all_three_limits() {
             );
         }
     }
+}
+
+#[test]
+fn native_memory_runs_cpu_cache_and_ram_and_reports_effective_snapshot() {
+    let (boot, image) = fixture(Memory::NativeDram { controller: None });
+    let graph = super::super::Graph::p6(&boot, PipelineConfig::default(), Sv39Config::default());
+    let plan = graph.plan_with_image(Some(image)).unwrap();
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&graph.snapshot(&plan).unwrap()).unwrap();
+    let ram = &snapshot["instances"]["ram"];
+    assert_eq!(ram["kind"], "native_dram");
+    assert_eq!(ram["controller"]["read_buffer"], 64);
+    assert_eq!(ram["controller"]["write_buffer"], 128);
+    assert_eq!(ram["controller"]["max_parent_requests"], 192);
+    assert_eq!(ram["device"]["aperture_start"], boot.platform.ram.start);
+    assert_eq!(ram["device"]["aperture_end"], boot.platform.ram.end);
+    assert_eq!(
+        ram["device"]["ticks_per_second"],
+        super::super::performance::MEMORY.ticks_per_second.get()
+    );
+    let encoded = super::super::run::run(
+        &plan,
+        100_000,
+        100_000_000,
+        false,
+        0,
+        Some(Execution {
+            boot: &boot,
+            serial: None,
+        }),
+    )
+    .unwrap();
+    let result: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(result["stop_reason"], "instruction_limit");
+    assert_eq!(result["stats"]["committed"], 18);
+    assert!(result["caches"]["l2"]["misses"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn missing_memory_defaults_to_fixed_performance_latency() {
+    let config = parse(None).unwrap();
+    assert!(matches!(
+        config.memory,
+        Memory::Fixed { latency }
+            if latency == super::super::performance::MEMORY.ram_latency
+    ));
+}
+
+#[test]
+fn memory_selects_fixed_latency_or_native_controller() {
+    let fixed = parse(Some(serde_json::json!({"kind": "fixed", "latency": 1234}))).unwrap();
+    assert!(matches!(fixed.memory, Memory::Fixed { latency } if latency.get() == 1234));
+
+    let native = parse(Some(serde_json::json!({"kind": "native_dram"}))).unwrap();
+    assert!(matches!(
+        native.memory,
+        Memory::NativeDram { controller: None }
+    ));
+
+    let native = parse(Some(serde_json::json!({
+        "kind": "native_dram",
+        "controller": {
+            "read_buffer": 2, "write_buffer": 2,
+            "write_low_threshold": 1, "write_high_threshold": 1,
+            "min_reads_per_switch": 3, "min_writes_per_switch": 4,
+            "max_parent_requests": 8,
+            "frontend_latency": 10, "backend_latency": 20
+        }
+    })))
+    .unwrap();
+    assert!(matches!(
+        native.memory,
+        Memory::NativeDram { controller: Some(controller) }
+            if controller.frontend_latency.0 == 10
+                && controller.backend_latency.0 == 20
+                && controller.min_reads_per_switch == 3
+                && controller.min_writes_per_switch == 4
+    ));
+}
+
+#[test]
+fn memory_rejects_legacy_and_out_of_place_fields() {
+    for memory in [
+        serde_json::json!({"kind": "fixed", "controller": {}}),
+        serde_json::json!({"kind": "fixed", "size_bytes": 64}),
+        serde_json::json!({"kind": "fixed", "ticks_per_second": 1_000_000_000_000u64}),
+        serde_json::json!({"kind": "native_dram", "latency": 1}),
+        serde_json::json!({"kind": "native_dram", "size_bytes": 64}),
+        serde_json::json!({"kind": "native_dram", "ticks_per_second": 1_000_000_000_000u64}),
+    ] {
+        assert!(parse(Some(memory)).is_err());
+    }
+    let mut legacy = config_value(None);
+    legacy["ram_latency"] = serde_json::json!(50_000);
+    assert!(serde_json::from_value::<Config>(legacy).is_err());
+}
+
+#[test]
+fn invalid_native_controller_is_rejected_by_the_shared_plan() {
+    let (mut boot, image) = fixture(Memory::NativeDram { controller: None });
+    let mut controller = crate::memory::dram::ControllerSettings::ddr4_2400_8x8(
+        super::super::performance::MEMORY.ticks_per_second.get(),
+    )
+    .unwrap();
+    controller.write_low_threshold = controller.write_buffer;
+    boot.memory = Memory::NativeDram {
+        controller: Some(controller),
+    };
+    let graph = super::super::Graph::p6(&boot, PipelineConfig::default(), Sv39Config::default());
+    let message = graph
+        .plan_with_image(Some(image))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(message.contains("write low threshold"), "{message}");
 }
 
 #[test]

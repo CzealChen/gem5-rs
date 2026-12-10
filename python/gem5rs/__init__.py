@@ -2,7 +2,13 @@
 
 from ._board import Board, Machine
 from ._native import ConfigurationError, SimulationError, dma_registers
-from ._p6 import LinuxPayload, P6Boot, SupervisorPayload
+from ._p6 import (
+    LinuxPayload,
+    P6Boot,
+    P6FixedMemory,
+    P6NativeMemory,
+    SupervisorPayload,
+)
 from ._platform import BareMetalPlatform, am_test_platform
 from ._types import (
     DEFAULT_LINE_BYTES,
@@ -138,6 +144,8 @@ __all__ = [
     "OccupancyBucket",
     "OperandStatistics",
     "P6Boot",
+    "P6FixedMemory",
+    "P6NativeMemory",
     "PipelineConfig",
     "PipelineStatistics",
     "Privilege",

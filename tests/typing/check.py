@@ -33,6 +33,33 @@ def _check_clean(run: subprocess.CompletedProcess[str]) -> None:
         raise SystemExit(run.stdout + run.stderr)
 
 
+def _check_diagnostics(
+    mypy: str,
+    interpreter: str,
+    filename: str,
+    snippet: str,
+    diagnostics: tuple[re.Pattern[str], ...],
+    corrected: str,
+) -> None:
+    with TemporaryDirectory() as work:
+        case = Path(work) / filename
+        case.write_text(snippet, encoding="utf-8")
+        run = _mypy(mypy, interpreter, case)
+        lines = run.stdout.splitlines()
+        if (
+            run.returncode != 1
+            or len(lines) != len(diagnostics)
+            or any(
+                pattern.fullmatch(line) is None
+                for pattern, line in zip(diagnostics, lines, strict=True)
+            )
+            or run.stderr
+        ):
+            raise SystemExit(run.stdout + run.stderr)
+        case.write_text(corrected, encoding="utf-8")
+        _check_clean(_mypy(mypy, interpreter, case))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mypy", default="mypy")
@@ -73,7 +100,7 @@ def main() -> None:
 
         source = source.replace("ticks=Address(3)", "ticks=Tick(3)")
         source = source.replace(
-            'ramulator="ddr4_2400r_1ch"', "ramulator=RamulatorPreset.DDR4_2400R_1CH"
+            'memory="ddr4_2400r_1ch"', "memory=RamulatorPreset.DDR4_2400R_1CH"
         )
         source = source.replace("period=Address(1000)", "period=Tick(1000)")
         source = source.replace(
@@ -143,7 +170,7 @@ def main() -> None:
         "    dram = board.add(NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000))\n"
         "    board.connect(dram.input, source.requests)\n"
     )
-    diagnostics = (
+    native_diagnostics = (
         re.compile(
             r".*native_dram\.py:7: error: Argument 1 to \"connect\" of \"Board\" has "
             r"incompatible type \"TargetIn\"; expected \"RequestOut\"  \[arg-type\]"
@@ -153,32 +180,64 @@ def main() -> None:
             r"incompatible type \"RequestOut\"; expected \"TargetIn\"  \[arg-type\]"
         ),
     )
-    with TemporaryDirectory() as work:
-        case = Path(work) / "native_dram.py"
-        case.write_text(snippet, encoding="utf-8")
-        run = _mypy(mypy, interpreter, case)
-        lines = run.stdout.splitlines()
-        if (
-            run.returncode != 1
-            or len(lines) != len(diagnostics)
-            or any(
-                pattern.fullmatch(line) is None
-                for pattern, line in zip(diagnostics, lines, strict=True)
-            )
-            or run.stderr
-        ):
-            raise SystemExit(run.stdout + run.stderr)
-        case.write_text(
-            snippet.replace(
-                "board.connect(dram.input, source.requests)",
-                "board.connect(source.requests, dram.input)",
-            ),
-            encoding="utf-8",
-        )
-        _check_clean(_mypy(mypy, interpreter, case))
+    _check_diagnostics(
+        mypy,
+        interpreter,
+        "native_dram.py",
+        snippet,
+        native_diagnostics,
+        snippet.replace(
+            "board.connect(dram.input, source.requests)",
+            "board.connect(source.requests, dram.input)",
+        ),
+    )
+
+    snippet = (
+        "from pathlib import Path\n"
+        "\n"
+        "from gem5rs import LinuxPayload, NativeDram, P6Boot, P6FixedMemory, P6NativeMemory, Tick\n"
+        "\n"
+        "\n"
+        "def boot() -> None:\n"
+        "    P6Boot(\n"
+        '        firmware=Path("fw"),\n'
+        '        dtb=Path("dtb"),\n'
+        '        payload=LinuxPayload(Path("Image"), Path("initramfs")),\n'
+        "        events=1,\n"
+        "        ticks=Tick(1),\n"
+        "        instructions=1,\n"
+        "        memory=NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000),\n"
+        "    )\n"
+        '    P6FixedMemory(latency=Path("x"))\n'
+    )
+    p6_diagnostics = (
+        re.compile(
+            r".*p6_memory\.py:14: error: Argument \"memory\" to \"P6Boot\" has "
+            r"incompatible type \"NativeDram\"; expected "
+            r"\"P6FixedMemory \| P6NativeMemory \| RamulatorPreset\"  \[arg-type\]"
+        ),
+        re.compile(
+            r".*p6_memory\.py:16: error: Argument \"latency\" to \"P6FixedMemory\" "
+            r"has incompatible type \"Path\"; expected \"Tick\"  \[arg-type\]"
+        ),
+    )
+    _check_diagnostics(
+        mypy,
+        interpreter,
+        "p6_memory.py",
+        snippet,
+        p6_diagnostics,
+        snippet.replace(
+            "memory=NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000),",
+            "memory=P6NativeMemory(),",
+        ).replace(
+            'P6FixedMemory(latency=Path("x"))',
+            "P6FixedMemory(latency=Tick(1))",
+        ),
+    )
 
     print(
-        f"Typing checks passed: assembly, {len(expected) + len(diagnostics)} diagnostics, and corrected assembly"
+        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(p6_diagnostics)} diagnostics, and corrected assembly"
     )
 
 
