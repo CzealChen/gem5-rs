@@ -84,6 +84,12 @@ enum Model {
         latency: u64,
         bank_bytes: u64,
     },
+    MemoryMover {
+        addr: u64,
+        latency: std::num::NonZeroU64,
+        shared: Window,
+        window: std::num::NonZeroUsize,
+    },
     Exit {
         addr: u64,
         width_bytes: u64,
@@ -158,6 +164,7 @@ pub(super) struct Plan {
     pub response_latency: u64,
     pub network: memory::fabric::Network,
     pub routes: Vec<Mount>,
+    pub machine_external: Option<usize>,
 }
 
 pub(super) struct Requestor {
@@ -171,6 +178,7 @@ pub(super) struct Requestor {
 
 pub(super) enum Source {
     Traffic(Vec<Scheduled>),
+    Dma(crate::devices::dma::Config),
     Core(Box<Core>),
 }
 
@@ -210,6 +218,10 @@ pub(super) enum MountTarget {
         latency: std::num::NonZeroU64,
     },
     Memory(memory::Route),
+    Dma {
+        source: usize,
+        latency: std::num::NonZeroU64,
+    },
     Console {
         base: u64,
         size: usize,
@@ -321,6 +333,9 @@ impl Graph {
                         location: "Ramulator preset",
                     })?;
             }
+            if matches!(node.model, Model::MemoryMover { .. }) {
+                model["registers"] = serde_json::json!(crate::devices::dma::abi());
+            }
             if instances.insert(&node.name, model).is_some() {
                 return Err(format!("duplicate instance name {}", node.name).into());
             }
@@ -383,7 +398,7 @@ impl Graph {
         &self,
         mut boot_image: Option<elf::Image>,
     ) -> Result<Plan, ConfigError> {
-        self.check_interrupts()?;
+        let machine_external = self.check_interrupts()?;
         let mut outgoing = BTreeMap::new();
         let mut incoming = BTreeMap::new();
         for (i, edge) in self.connections.iter().enumerate() {
@@ -461,8 +476,10 @@ impl Graph {
             }
         }
         let mut indegree = vec![0; self.nodes.len()];
-        for (node, _) in outgoing.values() {
-            indegree[*node] += 1;
+        for &(node, _) in outgoing.values() {
+            if self.nodes[node].forwards_requests() {
+                indegree[node] += 1;
+            }
         }
         let mut ready: Vec<_> = (0..self.nodes.len())
             .filter(|&id| indegree[id] == 0)
@@ -472,9 +489,11 @@ impl Graph {
             ordered.push(id);
             for output in 0..self.nodes[id].port_count(Side::Output) {
                 let next = outgoing[&(id, output)].0;
-                indegree[next] -= 1;
-                if indegree[next] == 0 {
-                    ready.push(next);
+                if self.nodes[next].forwards_requests() {
+                    indegree[next] -= 1;
+                    if indegree[next] == 0 {
+                        ready.push(next);
+                    }
                 }
             }
         }
@@ -501,6 +520,7 @@ impl Graph {
                     .saturating_add(sv39.map_or(0, |cfg| cfg.walkers.get())),
                 Model::Core { .. } => 1,
                 Model::Traffic { operations } => operations.len(),
+                Model::MemoryMover { window, .. } => window.get(),
                 Model::Cache { config } => {
                     cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
                     config.demand_slots.min(sender_limits[incoming[&(id, 0)].0])
@@ -529,7 +549,7 @@ impl Graph {
         let mut routes = Vec::new();
         let mut mounted = BTreeMap::new();
         for (id, node) in self.nodes.iter().enumerate() {
-            if node.port_count(Side::Output) != 0 {
+            if node.forwards_requests() || node.port_count(Side::Input) == 0 {
                 continue;
             }
             let mut upstream = incoming[&(id, 0)];
@@ -544,7 +564,7 @@ impl Graph {
                 _ => None,
             };
             mounted.insert(id, routes.len());
-            routes.push(node.mount(window)?);
+            routes.push(node.mount(id, window)?);
         }
         let mut physical: Vec<_> = routes.iter().map(|m| &m.range).collect();
         physical.sort_by_key(|r| r.start);
@@ -700,7 +720,7 @@ impl Graph {
             })
             .collect();
         let mut has_core = false;
-        let sources = requestors
+        let sources: Vec<Requestor> = requestors
             .into_iter()
             .map(|id| {
                 let node = &self.nodes[id];
@@ -773,6 +793,30 @@ impl Graph {
                                 .transpose()?,
                         }))
                     }
+                    Model::MemoryMover { shared, window, .. } => {
+                        let config = crate::devices::dma::Config {
+                            shared_start: crate::address::PhysicalAddress(shared.start),
+                            shared_bytes: shared.size_bytes,
+                            window: *window,
+                        };
+                        let range = config.shared()?;
+                        let route = routes.iter().find(|mount| {
+                            mount.range.start <= range.start && range.end <= mount.range.end
+                        });
+                        if !route.is_some_and(|mount| {
+                            matches!(mount.target, MountTarget::Memory(memory::Route { target, .. })
+                                if target.ram_size().is_some())
+                                && mount.range.start.is_multiple_of(8)
+                        }) {
+                            return Err(ConfigError::from(format!("{label}: DMA shared window must fit a single RAM route aligned to 8 bytes")));
+                        }
+                        if caches.values().any(|(_, cache)| {
+                            cache.start < range.end && range.start < cache.start + cache.size_bytes
+                        }) {
+                            return Err(ConfigError::from(format!("{label}: DMA shared window overlaps cache coverage")));
+                        }
+                        Source::Dma(config)
+                    }
                     _ => unreachable!(),
                 };
                 Ok(Requestor {
@@ -795,6 +839,31 @@ impl Graph {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
+        for request in &sources {
+            let Source::Dma(config) = request.source else {
+                continue;
+            };
+            let shared = config.shared()?;
+            if !request.access.uncached_ram_covers(&shared) {
+                return Err(format!(
+                    "{}: DMA shared RAM is unreachable from the request port",
+                    request.label
+                )
+                .into());
+            }
+            for cpu in sources
+                .iter()
+                .filter(|req| matches!(req.source, Source::Core(_)))
+            {
+                if !cpu.access.uncached_ram_covers(&shared) {
+                    return Err(format!(
+                        "{}: DMA shared RAM is unreachable from the CPU data port",
+                        cpu.label
+                    )
+                    .into());
+                }
+            }
+        }
         let mut target_names = std::collections::BTreeSet::new();
         for mount in &routes {
             if !target_names.insert(&mount.label) {
@@ -809,6 +878,7 @@ impl Graph {
             sources,
             routes,
             port_order,
+            machine_external,
         })
     }
 
@@ -938,48 +1008,56 @@ impl Graph {
         Ok(net)
     }
 
-    fn check_interrupts(&self) -> Result<(), ConfigError> {
-        let timers: Vec<_> = self
+    fn check_interrupts(&self) -> Result<Option<usize>, ConfigError> {
+        let timers = self
             .nodes
             .iter()
-            .enumerate()
-            .filter(|(_, n)| matches!(n.model, Model::MachineTimer { .. }))
-            .map(|(id, _)| id)
-            .collect();
-        if timers.len() > 1 {
+            .filter(|n| matches!(n.model, Model::MachineTimer { .. }))
+            .count();
+        if timers > 1 {
             return Err("a single-hart board supports at most one machine timer".into());
         }
-        if self.interrupt_connections.len() != timers.len() {
-            return Err("each machine timer needs exactly one interrupt connection".into());
-        }
+        let mut timer_connected = false;
+        let mut machine_external = None;
         for edge in &self.interrupt_connections {
             for endpoint in [&edge.source, &edge.target] {
-                if endpoint.graph_id != self.graph_id
-                    || endpoint.port != 0
-                    || endpoint.node >= self.nodes.len() as u64
-                {
+                if endpoint.graph_id != self.graph_id || endpoint.node >= self.nodes.len() as u64 {
                     return Err(
                         "invalid interrupt endpoint or cross-board interrupt connection".into(),
                     );
                 }
             }
-            if !matches!(
-                self.nodes[edge.source.node as usize].model,
-                Model::MachineTimer { .. }
-            ) || !matches!(
-                self.nodes[edge.target.node as usize].model,
-                Model::Core {
-                    machine_mode: true,
-                    ..
-                }
-            ) {
+            if edge.source.port != 0
+                || !matches!(
+                    self.nodes[edge.target.node as usize].model,
+                    Model::Core {
+                        machine_mode: true,
+                        ..
+                    }
+                )
+            {
                 return Err(
-                    "interrupt connection must go from a machine timer to a machine-mode core"
-                        .into(),
+                    "interrupt connection requires a device output and a machine-mode core".into(),
                 );
             }
+            let id = edge.source.node as usize;
+            match (&self.nodes[id].model, edge.target.port) {
+                (Model::MachineTimer { .. }, 0) if !timer_connected => timer_connected = true,
+                (Model::MemoryMover { .. }, 1) if machine_external.is_none() => {
+                    machine_external = Some(id)
+                }
+                _ => {
+                    return Err(
+                        "invalid or duplicate machine timer or external interrupt connection"
+                            .into(),
+                    );
+                }
+            }
         }
-        Ok(())
+        if timers != usize::from(timer_connected) {
+            return Err("each machine timer needs exactly one interrupt connection".into());
+        }
+        Ok(machine_external)
     }
 
     fn label(&self, (id, index): Port, side: Side) -> String {
@@ -989,12 +1067,19 @@ impl Graph {
 
 impl Node {
     fn is_requestor(&self) -> bool {
-        matches!(self.model, Model::Traffic { .. } | Model::Core { .. })
+        matches!(
+            self.model,
+            Model::Traffic { .. } | Model::Core { .. } | Model::MemoryMover { .. }
+        )
+    }
+
+    fn forwards_requests(&self) -> bool {
+        matches!(self.model, Model::Cache { .. } | Model::Interconnect { .. })
     }
 
     fn port_count(&self, side: Side) -> u64 {
         match (&self.model, side) {
-            (Model::Cache { .. }, _) => 1,
+            (Model::Cache { .. } | Model::MemoryMover { .. }, _) => 1,
             (Model::Interconnect { inputs, .. }, Side::Input) => *inputs,
             (Model::Interconnect { ranges, .. }, Side::Output) => ranges.len() as u64,
             (Model::Core { .. }, Side::Output) => 2,
@@ -1011,6 +1096,7 @@ impl Node {
             (Model::Core { .. }, Side::Output, 0) => format!("{name}.ifetch"),
             (Model::Core { .. }, Side::Output, 1) => format!("{name}.daccess"),
             (_, Side::Input, 0) if !self.is_requestor() => format!("{name}.input"),
+            (Model::MemoryMover { .. }, Side::Input, 0) => format!("{name}.input"),
             (Model::Cache { .. }, Side::Output, 0) => format!("{name}.requests"),
             (_, Side::Output, 0) if self.is_requestor() => format!("{name}.requests"),
             (_, Side::Input, i) => format!("{name}.input[{i}]"),
@@ -1066,7 +1152,7 @@ impl Node {
         Ok(())
     }
 
-    fn mount(&self, window: Option<(&Window, &str)>) -> Result<Mount, String> {
+    fn mount(&self, node_id: usize, window: Option<(&Window, &str)>) -> Result<Mount, String> {
         use memory::Target;
 
         let label = self.port(Side::Input, 0);
@@ -1084,6 +1170,25 @@ impl Node {
                 .ok_or_else(|| err("size_bytes exceeds the platform allocation limit".into()))
         };
         let router_base = window.map_or(0, |(window, _)| window.start);
+        if let Model::MemoryMover { addr, latency, .. } = self.model {
+            let size = crate::devices::dma::Register::SPAN as u64;
+            if !addr.is_multiple_of(8) {
+                return Err(err("DMA MMIO address must be aligned to 8 bytes".into()));
+            }
+            if let Some((window, _)) = window
+                && (window.start, window.size_bytes) != (addr, size)
+            {
+                return Err(err("DMA MMIO window must match the register range".into()));
+            }
+            return Ok(Mount {
+                target: MountTarget::Dma {
+                    source: node_id,
+                    latency,
+                },
+                range: address_range(addr, size).map_err(err)?,
+                label,
+            });
+        }
         if let Model::MachineTimer {
             addr,
             clock,

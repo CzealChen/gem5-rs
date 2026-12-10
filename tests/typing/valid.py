@@ -13,6 +13,7 @@ from gem5rs import (
     CoreHandle,
     CpuStatistics,
     DifftestStatistics,
+    DmaHandle,
     DramStatistics,
     DualBankRam,
     Exit,
@@ -25,6 +26,7 @@ from gem5rs import (
     LayerStatistics,
     LinuxPayload,
     MachineTimer,
+    MemoryMover,
     P6Boot,
     PipelineConfig,
     PipelineStatistics,
@@ -60,6 +62,19 @@ def experiment() -> tuple[int, ...]:
         for tx in result.transactions
         if tx.completed_at is not None
     )
+
+
+def dma_assembly(elf: bytes) -> None:
+    board = Board()
+    cpu = board.add(BlockingCore(elf, Address(4096), machine_mode=True))
+    dma = board.add(
+        MemoryMover(Address(4096), Tick(3), AddressRange(Address(0), 64), 4)
+    )
+    router = board.add(Interconnect(3, [AddressRange(Address(0), 4096)]))
+    assert_type(dma, DmaHandle)
+    board.connect(dma.requests, router.inputs[2])
+    board.connect(router.outputs[0], dma.input)
+    board.connect_interrupt(dma.interrupt, cpu.machine_external_interrupt)
 
 
 def ramulator_assembly() -> None:

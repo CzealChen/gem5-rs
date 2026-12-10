@@ -70,6 +70,11 @@ fn configuration_defaults() -> String {
     .to_string()
 }
 
+#[pyfunction]
+fn dma_registers() -> std::collections::BTreeMap<&'static str, u64> {
+    crate::devices::dma::abi()
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add(
@@ -82,5 +87,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(p6_boot, module)?)?;
     module.add_function(wrap_pyfunction!(configuration_defaults, module)?)?;
     module.add_function(wrap_pyfunction!(performance_profile, module)?)?;
+    module.add_function(wrap_pyfunction!(dma_registers, module)?)?;
     Ok(())
 }

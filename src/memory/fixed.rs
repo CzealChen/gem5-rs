@@ -20,6 +20,10 @@ pub trait FixedDevice {
 
     fn complete(&mut self, at: Tick, offset: usize, request: &Request) -> TargetCompletion;
 
+    fn take_source_wake(&mut self) -> Option<super::SourceId> {
+        None
+    }
+
     fn initialize(&mut self, _offset: usize, _data: &[u8]) -> Result<(), String> {
         Err("initialization requires a writable RAM target".into())
     }
@@ -216,6 +220,7 @@ impl<D: FixedDevice> MemoryTarget for FixedTarget<D> {
                 .device
                 .complete(Tick(now), entry.offset, &entry.request);
             ctx.complete(entry.id, completion);
+            ctx.source_wakes.extend(self.device.take_source_wake());
         }
         let mut retry = false;
         for lane in &mut self.lanes {

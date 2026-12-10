@@ -1,7 +1,7 @@
 """Typed assembly and execution of gem5-rs boards."""
 
 from ._board import Board, Machine
-from ._native import ConfigurationError, SimulationError
+from ._native import ConfigurationError, SimulationError, dma_registers
 from ._p6 import LinuxPayload, P6Boot, SupervisorPayload
 from ._platform import BareMetalPlatform, am_test_platform
 from ._types import (
@@ -28,6 +28,7 @@ from ._types import (
     CycleHistogram,
     DifftestConfig,
     DifftestStatistics,
+    DmaHandle,
     DramStatistics,
     DualBankRam,
     Exit,
@@ -45,6 +46,7 @@ from ._types import (
     L1Cache,
     LayerStatistics,
     MachineTimer,
+    MemoryMover,
     ObservedByte,
     OccupancyBucket,
     OperandStatistics,
@@ -107,6 +109,7 @@ __all__ = [
     "CycleHistogram",
     "DifftestConfig",
     "DifftestStatistics",
+    "DmaHandle",
     "DramStatistics",
     "DualBankRam",
     "Exit",
@@ -126,6 +129,7 @@ __all__ = [
     "LinuxPayload",
     "Machine",
     "MachineTimer",
+    "MemoryMover",
     "ObservedByte",
     "OccupancyBucket",
     "OperandStatistics",
@@ -163,4 +167,5 @@ __all__ = [
     "WallTimerClock",
     "Write",
     "am_test_platform",
+    "dma_registers",
 ]

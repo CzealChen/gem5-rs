@@ -1,3 +1,4 @@
+pub mod dma;
 mod plic;
 #[cfg(test)]
 mod tests;

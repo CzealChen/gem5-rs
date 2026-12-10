@@ -81,6 +81,13 @@ def main() -> None:
             "one.requests, two.requests", "one.requests, ram.input"
         )
         corrected = corrected.replace(
+            "mover.input, ram.input", "mover.requests, ram.input"
+        )
+        corrected = corrected.replace(
+            "mover.requests, core.machine_external_interrupt",
+            "mover.interrupt, core.machine_external_interrupt",
+        )
+        corrected = corrected.replace(
             "dram.input, ram.input", "one.requests, dram.input"
         )
         corrected = corrected.replace(

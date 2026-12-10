@@ -87,6 +87,14 @@ class WallTimerClock:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryMover:
+    addr: Address
+    latency: Tick
+    shared: AddressRange
+    window: int
+
+
+@dataclass(frozen=True, slots=True)
 class MachineTimer:
     addr: Address
     clock: SimulatedTimerClock | WallTimerClock
@@ -301,11 +309,19 @@ class CoreHandle:
     ifetch: RequestOut
     daccess: RequestOut
     timer_interrupt: InterruptIn
+    machine_external_interrupt: InterruptIn
 
 
 @dataclass(frozen=True, slots=True)
 class TimerHandle:
     input: TargetIn
+    interrupt: InterruptOut
+
+
+@dataclass(frozen=True, slots=True)
+class DmaHandle:
+    input: TargetIn
+    requests: RequestOut
     interrupt: InterruptOut
 
 

@@ -132,6 +132,7 @@ pub enum SourceAction {
         id: u64,
         output: usize,
     },
+    CancelPending,
     Stop(String),
     Exit(u64),
 }
@@ -148,6 +149,10 @@ pub trait Source {
     fn has_pending_work(&self) -> bool {
         false
     }
+
+    fn on_stop(&mut self) {}
+
+    fn on_withdraw(&mut self, _id: u64) {}
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction>;
 }
@@ -193,6 +198,14 @@ impl<S: Source + ?Sized> Source for &mut S {
 
     fn has_pending_work(&self) -> bool {
         (**self).has_pending_work()
+    }
+
+    fn on_stop(&mut self) {
+        (**self).on_stop();
+    }
+
+    fn on_withdraw(&mut self, id: u64) {
+        (**self).on_withdraw(id);
     }
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
@@ -289,6 +302,7 @@ pub struct TargetContext {
     completions: Vec<TargetCompletionEvent>,
     next_wake: Option<Tick>,
     retry_ready: bool,
+    source_wakes: Vec<SourceId>,
 }
 
 impl TargetContext {
@@ -298,6 +312,7 @@ impl TargetContext {
             completions: Vec::new(),
             next_wake: None,
             retry_ready: false,
+            source_wakes: Vec::new(),
         }
     }
 

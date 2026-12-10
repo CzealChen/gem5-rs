@@ -1128,7 +1128,8 @@ mod tests {
                     SourceAction::WaitForInterrupt => panic!("fixture has no interrupt device"),
                     SourceAction::SynchronizeInstructions { .. }
                     | SourceAction::WriteFailure { .. }
-                    | SourceAction::Withdraw { .. } => {
+                    | SourceAction::Withdraw { .. }
+                    | SourceAction::CancelPending => {
                         panic!("unexpected withdrawal")
                     }
                 }

@@ -26,6 +26,14 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
         self.source.has_pending_work()
     }
 
+    fn on_stop(&mut self) {
+        self.source.on_stop();
+    }
+
+    fn on_withdraw(&mut self, id: u64) {
+        self.source.on_withdraw(id);
+    }
+
     fn on_event(&mut self, at: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
         self.source.on_event(at, event)
     }
@@ -114,6 +122,7 @@ fn instantiate_core(
     access: &std::sync::Arc<memory::access::PortAccess>,
     trace: bool,
     timer: Option<&crate::timer::Line>,
+    machine_external: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     reference: Option<&std::rc::Rc<RefCell<crate::difftest::Driver>>>,
     boot: Option<(&super::p6::Boot, &crate::boot_stats::BootStats)>,
 ) -> Option<Box<dyn CoreModel>> {
@@ -151,6 +160,7 @@ fn instantiate_core(
         arch = arch.with_boot_arguments(boot.platform.hart, boot.dtb, boot.instructions.get());
     }
     arch.timer = timer.cloned();
+    arch.machine_external = machine_external;
     if *five_stage {
         let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)
             .with_access(access.clone());
@@ -209,12 +219,23 @@ pub(super) fn run(
                 _ => None,
             })
         });
+    let dmas = plan
+        .sources
+        .iter()
+        .filter_map(|req| match req.source {
+            Source::Dma(config) => {
+                Some(crate::devices::dma::MemoryMover::new(config).map(|mover| (req.id, mover)))
+            }
+            _ => None,
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     let mut cpu = plan.sources.iter().find_map(|request| {
         instantiate_core(
             &request.source,
             &request.access,
             trace,
             timer.as_ref(),
+            plan.machine_external.map(|id| dmas[&id].interrupt()),
             driver.as_ref(),
             boot.zip(boot_stats.as_ref()),
         )
@@ -258,6 +279,17 @@ pub(super) fn run(
             )
             .and_then(|target| machine.add_target(base, 16, target)),
             MountTarget::Memory(route) => machine.add_route(route),
+            MountTarget::Dma { source, latency } => {
+                memory::FixedTarget::new(&[1], dmas[&source].mmio(source, latency)).and_then(
+                    |target| {
+                        machine.add_target(
+                            mount.range.start,
+                            crate::devices::dma::Register::SPAN,
+                            target,
+                        )
+                    },
+                )
+            }
             MountTarget::Console {
                 base,
                 size,
@@ -304,6 +336,7 @@ pub(super) fn run(
                     },
                 )
             }
+            Source::Dma(_) => machine.add_source(req.id, 0, dmas[&req.id].source()),
             Source::Core(config) => {
                 let Core { image, cycle, .. } = config.as_ref();
                 machine.name_cpu(&req.name);
@@ -597,8 +630,8 @@ fn start_reference(
     };
     for mount in &plan.routes {
         match mount.target {
-            MountTarget::PlatformDevice { .. } => {
-                return Err("Spike adapter does not expose the P6 platform"
+            MountTarget::PlatformDevice { .. } | MountTarget::Dma { .. } => {
+                return Err("Spike adapter does not expose the configured MMIO platform"
                     .to_string()
                     .into());
             }

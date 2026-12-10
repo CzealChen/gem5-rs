@@ -1,5 +1,5 @@
 from pathlib import Path
-from gem5rs import P6Boot, LinuxPayload, ArrayPorts, Bandwidth, Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, RamulatorRam, FixedRam, MachineTimer, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import P6Boot, LinuxPayload, ArrayPorts, Bandwidth, Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, RamulatorRam, FixedRam, MachineTimer, MemoryMover, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -18,6 +18,9 @@ def assemble() -> None:
 
     BlockingCore(elf=b"", stack_pointer=Address(64), machine_mode="yes")  # error: Argument "machine_mode" to "BlockingCore" has incompatible type "str"; expected "bool"  [arg-type]
     core = board.add(BlockingCore(elf=b"", stack_pointer=Address(64), machine_mode=True))
+    mover = board.add(MemoryMover(Address(4096), Tick(3), AddressRange(Address(0), 64), 4))
+    board.connect(mover.input, ram.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "TargetIn"; expected "RequestOut"  [arg-type]
+    board.connect_interrupt(mover.requests, core.machine_external_interrupt)  # error: Argument 1 to "connect_interrupt" of "Board" has incompatible type "RequestOut"; expected "InterruptOut"  [arg-type]
     timer = board.add(MachineTimer(Address(4096), WallTimerClock(1_000_000), Tick(1)))
     board.connect_interrupt(core.ifetch, core.timer_interrupt)  # error: Argument 1 to "connect_interrupt" of "Board" has incompatible type "RequestOut"; expected "InterruptOut"  [arg-type]
     board.connect(timer.interrupt, timer.input)  # error: Argument 1 to "connect" of "Board" has incompatible type "InterruptOut"; expected "RequestOut"  [arg-type]

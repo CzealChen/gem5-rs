@@ -11,6 +11,7 @@ from ._types import (
     Cache,
     CacheHandle,
     CoreHandle,
+    DmaHandle,
     DualBankRam,
     Exit,
     FiveStageCore,
@@ -20,6 +21,7 @@ from ._types import (
     InterruptIn,
     InterruptOut,
     MachineTimer,
+    MemoryMover,
     RamulatorRam,
     Read,
     RequestorHandle,
@@ -49,6 +51,7 @@ type _Model = (
     | FiveStageCore
     | Interconnect
     | MachineTimer
+    | MemoryMover
 )
 type _Handle = (
     CacheHandle
@@ -57,6 +60,7 @@ type _Handle = (
     | TargetHandle
     | InterconnectHandle
     | TimerHandle
+    | DmaHandle
 )
 
 _graph_ids = count(1)
@@ -147,6 +151,14 @@ def _node(model: _Model) -> dict[str, object]:
                 "size_bytes": size_bytes,
                 "latency": latency,
             }
+        case MemoryMover(addr, latency, shared, window):
+            return {
+                "kind": "memory_mover",
+                "addr": addr,
+                "latency": latency,
+                "shared": asdict(shared),
+                "window": window,
+            }
         case MachineTimer(addr, clock, latency):
             clock_config: dict[str, object]
             if isinstance(clock, SimulatedTimerClock):
@@ -224,6 +236,9 @@ class Board:
     ) -> CoreHandle: ...
 
     @overload
+    def add(self, model: MemoryMover, *, name: str | None = None) -> DmaHandle: ...
+
+    @overload
     def add(self, model: MachineTimer, *, name: str | None = None) -> TimerHandle: ...
 
     @overload
@@ -255,6 +270,13 @@ class Board:
                 RequestOut(graph_id, index, 0),
                 RequestOut(graph_id, index, 1),
                 InterruptIn(graph_id, index, 0),
+                InterruptIn(graph_id, index, 1),
+            )
+        elif isinstance(model, MemoryMover):
+            handle = DmaHandle(
+                TargetIn(graph_id, index, 0),
+                RequestOut(graph_id, index, 0),
+                InterruptOut(graph_id, index, 0),
             )
         elif isinstance(model, MachineTimer):
             handle = TimerHandle(

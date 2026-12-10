@@ -150,6 +150,15 @@ impl PortAccess {
         Self { regions }
     }
 
+    pub(crate) fn uncached_ram_covers(&self, range: &Range<u64>) -> bool {
+        self.regions.iter().any(|region| {
+            region.line_bytes.is_none()
+                && region.policy.write == WritePolicy::Buffered
+                && region.range.start <= range.start
+                && range.end <= region.range.end
+        })
+    }
+
     pub fn policy(&self, span: AccessSpan) -> AccessPolicy {
         if !span.start.0.is_multiple_of(span.size as u64) {
             return AccessPolicy::default();

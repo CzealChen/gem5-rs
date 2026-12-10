@@ -697,6 +697,9 @@ impl<'a> System<'a> {
                 measurement_end = Some(tick);
                 drain_start = events;
                 measured_layers = Some(self.snapshot(tick));
+                for source in self.sources.values_mut() {
+                    source.as_source_mut().on_stop();
+                }
                 let waiting: Vec<_> = self
                     .live
                     .iter()
@@ -1135,6 +1138,21 @@ impl<'a> System<'a> {
                     };
                     self.withdraw(port, request)?;
                 }
+                SourceAction::CancelPending => {
+                    let pending: Vec<_> = self
+                        .live
+                        .iter()
+                        .filter(|&(&port, _)| self.owners.get(&port).copied().unwrap_or(port) == id)
+                        .flat_map(|(&port, live)| {
+                            live.iter().map(move |(&request, &tx)| (port, request, tx))
+                        })
+                        .filter(|&(_, _, tx)| self.transactions[&tx].accepted_at.is_none())
+                        .map(|(port, request, _)| (port, request))
+                        .collect();
+                    for (port, request) in pending {
+                        self.withdraw(port, request)?;
+                    }
+                }
                 SourceAction::WaitForInterrupt => {
                     self.interrupt_waiters.insert(id);
                 }
@@ -1291,6 +1309,12 @@ impl<'a> System<'a> {
         if !self.trace {
             self.transactions.remove(&tx);
         }
+        let owner = self.owners.get(&port).copied().unwrap_or(port);
+        self.sources
+            .get_mut(&owner)
+            .expect("registered source")
+            .as_source_mut()
+            .on_withdraw(id);
         Ok(())
     }
 
@@ -1597,6 +1621,12 @@ impl<'a> System<'a> {
         self.schedule_target_wake(base, ctx.next_wake)?;
         for TargetCompletionEvent { id, completion } in ctx.completions {
             self.complete_target(base, id, completion)?;
+        }
+        for source in ctx.source_wakes {
+            if !self.sources.contains_key(&source) {
+                return Err(format!("target at {base:#x} woke unbound source {source}"));
+            }
+            self.queue.schedule(at, SOURCE, Event::Wake(source))?;
         }
         if ctx.retry_ready {
             self.routes.get_mut(&base).unwrap().retry_ready = true;

@@ -25,7 +25,7 @@ cp -- "$root"/tests/e2e/*.py "$root/tools/spike_trace.py" "$root/tools/am_benchm
 cp -- "$root/tools/config_defaults.py" .
 printf '[mypy]\n' > mypy.ini
 mypy --strict --python-executable "$py" -p gem5rs
-mypy --strict --python-executable "$py" check.py installed.py concurrency.py configuration_defaults.py config_defaults.py traffic.py pipeline.py bare_metal.py platform_config.py spike_trace.py reports.py am_benchmark.py check_am_baseline.py
+mypy --strict --python-executable "$py" check.py installed.py concurrency.py configuration_defaults.py config_defaults.py traffic.py pipeline.py bare_metal.py dma.py platform_config.py spike_trace.py reports.py am_benchmark.py check_am_baseline.py
 export GEM5RS_REPO_ROOT="$root"
 "$py" -E -s reports.py
 "$py" -E -s concurrency.py
@@ -40,3 +40,4 @@ export GEM5RS_REPO_ROOT="$root"
 bash "$root/workloads/build.sh" "$work/elf"
 (cd "$root" && GEM5RS_ELF_DIR="$work/elf" "$py" -E -s -m unittest workloads.test_spike_trace)
 "$py" -E -s bare_metal.py "$work/elf"
+"$py" -E -s dma.py "$root/target/am-results/dma/bare-metal.json"

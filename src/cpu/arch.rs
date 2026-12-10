@@ -4,6 +4,7 @@ pub(crate) struct ArchState {
     pub(crate) boot: Option<crate::boot_stats::BootStats>,
     pub(crate) machine: Option<crate::machine::Machine>,
     pub(crate) timer: Option<crate::timer::Line>,
+    pub(crate) machine_external: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     pub(super) timer_interrupts: u64,
     device_pending: u64,
     pub(super) waiting_since: Option<u64>,
@@ -31,6 +32,7 @@ impl ArchState {
             boot: None,
             machine: None,
             timer: None,
+            machine_external: None,
             timer_interrupts: 0,
             device_pending: 0,
             waiting_since: None,
@@ -169,15 +171,22 @@ impl ArchState {
         self.timer
             .as_ref()
             .map_or(0, |timer| timer.borrow().interrupts(at))
+            | (u64::from(
+                self.machine_external
+                    .as_ref()
+                    .is_some_and(|line| line.get()),
+            ) << 11)
     }
 
     pub(super) fn next_interrupt_wake(&self, at: u64, cycle: u64) -> Option<u64> {
         let machine = self.machine.as_ref()?;
-        let timer = self.timer.as_ref()?.borrow();
-        let tick = if machine.wake_pending(timer.interrupts(at)) {
+        let tick = if machine.wake_pending(self.interrupt_lines(at)) {
             at
         } else {
-            timer.next_event(at, machine.timer_enabled())?
+            self.timer
+                .as_ref()?
+                .borrow()
+                .next_event(at, machine.timer_enabled())?
         };
         crate::clock::CpuClock::new(crate::clock::Tick(cycle))?
             .edge_at_or_after(crate::clock::Tick(tick))
@@ -199,7 +208,7 @@ impl ArchState {
     }
 
     pub(super) fn interrupt_counters(&self, at: u64, counts: &mut crate::memory::Counters) {
-        if self.timer.is_some() {
+        if self.timer.is_some() || self.machine_external.is_some() {
             counts.insert(
                 "wfi_wait_ticks".into(),
                 self.wfi_wait_ticks + self.waiting_since.map_or(0, |start| at - start),
