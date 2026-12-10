@@ -30,6 +30,7 @@ from gem5rs import (
     FixedRam,
     Interconnect,
     L1Cache,
+    LayerStatistics,
     Machine,
     MachineTimer,
     PipelineConfig,
@@ -1018,6 +1019,13 @@ def main() -> None:
         raise ValueError("\n".join(failures))
 
 
+def layer_report(layers: LayerStatistics) -> dict[str, object]:
+    report: dict[str, object] = asdict(layers)
+    if not layers.drams:
+        del report["drams"]
+    return report
+
+
 def run_case(
     build: GuestBuild,
     platform: BareMetalPlatform,
@@ -1114,7 +1122,7 @@ def run_case(
                 for tx in result.transactions
                 if tx.delivered_at is None and tx.withdrawn_at is None
             ],
-            "layers": asdict(result.layers),
+            "layers": layer_report(result.layers),
             "transport_totals": {
                 "caches": {k: asdict(v) for k, v in result.caches.items()},
                 "interconnects": {
@@ -1125,7 +1133,7 @@ def run_case(
                 {
                     "id": r.id,
                     **interval(r.begin_tick, r.end_tick, r.committed, model.period),
-                    "layers": asdict(layers),
+                    "layers": layer_report(layers),
                 }
                 for r, layers in zip(result.regions, result.region_layers, strict=True)
             ],

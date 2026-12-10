@@ -11,6 +11,7 @@ from am_benchmark import (
     GuestBuild,
     ModelConfig,
     cases,
+    layer_report,
     prepare_guest,
     run_case,
     validate,
@@ -24,6 +25,7 @@ from gem5rs import (
     Cache,
     FixedRam,
     LayerStatistics,
+    RamulatorRam,
     Read,
     Region,
     RunFailure,
@@ -80,12 +82,32 @@ def check_failure_report() -> None:
         assert report["exit_code"] == 0 and report["measurement"] is not None
         roi: object = report["roi"]
         assert isinstance(roi, list) and len(roi) == 1
+        layers: object = report["layers"]
+        assert isinstance(layers, dict) and "drams" not in layers
+        row: object = roi[0]
+        assert isinstance(row, dict)
+        roi_layers: object = row["layers"]
+        assert isinstance(roi_layers, dict) and "drams" not in roi_layers
         drain: object = report["drain"]
         assert isinstance(drain, dict) and drain["complete"] is False
         error_record: object = drain["error"]
         assert isinstance(error_record, dict) and error_record["writeback_address"] == 0
         pending: object = report["unfinished_transactions"]
         assert isinstance(pending, list) and len(pending) == 1
+
+
+def check_dram_report() -> None:
+    board = Board()
+    source = board.add(Traffic([Read(Tick(0), Address(0), 128)]))
+    dram = board.add(RamulatorRam(4096, 1_000_000_000_000), name="dram")
+    board.connect(source.requests, dram.input)
+    run = board.build().run(RunLimit(events=1000))
+    assert run.drain_complete
+    counts = layer_report(run.layers)["drams"]
+    assert isinstance(counts, dict)
+    stats: object = counts["dram.input"]
+    assert isinstance(stats, dict)
+    assert stats["read_bursts"] == stats["completed_bursts"] == 2
 
 
 def check_budget_report() -> None:
@@ -233,6 +255,7 @@ def check_cpu_frequency_selection() -> None:
 
 if __name__ == "__main__":
     check_failure_report()
+    check_dram_report()
     check_budget_report()
     check_matrix_regressions_are_rejected()
     check_am_shared_l2()

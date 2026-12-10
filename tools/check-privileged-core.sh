@@ -16,7 +16,7 @@ riscv64-none-elf-gcc -march="$(< workloads/linux/isa)" -mabi=lp64 -mno-relax \
     "workloads/p6_$probe.S" "$work/m5.S" -o "$work/probe.elf"
 bash tools/build-spike-adapter.sh
 py=$(command -v python)
-bash tools/install-wheel.sh "$work"
+bash tools/install-wheel.sh "$work" --release --offline
 cp tools/am_benchmark.py tests/e2e/privileged_core.py "$work/"
 cd "$work"
 unset PYTHONPATH PYTHONHOME PYTHONOPTIMIZE MYPYPATH

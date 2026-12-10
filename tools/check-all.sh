@@ -16,16 +16,10 @@ ruff check python tests tools workloads
 ruff format --check python tests tools workloads
 mypy --strict -m tools.spike_trace -m workloads.test_spike_trace
 py="${VIRTUAL_ENV:?Run inside devenv shell}/bin/python"
-maturin build --locked --interpreter "$py" --out "$work/dist"
-wheels=("$work"/dist/*.whl)
-if [[ ${#wheels[@]} != 1 || ! -f ${wheels[0]} ]]; then
-    printf 'Expected one gem5rs wheel in %s/dist\n' "$work" >&2
-    exit 1
-fi
+bash tools/install-wheel.sh "$work"
 
 cd "$work"
 # The scripts and mypy resolve the wheel from their own working directory.
-uv pip install --python "$py" --target "$work" --no-index --no-deps "${wheels[0]}"
 cp -- "$root"/tests/typing/{check.py,valid.py,connections.py.case} .
 cp -- "$root"/tests/e2e/*.py "$root/tools/spike_trace.py" "$root/tools/am_benchmark.py" "$root/tools/check_am_baseline.py" .
 cp -- "$root/tools/config_defaults.py" .

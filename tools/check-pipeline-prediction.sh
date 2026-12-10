@@ -13,8 +13,7 @@ cargo test --locked --offline --lib board::tests::
 cargo test --locked --offline --lib riscv::
 ruff check python tools/{am_benchmark,benchmark,pipeline_search}.py tests/e2e/{pipeline_timing,pipeline_prediction,pipeline}.py
 ruff format --check python tools/{am_benchmark,benchmark,pipeline_search}.py tests/e2e/{pipeline_timing,pipeline_prediction,pipeline}.py
-maturin build --release --offline --locked --interpreter "$py" --out "$work/dist"
-uv pip install --python "$py" --target "$work" --no-index --no-deps "$work"/dist/*.whl
+bash tools/install-wheel.sh "$work" --release --offline
 bash workloads/build.sh "$work/elf"
 cp tests/e2e/{pipeline_timing,pipeline_prediction,pipeline,bare_metal}.py tools/{am_benchmark,spike_trace,check_am_baseline,memory_experiments,benchmark,pipeline_search}.py "$work/"
 cd "$work"

@@ -9,10 +9,7 @@ cd "$root"
 ruff check tools/memory_experiments.py tests/e2e/memory_profiles.py
 ruff format --check tools/memory_experiments.py tests/e2e/memory_profiles.py
 py="${VIRTUAL_ENV:?Run inside devenv shell}/bin/python"
-maturin build --release --locked --interpreter "$py" --out "$work/dist"
-wheels=("$work"/dist/*.whl)
-[[ ${#wheels[@]} == 1 ]]
-uv pip install --python "$py" --target "$work" --no-index --no-deps "${wheels[0]}"
+bash tools/install-wheel.sh "$work" --release
 cp tools/am_benchmark.py tools/check_am_baseline.py tools/memory_experiments.py tests/e2e/memory_profiles.py "$work/"
 cd "$work"
 printf '[mypy]\n' > mypy.ini

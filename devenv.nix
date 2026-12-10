@@ -47,7 +47,7 @@ in
     spike
     ramulator
     pkgs.dtc # Spike compiles its device tree at startup.
-  ];
+  ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.patchelf ];
 
   # https://devenv.sh/languages/
   languages.python = {

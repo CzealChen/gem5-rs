@@ -8,10 +8,7 @@ unset PYTHONPATH PYTHONHOME PYTHONOPTIMIZE MYPYPATH
 cd "$root"
 bash tools/build-spike-adapter.sh
 py="${VIRTUAL_ENV:?Run inside devenv shell}/bin/python"
-maturin build --release --locked --interpreter "$py" --out "$work/dist"
-wheels=("$work"/dist/*.whl)
-[[ ${#wheels[@]} == 1 ]]
-uv pip install --python "$py" --target "$work" --no-index --no-deps "${wheels[0]}"
+bash tools/install-wheel.sh "$work" --release
 cp tools/am_benchmark.py tools/memory_experiments.py tools/benchmark.py tools/check_am_baseline.py tests/e2e/am.py tests/e2e/frozen_am.py tests/e2e/experiments.py tests/e2e/performance_profile.py "$work/"
 cd "$work"
 printf '[mypy]\n' > mypy.ini

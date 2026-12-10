@@ -9,7 +9,7 @@ from statistics import median
 from time import perf_counter, process_time
 
 import gem5rs._native as native
-from am_benchmark import ROOT, input_size, prepare_guest, validate
+from am_benchmark import ROOT, input_size, layer_report, prepare_guest, validate
 from gem5rs import PipelineConfig, am_test_platform
 from memory_experiments import reference_models
 
@@ -116,8 +116,8 @@ def main() -> None:
             "single_issue_floor_ticks": committed * model.period,
             "events": result.stats.events,
             "regions": [asdict(r) for r in result.regions],
-            "layers": asdict(result.layers),
-            "region_layers": [asdict(layers) for layers in result.region_layers],
+            "layers": layer_report(result.layers),
+            "region_layers": [layer_report(layers) for layers in result.region_layers],
             "console": output,
         }
         if first is None:
