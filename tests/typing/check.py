@@ -134,8 +134,51 @@ def main() -> None:
         case.write_text(corrected, encoding="utf-8")
         _check_clean(_mypy(mypy, interpreter, case))
 
+    snippet = (
+        "from gem5rs import Address, Board, NativeDram, Read, Tick, Traffic\n"
+        "\n"
+        "def assemble() -> None:\n"
+        "    board = Board()\n"
+        "    source = board.add(Traffic([Read(Tick(0), Address(0), 1)]))\n"
+        "    dram = board.add(NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000))\n"
+        "    board.connect(dram.input, source.requests)\n"
+    )
+    diagnostics = (
+        re.compile(
+            r".*native_dram\.py:7: error: Argument 1 to \"connect\" of \"Board\" has "
+            r"incompatible type \"TargetIn\"; expected \"RequestOut\"  \[arg-type\]"
+        ),
+        re.compile(
+            r".*native_dram\.py:7: error: Argument 2 to \"connect\" of \"Board\" has "
+            r"incompatible type \"RequestOut\"; expected \"TargetIn\"  \[arg-type\]"
+        ),
+    )
+    with TemporaryDirectory() as work:
+        case = Path(work) / "native_dram.py"
+        case.write_text(snippet, encoding="utf-8")
+        run = _mypy(mypy, interpreter, case)
+        lines = run.stdout.splitlines()
+        if (
+            run.returncode != 1
+            or len(lines) != len(diagnostics)
+            or any(
+                pattern.fullmatch(line) is None
+                for pattern, line in zip(diagnostics, lines, strict=True)
+            )
+            or run.stderr
+        ):
+            raise SystemExit(run.stdout + run.stderr)
+        case.write_text(
+            snippet.replace(
+                "board.connect(dram.input, source.requests)",
+                "board.connect(source.requests, dram.input)",
+            ),
+            encoding="utf-8",
+        )
+        _check_clean(_mypy(mypy, interpreter, case))
+
     print(
-        f"Typing checks passed: assembly, {len(expected)} diagnostics, and corrected assembly"
+        f"Typing checks passed: assembly, {len(expected) + len(diagnostics)} diagnostics, and corrected assembly"
     )
 
 

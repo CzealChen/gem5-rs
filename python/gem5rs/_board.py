@@ -23,6 +23,7 @@ from ._types import (
     MachineTimer,
     MemoryMover,
     RamulatorRam,
+    NativeDram,
     Read,
     RequestorHandle,
     RequestOut,
@@ -44,6 +45,7 @@ type _Model = (
     | Cache
     | FixedRam
     | RamulatorRam
+    | NativeDram
     | DualBankRam
     | Exit
     | SimpleUart
@@ -134,6 +136,17 @@ def _node(model: _Model) -> dict[str, object]:
                 "size_bytes": size_bytes,
                 "ticks_per_second": ticks_per_second,
                 "preset": preset.value,
+            }
+        case NativeDram(size_bytes, ticks_per_second):
+            return {
+                "kind": "native_dram",
+                "size_bytes": size_bytes,
+                "ticks_per_second": ticks_per_second,
+                **(
+                    {"controller": asdict(model.controller)}
+                    if model.controller is not None
+                    else {}
+                ),
             }
         case DualBankRam(size_bytes, latency, bank_bytes):
             return {
@@ -244,7 +257,7 @@ class Board:
     @overload
     def add(
         self,
-        model: FixedRam | DualBankRam | RamulatorRam | Exit | SimpleUart,
+        model: FixedRam | NativeDram | DualBankRam | RamulatorRam | Exit | SimpleUart,
         *,
         name: str | None = None,
     ) -> TargetHandle: ...

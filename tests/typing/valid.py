@@ -15,6 +15,7 @@ from gem5rs import (
     DifftestStatistics,
     DmaHandle,
     DramStatistics,
+    DramControllerConfig,
     DualBankRam,
     Exit,
     Fault,
@@ -27,6 +28,7 @@ from gem5rs import (
     LinuxPayload,
     MachineTimer,
     MemoryMover,
+    NativeDram,
     P6Boot,
     PipelineConfig,
     PipelineStatistics,
@@ -94,6 +96,30 @@ def console_assembly() -> None:
     console = board.add(SimpleUart(Address(4096), 4096, Tick(3)))
     assert_type(console, TargetHandle)
     board.connect(source.requests, console.input)
+
+
+def native_dram_assembly() -> None:
+    board = Board()
+    source = board.add(Traffic([Read(Tick(0), Address(0), 1)]))
+    dram = board.add(
+        NativeDram(
+            size_bytes=64,
+            ticks_per_second=1_000_000_000_000,
+            controller=DramControllerConfig(
+                read_buffer=64,
+                write_buffer=128,
+                write_low_threshold=64,
+                write_high_threshold=108,
+                min_reads_per_switch=16,
+                min_writes_per_switch=16,
+                max_parent_requests=192,
+                frontend_latency=Tick(10_000),
+                backend_latency=Tick(10_000),
+            ),
+        )
+    )
+    assert_type(dram, TargetHandle)
+    board.connect(source.requests, dram.input)
 
 
 def assemble(elf: bytes) -> None:

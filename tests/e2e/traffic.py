@@ -169,8 +169,8 @@ def check_causes() -> None:
         raise AssertionError("Expected a truncated ELF header diagnostic")
 
     board = Board()
-    probe = board.add(Traffic([Read(Tick((1 << 64) - 1), Address(0), 1)]))
-    ram = board.add(FixedRam(64, Tick(1), 1))
+    probe = board.add(Traffic([Read(Tick((1 << 64) - 2), Address(0), 1)]))
+    ram = board.add(FixedRam(64, Tick(2), 1))
     board.connect(probe.requests, ram.input)
     machine = board.build()
     try:

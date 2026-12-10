@@ -1,6 +1,6 @@
 # 原生 Rust DRAM 实施计划
 
-状态：已授权实现，D0–D5 阶段门禁均未完成。已独立验证配置与地址映射、设备命令时序（含 PREA/REF 合法性）、共享 RAM 功能存储和固定调度器；控制器已验证冷读、准入/重试、读侧 FR-FCFS、早期写确认与后台排空、写批处理、一次混合读写切换、写合并、单片段精确前递及跨 burst 部分前递；空闲、开行、繁忙读跨刷新及刷新失败不提交部分设备状态已验证，System 有限输入终止与排空边界已验证；固定版本 gem5 的冷读、三种刷新和单写探针已实际运行通过；System 统一挂载已验证（[MemoryMount](../src/memory/mount.rs) 与 [System::mount](../src/memory/system.rs)）；Rust Board 原生装配已验证默认 DDR4 预设、规划期校验、快照展开、两种 CPU、缓存路径和有限 Traffic（[Board 原生测试](../src/board/tests/native_dram.rs)），默认后端仍为 Fixed；Python 装配、Linux 冷启动、D4 参考差分与完整控制器仍待实现，不能宣称整体时序等价。实现入口见[配置](../src/memory/dram/config.rs)、[设备时序](../src/memory/dram/timing.rs)、[RAM 目标](../src/memory/ram.rs)和[固定调度器](../src/memory/fixed.rs)。参数事实以 `Config::snapshot()` 为准。
+状态：已授权实现，D0–D5 阶段门禁均未完成。已独立验证配置与地址映射、设备命令时序（含 PREA/REF 合法性）、共享 RAM 功能存储和固定调度器；控制器已验证冷读、准入/重试、读侧 FR-FCFS、早期写确认与后台排空、写批处理、一次混合读写切换、写合并、单片段精确前递及跨 burst 部分前递；空闲、开行、繁忙读跨刷新及刷新失败不提交部分设备状态已验证，System 有限输入终止与排空边界已验证；固定版本 gem5 的冷读、三种刷新和单写探针已实际运行通过；System 统一挂载已验证（[MemoryMount](../src/memory/mount.rs) 与 [System::mount](../src/memory/system.rs)）；Rust Board 原生装配已验证默认 DDR4 预设、规划期校验、快照展开、两种 CPU、缓存路径和有限 Traffic（[Board 原生测试](../src/board/tests/native_dram.rs)），默认后端仍为 Fixed；Python 装配已验证（[公开集成测试](../tests/e2e/native_dram.py)），Linux 冷启动、D4 参考差分与完整控制器仍待实现，不能宣称整体时序等价。实现入口见[配置](../src/memory/dram/config.rs)、[设备时序](../src/memory/dram/timing.rs)、[RAM 目标](../src/memory/ram.rs)和[固定调度器](../src/memory/fixed.rs)。参数事实以 `Config::snapshot()` 为准。
 
 本页是原生 DRAM 的范围、设计决策和验收判据唯一入口。沿用 [P7 接入](p7_plan.md)，不另建缓存、互连、DMA 或事件内核计划；D0/D1 不等待全部 DMA 交付，Ramulator 保留为可选外部后端。
 
@@ -163,7 +163,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 
 ## 交付与扩展
 
-原生路径与 Ramulator 按共享宿主协议、功能存储和装配入口设计，后端实现独立。D5 前不改变默认后端。[Cargo feature](../Cargo.toml)与[构建脚本](../build.rs)已支持可选 FFI，验证命令见[工作流索引](workflows.md)。关闭 feature 必须不探测、不编译、不链接 Ramulator，启用却缺库时直接失败；Ramulator `TimingBackend` 运行时装配与 Python 原生装配仍待实现，Rust Board 原生选择见[原生测试](../src/board/tests/native_dram.rs)。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
+原生路径与 Ramulator 按共享宿主协议、功能存储和装配入口设计，后端实现独立。D5 前不改变默认后端。[Cargo feature](../Cargo.toml)与[构建脚本](../build.rs)已支持可选 FFI，验证命令见[工作流索引](workflows.md)。关闭 feature 必须不探测、不编译、不链接 Ramulator，启用却缺库时直接失败；Python 原生装配已验证（[公开集成测试](../tests/e2e/native_dram.py)），Ramulator `TimingBackend` 运行时装配仍待实现，Rust Board 原生选择见[原生测试](../src/board/tests/native_dram.rs)。Python 变更同步 `.pyi`，提供应通过/应拒绝类型例，并在 devenv 安装包上运行 `ruff check`、`ruff format --check`、`mypy --strict`；命令入[工作流索引](workflows.md)，不建平行入口。
 
 首版后按需求推进多 rank/多通道、其他页策略、DDR5/HBM、功耗与 checkpoint；复用现有职责，不重建地址解码/时钟/功能内存。缓存一致性与双核范围仍以[后续路线](next_plan.md)为准。
 

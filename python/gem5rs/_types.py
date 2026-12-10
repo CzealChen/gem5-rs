@@ -56,6 +56,26 @@ class RamulatorRam:
     preset: RamulatorPreset = RamulatorPreset.DDR4_2400R_1CH
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DramControllerConfig:
+    read_buffer: int
+    write_buffer: int
+    write_low_threshold: int
+    write_high_threshold: int
+    min_reads_per_switch: int
+    min_writes_per_switch: int
+    max_parent_requests: int
+    frontend_latency: Tick
+    backend_latency: Tick
+
+
+@dataclass(frozen=True, slots=True)
+class NativeDram:
+    size_bytes: int
+    ticks_per_second: int
+    controller: DramControllerConfig | None = field(default=None, kw_only=True)
+
+
 @dataclass(frozen=True, slots=True)
 class DualBankRam:
     size_bytes: int

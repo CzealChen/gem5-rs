@@ -27,7 +27,7 @@ cp -- "$root"/tests/e2e/*.py "$root/tools/spike_trace.py" "$root/tools/am_benchm
 cp -- "$root/tools/config_defaults.py" .
 printf '[mypy]\n' > mypy.ini
 mypy --strict --python-executable "$py" -p gem5rs
-mypy --strict --python-executable "$py" check.py installed.py concurrency.py configuration_defaults.py config_defaults.py traffic.py pipeline.py bare_metal.py dma.py linux_loader.py platform_config.py spike_trace.py reports.py am_benchmark.py check_am_baseline.py
+mypy --strict --python-executable "$py" check.py installed.py concurrency.py configuration_defaults.py config_defaults.py native_dram.py traffic.py pipeline.py bare_metal.py dma.py linux_loader.py platform_config.py spike_trace.py reports.py am_benchmark.py check_am_baseline.py
 export GEM5RS_REPO_ROOT="$root"
 "$py" -E -s reports.py
 "$py" -E -s concurrency.py
@@ -36,6 +36,7 @@ export GEM5RS_REPO_ROOT="$root"
 "$py" -E -s pipeline.py
 "$py" -E -s installed.py
 "$py" -E -s check.py --python-executable "$py"
+"$py" -E -s native_dram.py
 "$py" -E -s traffic.py
 "$py" -E -s platform_config.py
 

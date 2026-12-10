@@ -174,7 +174,10 @@ fn high_physical_base_behind_router_decodes_relative_to_the_aperture() {
 fn repeated_runs_of_one_configuration_start_fresh_and_match() {
     let board = graph(
         vec![
-            traffic("probe", vec![super::write(0, 0, 0x5a), read(20_000, 0)]),
+            traffic(
+                "probe",
+                vec![read(0, 0), super::write(1, 0, 0x5a), read(20_000, 0)],
+            ),
             json!({"kind": "native_dram", "name": "memory",
                    "size_bytes": 64, "ticks_per_second": TICKS_PER_SECOND}),
         ],
@@ -186,9 +189,14 @@ fn repeated_runs_of_one_configuration_start_fresh_and_match() {
     assert_eq!(first, second);
     let result: Value = serde_json::from_str(&first).unwrap();
     assert_eq!(result["stop_reason"], "idle");
+    assert_eq!(result["drain_complete"], true);
     let transactions = result["transactions"].as_array().unwrap();
-    let read = transactions.iter().find(|tx| tx["kind"] == "read").unwrap();
-    assert_eq!(read["data"], json!([0x5a]));
+    let initial = transactions.iter().find(|tx| tx["id"] == 0).unwrap();
+    assert_eq!(initial["kind"], "read");
+    assert_eq!(initial["data"], json!([0]));
+    let later = transactions.iter().find(|tx| tx["id"] == 2).unwrap();
+    assert_eq!(later["kind"], "read");
+    assert_eq!(later["data"], json!([0x5a]));
 }
 
 #[test]
