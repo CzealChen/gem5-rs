@@ -90,6 +90,7 @@ pub enum Fault {
     CrossesRoute,
     Misaligned,
     InvalidMmioAccess,
+    RequestTooLarge,
     ExitAlreadyRequested,
 }
 

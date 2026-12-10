@@ -612,7 +612,7 @@ impl<'a> System<'a> {
                 let store = RamStore::new(size, self.storage.clone())?;
                 Box::new(
                     RamTarget::new(&capacities, store, bank_bytes, latency)?
-                        .with_pacing(Tick(issue_interval), bandwidth),
+                        .with_pacing(Tick(issue_interval), bandwidth)?,
                 )
             }
         };

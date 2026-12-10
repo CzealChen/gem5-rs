@@ -37,7 +37,7 @@
 | [Ramulator 封装](../src/memory/ramulator.rs) | 保留外部 Adapter；通过内部 `TimingBackend` 变体接入，公共错误类型不依赖 Ramulator |
 | [Board 装配](../src/board.rs)、[Python 包](../python/gem5rs) | 用具名配置、带方向的端口和类型化结果选择后端 |
 
-配置位于 [config.rs](../src/memory/dram/config.rs)，设备时序位于 [timing.rs](../src/memory/dram/timing.rs)，由 [mod.rs](../src/memory/dram/mod.rs) 导出；[控制器](../src/memory/dram/controller.rs)尚未接入 RAM 运行时，写合并与前递已通过内部定向测试，原子请求分类的运行时接入和完整运行时仍待实现验收；周期刷新已覆盖空闲 rank、开行后再次访问和两来源读请求跨刷新，繁忙写队列与混合流量尚待验收；调度入口见 [scheduler.rs](../src/memory/dram/scheduler.rs)。
+配置位于 [config.rs](../src/memory/dram/config.rs)，设备时序位于 [timing.rs](../src/memory/dram/timing.rs)，由 [mod.rs](../src/memory/dram/mod.rs) 导出；[控制器](../src/memory/dram/controller.rs)已接入内部 [RamTarget](../src/memory/ram.rs)，其测试覆盖原子请求分类、拒收重试、受理快照与后台排空；公共 System/Board/Python 装配仍待实现验收；周期刷新已覆盖空闲 rank、开行后再次访问和两来源读请求跨刷新，繁忙写队列与混合流量尚待验收；调度入口见 [scheduler.rs](../src/memory/dram/scheduler.rs)。
 
 ## 内部结构、所有权与挂载
 
@@ -52,7 +52,7 @@ flowchart LR
   TB --> RA[Ramulator Adapter]
 ```
 
-- **单一 RAM 目标**：内部 `RamTarget` 持有该物理 RAM 区间唯一的 `RamStore`（本区间字节 + 注入的共享 `StorageDomain`）并复用 `FixedScheduler`。`System` 仍只见 `Box<dyn MemoryTarget>`；待第二后端出现再引入内部 `TimingBackend` 枚举（`Native`/`Ramulator`，后者受 feature 门控），不提前建单变体枚举，也不形成第四套 System 分派。不同物理区间各有自己的字节，但共享同一个 reservation 域。
+- **单一 RAM 目标**：内部 `RamTarget` 持有该物理 RAM 区间唯一的 `RamStore`（本区间字节 + 注入的共享 `StorageDomain`）；内部 `TimingBackend` 以 `Fixed` 复用 `FixedScheduler`，以 `Native` 接入原生控制器。`System` 仍只见 `Box<dyn MemoryTarget>`；Ramulator 变体及其 feature 门控接入尚待实现，不新增 System 分派。不同物理区间各有自己的字节，但共享同一个 reservation 域。
 - **共享调度与独立存储**：所有权与同步准入入口见 [RamTarget](../src/memory/ram.rs) 和 [FixedScheduler](../src/memory/fixed.rs)。MMIO 保留各设备既有 `on_accept`/`complete` 时点；RAM 的受理快照由调度载荷持有。原生后端复用 `RamStore`，不建立第二份功能字节。
 - **挂载一致性**：由一次具名 `MemoryKind`（FixedRam/NativeDram/RamulatorRam/MmioDevice）加对应配置决定 `atomic_memory` 与 `AccessPolicy`，在装配点计算一次。移除调用点各自传布尔、默认 `add_target(..., false)` 和并行 `add_ram_target` 之类的分叉入口；`System` 接收统一的内存挂载描述，不做影子 admission。均为提议命名，待实现。
 - **挂载顺序**：System 用注入的 `StorageDomain` 构造本区间唯一 `RamStore` → 由 `MemoryKind` 计算一次策略/原子标志 → 校验并初始化 → 以 `queue.now()` 建临时 `TargetContext` 调 `start` → 成功后可见注册并排入首个唤醒。`start` 失败时丢弃临时目标与上下文，不留下路由或事件。构造期不得直接访问事件队列，刷新/启动唤醒只经 `TargetContext`。
