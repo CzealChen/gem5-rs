@@ -1,0 +1,927 @@
+{
+  "provenance": {
+    "gem5_commit": "fed0e07e930fecf1e73dce94dd44e69a5bf70c46",
+    "gem5_package": "/nix/store/95w12v23lgxnpns6cam3avhrii0ybs23-gem5-riscv-26.0.0.0",
+    "remote_output": "/work/output/native-read-capacity-at-ready",
+    "input": "read_capacity_at_ready.txt",
+    "input_sha256": "a118020418ed0fe2592e0b9ab5db3bd78f04a0159b43f29c1e717dd23bc10878",
+    "debug_log": "debug.log",
+    "debug_log_sha256": "5abdd41383a2d9e68336a6da4b749b4a429d00102f051d4a226723d80d8bf1e3",
+    "config": "config.ini",
+    "config_sha256": "2d90e0465d8a947eb2e2b74db4f9c1ee0ea2fbdd7da4d16da62ba41e5e0b5392"
+  },
+  "stop_tick": 1000000,
+  "aperture": 131072,
+  "final_pending": 0,
+  "settings": {
+    "read_buffer": 64,
+    "write_buffer": 128,
+    "write_low_threshold": 64,
+    "write_high_threshold": 108,
+    "min_reads_per_switch": 16,
+    "min_writes_per_switch": 16,
+    "frontend_latency": 10000,
+    "backend_latency": 10000
+  },
+  "arrivals": [
+    {
+      "tick": 0,
+      "source": 0,
+      "sequence": 17,
+      "op": "read",
+      "address": 0,
+      "size": 4096
+    },
+    {
+      "tick": 45812,
+      "source": 1,
+      "sequence": 29,
+      "op": "read",
+      "address": 4096,
+      "size": 64
+    }
+  ],
+  "accepts": [
+    {
+      "tick": 0,
+      "source": 0,
+      "sequence": 17
+    },
+    {
+      "tick": 45812,
+      "source": 1,
+      "sequence": 29
+    }
+  ],
+  "refuses": [],
+  "retries": [],
+  "responses": [
+    {
+      "tick": 380812,
+      "source": 0,
+      "sequence": 17
+    },
+    {
+      "tick": 385812,
+      "source": 1,
+      "sequence": 29
+    }
+  ],
+  "activate": [
+    {
+      "bank": 0,
+      "row": 0,
+      "at": 0
+    }
+  ],
+  "columns": [
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 0,
+      "issued_at": 28320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 64,
+      "issued_at": 33320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 128,
+      "issued_at": 38320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 192,
+      "issued_at": 43320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 256,
+      "issued_at": 48320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 320,
+      "issued_at": 53320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 384,
+      "issued_at": 58320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 448,
+      "issued_at": 63320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 512,
+      "issued_at": 68320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 576,
+      "issued_at": 73320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 640,
+      "issued_at": 78320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 704,
+      "issued_at": 83320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 768,
+      "issued_at": 88320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 832,
+      "issued_at": 93320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 896,
+      "issued_at": 98320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 960,
+      "issued_at": 103320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1024,
+      "issued_at": 108320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1088,
+      "issued_at": 113320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1152,
+      "issued_at": 118320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1216,
+      "issued_at": 123320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1280,
+      "issued_at": 128320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1344,
+      "issued_at": 133320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1408,
+      "issued_at": 138320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1472,
+      "issued_at": 143320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1536,
+      "issued_at": 148320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1600,
+      "issued_at": 153320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1664,
+      "issued_at": 158320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1728,
+      "issued_at": 163320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1792,
+      "issued_at": 168320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1856,
+      "issued_at": 173320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1920,
+      "issued_at": 178320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 1984,
+      "issued_at": 183320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2048,
+      "issued_at": 188320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2112,
+      "issued_at": 193320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2176,
+      "issued_at": 198320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2240,
+      "issued_at": 203320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2304,
+      "issued_at": 208320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2368,
+      "issued_at": 213320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2432,
+      "issued_at": 218320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2496,
+      "issued_at": 223320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2560,
+      "issued_at": 228320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2624,
+      "issued_at": 233320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2688,
+      "issued_at": 238320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2752,
+      "issued_at": 243320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2816,
+      "issued_at": 248320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2880,
+      "issued_at": 253320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 2944,
+      "issued_at": 258320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3008,
+      "issued_at": 263320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3072,
+      "issued_at": 268320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3136,
+      "issued_at": 273320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3200,
+      "issued_at": 278320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3264,
+      "issued_at": 283320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3328,
+      "issued_at": 288320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3392,
+      "issued_at": 293320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3456,
+      "issued_at": 298320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3520,
+      "issued_at": 303320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3584,
+      "issued_at": 308320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3648,
+      "issued_at": 313320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3712,
+      "issued_at": 318320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3776,
+      "issued_at": 323320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3840,
+      "issued_at": 328320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3904,
+      "issued_at": 333320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 3968,
+      "issued_at": 338320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 4032,
+      "issued_at": 343320
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "direction": "read",
+      "address": 4096,
+      "issued_at": 348320
+    }
+  ],
+  "ready": [
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 0,
+      "ready_at": 45812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 64,
+      "ready_at": 50812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 128,
+      "ready_at": 55812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 192,
+      "ready_at": 60812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 256,
+      "ready_at": 65812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 320,
+      "ready_at": 70812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 384,
+      "ready_at": 75812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 448,
+      "ready_at": 80812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 512,
+      "ready_at": 85812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 576,
+      "ready_at": 90812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 640,
+      "ready_at": 95812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 704,
+      "ready_at": 100812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 768,
+      "ready_at": 105812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 832,
+      "ready_at": 110812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 896,
+      "ready_at": 115812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 960,
+      "ready_at": 120812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1024,
+      "ready_at": 125812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1088,
+      "ready_at": 130812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1152,
+      "ready_at": 135812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1216,
+      "ready_at": 140812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1280,
+      "ready_at": 145812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1344,
+      "ready_at": 150812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1408,
+      "ready_at": 155812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1472,
+      "ready_at": 160812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1536,
+      "ready_at": 165812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1600,
+      "ready_at": 170812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1664,
+      "ready_at": 175812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1728,
+      "ready_at": 180812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1792,
+      "ready_at": 185812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1856,
+      "ready_at": 190812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1920,
+      "ready_at": 195812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 1984,
+      "ready_at": 200812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2048,
+      "ready_at": 205812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2112,
+      "ready_at": 210812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2176,
+      "ready_at": 215812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2240,
+      "ready_at": 220812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2304,
+      "ready_at": 225812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2368,
+      "ready_at": 230812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2432,
+      "ready_at": 235812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2496,
+      "ready_at": 240812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2560,
+      "ready_at": 245812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2624,
+      "ready_at": 250812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2688,
+      "ready_at": 255812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2752,
+      "ready_at": 260812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2816,
+      "ready_at": 265812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2880,
+      "ready_at": 270812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 2944,
+      "ready_at": 275812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3008,
+      "ready_at": 280812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3072,
+      "ready_at": 285812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3136,
+      "ready_at": 290812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3200,
+      "ready_at": 295812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3264,
+      "ready_at": 300812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3328,
+      "ready_at": 305812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3392,
+      "ready_at": 310812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3456,
+      "ready_at": 315812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3520,
+      "ready_at": 320812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3584,
+      "ready_at": 325812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3648,
+      "ready_at": 330812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3712,
+      "ready_at": 335812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3776,
+      "ready_at": 340812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3840,
+      "ready_at": 345812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3904,
+      "ready_at": 350812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 3968,
+      "ready_at": 355812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 4032,
+      "ready_at": 360812
+    },
+    {
+      "bank": 0,
+      "row": 0,
+      "address": 4096,
+      "ready_at": 365812
+    }
+  ],
+  "refreshes": []
+}

@@ -54,6 +54,8 @@
       "sequence": 1
     }
   ],
+  "refuses": [],
+  "retries": [],
   "responses": [
     {
       "tick": 7790000,

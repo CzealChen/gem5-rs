@@ -7,6 +7,8 @@ from pathlib import Path
 
 ARRIVE_PATTERN = re.compile(r"EV ARRIVE tick=(\d+) src=(\d+) seq=(\d+)")
 ACCEPT_PATTERN = re.compile(r"EV ACCEPT tick=(\d+) src=(\d+) seq=(\d+)")
+REFUSE_PATTERN = re.compile(r"EV REFUSE tick=(\d+) src=(\d+) seq=(\d+)")
+RETRY_PATTERN = re.compile(r"EV RETRY tick=(\d+) ok=(\d+) src=(\d+) seq=(\d+)")
 RESPONSE_PATTERN = re.compile(r"EV RESP tick=(\d+) src=(\d+) seq=(\d+)")
 RESPONSE_TICK_PATTERN = re.compile(r"EV RESP tick=(\d+)")
 REPLAY_TICK_PATTERN = re.compile(r"^REPLAY_TICK (\d+)$", re.MULTILINE)

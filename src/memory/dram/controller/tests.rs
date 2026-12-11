@@ -7,6 +7,8 @@ use crate::memory::{ResponseResult, TargetRequestId};
 use std::num::NonZeroUsize;
 
 mod busy_write;
+mod read_capacity;
+mod reference;
 
 fn config() -> Config {
     Config::ddr4_2400_8x8(
