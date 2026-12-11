@@ -16,6 +16,7 @@ devenv shell -- just benchmark --input test --warmups 0 --repeats 1
 ```
 
 - [运行、输出与开发验证索引](docs/workflows.md)
+- [Ramulator、DMA 与双后端冷启动验收](docs/p7_plan.md#交付记录)
 - [共享配置与 Linux 内存层次](docs/linux-memory.md)
 - [Linux 镜像与参考环境](docs/p6_reference.md)
 - [性能与资源均衡的测量依据](docs/p5_balanced_results.md)

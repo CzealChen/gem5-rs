@@ -1,10 +1,20 @@
 # P7：详细内存与 DMA
 
-目标：接入固定版本 Ramulator，建立 CPU、DMA 共用的异步事务路径，交付可编程 DMA 设备，并通过机制测试、真实客户程序和 Linux 冷启动验收。本页是 P7 范围、实施顺序和完成判据的唯一来源；具体接口设计确认后实现。
+P7 通过固定版本的 Ramulator 模拟详细内存时序，CPU 与可编程 DMA 设备共用异步事务路径。本页统一维护阶段范围、接口契约、验收判据和交付记录。
 
 依据：[项目目标](PLAN.md)、[当前内存配置与拓扑](linux-memory.md)、[gem5 内存语义](research/memory-model-gem5-reference.md)、[Ramulator 集成核验](research/ramulator-integration.md)。版本事实和上游限制以研究笔记及依赖锁定文件为准，不在本页复制。
 
 后续原生 Rust 后端的范围和验收统一见[原生 DRAM 实施计划](native_dram_plan.md)，不属于本阶段的替换实现。
+
+## 交付记录
+
+[验收源码](https://github.com/CzealChen/gem5-rs/tree/c57ff64fbdaa4080bb2473e71f0b0dcffd820d7c) · [对应 CI](https://github.com/CzealChen/gem5-rs/actions/runs/48895411572) · [本机 release 实测归档](observations/p7_2026-12-12.json.gz) · [运行入口](workflows.md)
+
+| 验收项 | 实现与可执行用例 | 证据 |
+| --- | --- | --- |
+| A 协议与正确性 | [依赖与桥接](#p71-定案契约与代码索引)、[异步协议](#p72-统一异步协议索引)、[后端](#p73-后端索引)、[安装包类型检查](../tests/typing/check.py) | CI 的 `check` 作业 |
+| B 裸机 DMA | [设备与客户程序](#p74-dma-索引) | 归档的 `dma.functional`、`dma.samples`、`dma.error_injection` |
+| C Linux 冷启动 | [装配与门禁](#p75-验收索引) | 归档的 `fixed` 和 `ramulator` 各含自检关机 `linux` 与实时交互 `shell`，保留输入、串口、摘要和完整报告 |
 
 ## 交付范围
 
@@ -59,8 +69,6 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 | P7.3 详细 DRAM 后端 | 接入真实库、精确时钟、请求拆分/聚合、配置、统计和停止排空 | 行命中/冲突、bank 并行、读写切换、刷新、饱和和背压用例通过 |
 | P7.4 DMA 引擎与设备 | 完成通用引擎、MMIO 搬运设备、中断及非缓存共享区接线 | FixedRam 与 Ramulator 均通过多块搬运、乱序完成、错误、复位和并发窗口测试；功能数据与中断时机正确 |
 | P7.5 全系统与门禁 | 固定客户程序、真实 Linux 镜像、验收报告和 CI 入口 | 下述最终验收全部通过，必需路径无 skip，失败日志与配置可复现 |
-
-P7.1 的探针复用最终桥接实现，定案后删除临时代码；若候选版本不能满足契约，应明确记录阻塞并重新确认依赖，不以 FixedRam 或平均延迟静默替代 Ramulator。
 
 ### P7.1 定案契约与代码索引
 

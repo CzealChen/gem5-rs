@@ -2,7 +2,7 @@
 
 与固定版本 gem5 的内存可见性、缓存时序、互连及 DMA 建模比较见[源码对照](research/memory-model-gem5-reference.md)。
 
-外部 DRAM 库、gem5 包装器及异步内存接口的适配边界见[Ramulator 集成评估](research/ramulator-integration.md)。
+外部 DRAM 库、gem5 包装器及异步内存接口的适配边界见[Ramulator 集成评估](research/ramulator-integration.md)。FixedRam 与 Ramulator 的冷启动和串口实测见 [P7 交付记录](p7_plan.md#交付记录)。
 
 Linux、AM 常规入口与 MicroBench 性能评测共用[CPU 与内存参数](../configs/performance.json)。AM 的常规入口是[运行器](../tools/am_benchmark.py)，MicroBench 的入口是[性能评测](../tools/benchmark.py)，Linux 的装配入口是[启动图](../src/board/graph/p6.rs)。缓存模型复用[统一实现](../src/memory/cache.rs)，RAM 覆盖范围由各自的平台决定，MMIO 走旁路。
 
