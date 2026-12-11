@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/CMU-SAFARI/ramulator2",
+  "commit": "7bead6cb7c4b03e095c6d4769ae3181a8e0bf6da",
+  "yaml_cpp": "yaml-cpp-0.9.0",
+  "fmt": "10.2.1"
+}

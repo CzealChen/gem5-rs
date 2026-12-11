@@ -9,7 +9,7 @@ use std::ffi::{CStr, c_char};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::ptr::NonNull;
 
-pub const RAMULATOR_SOURCE_COMMIT: &str = "7bead6cb7c4b03e095c6d4769ae3181a8e0bf6da";
+pub const RAMULATOR_SOURCE_COMMIT: &str = env!("RAMULATOR_SOURCE_COMMIT");
 
 const PICOSECONDS_PER_SECOND: u128 = 1_000_000_000_000;
 const ERROR_BUFFER_BYTES: usize = 512;

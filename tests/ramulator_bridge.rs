@@ -37,10 +37,9 @@ fn tick_until_drained(backend: &mut RamulatorBackend, max_cycles: u64) -> Vec<Ra
 
 #[test]
 fn initializes_locked_ddr4_config_and_rejects_malformed_config() {
-    assert_eq!(
-        RAMULATOR_SOURCE_COMMIT,
-        "7bead6cb7c4b03e095c6d4769ae3181a8e0bf6da"
-    );
+    let identity: Value =
+        serde_json::from_str(include_str!("../configs/ramulator/identity.json")).unwrap();
+    assert_eq!(RAMULATOR_SOURCE_COMMIT, identity["commit"]);
 
     let mut backend = RamulatorBackend::from_json(
         RamulatorBackend::minimal_ddr4_config_json(),

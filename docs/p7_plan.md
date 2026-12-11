@@ -64,7 +64,7 @@ P7.1 的探针复用最终桥接实现，定案后删除临时代码；若候选
 
 ### P7.1 定案契约与代码索引
 
-- 依赖锁定与构建：[Ramulator Nix 配方](../tools/ramulator.nix)、[devenv 入口](../devenv.nix)、[Cargo 构建脚本](../build.rs)；缺失锁定包时构建直接失败。
+- 依赖锁定与构建：[Ramulator 及依赖版本](../configs/ramulator/identity.json)、[Nix 配方](../tools/ramulator.nix)、[devenv 入口](../devenv.nix)、[Cargo 构建脚本](../build.rs)。
 - 最小配置与桥接：[DDR4-2400R 单通道配置](../configs/ramulator/ddr4_2400r_1ch.json)、[C 桥接声明](../cpp/ramulator_bridge.h)、[C++ 桥接实现](../cpp/ramulator_bridge.cc)、[Rust 封装与领域类型](../src/memory/ramulator.rs)及[桥接验证测试](../tests/ramulator_bridge.rs)。
 - 读写可见性与退休时点：功能读写、原子操作及 LR/SC 失效在目标接受（`try_send` 成功）时于宿主 `StorageDomain` 序列化，拒收无副作用；上游 `ReadData`/`WriteAck` 仅在 Ramulator callback 经事件内核交付后返回（写 callback 表示控制器退休，不代表含 `nCWL+nBL` 的物理数据总线结束）。
 - 回调与身份：提交前登记 `RamulatorToken`，拒收立即撤销；桥接层吸收同步合并写与异步 callback，禁止重入调用栈；对 `External` 前端固定传入 `source_id = 0`，请求方区分通过 `ingress_id` 与 token 完成。

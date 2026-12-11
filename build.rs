@@ -2,8 +2,6 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-const LOCKED_RAMULATOR_COMMIT: &str = "7bead6cb7c4b03e095c6d4769ae3181a8e0bf6da";
-
 fn main() {
     println!("cargo:rerun-if-env-changed=RAMULATOR_PREFIX");
     println!("cargo:rerun-if-changed=cpp/ramulator_bridge.h");
@@ -17,18 +15,27 @@ fn main() {
     let lib_dir = prefix_dir.join("lib");
     let identity_path = prefix_dir.join("share/ramulator/identity.json");
 
-    let identity = fs::read_to_string(&identity_path).unwrap_or_else(|err| {
+    println!("cargo:rerun-if-changed={}", identity_path.display());
+    let identity_file = fs::File::open(&identity_path).unwrap_or_else(|err| {
         panic!(
             "failed to read locked Ramulator identity at {}: {err}",
             identity_path.display()
         )
     });
-    if !identity.contains(LOCKED_RAMULATOR_COMMIT) {
+    let identity: serde_json::Value = serde_json::from_reader(identity_file)
+        .unwrap_or_else(|err| panic!("invalid {}: {err}", identity_path.display()));
+    let locked: serde_json::Value =
+        serde_json::from_str(include_str!("configs/ramulator/identity.json")).unwrap();
+    if identity != locked {
         panic!(
-            "unexpected Ramulator package at {}: expected commit {LOCKED_RAMULATOR_COMMIT}",
+            "unexpected Ramulator package at {}: expected {locked}, found {identity}",
             prefix_dir.display()
         );
     }
+    let commit = identity["commit"]
+        .as_str()
+        .expect("missing Ramulator commit");
+    println!("cargo:rustc-env=RAMULATOR_SOURCE_COMMIT={commit}");
 
     let config_header = include_dir.join("ramulator/base/config.h");
     if !config_header.is_file() {

@@ -7,27 +7,30 @@
 }:
 
 let
-  rev = "7bead6cb7c4b03e095c6d4769ae3181a8e0bf6da";
+  identityFile = ../configs/ramulator/identity.json;
+  identity = builtins.fromJSON (builtins.readFile identityFile);
+  repository = lib.splitString "/" (lib.removePrefix "https://github.com/" identity.repository);
+  rev = identity.commit;
   yamlCppSrc = fetchFromGitHub {
     owner = "jbeder";
     repo = "yaml-cpp";
-    rev = "yaml-cpp-0.9.0";
+    rev = identity.yaml_cpp;
     hash = "sha256-+FOsPQY44h1g9tEw3O281LkiYKXdW2jnFKw+oTRkhGw=";
   };
   fmtSrc = fetchFromGitHub {
     owner = "fmtlib";
     repo = "fmt";
-    rev = "10.2.1";
+    rev = identity.fmt;
     hash = "sha256-pEltGLAHLZ3xypD/Ur4dWPWJ9BGVXwqQyKcDWVmC3co=";
   };
 in
 stdenv.mkDerivation {
   pname = "ramulator";
-  version = "2.1-unstable-7bead6cb";
+  version = "2.1-unstable-${builtins.substring 0 8 rev}";
 
   src = fetchFromGitHub {
-    owner = "CMU-SAFARI";
-    repo = "ramulator2";
+    owner = builtins.elemAt repository 0;
+    repo = builtins.elemAt repository 1;
     inherit rev;
     hash = "sha256-eeat3RxavmE62RQicklpNATTOhCFV6NaxXpl4Dwa1fE=";
   };
@@ -52,13 +55,13 @@ stdenv.mkDerivation {
     cp -a ../libramulator${stdenv.hostPlatform.extensions.sharedLibrary}* "$out/lib/"
     (cd ../src && find ramulator -name '*.h' -exec install -Dm644 {} "$out/include/{}" \;)
     cp -r ../python/ramulator "$out/share/ramulator/python/ramulator"
-    printf '{"repository":"https://github.com/CMU-SAFARI/ramulator2","commit":"%s","yaml_cpp":"yaml-cpp-0.9.0","fmt":"10.2.1"}\n' "${rev}" > "$out/share/ramulator/identity.json"
+    install -m644 ${identityFile} "$out/share/ramulator/identity.json"
     runHook postInstall
   '';
 
   meta = {
     description = "Ramulator 2.1 cycle-level DRAM simulator library";
-    homepage = "https://github.com/CMU-SAFARI/ramulator2";
+    homepage = identity.repository;
     license = lib.licenses.mit;
     platforms = lib.platforms.unix;
   };
