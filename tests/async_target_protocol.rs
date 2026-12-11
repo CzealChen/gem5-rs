@@ -757,6 +757,78 @@ fn ramulator_retries_saturated_controller_and_drains_all_accepted_requests() {
 }
 
 #[test]
+fn ramulator_retries_a_partially_accepted_write_without_replaying_the_parent() {
+    let payload = [0x5a; 32 * 64 + 1];
+    let last_byte = (payload.len() - 1) as u64;
+    let mut source = ScriptSource {
+        actions: vec![write(0, 0, 0, &payload), read(0, 1, last_byte, 1)],
+        ..ScriptSource::default()
+    };
+    let mut system = System::new(vec![0]).unwrap();
+    system.add_route(ramulator_ram(4096)).unwrap();
+    system.add_source(0, 0, &mut source).unwrap();
+    let run = system.run(DRAM_LIMITS).unwrap();
+
+    assert_eq!(run.stop, StopReason::Idle);
+    assert!(run.drain_complete);
+    assert_eq!(run.outstanding, 0);
+    let [write, read] = run.transactions.as_slice() else {
+        panic!("expected one parent write and one competing read");
+    };
+    assert_eq!(write.accepted_at, Some(0));
+    assert!(write.retries.is_empty());
+    assert!(read.accepted_at.unwrap() > 0);
+    assert!(!read.retries.is_empty());
+    assert!(read.delivered_at.unwrap() < write.delivered_at.unwrap());
+    assert_eq!(
+        source.received,
+        [
+            (
+                read.delivered_at.unwrap(),
+                1,
+                ResponseResult::ReadData(vec![0x5a].into())
+            ),
+            (write.delivered_at.unwrap(), 0, ResponseResult::WriteAck),
+        ]
+    );
+    let dram = &run.layers["dram/0x0"];
+    assert!(dram["rejected_bursts"] > 0);
+    assert_eq!(dram["write_bursts"], 33);
+    assert_eq!(dram["read_bursts"], 1);
+    assert_eq!(dram["completed_bursts"], 34);
+}
+
+#[test]
+fn ramulator_enforces_both_read_write_turnarounds_on_an_open_row() {
+    let tck = 833;
+    let read_latency = 20 * tck;
+    let command_ticks = |read_cycle, write_cycle| {
+        let mut source = ScriptSource {
+            actions: vec![
+                read(0, 0, 128, 1),
+                read(read_cycle * tck, 1, 0, 1),
+                write(write_cycle * tck, 2, 64, &[0x5a]),
+            ],
+            ..ScriptSource::default()
+        };
+        let mut system = System::new(vec![0]).unwrap();
+        system.add_route(ramulator_ram(4096)).unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        let run = system.run(DRAM_LIMITS).unwrap();
+        assert!(run.drain_complete);
+        assert_eq!(run.layers["dram/0x0"]["synchronous_completions"], 0);
+        let read_command = run.transactions[1].completed_at.unwrap() - read_latency;
+        let write_command = run.transactions[2].completed_at.unwrap();
+        (read_command, write_command)
+    };
+
+    let (read, write) = command_ticks(100, 102);
+    assert_eq!(write, read + 10 * tck);
+    let (read, write) = command_ticks(102, 100);
+    assert_eq!(read, write + 25 * tck);
+}
+
+#[test]
 fn ramulator_preserves_row_bank_and_refresh_timing() {
     let run = |second_at, second_address| {
         let mut source = ScriptSource {
