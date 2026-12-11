@@ -11,6 +11,9 @@ REFUSE_PATTERN = re.compile(r"EV REFUSE tick=(\d+) src=(\d+) seq=(\d+)")
 RETRY_PATTERN = re.compile(r"EV RETRY tick=(\d+) ok=(\d+) src=(\d+) seq=(\d+)")
 RESPONSE_PATTERN = re.compile(r"EV RESP tick=(\d+) src=(\d+) seq=(\d+)")
 RESPONSE_TICK_PATTERN = re.compile(r"EV RESP tick=(\d+)")
+HOST_READY_PATTERN = re.compile(
+    r"EV HOST_READY tick=(\d+) src=(\d+) seq=(\d+) addr=(?:0x[0-9a-fA-F]+|\d+)"
+)
 REPLAY_TICK_PATTERN = re.compile(r"^REPLAY_TICK (\d+)$", re.MULTILINE)
 DRAIN_TICK_PATTERN = re.compile(r"^DRAIN_TICK (\d+)$", re.MULTILINE)
 

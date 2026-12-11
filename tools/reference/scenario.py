@@ -8,6 +8,7 @@ from pathlib import Path
 from checklib import (
     ACCEPT_PATTERN,
     ARRIVE_PATTERN,
+    HOST_READY_PATTERN,
     REFUSE_PATTERN,
     RESPONSE_PATTERN,
     RETRY_PATTERN,
@@ -54,6 +55,7 @@ class Scenario:
     refusals: tuple[Identity, ...] | None = None
     retries: tuple[Retry, ...] | None = None
     responses: tuple[Identity, ...] | None = None
+    host_ready: tuple[Identity, ...] | None = None
     activate: tuple[tuple[int, int], ...] | None = None
     precharge: tuple[tuple[int, int], ...] | None = None
     column: tuple[int, ...] | None = None
@@ -168,6 +170,9 @@ def load_fixture(name: str) -> Scenario:
         responses=tuple(
             _identity_record(record) for record in _records(document, "responses")
         ),
+        host_ready=tuple(
+            _identity_record(record) for record in _records(document, "host_ready")
+        ),
         activate=tuple(
             (_integer(record, "bank"), _integer(record, "at"))
             for record in _records(document, "activate")
@@ -246,6 +251,13 @@ def check(gem5: Path, scenario_name: str, scenario: Scenario, output: Path) -> N
             debug_text,
             [(item.tick, item.source, item.sequence) for item in scenario.responses],
             f"{scenario_name} response",
+        )
+    if scenario.host_ready is not None:
+        expect_groups(
+            HOST_READY_PATTERN,
+            debug_text,
+            [(item.tick, item.source, item.sequence) for item in scenario.host_ready],
+            f"{scenario_name} host ready",
         )
     if scenario.activate is not None:
         expect_groups(

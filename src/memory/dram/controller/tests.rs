@@ -9,6 +9,7 @@ use std::num::NonZeroUsize;
 mod busy_write;
 mod read_capacity;
 mod reference;
+mod write_capacity;
 
 fn config() -> Config {
     Config::ddr4_2400_8x8(

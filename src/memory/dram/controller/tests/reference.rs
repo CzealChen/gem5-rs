@@ -12,7 +12,7 @@ pub(super) struct Reference {
     pub(super) accepts: Vec<Identity>,
     pub(super) refuses: Vec<Identity>,
     pub(super) retries: Vec<Retry>,
-    pub(super) responses: Vec<Identity>,
+    pub(super) host_ready: Vec<Identity>,
     pub(super) activate: Vec<Activate>,
     pub(super) columns: Vec<Column>,
     pub(super) ready: Vec<Ready>,
@@ -95,7 +95,7 @@ pub(super) struct Replay {
     pub(super) accepted: Vec<Identity>,
     pub(super) refused: Vec<Identity>,
     pub(super) retries: Vec<Retry>,
-    pub(super) responses: Vec<Identity>,
+    pub(super) host_ready: Vec<Identity>,
     pub(super) commands: Vec<PreparedCommand>,
     pub(super) wakes: HashMap<u64, (usize, usize)>,
     pub(super) pending: usize,
@@ -140,7 +140,7 @@ impl Reference {
         assert_eq!(observation.accepted, self.accepts);
         assert_eq!(observation.refused, self.refuses);
         assert_eq!(observation.retries, self.retries);
-        assert_eq!(observation.responses, self.responses);
+        assert_eq!(observation.host_ready, self.host_ready);
 
         let mut activate = Vec::new();
         let mut columns = Vec::new();
@@ -198,6 +198,29 @@ impl Reference {
     }
 }
 
+pub(super) fn assert_write_ready_retirement(reference: &Reference, verified: &Verified) {
+    let direction_by_address: HashMap<u64, Operation> = reference
+        .columns
+        .iter()
+        .map(|column| (column.address, column.direction))
+        .collect();
+    for ready in &reference.ready {
+        let (before, after) = verified.observation.wakes[&ready.ready_at];
+        let direction = direction_by_address
+            .get(&ready.address)
+            .expect("every reference ready address must match a column");
+        if *direction == Operation::Write {
+            assert_eq!(
+                before.checked_sub(after),
+                Some(1),
+                "write ready at {} for address {} must retire exactly one obligation",
+                ready.ready_at,
+                ready.address
+            );
+        }
+    }
+}
+
 fn admit(controller: &mut Controller<()>, arrival: &Arrival, now: Tick) -> bool {
     let id = TargetRequestId(arrival.sequence);
     match arrival.op {
@@ -232,7 +255,7 @@ pub(super) fn replay(
     let mut accepted = Vec::new();
     let mut refused = Vec::new();
     let mut retries = Vec::new();
-    let mut responses = Vec::new();
+    let mut host_ready = Vec::new();
     let mut commands = Vec::new();
     let mut wakes: HashMap<u64, (usize, usize)> = HashMap::new();
 
@@ -304,11 +327,11 @@ pub(super) fn replay(
             .and_modify(|record| record.1 = after)
             .or_insert((before, after));
         commands.extend(advance.commands);
-        responses.extend(advance.due.into_iter().map(|(id, ())| {
+        host_ready.extend(advance.due.into_iter().map(|(id, ())| {
             let sequence = id.0;
             let source = *source_by_sequence
                 .get(&sequence)
-                .expect("DRAM response must map to a frozen input sequence");
+                .expect("DRAM host completion must map to a frozen input sequence");
             Identity {
                 tick: wake.0,
                 source,
@@ -350,7 +373,7 @@ pub(super) fn replay(
         accepted,
         refused,
         retries,
-        responses,
+        host_ready,
         commands,
         wakes,
         pending: controller.pending(),

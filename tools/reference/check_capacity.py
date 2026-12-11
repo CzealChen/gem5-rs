@@ -6,7 +6,7 @@ from pathlib import Path
 from scenario import check as check_scenario
 from scenario import load_fixture
 
-SCENARIOS = ("read_capacity", "read_capacity_at_ready")
+SCENARIOS = ("read_capacity", "read_capacity_at_ready", "write_capacity")
 DEFAULT_SCENARIO = "read_capacity"
 
 
