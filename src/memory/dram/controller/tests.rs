@@ -6,10 +6,8 @@ use crate::memory::dram::{Bank, Config, Row};
 use crate::memory::{ResponseResult, TargetRequestId};
 use std::num::NonZeroUsize;
 
-mod busy_write;
-mod read_capacity;
-mod reference;
-mod write_capacity;
+mod capacity;
+mod refresh;
 
 fn config() -> Config {
     Config::ddr4_2400_8x8(
@@ -1671,7 +1669,7 @@ fn scheduled_read_response_overflow_keeps_request_and_device_legality() {
 }
 
 #[test]
-fn busy_refresh_two_sources_matches_pinned_reference_sequence() {
+fn busy_read_refresh_two_sources_emits_expected_sequence() {
     let mut controller = Controller::new(config(), settings(), Tick(0)).unwrap();
     let payload0 = ResponseResult::ReadData([0x31; 8].into());
     let payload1 = ResponseResult::ReadData([0x72; 8].into());

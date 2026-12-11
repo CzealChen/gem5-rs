@@ -25,10 +25,10 @@ Linux 串口在运行时即可查看：`tail -f target/linux/system/linux.serial
 - Ramulator：[Nix 打包与安装验收](../vendor/ramulator/default.nix)由 [devenv](../devenv.nix)引入；[隔离消费者验证](../vendor/ramulator/tests/default.nix)使用 `devenv build outputs.ramulator-consumer-test`；[真实库 FFI 验证](../tests/ramulator_bridge.rs)使用 `devenv shell -- cargo test --locked --test ramulator_bridge`。
 - Ramulator：[Cargo feature](../Cargo.toml)、[Nix 打包与安装验收](../vendor/ramulator/default.nix)及 [devenv 集成](../devenv.nix)；[隔离消费者验证](../vendor/ramulator/tests/default.nix)使用 `devenv build outputs.ramulator-consumer-test`；[真实库 FFI 验证](../tests/ramulator_bridge.rs)使用 `devenv shell -- cargo test --locked --test ramulator_bridge`；无 FFI 构建使用 `devenv shell -- cargo check --locked --no-default-features --lib`。
 - 内存目标：[异步协议与生命周期验收](../tests/async_target_protocol.rs)、[RAM 事务验收](../tests/memory_transactions.rs)与[原子访问验收](../tests/memory_transactions/atomic.rs)。
-- 原生 DRAM：[配置与地址映射验收](../tests/native_dram.rs)、[System 原生挂载验收](../tests/native_dram_system.rs)、[Python 原生装配验收](../tests/e2e/native_dram.py)、[命令时序验收](../src/memory/dram/timing/tests.rs)与[控制器验收](../src/memory/dram/controller/tests.rs)。
-- gem5 内存参考：[差分范围与运行证据](native_dram_plan.md#d4-参考差分ssh-lizhirui)、[冷读](../tools/reference/check_single_read.py)、[刷新](../tools/reference/check_refresh.py)、[单写](../tools/reference/check_write.py)与[读/写容量](../tools/reference/check_capacity.py)探针；容量探针以 `--scenario` 选择 read_capacity、read_capacity_at_ready 或 write_capacity。
+- 原生 DRAM 常规测试（不依赖 gem5 fixtures）：[配置与地址映射验收](../tests/native_dram.rs)、[System 原生挂载验收](../tests/native_dram_system.rs)、[Python 原生装配验收](../tests/e2e/native_dram.py)、[命令时序验收](../src/memory/dram/timing/tests.rs)、[控制器验收](../src/memory/dram/controller/tests.rs)、[容量重试](../src/memory/dram/controller/tests/capacity.rs)与[繁忙写跨刷新](../src/memory/dram/controller/tests/refresh.rs)；`devenv shell -- cargo test --locked --no-default-features --lib memory::dram::controller::tests`，以及 `devenv shell -- cargo test --locked --no-default-features --test native_dram --test native_dram_system`。
+- 可选 gem5 内存诊断（显式手工）：[参考范围与历史证据](native_dram_plan.md#d4-独立验收与可选参考差分)及 [tools/reference](../tools/reference) 的冷读、刷新、单写与读/写容量探针；容量探针以 `--scenario` 选择 read_capacity、read_capacity_at_ready 或 write_capacity。需要 gem5 profile 时显式使用 `devenv --profile gem5`，不进入常规原生测试。
 - [完整 CI 检查](../tools/check-all.sh)及 [CI 编排](../.github/workflows/check.yml)。
 
-CI 的模型探针、gem5 参考对照与 Linux 验收独立运行，具体矩阵以[编排文件](../.github/workflows/check.yml)为准。Linux runner 的系统依赖见[参考环境](p6_reference.md)；失败时也上传已有的日志与报告。
+CI 的模型探针与 Linux 验收在常规推送和拉取请求上运行，见[编排文件](../.github/workflows/check.yml)。可选 gem5 对照由独立的[手工工作流](../.github/workflows/gem5-diff.yml)运行；常规原生 DRAM 测试不依赖 gem5。Linux runner 的系统依赖见[参考环境](p6_reference.md)；失败时也上传已有的日志与报告。
 
 阶段性实验报告及冻结观测保留历史身份；当前运行入口以本索引和 justfile 为准。

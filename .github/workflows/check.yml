@@ -59,20 +59,6 @@ jobs:
           name: models-${{ matrix.name }}
           path: target/am-results/**/*.json
           if-no-files-found: ignore
-  gem5:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
-      - name: Compare memory transactions and counters with gem5
-        run: nix run github:cachix/devenv/v2.2.2 -- --profile gem5 shell -- bash tools/check-memory-resources.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: gem5-memory
-          path: target/am-results/p3-memory/
-          if-no-files-found: ignore
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
