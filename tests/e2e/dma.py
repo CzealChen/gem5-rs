@@ -45,6 +45,7 @@ RAM_BYTES = 0x4000
 COPY_SOURCE = Address(SHARED.start + 0x83)
 COPY_DESTINATION = Address(SHARED.start + 0x203)
 COPY_BYTES = 139
+INTERRUPT_BYTES = 17
 RESET_SOURCE = Address(SHARED.start + 0x500)
 RESET_DESTINATION = Address(SHARED.start + 0x800)
 RESET_BYTES = 256
@@ -59,6 +60,7 @@ class Mode(IntEnum):
     DMA = 2
     BOTH = 3
     CORRUPT = 4
+    MISDIRECT = 5
 
 
 def assemble(
@@ -146,21 +148,28 @@ def validate_copy(transfers: list[Transaction]) -> None:
     identities = {tx.id for tx in transfers}
     if len(identities) != len(transfers):
         raise ValueError("duplicate DMA transaction")
-    for tx in transfers:
-        delivered(tx)
-    for kind, address in (
-        (AccessKind.READ, COPY_SOURCE),
-        (AccessKind.WRITE, COPY_DESTINATION),
-    ):
-        end = int(address)
-        for part in sorted(
-            (tx for tx in transfers if tx.kind == kind), key=lambda tx: tx.addr
+    reads = sorted(
+        (tx for tx in transfers if tx.kind == AccessKind.READ), key=lambda tx: tx.addr
+    )
+    writes = sorted(
+        (tx for tx in transfers if tx.kind == AccessKind.WRITE), key=lambda tx: tx.addr
+    )
+    if len(reads) + len(writes) != len(transfers):
+        raise ValueError("unexpected DMA operation")
+    offset = 0
+    for read, write in zip(reads, writes, strict=True):
+        if (
+            read.addr != COPY_SOURCE + offset
+            or write.addr != COPY_DESTINATION + offset
+            or read.size_bytes <= 0
+            or read.size_bytes != write.size_bytes
         ):
-            if part.addr != end or part.size_bytes <= 0:
-                raise ValueError(f"noncontiguous DMA {kind} coverage")
-            end += part.size_bytes
-        if end != address + COPY_BYTES:
-            raise ValueError(f"incomplete DMA {kind} coverage")
+            raise ValueError(f"invalid DMA chunk at offset {offset}")
+        if delivered(write)[0] < delivered(read)[2]:
+            raise ValueError(f"DMA write preceded read delivery at offset {offset}")
+        offset += read.size_bytes
+    if offset != COPY_BYTES:
+        raise ValueError("incomplete DMA copy")
 
 
 def measure(transfers: list[Transaction], byte_count: int) -> dict[str, object] | None:
@@ -247,6 +256,7 @@ def main(output: Path) -> None:
         COPY_SOURCE=COPY_SOURCE,
         COPY_DESTINATION=COPY_DESTINATION,
         COPY_BYTES=COPY_BYTES,
+        INTERRUPT_BYTES=INTERRUPT_BYTES,
         CPU_ITERATIONS=CPU_ITERATIONS,
         RESET_SOURCE=RESET_SOURCE,
         RESET_DESTINATION=RESET_DESTINATION,
@@ -359,7 +369,10 @@ def main(output: Path) -> None:
                     for tx in requests
                     if tx.kind == AccessKind.WRITE and tx not in reset_writes
                 ]
-                if sum(tx.size_bytes for tx in normal_writes) != COPY_BYTES + 8 + 17:
+                if (
+                    sum(tx.size_bytes for tx in normal_writes)
+                    != COPY_BYTES + 8 + INTERRUPT_BYTES
+                ):
                     raise ValueError(
                         "functional guest did not complete the expected copies"
                     )
@@ -439,17 +452,35 @@ def main(output: Path) -> None:
                             validate_copy,
                             [replace(dma[0], completed_at=Tick(0)), *dma[1:]],
                         )
+                        first_read = next(tx for tx in dma if tx.addr == COPY_SOURCE)
+                        too_early = Tick(delivered(first_read)[2] - 1)
+                        rejects(
+                            validate_copy,
+                            [
+                                replace(tx, accepted_at=too_early)
+                                if tx.addr == COPY_DESTINATION
+                                else tx
+                                for tx in dma
+                            ],
+                        )
                         gates[f"{backend}-trace"] = [
                             "missing request",
                             "missing completion",
                             "invalid timing",
+                            "write before read delivery",
                         ]
 
-        corrupt = assemble(image, fixed, pipeline=True, mode=Mode.CORRUPT).run(limit)
-        if corrupt.stop_reason != StopReason.EXIT or corrupt.exit_code != 22:
-            raise ValueError("corrupted payload did not fail the guest data check")
-        rejects(require_shutdown, corrupt)
-        gates["guest_data"] = {"exit_code": corrupt.exit_code}
+        for injection, expected, name in (
+            (Mode.CORRUPT, 22, "guest_data"),
+            (Mode.MISDIRECT, 9, "misdirected_interrupt_copy"),
+        ):
+            failed = assemble(image, fixed, pipeline=True, mode=injection).run(limit)
+            if failed.stop_reason != StopReason.EXIT or failed.exit_code != expected:
+                raise ValueError(
+                    f"guest did not detect {name}, exit={failed.exit_code}"
+                )
+            rejects(require_shutdown, failed)
+            gates[name] = {"exit_code": failed.exit_code}
         report["passed"] = True
     finally:
         output.write_text(json.dumps(report, indent=2) + "\n")

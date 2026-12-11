@@ -3,6 +3,11 @@
 static volatile uint64_t interrupts;
 static volatile uint64_t bad_interrupt;
 
+static uint8_t source_byte(unsigned index)
+{
+    return (uint8_t)(3 * index + 1);
+}
+
 static volatile uint64_t *reg(unsigned offset)
 {
     return (volatile uint64_t *)(uintptr_t)(DMA_BASE + offset);
@@ -75,7 +80,7 @@ static int sample(uint64_t mode, volatile uint8_t *source, volatile uint8_t *des
     if (mode == MODE_CORRUPT)
         destination[0] ^= 1;
     for (unsigned index = 0; index < COPY_BYTES; ++index) {
-        if (source[index] != (uint8_t)(3 * index + 1) ||
+        if (source[index] != source_byte(index) ||
             destination[index] != (mode == MODE_CPU ? 0 : source[index]))
             return 22;
     }
@@ -130,13 +135,13 @@ int workload_main(void)
     const unsigned length = COPY_BYTES;
 
     for (unsigned index = 0; index < length; ++index) {
-        source[index] = (uint8_t)(3 * index + 1);
+        source[index] = source_byte(index);
         destination[index] = 0;
     }
     destination[-1] = 0xfe;
     destination[length] = 0xfd;
     uint64_t mode = *(volatile uint64_t *)(uintptr_t)MODE_ADDRESS;
-    if (mode != 0)
+    if (mode != 0 && mode != MODE_MISDIRECT)
         return sample(mode, source, destination);
     start((uintptr_t)source, (uintptr_t)destination, length);
     for (unsigned index = 0; index < CPU_ITERATIONS; ++index)
@@ -147,7 +152,7 @@ int workload_main(void)
         *reg(DMA_RANGE_LENGTH) != length)
         return 2;
     for (unsigned index = 0; index < length; ++index) {
-        if (source[index] != (uint8_t)(3 * index + 1) || source[index] != destination[index])
+        if (source[index] != source_byte(index) || source[index] != destination[index])
             return 3;
     }
     if (destination[-1] != 0xfe || destination[length] != 0xfd)
@@ -176,13 +181,19 @@ int workload_main(void)
     int reset = reset_copy();
     if (reset)
         return reset;
+    for (unsigned index = 0; index < INTERRUPT_BYTES; ++index)
+        destination[index] = (uint8_t)~source_byte(index);
+    destination[INTERRUPT_BYTES] = 0xfd;
     enable_interrupt_wait();
-    start((uintptr_t)source, (uintptr_t)destination, 17);
+    uintptr_t target = mode == MODE_MISDIRECT ? RESET_DESTINATION : (uintptr_t)destination;
+    start((uintptr_t)source, target, INTERRUPT_BYTES);
     if (!finish_interrupt_wait())
         return 8;
-    for (unsigned index = 0; index < 17; ++index) {
-        if (source[index] != destination[index])
+    for (unsigned index = 0; index < INTERRUPT_BYTES; ++index) {
+        if (source[index] != source_byte(index) || source[index] != destination[index])
             return 9;
     }
+    if (destination[-1] != 0xfe || destination[INTERRUPT_BYTES] != 0xfd)
+        return 16;
     return 0;
 }
