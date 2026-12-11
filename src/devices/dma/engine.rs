@@ -52,6 +52,7 @@ pub(crate) struct Engine {
     pending: BTreeMap<u64, Chunk>,
     written: BTreeMap<u64, u64>,
     cancel_pending: bool,
+    stopped: bool,
 }
 
 impl Engine {
@@ -68,6 +69,7 @@ impl Engine {
             pending: BTreeMap::new(),
             written: BTreeMap::new(),
             cancel_pending: false,
+            stopped: false,
         }
     }
 
@@ -98,7 +100,9 @@ impl Engine {
                     .checked_add(length)
                     .is_some_and(|end| end <= self.shared.end)
         };
-        self.phase = if length == 0 {
+        self.phase = if self.stopped {
+            Phase::Finished(Status::Error, Error::Stopped)
+        } else if length == 0 {
             Phase::Finished(Status::Error, Error::ZeroLength)
         } else if !within_shared(source) || !within_shared(destination) {
             Phase::Finished(Status::Error, Error::OutsideShared)
@@ -122,6 +126,7 @@ impl Engine {
     }
 
     pub fn stop(&mut self) {
+        self.stopped = true;
         self.abort(Status::Error, Error::Stopped);
     }
 

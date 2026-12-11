@@ -79,16 +79,21 @@ fn rig(target: Target, shared_bytes: u64, window: usize) -> (MemoryMover, System
     .unwrap();
     let mut system = System::new(vec![0, 1]).unwrap();
     system.add_route(Route { base: 0, target }).unwrap();
-    mount_dma(&mut system, &dma);
+    mount_dma(&mut system, &dma, 1, NonZeroU64::MIN);
     (dma, system)
 }
 
-fn mount_dma(system: &mut System<'static>, dma: &MemoryMover) {
+fn mount_dma(
+    system: &mut System<'static>,
+    dma: &MemoryMover,
+    capacity: usize,
+    latency: NonZeroU64,
+) {
     system
         .add_target(
             MMIO,
             Register::SPAN,
-            FixedTarget::new(&[1], dma.mmio(1, NonZeroU64::MIN)).unwrap(),
+            FixedTarget::new(&[capacity], dma.mmio(1, latency)).unwrap(),
         )
         .unwrap();
     system.add_source(1, 0, dma.source()).unwrap();
@@ -339,7 +344,7 @@ fn window_bounds_requests_and_aggregates_out_of_order_responses() {
                     target: fast,
                 })
                 .unwrap();
-            mount_dma(&mut system, &dma);
+            mount_dma(&mut system, &dma, 1, NonZeroU64::MIN);
             system.load_ram(0x80, &[0x73; 16]).unwrap();
             system.load_ram(0x90, &[0x59; 48]).unwrap();
             system
@@ -410,6 +415,63 @@ fn board_exit_cancels_unaccepted_requests_and_drains_accepted_work() {
         );
         assert!(run.transactions.iter().any(|tx| tx.request.source == 1
             && tx.delivered_at.is_some_and(|at| at > run.measurement_end)));
+    }
+}
+
+#[test]
+fn start_completing_after_board_exit_reports_stopped_without_issuing_dma() {
+    for target in backends(0x800, 1) {
+        let dma = MemoryMover::new(Config {
+            shared_start: PhysicalAddress(0x80),
+            shared_bytes: 0x700,
+            window: NonZeroUsize::MIN,
+        })
+        .unwrap();
+        let mut system = System::new(vec![0, 1]).unwrap();
+        system.add_route(Route { base: 0, target }).unwrap();
+        mount_dma(&mut system, &dma, 2, NonZeroU64::new(100).unwrap());
+        system
+            .add_route(Route {
+                base: 0x900,
+                target: Target::ExitMmio {
+                    width: 1,
+                    latency: 1,
+                },
+            })
+            .unwrap();
+        system
+            .add_source(
+                0,
+                0,
+                Driver(vec![
+                    register(0, 0, Register::Source, SRC),
+                    register(110, 1, Register::Destination, DST),
+                    register(220, 2, Register::Length, 8),
+                    register(330, 3, Register::Command, START),
+                    read_register(331, 4, Register::Error),
+                    send(340, 5, 0x900, Operation::Write { data: vec![0] }),
+                ]),
+            )
+            .unwrap();
+        let run = system.run(LIMITS).unwrap();
+        assert_eq!(run.stop, StopReason::Exit(0));
+        assert_eq!(run.measurement_end, 341);
+        let start = run
+            .transactions
+            .iter()
+            .find(|tx| tx.request.id == 3)
+            .unwrap();
+        assert_eq!(start.accepted_at, Some(330));
+        assert_eq!(start.delivered_at, Some(430));
+        assert_eq!(start.result, Some(ResponseResult::WriteAck));
+        assert_eq!(dma.status(), Status::Error);
+        assert_eq!(register_value(&run, 4), Error::Stopped as u64);
+        assert!(dma.interrupt_pending());
+        assert!(dma.completed_ranges().is_empty());
+        assert!(run.transactions.iter().all(|tx| tx.request.source == 0));
+        assert_eq!(run.tick, 431);
+        assert_eq!(run.outstanding, 0);
+        assert!(run.drain_complete);
     }
 }
 
