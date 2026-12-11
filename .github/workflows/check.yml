@@ -18,6 +18,8 @@ jobs:
         run: nix run github:cachix/devenv/v2.2.2 -- shell -- bash tools/check-memory-profiles.sh
       - name: Validate benchmark workflow
         run: nix run github:cachix/devenv/v2.2.2 -- shell -- python -m tests.e2e.workflows benchmark
+      - name: Require DMA acceptance report
+        run: test -s target/am-results/dma/bare-metal.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -25,7 +27,7 @@ jobs:
           path: |
             target/am-results/**/*.json
             target/workflow-checks/benchmark/
-          if-no-files-found: ignore
+          if-no-files-found: error
   models:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -93,6 +95,11 @@ jobs:
         run: |
           nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- bash tools/run-linux.sh linux --ramulator ddr4_2400r_1ch --out target/linux/p7/ramulator/linux
           nix run github:cachix/devenv/v2.2.2 -- --profile linux shell -- bash tools/run-linux.sh shell --live --ramulator ddr4_2400r_1ch --out target/linux/p7/ramulator/terminal
+      - name: Require cold boot and terminal reports for both backends
+        run: |
+          for dir in target/workflow-checks/linux target/linux/system target/linux/p7/ramulator/{linux,terminal}; do
+            test -s "$dir/summary.json"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -103,4 +110,4 @@ jobs:
             target/linux/reference/SHA256SUMS
             target/linux/reference/elf-attributes.txt
             target/workflow-checks/linux/
-          if-no-files-found: ignore
+          if-no-files-found: error

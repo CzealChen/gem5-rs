@@ -20,9 +20,13 @@ def record(value: object) -> dict[str, object]:
 
 
 def count(value: object) -> int:
-    if type(value) is not int:
+    if type(value) is not int or value < 0:
         raise ValueError(f"expected a counter, got {value!r}")
     return value
+
+
+def configuration(name: str) -> dict[str, object]:
+    return record(json.loads((ROOT / "configs" / f"{name}.json").read_bytes()))
 
 
 def validate_serial(case: str, serial: str) -> None:
@@ -59,16 +63,54 @@ def validate_serial(case: str, serial: str) -> None:
         raise ValueError(f"{case} missing serial marker {markers[0]!r}")
 
 
+def validate_platform(report: dict[str, object], ramulator: str | None) -> int | None:
+    instances = record(record(report["configuration"])["instances"])
+    cpu = record(instances["cpu"])
+    if cpu["kind"] != "core" or cpu["five_stage"] is not True:
+        raise ValueError("expected a five-stage boot CPU")
+    ticks_per_second = count(report["ticks_per_second"])
+    if ticks_per_second != count(configuration("performance")["ticks_per_second"]):
+        raise ValueError("invalid simulation timebase")
+    ram = record(instances["ram"])
+    if ramulator is None:
+        if ram["kind"] != "fixed_ram":
+            raise ValueError("expected the fixed RAM backend")
+        return None
+    if not ramulator.isidentifier():
+        raise ValueError("invalid Ramulator preset")
+    identity = configuration("ramulator/identity")
+    preset = configuration(f"ramulator/{ramulator}")
+    if (
+        ram["kind"] != "ramulator"
+        or ram.get("preset") != ramulator
+        or ram.get("source_commit") != identity["commit"]
+        or ram.get("backend_config") != preset
+        or count(ram.get("ticks_per_second")) != ticks_per_second
+    ):
+        raise ValueError("Ramulator identity, preset or timebase mismatch")
+    controllers = record(preset["memory_system"])["controllers"]
+    if not isinstance(controllers, list) or len(controllers) != 1:
+        raise ValueError("expected a single DDR4 controller")
+    timing = record(record(controllers[0])["dram"])["timing"]
+    if not isinstance(timing, list) or not timing:
+        raise ValueError("missing DDR4 timing")
+    tck_ps = count(timing[-1])
+    cycle_ticks, remainder = divmod(tck_ps * ticks_per_second, 10**12)
+    if not cycle_ticks or remainder:
+        raise ValueError("invalid DRAM clock period")
+    return cycle_ticks
+
+
 def validate(
     case: str, report: dict[str, object], serial: str, ramulator: str | None = None
 ) -> None:
     if (
-        report["stop_reason"],
-        report["exit_code"],
-        report["failure"],
-        report["fault"],
-        report["drain_complete"],
-    ) != ("exit", 0, None, None, True):
+        report["stop_reason"] != "exit"
+        or count(report["exit_code"]) != 0
+        or report["failure"] is not None
+        or report["fault"] is not None
+        or report["drain_complete"] is not True
+    ):
         raise ValueError(
             f"{case} stopped at {report['stop_reason']} with code {report['exit_code']}, fault={report['fault']}, failure={report['failure']}"
         )
@@ -76,19 +118,9 @@ def validate(
         raise ValueError("outstanding transactions after shutdown")
     validate_serial(case, serial)
     boot = record(report["boot"])
-    ram = record(record(record(report["configuration"])["instances"])["ram"])
-    if ramulator is None:
-        if ram["kind"] != "fixed_ram":
-            raise ValueError("expected the fixed RAM backend")
-    elif ram["kind"] != "ramulator" or ram["preset"] != ramulator:
-        raise ValueError("expected the selected Ramulator backend")
+    cycle_ticks = validate_platform(report, ramulator)
     retired = record(boot["retired"])
     milestones = record(boot["milestones"])
-    if ramulator is not None:
-        firmware = record(milestones["firmware"])
-        first_dram = record(record(firmware["layers"])["dram/ram.input"])
-        if count(first_dram["cycles"]) <= 0 or count(first_dram["read_bursts"]) <= 0:
-            raise ValueError("Ramulator did not service the firmware from reset")
     required = ["firmware", "payload"]
     if count(retired["machine"]) == 0 or count(retired["supervisor"]) == 0:
         raise ValueError("missing firmware or supervisor retirement")
@@ -116,14 +148,42 @@ def validate(
             ):
                 raise ValueError(f"missing page fault cause {cause}")
     required.append("stop")
-    prior = (-1, -1)
+    prior = (0, 0)
+    prior_reads = prior_writes = prior_completed = 0
     for stage in required:
         data = record(milestones[stage])
         here = (count(data["tick"]), count(data["retired"]))
-        if here[0] <= prior[0] or here[1] <= prior[1] or not record(data["layers"]):
+        layers = record(data["layers"])
+        if here[0] <= prior[0] or here[1] <= prior[1] or not layers:
             raise ValueError(f"invalid boundary {stage} at {here}")
+        if cycle_ticks is None:
+            if "dram/ram.input" in layers:
+                raise ValueError(f"unexpected DRAM activity on FixedRam at {stage}")
+        else:
+            dram = record(layers.get("dram/ram.input"))
+            reads = count(dram["read_bursts"])
+            writes = count(dram["write_bursts"])
+            completed = count(dram["completed_bursts"])
+            if (
+                count(dram["cycles"]) != here[0] // cycle_ticks
+                or reads == 0
+                or completed == 0
+                or reads < prior_reads
+                or writes < prior_writes
+                or completed < prior_completed
+                or completed > reads + writes
+            ):
+                raise ValueError(f"invalid DRAM activity at {stage}")
+            prior_reads, prior_writes, prior_completed = reads, writes, completed
         prior = here
-    if count(record(report["stats"])["timer_interrupts"]) == 0:
+    stats = record(report["stats"])
+    if (
+        prior != (count(report["measurement_end"]), count(stats["committed"]))
+        or prior[0] > count(report["final_tick"])
+        or record(milestones["stop"])["layers"] != report["layers"]
+    ):
+        raise ValueError("stop boundary disagrees with the simulation report")
+    if count(stats["timer_interrupts"]) == 0:
         raise ValueError("guest did not take a machine timer interrupt")
 
 
@@ -194,7 +254,7 @@ def run(
     live: bool = False,
     timeout: float = 1800,
 ) -> tuple[dict[str, object], float, dict[str, object]]:
-    profile = record(json.loads((ROOT / "configs/performance.json").read_text()))
+    profile = configuration("performance")
     dtb = images / "platform.dtb"
     config: dict[str, object] = {
         "firmware": str(images / "fw_jump.bin"),
@@ -206,8 +266,12 @@ def run(
     }
     if ramulator is not None:
         config["ramulator"] = ramulator
+    supervisor = out / "supervisor.elf"
     if case == "supervisor":
-        config["payload"] = {"supervisor_elf": str(out / "supervisor.elf")}
+        subprocess.run(
+            ["bash", ROOT / "tools/build-supervisor.sh", images, supervisor], check=True
+        )
+        config["payload"] = {"supervisor_elf": str(supervisor)}
     else:
         config["payload"] = {
             "linux": {
@@ -239,7 +303,7 @@ def run(
         out / "shell.dtb" if case == "shell" else images / "platform.dtb",
     ]
     files.extend(
-        [out / "supervisor.elf"]
+        [supervisor]
         if case == "supervisor"
         else [images / "Image", images / "initramfs.cpio"]
     )

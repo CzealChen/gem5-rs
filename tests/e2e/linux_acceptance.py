@@ -1,7 +1,7 @@
 import asyncio
 from io import BytesIO
 
-from tools.linux import read_prompt, validate, validate_serial
+from tools.linux import configuration, read_prompt, validate, validate_serial
 
 
 def test_serial_shutdown_messages() -> None:
@@ -69,13 +69,32 @@ LINUX_SERIAL = (
 
 def test_cold_boot_backend_gate() -> None:
     preset = "ddr4_2400r_1ch"
-    ram = {"kind": "ramulator", "preset": preset}
-    firmware_layers = {"dram/ram.input": {"cycles": 1, "read_bursts": 1}}
+    identity = configuration("ramulator/identity")
+    ram = {
+        "kind": "ramulator",
+        "preset": preset,
+        "ticks_per_second": 10**12,
+        "source_commit": identity["commit"],
+        "backend_config": configuration(f"ramulator/{preset}"),
+    }
+    cpu = {"kind": "core", "five_stage": True}
+    stages = ("firmware", "payload", "user", "poweroff_request", "stop")
+    dram = {
+        name: {
+            "cycles": index * 10000 // 833,
+            "read_bursts": index,
+            "write_bursts": index - 1,
+            "completed_bursts": index,
+        }
+        for index, name in enumerate(stages, 1)
+    }
     boundaries = {
-        name: {"tick": index, "retired": index, "layers": firmware_layers}
-        for index, name in enumerate(
-            ("firmware", "payload", "user", "poweroff_request", "stop"), 1
-        )
+        name: {
+            "tick": index * 10000,
+            "retired": index,
+            "layers": {"dram/ram.input": dram[name]},
+        }
+        for index, name in enumerate(stages, 1)
     }
     report: dict[str, object] = {
         "stop_reason": "exit",
@@ -84,7 +103,11 @@ def test_cold_boot_backend_gate() -> None:
         "fault": None,
         "drain_complete": True,
         "outstanding": 0,
-        "configuration": {"instances": {"ram": ram}},
+        "ticks_per_second": 10**12,
+        "measurement_end": 50000,
+        "final_tick": 51000,
+        "configuration": {"instances": {"cpu": cpu, "ram": ram}},
+        "layers": boundaries["stop"]["layers"],
         "boot": {
             "retired": {"machine": 1, "supervisor": 1, "user": 1},
             "milestones": boundaries,
@@ -92,20 +115,60 @@ def test_cold_boot_backend_gate() -> None:
                 "user": {"8": 1, str((1 << 63) | 5): 1, "12": 1, "13": 1, "15": 1}
             },
         },
-        "stats": {"timer_interrupts": 1},
+        "stats": {"timer_interrupts": 1, "committed": 5},
     }
     validate("linux", report, LINUX_SERIAL, preset)
-    for key, value in (("drain_complete", False), ("outstanding", 1), ("exit_code", 1)):
+    fixed = {"instances": {"cpu": cpu, "ram": {"kind": "fixed_ram"}}}
+    fixed_report = report | {"configuration": fixed}
+    reject_boot(fixed_report, preset)
+    reject_boot(fixed_report, None)
+    for key, value in (
+        ("drain_complete", False),
+        ("drain_complete", 1),
+        ("outstanding", 1),
+        ("exit_code", 1),
+        ("exit_code", False),
+        ("measurement_end", 40000),
+        ("final_tick", 49000),
+        ("ticks_per_second", 0),
+        ("layers", {}),
+        ("stats", {"timer_interrupts": 1, "committed": 4}),
+    ):
         reject_boot(report | {key: value}, preset)
-    reject_boot(
-        report | {"configuration": {"instances": {"ram": {"kind": "fixed_ram"}}}},
-        preset,
-    )
-    firmware_layers["dram/ram.input"]["read_bursts"] = 0
+    for instances in (
+        {"cpu": cpu | {"five_stage": False}, "ram": ram},
+        {"cpu": cpu, "ram": ram | {"source_commit": "0" * 40}},
+        {"cpu": cpu, "ram": ram | {"ticks_per_second": 1}},
+        {"cpu": cpu, "ram": ram | {"backend_config": {}}},
+    ):
+        reject_boot(report | {"configuration": {"instances": instances}}, preset)
+    ram["ticks_per_second"] = 10
+    reject_boot(report | {"ticks_per_second": 10}, preset)
+    ram["ticks_per_second"] = 10**12
+    for counter, invalid in (
+        ("cycles", dram["payload"]["cycles"]),
+        ("cycles", dram["user"]["cycles"] - 1),
+        ("read_bursts", 1),
+        ("write_bursts", 0),
+        ("completed_bursts", 6),
+        ("completed_bursts", 1),
+    ):
+        previous = dram["user"][counter]
+        dram["user"][counter] = invalid
+        reject_boot(report, preset)
+        dram["user"][counter] = previous
+    dram["firmware"]["read_bursts"] = 0
     reject_boot(report, preset)
+    dram["firmware"]["read_bursts"] = 1
+    dram["firmware"]["completed_bursts"] = 0
+    reject_boot(report, preset)
+    for boundary in boundaries.values():
+        boundary["layers"] = {"memory": {"reads": 1}}
+    fixed_report["layers"] = boundaries["stop"]["layers"]
+    validate("linux", fixed_report, LINUX_SERIAL)
 
 
-def reject_boot(report: dict[str, object], preset: str) -> None:
+def reject_boot(report: dict[str, object], preset: str | None) -> None:
     try:
         validate("linux", report, LINUX_SERIAL, preset)
     except ValueError:
