@@ -1,0 +1,227 @@
+diff --git a/src/mem/mem_ctrl.cc b/src/mem/mem_ctrl.cc
+index ead3776..b70be39 100644
+--- a/src/mem/mem_ctrl.cc
++++ b/src/mem/mem_ctrl.cc
+@@ -46,9 +46,11 @@
+ #include "debug/MemCtrl.hh"
+ #include "debug/NVM.hh"
+ #include "debug/QOS.hh"
++#include "debug/Replay.hh"
+ #include "mem/dram_interface.hh"
+ #include "mem/mem_interface.hh"
+ #include "mem/nvm_interface.hh"
++#include "mem/replay_identity.hh"
+ #include "sim/system.hh"
+ 
+ namespace gem5
+@@ -641,6 +643,17 @@ MemCtrl::accessAndRespond(PacketPtr pkt, Tick static_latency,
+         // number of data beats.
+         Tick response_time = curTick() + static_latency + pkt->headerDelay +
+                              pkt->payloadDelay;
++
++        if (const auto *identity =
++                pkt->findNextSenderState<ReplayIdentity>()) {
++            DPRINTF(Replay,
++                    "EV HOST_READY tick=%llu src=%u seq=%llu addr=%#llx\n",
++                    static_cast<unsigned long long>(response_time),
++                    identity->source,
++                    static_cast<unsigned long long>(identity->sequence),
++                    static_cast<unsigned long long>(pkt->getAddr()));
++        }
++
+         // Here we reset the timing of the packet before sending it out.
+         pkt->headerDelay = pkt->payloadDelay = 0;
+ 
+diff --git a/src/mem/replay_gen.cc b/src/mem/replay_gen.cc
+index ea595e2..84dc8b7 100644
+--- a/src/mem/replay_gen.cc
++++ b/src/mem/replay_gen.cc
+@@ -124,11 +124,12 @@ ReplayGen::getPort(const std::string &if_name, PortID idx)
+ }
+ 
+ PacketPtr
+-ReplayGen::makePacket(const Entry &entry)
++ReplayGen::makePacket(size_t index)
+ {
++    Entry &entry = entries[index];
+     Request::FlagsType flags = Request::PHYSICAL;
+     RequestPtr req = std::make_shared<Request>(
+-        entry.addr, entry.bytes, flags, sourceIds[entry.source]);
++        entry.addr, entry.bytes, flags, sourceIds[entry.identity.source]);
+     PacketPtr pkt = new Packet(req, entry.write ? MemCmd::WriteReq :
+                                                    MemCmd::ReadReq);
+     uint8_t *data = new uint8_t[entry.bytes];
+@@ -137,6 +138,7 @@ ReplayGen::makePacket(const Entry &entry)
+     else
+         std::fill_n(data, entry.bytes, 0);
+     pkt->dataDynamic(data);
++    pkt->pushSenderState(&entry.identity);
+     return pkt;
+ }
+ 
+@@ -148,14 +150,15 @@ ReplayGen::processDue()
+             DPRINTF(Replay,
+                     "EV ARRIVE tick=%llu src=%u seq=%llu addr=%#llx bytes=%u\n",
+                     static_cast<unsigned long long>(entries[next].tick),
+-                    entries[next].source,
+-                    static_cast<unsigned long long>(entries[next].sequence),
++                    entries[next].identity.source,
++                    static_cast<unsigned long long>(
++                        entries[next].identity.sequence),
+                     static_cast<unsigned long long>(entries[next].addr),
+                     entries[next].bytes);
+             arrived[next] = true;
+         }
+ 
+-        PacketPtr pkt = makePacket(entries[next]);
++        PacketPtr pkt = makePacket(next);
+         outstanding[pkt->req.get()] = next;
+         if (!port.sendTimingReq(pkt)) {
+             outstanding.erase(pkt->req.get());
+@@ -163,15 +166,17 @@ ReplayGen::processDue()
+             blockedIndex = next;
+             DPRINTF(Replay, "EV REFUSE tick=%llu src=%u seq=%llu\n",
+                     static_cast<unsigned long long>(curTick()),
+-                    entries[next].source,
+-                    static_cast<unsigned long long>(entries[next].sequence));
++                    entries[next].identity.source,
++                    static_cast<unsigned long long>(
++                        entries[next].identity.sequence));
+             return;
+         }
+ 
+         DPRINTF(Replay, "EV ACCEPT tick=%llu src=%u seq=%llu\n",
+                 static_cast<unsigned long long>(curTick()),
+-                entries[next].source,
+-                static_cast<unsigned long long>(entries[next].sequence));
++                entries[next].identity.source,
++                static_cast<unsigned long long>(
++                    entries[next].identity.sequence));
+         ++next;
+     }
+ 
+@@ -192,16 +197,17 @@ ReplayGen::retry()
+         outstanding.erase(blocked->req.get());
+         DPRINTF(Replay, "EV RETRY tick=%llu ok=0 src=%u seq=%llu\n",
+                 static_cast<unsigned long long>(curTick()),
+-                entries[blockedIndex].source,
++                entries[blockedIndex].identity.source,
+                 static_cast<unsigned long long>(
+-                    entries[blockedIndex].sequence));
++                    entries[blockedIndex].identity.sequence));
+         return;
+     }
+ 
+     DPRINTF(Replay, "EV RETRY tick=%llu ok=1 src=%u seq=%llu\n",
+             static_cast<unsigned long long>(curTick()),
+-            entries[blockedIndex].source,
+-            static_cast<unsigned long long>(entries[blockedIndex].sequence));
++            entries[blockedIndex].identity.source,
++            static_cast<unsigned long long>(
++                entries[blockedIndex].identity.sequence));
+     blocked = nullptr;
+     next = blockedIndex + 1;
+     if (next < entries.size())
+@@ -220,11 +226,22 @@ ReplayGen::handleResponse(PacketPtr pkt)
+ 
+     const size_t index = it->second;
+     outstanding.erase(it);
++    ReplayIdentity *identity = pkt->findNextSenderState<ReplayIdentity>();
++    fatal_if(identity == nullptr,
++             "ReplayGen %s response for %#llx has no replay identity\n",
++             name(), static_cast<unsigned long long>(pkt->getAddr()));
++    fatal_if(identity != &entries[index].identity,
++             "ReplayGen %s response identity does not match outstanding "
++             "entry\n",
++             name());
+     DPRINTF(Replay, "EV RESP tick=%llu src=%u seq=%llu addr=%#llx\n",
+             static_cast<unsigned long long>(curTick()),
+-            entries[index].source,
+-            static_cast<unsigned long long>(entries[index].sequence),
++            entries[index].identity.source,
++            static_cast<unsigned long long>(entries[index].identity.sequence),
+             static_cast<unsigned long long>(entries[index].addr));
++    fatal_if(pkt->popSenderState() != identity,
++             "ReplayGen %s response identity is not the top sender state\n",
++             name());
+     delete pkt;
+     finishIfComplete();
+     return true;
+diff --git a/src/mem/replay_gen.hh b/src/mem/replay_gen.hh
+index 150cb83..b5d3e30 100644
+--- a/src/mem/replay_gen.hh
++++ b/src/mem/replay_gen.hh
+@@ -4,10 +4,12 @@
+ #include <cstdint>
+ #include <string>
+ #include <unordered_map>
++#include <utility>
+ #include <vector>
+ 
+ #include "mem/packet.hh"
+ #include "mem/port.hh"
++#include "mem/replay_identity.hh"
+ #include "mem/request.hh"
+ #include "params/ReplayGen.hh"
+ #include "sim/eventq.hh"
+@@ -22,12 +24,18 @@ class ReplayGen : public SimObject
+     struct Entry
+     {
+         Tick tick;
+-        uint8_t source;
+-        uint64_t sequence;
+         Addr addr;
+         unsigned bytes;
+         bool write;
+         std::vector<uint8_t> payload;
++        ReplayIdentity identity;
++
++        Entry(Tick tick, unsigned source, uint64_t sequence, Addr addr,
++              unsigned bytes, bool write, std::vector<uint8_t> payload) :
++            tick(tick), addr(addr), bytes(bytes), write(write),
++            payload(std::move(payload)), identity(source, sequence)
++        {
++        }
+     };
+ 
+     class ReplayPort : public RequestPort
+@@ -58,7 +66,7 @@ class ReplayGen : public SimObject
+     void processDue();
+     void retry();
+     bool handleResponse(PacketPtr pkt);
+-    PacketPtr makePacket(const Entry &entry);
++    PacketPtr makePacket(size_t index);
+     void finishIfComplete();
+ 
+   public:
+diff --git a/src/mem/replay_identity.hh b/src/mem/replay_identity.hh
+new file mode 100644
+index 0000000..69e1f00
+--- /dev/null
++++ b/src/mem/replay_identity.hh
+@@ -0,0 +1,25 @@
++#ifndef __MEM_REPLAY_IDENTITY_HH__
++#define __MEM_REPLAY_IDENTITY_HH__
++
++#include <cstdint>
++
++#include "mem/packet.hh"
++
++namespace gem5
++{
++
++class ReplayIdentity : public Packet::SenderState
++{
++  public:
++    const unsigned source;
++    const uint64_t sequence;
++
++    ReplayIdentity(unsigned source, uint64_t sequence) :
++        source(source), sequence(sequence)
++    {
++    }
++};
++
++}
++
++#endif

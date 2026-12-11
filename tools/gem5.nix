@@ -11,7 +11,10 @@ stdenv.mkDerivation (finalAttrs: {
     shallow = true;
   };
 
-  patches = [ ../vendor/gem5/0001-s2-replaygen.patch ];
+  patches = [
+    ../vendor/gem5/0001-s2-replaygen.patch
+    ../vendor/gem5/0002-response-ready.patch
+  ];
 
   nativeBuildInputs = [ scons m4 ];
   buildInputs = [ scons.python zlib ];
