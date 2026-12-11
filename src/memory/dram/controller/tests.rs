@@ -7,6 +7,7 @@ use crate::memory::{ResponseResult, TargetRequestId};
 use std::num::NonZeroUsize;
 
 mod capacity;
+mod lifecycle;
 mod refresh;
 
 fn config() -> Config {

@@ -6,6 +6,7 @@ use gem5rs::memory::{
     Request, ResponseResult, RunLimits, Source, SourceAction, SourceEvent, StopReason, System,
     TargetCompletion,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 
 const BASE: u64 = 1 << 48;
@@ -474,5 +475,298 @@ fn native_system_accepts_atomics_while_generic_devices_refuse_them() {
     assert_eq!(
         device_source.received,
         vec![(1, 1, ResponseResult::Fault(Fault::InvalidMmioAccess))]
+    );
+}
+
+const SECOND_BASE: u64 = BASE + 0x80000;
+const LATER_TICK: u64 = 12_000_000;
+
+struct CausalSource {
+    initial: Vec<SourceAction>,
+    read_after_write: BTreeMap<u64, (u64, PhysicalAddress, usize)>,
+    outstanding: BTreeSet<u64>,
+    received: Vec<(u64, ResponseResult)>,
+    finished: bool,
+}
+
+impl Source for CausalSource {
+    fn request_window(&self) -> NonZeroUsize {
+        NonZeroUsize::new(16).unwrap()
+    }
+
+    fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+        match event {
+            SourceEvent::Wake => {
+                let actions = std::mem::take(&mut self.initial);
+                for action in &actions {
+                    if let SourceAction::Send { id, .. } = action {
+                        self.outstanding.insert(*id);
+                    }
+                }
+                actions
+            }
+            SourceEvent::Response(response) => {
+                assert!(
+                    self.outstanding.remove(&response.id),
+                    "response for unknown request {}",
+                    response.id
+                );
+                let mut actions = Vec::new();
+                if let Some((read_id, address, size)) =
+                    self.read_after_write.get(&response.id).copied()
+                {
+                    assert!(
+                        matches!(response.result, ResponseResult::WriteAck),
+                        "read-after-write dependency {} needs a WriteAck",
+                        response.id
+                    );
+                    self.outstanding.insert(read_id);
+                    actions.push(SourceAction::Send {
+                        at,
+                        id: read_id,
+                        address,
+                        operation: Operation::Read { size },
+                    });
+                }
+                self.received.push((response.id, response.result));
+                if self.outstanding.is_empty() && !self.finished {
+                    self.finished = true;
+                    actions.push(SourceAction::FinishInput);
+                }
+                actions
+            }
+        }
+    }
+}
+
+fn causal_source(base: u64, salt: u8) -> (CausalSource, BTreeMap<u64, ResponseResult>) {
+    let start = 7_760_000u64;
+    let preloaded = base + 0x10000;
+    let first = base;
+    let second = base + 128;
+    let third = base + 256;
+    let crossburst = base + 8192 + 60;
+    let late = base + 0x4000;
+
+    let preloaded_bytes = vec![0x50 + salt; 64];
+    let first_bytes = vec![0x10 + salt; 64];
+    let second_bytes = vec![0x20 + salt; 64];
+    let third_bytes = vec![0x30 + salt; 64];
+    let crossburst_bytes = vec![0xd0 + salt; 8];
+    let late_bytes = vec![0x60 + salt; 64];
+
+    let initial = vec![
+        SourceAction::Send {
+            at: start,
+            id: 1,
+            address: PhysicalAddress(preloaded),
+            operation: Operation::Read { size: 64 },
+        },
+        SourceAction::Send {
+            at: start,
+            id: 2,
+            address: PhysicalAddress(first),
+            operation: Operation::Write {
+                data: first_bytes.clone(),
+            },
+        },
+        SourceAction::Send {
+            at: start,
+            id: 3,
+            address: PhysicalAddress(second),
+            operation: Operation::Write {
+                data: second_bytes.clone(),
+            },
+        },
+        SourceAction::Send {
+            at: start,
+            id: 4,
+            address: PhysicalAddress(third),
+            operation: Operation::Write {
+                data: third_bytes.clone(),
+            },
+        },
+        SourceAction::Send {
+            at: start,
+            id: 5,
+            address: PhysicalAddress(crossburst),
+            operation: Operation::Write {
+                data: crossburst_bytes.clone(),
+            },
+        },
+        SourceAction::Send {
+            at: LATER_TICK,
+            id: 10,
+            address: PhysicalAddress(late),
+            operation: Operation::Write {
+                data: late_bytes.clone(),
+            },
+        },
+    ];
+
+    let mut read_after_write = BTreeMap::new();
+    read_after_write.insert(2, (6u64, PhysicalAddress(first), 64usize));
+    read_after_write.insert(3, (7, PhysicalAddress(second), 64));
+    read_after_write.insert(4, (8, PhysicalAddress(third), 64));
+    read_after_write.insert(5, (9, PhysicalAddress(crossburst), 8));
+    read_after_write.insert(10, (11, PhysicalAddress(late), 64));
+
+    let mut expected = BTreeMap::new();
+    expected.insert(1u64, ResponseResult::ReadData(preloaded_bytes.into()));
+    expected.insert(2, ResponseResult::WriteAck);
+    expected.insert(3, ResponseResult::WriteAck);
+    expected.insert(4, ResponseResult::WriteAck);
+    expected.insert(5, ResponseResult::WriteAck);
+    expected.insert(6, ResponseResult::ReadData(first_bytes.into()));
+    expected.insert(7, ResponseResult::ReadData(second_bytes.into()));
+    expected.insert(8, ResponseResult::ReadData(third_bytes.into()));
+    expected.insert(9, ResponseResult::ReadData(crossburst_bytes.into()));
+    expected.insert(10, ResponseResult::WriteAck);
+    expected.insert(11, ResponseResult::ReadData(late_bytes.into()));
+
+    (
+        CausalSource {
+            initial,
+            read_after_write,
+            outstanding: BTreeSet::new(),
+            received: Vec::new(),
+            finished: false,
+        },
+        expected,
+    )
+}
+
+fn assert_source(received: &[(u64, ResponseResult)], expected: &BTreeMap<u64, ResponseResult>) {
+    let mut actual = BTreeMap::new();
+    for (id, result) in received {
+        assert!(
+            actual.insert(*id, result.clone()).is_none(),
+            "response {} delivered more than once",
+            id
+        );
+    }
+    assert_eq!(&actual, expected);
+}
+
+#[test]
+fn native_system_two_sources_cross_refresh_with_causal_reads_and_retries() {
+    let (mut first, expected_first) = causal_source(BASE, 0);
+    let (mut second, expected_second) = causal_source(SECOND_BASE, 1);
+
+    let mut system = System::new(vec![0, 1]).unwrap();
+    system
+        .mount(MemoryConfig::NativeDram {
+            config: config(),
+            settings: ControllerSettings {
+                read_buffer: NonZeroUsize::new(2).unwrap(),
+                write_buffer: NonZeroUsize::new(2).unwrap(),
+                write_low_threshold: NonZeroUsize::new(1).unwrap(),
+                write_high_threshold: NonZeroUsize::new(1).unwrap(),
+                min_reads_per_switch: 1,
+                min_writes_per_switch: 1,
+                max_parent_requests: NonZeroUsize::new(8).unwrap(),
+                ..settings()
+            },
+        })
+        .unwrap();
+    system.load_ram(BASE + 0x10000, &[0x50; 64]).unwrap();
+    system.load_ram(SECOND_BASE + 0x10000, &[0x51; 64]).unwrap();
+    system.add_source(0, 0, &mut first).unwrap();
+    system.add_source(1, 0, &mut second).unwrap();
+
+    let run = system
+        .run(RunLimits {
+            events: 200_000,
+            ticks: 1_000_000_000_000,
+        })
+        .unwrap();
+
+    assert_eq!(run.stop, StopReason::Idle);
+    assert!(run.drain_complete);
+    assert!(
+        run.events < 200_000,
+        "run must stay within the event budget"
+    );
+    assert!(
+        run.stats.rejected > 0,
+        "small buffers must reject some input"
+    );
+    assert!(run.stats.retries > 0, "rejected input must be retried");
+    assert_eq!(
+        run.stats.accepted, 22,
+        "each of the 22 requests is accepted once"
+    );
+    assert_eq!(run.stats.reads, 12);
+    assert_eq!(run.stats.writes, 10);
+
+    assert_source(&first.received, &expected_first);
+    assert_source(&second.received, &expected_second);
+
+    assert!(
+        run.transactions.iter().all(|tx| tx.withdrawn_at.is_none()),
+        "no request may be withdrawn"
+    );
+    assert!(
+        run.transactions.iter().all(|tx| tx.accepted_at.is_some()
+            && tx.completed_at.is_some()
+            && tx.delivered_at.is_some()),
+        "accepted requests must all complete and deliver"
+    );
+    assert_eq!(
+        run.transactions
+            .iter()
+            .filter(|tx| tx.completed_at.is_some())
+            .count(),
+        run.stats.accepted as usize,
+        "accepted and completed counts must agree"
+    );
+    assert!(
+        run.transactions.iter().any(|tx| !tx.retries.is_empty()),
+        "at least one transaction must record a retry"
+    );
+
+    for (source, probe) in [(0usize, &first), (1, &second)] {
+        for (&write_id, &(read_id, _, _)) in &probe.read_after_write {
+            let write = run
+                .transactions
+                .iter()
+                .find(|tx| tx.request.source == source && tx.request.id == write_id)
+                .expect("write transaction exists");
+            let read = run
+                .transactions
+                .iter()
+                .find(|tx| tx.request.source == source && tx.request.id == read_id)
+                .expect("read transaction exists");
+            assert!(
+                read.arrived_at >= write.delivered_at.unwrap(),
+                "source {source} read {read_id} must arrive after write {write_id} is acknowledged"
+            );
+        }
+    }
+
+    let timing = config().snapshot().timing;
+    let first_prepare = timing.t_refi.0 - timing.t_rp.0;
+    let earliest_refresh_end = first_prepare + timing.t_rfc.0;
+    assert!(
+        run.transactions
+            .iter()
+            .any(|tx| tx.delivered_at.unwrap() < first_prepare),
+        "some arrivals must deliver before the first refresh window"
+    );
+    assert!(
+        run.transactions
+            .iter()
+            .any(|tx| tx.delivered_at.unwrap() > earliest_refresh_end),
+        "activity must continue past the earliest possible refresh completion"
+    );
+    assert!(
+        run.tick > LATER_TICK,
+        "later scheduled activity must prevent premature idle"
+    );
+    assert!(
+        run.transactions
+            .iter()
+            .any(|tx| tx.request.id == 10 && tx.arrived_at == LATER_TICK),
+        "the later write must retain its scheduled arrival"
     );
 }
