@@ -1,6 +1,9 @@
 import argparse
 import gzip
 import json
+import subprocess
+import sys
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -35,6 +38,38 @@ def main() -> None:
         assert am["configuration"] == bench["configuration"]
         instances = record(record(am["configuration"])["instances"])
         assert record(instances["cpu"])["pipeline_config"] == actual
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "benchmark.json"
+            for kind in ("native_dram", "ramulator"):
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-Es",
+                        str(Path(__file__).with_name("benchmark.py")),
+                        "--input",
+                        "test",
+                        "--memory",
+                        kind,
+                        "--output",
+                        str(output),
+                        "--warmups",
+                        "0",
+                        "--repeats",
+                        "1",
+                    ],
+                    check=True,
+                )
+                measured = record(json.loads(output.read_text()))
+                hardware = record(measured["configuration"])
+                devices = record(hardware["instances"])
+                assert record(devices["ram"])["kind"] == kind
+                devices["ram"] = instances["ram"]
+                hardware["instances"] = devices
+                assert hardware == bench["configuration"]
+                assert (
+                    record(measured["result"])["roi_committed"]
+                    == record(bench["result"])["roi_committed"]
+                )
     print("Default pipeline matches the measured resource-balanced selection")
 
 

@@ -9,7 +9,14 @@ from statistics import median
 from time import perf_counter, process_time
 
 import gem5rs._native as native
-from am_benchmark import ROOT, input_size, layer_report, prepare_guest, validate
+from am_benchmark import (
+    ROOT,
+    BenchmarkMemory,
+    input_size,
+    layer_report,
+    prepare_guest,
+    validate,
+)
 from gem5rs import PipelineConfig, am_test_platform
 from memory_experiments import reference_models
 
@@ -17,6 +24,12 @@ from memory_experiments import reference_models
 def main() -> None:
     defaults = PipelineConfig.performance()
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--memory",
+        type=BenchmarkMemory,
+        choices=BenchmarkMemory,
+        default=BenchmarkMemory.FIXED,
+    )
     parser.add_argument("--elf", type=Path)
     parser.add_argument("--input", choices=("test", "train"), default="train")
     parser.add_argument(
@@ -86,6 +99,7 @@ def main() -> None:
             elf,
             replace(platform, cpu_period=model.period),
             five_stage=True,
+            memory=args.memory,
             pipeline=config,
             resources=model.resources,
             l1=model.l1,

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal, TypedDict, Unpack
 
@@ -33,7 +34,9 @@ from gem5rs import (
     LayerStatistics,
     Machine,
     MachineTimer,
+    NativeDram,
     PipelineConfig,
+    RamulatorRam,
     RunLimit,
     RunResult,
     SimpleUart,
@@ -308,11 +311,18 @@ REFERENCE_MEMORY = MemoryResources(
 )
 
 
+class BenchmarkMemory(StrEnum):
+    FIXED = "fixed"
+    NATIVE = "native_dram"
+    RAMULATOR = "ramulator"
+
+
 def prepare_guest(
     elf: bytes,
     platform: BareMetalPlatform,
     *,
     resources: MemoryResources = REFERENCE_MEMORY,
+    memory: BenchmarkMemory = BenchmarkMemory.FIXED,
     ram_latency: Tick = DEFAULT_RAM_LATENCY,
     interconnect_capacity: int | None = None,
     bus_bandwidth: Bandwidth | None = None,
@@ -356,16 +366,25 @@ def prepare_guest(
             raise ValueError("pipeline configuration requires FiveStageCore")
         config = replace(config, pipeline=pipeline)
     core = board.add(config, name="cpu")
-    ram = board.add(
-        FixedRam(
-            platform.ram.size_bytes,
+    size = platform.ram.size_bytes
+    if memory == BenchmarkMemory.FIXED:
+        backend: FixedRam | NativeDram | RamulatorRam = FixedRam(
+            size,
             ram_latency,
             capacity=resources.ram_capacity,
             issue_interval=resources.ram_issue_interval,
             bandwidth=resources.ram_bandwidth,
-        ),
-        name="ram",
-    )
+        )
+    else:
+        rate, remainder = divmod(10**15, platform.tick_femtoseconds)
+        if remainder:
+            raise ValueError("DRAM requires an integral number of ticks per second")
+        backend = (
+            NativeDram(size, rate)
+            if memory == BenchmarkMemory.NATIVE
+            else RamulatorRam(size, rate)
+        )
+    ram = board.add(backend, name="ram")
     uart = board.add(
         SimpleUart(
             platform.console.start, platform.console.size_bytes, platform.pio_latency

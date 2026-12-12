@@ -6,7 +6,7 @@
 
 Apple M4，源码 `0862af4`，同一 release 扩展，1 ps/tick。归档的 `test` 和 `train` 分别保存两种后端的装配、ELF 与扩展摘要、宿主样本、控制台和分区统计。时间取 [MicroBench](../../tools/benchmark.py) 的完整 `machine.run` 含结果解码，模拟时间取十个计量区间之和。短测预热一次取五次中位数，长测各一次且未预热，不能据此估计稳定加速比。
 
-复测时在[装配入口](../../tools/am_benchmark.py)的隔离副本中仅替换名为 `ram` 的实例，分别构造 `NativeDram(size, rate)` 与 `RamulatorRam(size, rate)`。容量取平台 RAM 字节数，时基取[性能配置](../../configs/performance.json)。沿用上述脚本的 `--input`、`--warmups`、`--repeats` 和对应冻结 ELF。两种配置均为单通道单 rank DDR4-2400。读写队列、切换阈值、响应时机和时序参数有差异，具体值见归档的 `configuration.instances.ram`。
+复测入口见[详细内存基准](../workflows.md)，指定归档对应的 `--input`、`--warmups` 和 `--repeats`。两种配置均为单通道单 rank DDR4-2400。读写队列、切换阈值、响应时机和时序参数有差异，具体值见归档的 `configuration.instances.ram`。
 
 | 输入 | NativeDram 宿主秒 | Ramulator 宿主秒 | NativeDram 模拟 ms | Ramulator 模拟 ms |
 |---|---:|---:|---:|---:|
