@@ -830,10 +830,16 @@ impl<'a> System<'a> {
             let active_queue_events = self.queue.len().saturating_sub(scheduled_target_wakes);
             let finished_inputs = self.stopping.is_none()
                 && !self.sources.is_empty()
-                && self
-                    .sources
-                    .keys()
-                    .all(|owner| self.finished_inputs.contains(owner))
+                && self.sources.iter().all(|(owner, source)| {
+                    self.finished_inputs.contains(owner)
+                        || (source.as_source().is_reactive()
+                            && !source.as_source().has_pending_work()
+                            && self.routes.values().all(|route| {
+                                route.kind != MemoryKind::Device
+                                    || (route.pending.is_empty()
+                                        && route.target.pending_work() == 0)
+                            }))
+                })
                 && self.pending_arrivals.is_empty()
                 && self.pending_input_wakes == 0
                 && self.instruction_sync.is_none();

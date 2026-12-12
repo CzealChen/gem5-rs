@@ -18,8 +18,8 @@ fn write(at: u64, id: u64, data: Vec<u8>) -> Scheduled {
     }
 }
 
-fn native_system() -> System<'static> {
-    let mut system = System::new(vec![0]).unwrap();
+fn native_system(ports: Vec<usize>) -> System<'static> {
+    let mut system = System::new(ports).unwrap();
     system
         .mount(MemoryConfig::NativeDram {
             config: Config::ddr4_2400_8x8(
@@ -45,11 +45,36 @@ fn native_system() -> System<'static> {
 
 #[test]
 fn traffic_finishes_input_after_scheduled_writes() {
+    run_writes(native_system(vec![0]));
+}
+
+#[test]
+fn idle_dma_allows_finite_input_to_drain() {
+    let mut system = native_system(vec![0, 1]);
+
+    let dma = crate::devices::dma::MemoryMover::new(crate::devices::dma::Config {
+        shared_start: PhysicalAddress(BASE),
+        shared_bytes: MIB,
+        window: NonZeroUsize::new(1).unwrap(),
+    })
+    .unwrap();
+    system
+        .mount(crate::memory::MemoryMount::device(
+            PhysicalAddress(4096),
+            crate::devices::dma::Register::SPAN,
+            crate::memory::FixedTarget::new(&[1], dma.mmio(1, std::num::NonZeroU64::MIN)).unwrap(),
+        ))
+        .unwrap();
+    system.add_source(1, 0, dma.source()).unwrap();
+    run_writes(system);
+}
+
+fn run_writes(system: System<'static>) {
     let traffic = Traffic(vec![
         write(0, 1, vec![0x11; 64]),
         write(1, 2, vec![0x22; 128]),
     ]);
-    let mut system = native_system().with_trace(true);
+    let mut system = system.with_trace(true);
     system.add_source(0, 0, traffic).unwrap();
     let run = system
         .run(RunLimits {
@@ -84,7 +109,7 @@ fn traffic_finishes_input_after_scheduled_writes() {
 
 #[test]
 fn empty_traffic_finishes_input_without_work() {
-    let mut system = native_system();
+    let mut system = native_system(vec![0]);
     system.add_source(0, 0, Traffic(Vec::new())).unwrap();
     let run = system
         .run(RunLimits {
@@ -106,7 +131,7 @@ fn traffic_preserves_future_scheduled_write_until_arrival() {
         write(0, 1, vec![0x11; 64]),
         write(future, 2, vec![0x22; 64]),
     ]);
-    let mut system = native_system().with_trace(true);
+    let mut system = native_system(vec![0]).with_trace(true);
     system.add_source(0, 0, traffic).unwrap();
     let run = system
         .run(RunLimits {

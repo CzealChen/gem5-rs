@@ -184,6 +184,10 @@ struct Requestor {
 }
 
 impl Source for Requestor {
+    fn is_reactive(&self) -> bool {
+        true
+    }
+
     fn request_window(&self) -> NonZeroUsize {
         self.device.state.borrow().engine.window()
     }

@@ -848,18 +848,26 @@ impl<Payload> Controller<Payload> {
         let read_slot_free = self.state.read_bursts < self.settings.read_buffer.get();
         let write_slot_free = self.state.write_queue.len() < self.settings.write_buffer.get();
         let parent_slot_free = self.state.parent_count < self.settings.max_parent_requests.get();
-        if let Some(wait) = self.state.read_retry {
-            let notified = read_buffer_released || (parent_slot_released && wait.parent_blocked);
-            if notified && read_slot_free && parent_slot_free {
-                self.state.read_retry = None;
-                retry = true;
-            }
-        }
-        if let Some(wait) = self.state.write_retry {
-            let notified = write_buffer_released || (parent_slot_released && wait.parent_blocked);
-            if notified && write_slot_free && parent_slot_free {
-                self.state.write_retry = None;
-                retry = true;
+        for (pending, released, available) in [
+            (
+                &mut self.state.read_retry,
+                read_buffer_released,
+                read_slot_free,
+            ),
+            (
+                &mut self.state.write_retry,
+                write_buffer_released,
+                write_slot_free,
+            ),
+        ] {
+            let Some(wait) = pending else { continue };
+            if released || (parent_slot_released && wait.parent_blocked) {
+                if available && parent_slot_free {
+                    *pending = None;
+                    retry = true;
+                } else {
+                    wait.parent_blocked = !parent_slot_free;
+                }
             }
         }
         Ok(Advance {

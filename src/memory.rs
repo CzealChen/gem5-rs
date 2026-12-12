@@ -146,6 +146,10 @@ pub enum SourceAction {
 }
 
 pub trait Source {
+    fn is_reactive(&self) -> bool {
+        false
+    }
+
     fn request_window(&self) -> std::num::NonZeroUsize {
         std::num::NonZeroUsize::MIN
     }
@@ -196,6 +200,10 @@ pub trait CpuSource: Source {
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn is_reactive(&self) -> bool {
+        (**self).is_reactive()
+    }
+
     fn request_window(&self) -> std::num::NonZeroUsize {
         (**self).request_window()
     }

@@ -15,6 +15,10 @@ struct SourcePorts<S> {
 }
 
 impl<S: memory::Source> memory::Source for SourcePorts<S> {
+    fn is_reactive(&self) -> bool {
+        self.source.is_reactive()
+    }
+
     fn request_window(&self) -> std::num::NonZeroUsize {
         self.source.request_window()
     }
