@@ -51,7 +51,24 @@ fn small_write_buffers_retry_capacity_then_finish_before_refresh() {
         ],
         vec![edge(0, 0, 1, 0)],
     );
-    let result = run_board(&board, 1_000);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let continuous = config.run(1000).unwrap();
+    let mut session = config.start(true, 1000).unwrap();
+    let mut count = 0;
+    loop {
+        match session.advance(1, crate::clock::Tick(u64::MAX)).unwrap() {
+            crate::board::Outcome::Paused { events, .. } => {
+                count += 1;
+                assert_eq!(events, count);
+                assert!(count < 1000);
+            }
+            crate::board::Outcome::Finished(report) => {
+                assert_eq!(report, continuous);
+                break;
+            }
+        }
+    }
+    let result: Value = serde_json::from_str(&continuous).unwrap();
     assert_eq!(result["stop_reason"], "idle");
     assert_eq!(result["drain_complete"], true);
     assert!(result["final_tick"].as_u64().unwrap() < 7_800_000);
@@ -325,4 +342,43 @@ fn cache_hierarchy_reads_and_writes_back_to_native_ram() {
             .iter()
             .any(|tx| tx["kind"] == "read" && tx["addr"] == 8)
     );
+}
+
+#[test]
+fn pause_before_delivery_and_between_same_tick_events_preserves_the_entire_report() {
+    use crate::board::Outcome;
+    use crate::clock::Tick;
+    let config = Configuration::build(&native_board(64).to_string()).unwrap();
+    let continuous = config.run(1000).unwrap();
+    let mut instance = config.start(true, 1000).unwrap();
+    assert!(matches!(
+        instance.advance(0, Tick(0)).unwrap(),
+        Outcome::Paused {
+            events: 0,
+            tick: Tick(0)
+        }
+    ));
+    assert!(matches!(
+        instance.advance(1, Tick(0)).unwrap(),
+        Outcome::Paused {
+            events: 1,
+            tick: Tick(0)
+        }
+    ));
+    assert!(matches!(
+        instance.advance(1000, Tick(65811)).unwrap(),
+        Outcome::Paused {
+            tick: Tick(65811),
+            ..
+        }
+    ));
+    assert!(instance.advance(1, Tick(5)).is_err());
+    for _ in 0..100 {
+        if let Outcome::Finished(result) = instance.advance(1, Tick(65812)).unwrap() {
+            assert_eq!(result, continuous);
+            assert!(instance.advance(1, Tick(65812)).is_err());
+            return;
+        }
+    }
+    panic!("delivery stalled");
 }

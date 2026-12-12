@@ -726,7 +726,15 @@ impl<'a> System<'a> {
         Ok(())
     }
 
-    pub fn run(mut self, limits: RunLimits) -> Result<RunResult, String> {
+    pub fn run(self, limits: RunLimits) -> Result<RunResult, String> {
+        self.run_with_pauses(limits, |_, _| Ok(None))
+    }
+
+    pub fn run_with_pauses(
+        mut self,
+        mut limits: RunLimits,
+        mut pause: impl FnMut(u64, Tick) -> Result<Option<RunLimits>, String>,
+    ) -> Result<RunResult, String> {
         if let Some(id) = self.ranks.keys().find(|id| {
             !self.sources.contains_key(id)
                 && !self.owners.contains_key(id)
@@ -746,7 +754,7 @@ impl<'a> System<'a> {
         let mut drain_start = 0;
         let mut drain = DrainState::Running;
         let mut measured_layers = None;
-        let stop = loop {
+        let stop = 'running: loop {
             self.advance_instruction_sync()?;
             if self.stopping.is_some() && measurement_end.is_none() {
                 measurement_end = Some(tick);
@@ -893,14 +901,29 @@ impl<'a> System<'a> {
             if self.queue.is_empty() {
                 break self.stopping.take().unwrap_or(StopReason::Idle);
             }
-            if events == limits.events {
-                break self.stopping.take().unwrap_or(StopReason::EventLimit);
+            let next = self.queue.next_tick().unwrap();
+            while events == limits.events || next.0 > limits.ticks {
+                let event_limit = events == limits.events;
+                let boundary = if event_limit { tick } else { limits.ticks };
+                let Some(budget) = pause(events, Tick(boundary))? else {
+                    tick = boundary;
+                    let reason = if event_limit {
+                        StopReason::EventLimit
+                    } else {
+                        StopReason::TickLimit
+                    };
+                    break 'running self.stopping.take().unwrap_or(reason);
+                };
+                if budget.ticks < boundary {
+                    return Err("cannot resume before pause tick".into());
+                }
+                limits = RunLimits {
+                    events: events.saturating_add(budget.events),
+                    ticks: budget.ticks,
+                };
+                tick = boundary;
             }
             let (Tick(at), event) = self.queue.pop().unwrap();
-            if at > limits.ticks {
-                tick = limits.ticks;
-                break self.stopping.take().unwrap_or(StopReason::TickLimit);
-            }
             tick = at;
             events += 1;
             if matches!(event, Event::Wake(_) | Event::Private(_)) {

@@ -4,6 +4,8 @@ mod graph;
 pub(crate) mod performance;
 
 mod run;
+mod session;
+pub use session::{Outcome, Simulation};
 
 const DEFAULT_DRAIN_EVENTS: u64 = 1_000_000;
 
@@ -61,7 +63,7 @@ impl From<String> for RunError {
 }
 
 pub struct Configuration {
-    plan: Plan,
+    plan: std::sync::Arc<Plan>,
     snapshot: String,
 }
 
@@ -70,7 +72,10 @@ impl Configuration {
         let graph = Graph::parse(json)?;
         let plan = graph.plan()?;
         let snapshot = graph.snapshot(&plan)?;
-        Ok(Self { plan, snapshot })
+        Ok(Self {
+            plan: plan.into(),
+            snapshot,
+        })
     }
     pub fn snapshot(&self) -> &str {
         &self.snapshot

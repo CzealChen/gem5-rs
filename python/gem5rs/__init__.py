@@ -1,6 +1,6 @@
 """Typed assembly and execution of gem5-rs boards."""
 
-from ._board import Board, Machine
+from ._board import Board, Machine, Paused, Simulation
 from ._native import ConfigurationError, SimulationError, dma_registers
 from ._p6 import (
     LinuxPayload,
@@ -148,6 +148,7 @@ __all__ = [
     "P6Boot",
     "P6FixedMemory",
     "P6NativeMemory",
+    "Paused",
     "PipelineConfig",
     "PipelineStatistics",
     "Privilege",
@@ -163,6 +164,7 @@ __all__ = [
     "RunResult",
     "SimpleUart",
     "SimulatedTimerClock",
+    "Simulation",
     "SimulationError",
     "StageStatistics",
     "Statistics",

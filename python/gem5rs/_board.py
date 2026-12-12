@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass
 from itertools import count
-from typing import Protocol, overload
+from types import TracebackType
+from typing import Protocol, Self, overload
 
 from . import _native
 from ._types import (
+    DEFAULT_DRAIN_EVENTS,
+    MAX_TICK,
     BlockingCore,
     Cache,
     CacheHandle,
@@ -22,8 +25,8 @@ from ._types import (
     InterruptOut,
     MachineTimer,
     MemoryMover,
-    RamulatorRam,
     NativeDram,
+    RamulatorRam,
     Read,
     RequestorHandle,
     RequestOut,
@@ -33,6 +36,7 @@ from ._types import (
     SimulatedTimerClock,
     TargetHandle,
     TargetIn,
+    Tick,
     TimerHandle,
     Traffic,
     Write,
@@ -336,10 +340,49 @@ class Board:
         return _Machine(_native.build(graph))
 
 
+@dataclass(frozen=True, slots=True)
+class Paused:
+    events: int
+    tick: Tick
+
+
+@dataclass(frozen=True, slots=True)
+class Simulation:
+    _instance: _native.Simulation
+
+    def advance(self, *, events: int, until: Tick = MAX_TICK) -> Paused | RunResult:
+        if not 0 <= events < 1 << 64 or not 0 <= until < 1 << 64:
+            raise _native.ConfigurationError(
+                "simulation bounds must fit unsigned 64-bit counts"
+            )
+        state = self._instance.advance(events, until)
+        if isinstance(state, str):
+            return _result(state)
+        return Paused(state[0], Tick(state[1]))
+
+    def close(self) -> None:
+        self._instance.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
 class Machine(Protocol):
     """A validated topology; each run begins from its initial state."""
 
     def snapshot(self) -> dict[str, object]: ...
+
+    def start(
+        self, *, trace: bool = True, drain_events: int = DEFAULT_DRAIN_EVENTS
+    ) -> Simulation: ...
 
     def run(self, limit: RunLimit) -> RunResult:
         """Run until a model stops, events run out, or the budget is reached."""
@@ -349,6 +392,15 @@ class Machine(Protocol):
 @dataclass(frozen=True, slots=True)
 class _Machine:
     _configuration: _native.Configuration
+
+    def start(
+        self, *, trace: bool = True, drain_events: int = DEFAULT_DRAIN_EVENTS
+    ) -> Simulation:
+        if not 0 <= drain_events < 1 << 64:
+            raise _native.ConfigurationError(
+                "drain_events must fit an unsigned 64-bit count"
+            )
+        return Simulation(self._configuration.start(trace, drain_events))
 
     def snapshot(self) -> dict[str, object]:
         value: object = json.loads(self._configuration.snapshot())
@@ -372,7 +424,11 @@ class _Machine:
         payload = self._configuration.run(
             limit.events, limit.ticks, limit.trace, limit.drain_events
         )
-        try:
-            return decode_result(payload)
-        except (KeyError, ValueError, TypeError) as error:
-            raise _native.SimulationError("Invalid simulation result") from error
+        return _result(payload)
+
+
+def _result(payload: str) -> RunResult:
+    try:
+        return decode_result(payload)
+    except (KeyError, ValueError, TypeError) as error:
+        raise _native.SimulationError("Invalid simulation result") from error

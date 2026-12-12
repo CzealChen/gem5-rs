@@ -21,6 +21,12 @@ struct Configuration(board::Configuration);
 
 #[pymethods]
 impl Configuration {
+    fn start(&self, py: Python<'_>, trace: bool, drain_events: u64) -> PyResult<Simulation> {
+        self.0
+            .start(trace, drain_events)
+            .map(Simulation)
+            .map_err(|e| chain(py, &e, SimulationError::new_err))
+    }
     fn snapshot(&self) -> &str {
         self.0.snapshot()
     }
@@ -38,6 +44,33 @@ impl Configuration {
                 .run_with_drain_budget(events, ticks, trace, drain_events)
         })
         .map_err(|e| chain(py, &e, SimulationError::new_err))
+    }
+}
+
+#[pyclass(module = "gem5rs._native")]
+struct Simulation(board::Simulation);
+
+#[pymethods]
+impl Simulation {
+    fn advance<'py>(
+        &mut self,
+        py: Python<'py>,
+        events: u64,
+        until: u64,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match py
+            .detach(|| self.0.advance(events, crate::clock::Tick(until)))
+            .map_err(|e| chain(py, &e, SimulationError::new_err))?
+        {
+            board::Outcome::Paused { events, tick } => {
+                Ok((events, tick.0).into_pyobject(py)?.into_any())
+            }
+            board::Outcome::Finished(result) => Ok(result.into_pyobject(py)?.into_any()),
+        }
+    }
+
+    fn close(&mut self, py: Python<'_>) {
+        py.detach(|| self.0.close());
     }
 }
 
@@ -83,6 +116,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add("SimulationError", module.py().get_type::<SimulationError>())?;
     module.add_class::<Configuration>()?;
+    module.add_class::<Simulation>()?;
     module.add_function(wrap_pyfunction!(build, module)?)?;
     module.add_function(wrap_pyfunction!(p6_boot, module)?)?;
     module.add_function(wrap_pyfunction!(configuration_defaults, module)?)?;

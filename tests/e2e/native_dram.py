@@ -6,8 +6,10 @@ from gem5rs import (
     DramControllerConfig,
     Interconnect,
     NativeDram,
+    Paused,
     Read,
     RunLimit,
+    SimulationError,
     StopReason,
     Tick,
     Traffic,
@@ -54,6 +56,18 @@ def cold_read() -> None:
     assert transaction.addr == Address(0)
     assert transaction.accepted_at == Tick(0)
     assert transaction.data == b"\0"
+    with board.build().start() as simulation:
+        pause = simulation.advance(events=100, until=Tick(65_811))
+        assert isinstance(pause, Paused) and pause.tick == Tick(65_811)
+        assert simulation.advance(events=100, until=Tick(65_812)) == result
+    try:
+        simulation.advance(events=1)
+    except SimulationError:
+        pass
+    else:
+        raise AssertionError("closed simulation resumed")
+    with board.build().start() as cancelled:
+        assert isinstance(cancelled.advance(events=1), Paused)
 
 
 def high_address_router() -> None:

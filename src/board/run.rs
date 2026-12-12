@@ -184,6 +184,24 @@ pub(super) fn run(
     drain_events: u64,
     execution: Option<super::p6::Execution<'_>>,
 ) -> Result<String, RunError> {
+    execute(
+        plan,
+        memory::RunLimits { events, ticks },
+        trace,
+        drain_events,
+        execution,
+        |_, _| Ok(None),
+    )
+}
+
+pub(super) fn execute(
+    plan: &Plan,
+    limits: memory::RunLimits,
+    trace: bool,
+    drain_events: u64,
+    execution: Option<super::p6::Execution<'_>>,
+    pause: impl FnMut(u64, crate::clock::Tick) -> Result<Option<memory::RunLimits>, String>,
+) -> Result<String, RunError> {
     let (boot, serial) = execution.map_or((None, None), |run| (Some(run.boot), run.serial));
     let driver = start_reference(plan)?;
     let boot_stats =
@@ -395,7 +413,7 @@ pub(super) fn run(
         timer.borrow_mut().reset_wall_clock();
     }
     let result = machine
-        .run(memory::RunLimits { events, ticks })
+        .run_with_pauses(limits, pause)
         .map_err(Into::into)
         .context(EngineSnafu {
             location: "event queue",

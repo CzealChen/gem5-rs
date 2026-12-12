@@ -9,6 +9,8 @@ from . import _defaults
 
 Address = NewType("Address", int)
 Tick = NewType("Tick", int)
+MAX_TICK = Tick((1 << 64) - 1)
+DEFAULT_DRAIN_EVENTS = 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,9 +361,9 @@ class InterconnectHandle:
 @dataclass(frozen=True, slots=True)
 class RunLimit:
     events: int
-    ticks: Tick = Tick((1 << 64) - 1)
+    ticks: Tick = MAX_TICK
     trace: bool = True
-    drain_events: int = 1_000_000
+    drain_events: int = DEFAULT_DRAIN_EVENTS
 
 
 class StopReason(StrEnum):

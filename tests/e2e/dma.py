@@ -24,6 +24,7 @@ from gem5rs import (
     Machine,
     MemoryMover,
     NativeDram,
+    Paused,
     RamulatorRam,
     RunLimit,
     RunResult,
@@ -353,6 +354,17 @@ def main(output: Path) -> None:
                         == target.rejected
                     )
                     assert stats.read_bursts and stats.writes
+                with machine.start() as simulation:
+                    paused = simulation.advance(events=1, until=Tick(0))
+                    assert isinstance(paused, Paused)
+                    halfway = Tick(result.final_tick // 2)
+                    assert isinstance(
+                        simulation.advance(events=limit.events, until=halfway), Paused
+                    )
+                    assert (
+                        simulation.advance(events=limit.events, until=limit.ticks)
+                        == result
+                    )
                 functional[label] = case
                 require_shutdown(result)
                 requests = [tx for tx in result.transactions if tx.source == "dma"]
