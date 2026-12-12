@@ -5,3 +5,6 @@ linux *args:
 
 benchmark *args:
     bash tools/run-benchmark.sh "$@"
+
+pgo:
+    bash tools/build-pgo.sh

@@ -2,6 +2,16 @@
 
 PGO 是可选的宿主编译策略，不改变模拟模型或默认 Cargo 配置。当前 Python wheel 的已测产物、运行入口与适用边界见[PGO 实验](research/pgo-evaluation.md)；上游 gem5 的构建接口见[gem5 PGO](research/gem5-pgo.md)。
 
+## Python wheel
+
+运行 `devenv shell -- just pgo`。若 sysroot 缺少匹配工具，在仓库根目录用 `LLVM_PROFDATA="$PWD/tools/llvm/bin/llvm-profdata" devenv shell -- just pgo` 指向实际安装位置。工具来源见[匹配工具链](#匹配工具链)。
+
+[构建与训练](../tools/build-pgo.sh)复用[隔离安装](../tools/install-wheel.sh)。输出目录包括采集包、训练数据和优化包。使用末行打印的相对目录作为 `package`，在同一源码下测量未参与训练的完整输入。
+
+```sh
+devenv shell -- env GEM5RS_REPO_ROOT="$PWD" python -Es "$package/benchmark.py" --input train --memory native_dram --warmups 0 --repeats 1 --output "$package/train.json"
+```
+
 ## 更高层的入口
 
 [cargo-pgo 0.3.0](https://docs.rs/crate/cargo-pgo/0.3.0)封装 Cargo 的采集和优化阶段，可代替手动设置 RUSTFLAGS、合并 profile；底层仍需要匹配版本的 llvm-profdata。对于独立可执行文件，其接口为 `cargo pgo run -- --bin linux-boot -- <配置文件>`，随后执行 `cargo pgo optimize -- --bin linux-boot`。该工具尚未在本项目安装或验收。
