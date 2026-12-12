@@ -106,7 +106,8 @@ impl System<'_> {
 
     pub(super) fn start_cache(&mut self, tx: usize, receiver: SourceId) -> Result<(), String> {
         let now = self.queue.now().0;
-        let record = self.transactions.get_mut(&tx).unwrap();
+        let tracked = self.transactions.get_mut(&tx).unwrap();
+        let record = &mut tracked.record;
         let cache = self.caches.get_mut(&receiver).unwrap();
         if self.trace {
             record.attempts.push(now);
@@ -120,7 +121,7 @@ impl System<'_> {
             self.stats.rejected += 1;
             return Ok(());
         }
-        self.cache_receivers.insert(tx, receiver);
+        tracked.cache_receiver = Some(receiver);
         cache.busy_since.get_or_insert(now);
         cache.active += 1;
         cache.lookup_order.push_back(tx);
@@ -139,8 +140,10 @@ impl System<'_> {
     }
 
     fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
-        let req = &self.transactions[&tx].request;
-        let cache = self.caches.get_mut(&self.cache_receivers[&tx]).unwrap();
+        let tracked = &self.transactions[&tx];
+        let req = &tracked.record.request;
+        let port = tracked.cache_receiver.expect("cache lookup");
+        let cache = self.caches.get_mut(&port).unwrap();
         let cfg = &cache.config;
         let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&req.address.0);
         let coverage = cfg.start..cfg.start + cfg.size_bytes;
@@ -154,7 +157,7 @@ impl System<'_> {
             .iter()
             .take_while(|&&older| older != tx)
             .any(|older| {
-                let previous = self.transactions[older].request.address;
+                let previous = self.transactions[older].record.request.address;
                 !coverage.contains(&previous.0)
                     || !cached
                     || previous.0 / cfg.line_bytes as u64 == req.address.0 / cfg.line_bytes as u64
@@ -179,8 +182,7 @@ impl System<'_> {
         if progress {
             cache.lookup_order.retain(|pending| *pending != tx);
         }
-        let port = self.cache_receivers[&tx];
-        self.cache_action(tx, action, delay, None)?;
+        self.cache_action(port, tx, action, delay, None)?;
         if progress {
             self.retry_cache(port)
         } else {
@@ -190,32 +192,28 @@ impl System<'_> {
 
     fn cache_action(
         &mut self,
+        port: SourceId,
         tx: usize,
         action: cache::Action,
         delay: u64,
         exit: Option<u64>,
     ) -> Result<(), String> {
-        let port = self.cache_receivers[&tx];
         match action {
             cache::Action::Access => {
                 let now = self.queue.now().0;
-                let at = self.caches.get_mut(&port).unwrap().data_ready(now)?;
+                let cache = self.caches.get_mut(&port).unwrap();
+                let at = cache.data_ready(now)?;
                 if at == now {
-                    let action = self
-                        .caches
-                        .get_mut(&port)
-                        .unwrap()
-                        .model
-                        .complete_access(tx);
-                    return self.cache_action(tx, action, 0, exit);
+                    let action = cache.model.complete_access(tx);
+                    return self.cache_action(port, tx, action, 0, exit);
                 }
                 self.queue
                     .schedule(Tick(at), COMPLETE, CacheEvent::Access(tx).into())
             }
             cache::Action::Merged(leader) => {
-                let primary = &self.transactions[&leader].request;
+                let primary = &self.transactions[&leader].record.request;
                 let key = (primary.source, primary.id);
-                self.transactions.get_mut(&tx).unwrap().merged_into = Some(key);
+                self.transactions.get_mut(&tx).unwrap().record.merged_into = Some(key);
                 Ok(())
             }
             cache::Action::Blocked => {
@@ -229,8 +227,9 @@ impl System<'_> {
                     .ok_or("transaction sequence exhausted")?;
                 let cache = self.caches.get_mut(&port).unwrap();
                 cache.transfers.insert(child, tx);
+                let parent = &self.transactions[&tx].record.request;
                 let initiator = if cache.model.bypass == Some(tx) {
-                    self.transactions[&tx].request.initiator
+                    parent.initiator
                 } else {
                     None
                 };
@@ -245,33 +244,23 @@ impl System<'_> {
                     .ok_or("cache issue tick overflow")?;
                 self.transactions.insert(
                     child,
-                    Transaction {
-                        merged_into: None,
-                        parent_id: Some(self.transactions[&tx].request.id),
-                        parent_source: Some(self.transactions[&tx].request.source),
-                        request: Request {
+                    TrackedTransaction::new(
+                        Request {
                             source: port,
                             initiator,
                             id: child as u64,
                             address: crate::address::PhysicalAddress(address),
                             operation,
                         },
-                        arrived_at: now,
-                        accepted_at: None,
-                        completed_at: None,
-                        withdrawn_at: None,
-                        delivered_at: None,
-                        delivery_order: None,
-                        result: None,
-                        attempts: vec![],
-                        retries: vec![],
-                    },
+                        now,
+                        Some(parent),
+                    ),
                 );
                 self.queue
                     .schedule(Tick(issue_at), SOURCE, CacheEvent::Issue(child).into())
             }
             cache::Action::Respond(result) => {
-                self.transactions.get_mut(&tx).unwrap().result = Some(result);
+                self.transactions.get_mut(&tx).unwrap().record.result = Some(result);
                 let latency = self.caches[&port]
                     .config
                     .response_latency
@@ -288,7 +277,7 @@ impl System<'_> {
 
     fn cache_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
         let now = self.queue.now().0;
-        let record = self.transactions.get_mut(&tx).unwrap();
+        let record = &mut self.transactions.get_mut(&tx).unwrap().record;
         record.completed_at = Some(now);
         if self.paths.contains_key(&tx) {
             self.return_response(tx, exit)
@@ -309,7 +298,12 @@ impl System<'_> {
             cache.model.stats.retries += 1;
             self.stats.retries += 1;
             if self.trace {
-                self.transactions.get_mut(&next).unwrap().retries.push(now);
+                self.transactions
+                    .get_mut(&next)
+                    .unwrap()
+                    .record
+                    .retries
+                    .push(now);
             }
             self.start_cache(next, port)?;
         }
@@ -323,11 +317,11 @@ impl System<'_> {
         exit: Option<u64>,
     ) -> Result<(), String> {
         let child_id = child;
-        let mut child = self.transactions.remove(&child_id).unwrap();
+        let mut child = self.transactions.remove(&child_id).unwrap().record;
         let port = child.request.source;
         let cache = self.caches.get_mut(&port).unwrap();
         cache.transfers.remove(&child_id);
-        let demand = &self.transactions[&parent].request;
+        let demand = &self.transactions[&parent].record.request;
         let result = child.result.take().unwrap();
         if self.trace {
             child.result = Some(result.clone());
@@ -352,20 +346,20 @@ impl System<'_> {
             }
         };
         for (tx, action) in action {
-            self.cache_action(tx, action, 0, exit)?;
+            self.cache_action(port, tx, action, 0, exit)?;
         }
         self.retry_cache(port)
     }
 
     fn cache_access(&mut self, tx: usize) -> Result<(), String> {
-        let port = self.cache_receivers[&tx];
+        let port = self.transactions[&tx].cache_receiver.expect("cache access");
         let action = self
             .caches
             .get_mut(&port)
             .unwrap()
             .model
             .complete_access(tx);
-        self.cache_action(tx, action, 0, None)?;
+        self.cache_action(port, tx, action, 0, None)?;
         self.retry_cache(port)
     }
 
@@ -374,7 +368,7 @@ impl System<'_> {
         for tx in stalled {
             let cache = self.caches.get_mut(&port).unwrap();
             let now = self.queue.now().0;
-            let address = self.transactions[&tx].request.address;
+            let address = self.transactions[&tx].record.request.address;
             let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
                 .contains(&address.0)
             {
@@ -407,7 +401,7 @@ impl System<'_> {
             .ok_or_else(|| format!("{} received an unexpected response for {tx}", cache.name))?;
         let install = cache.model.waiting_for_fill(parent)
             && matches!(
-                self.transactions[&tx].result,
+                self.transactions[&tx].record.result,
                 Some(ResponseResult::ReadData(_))
             );
         let ready = if install {
@@ -418,8 +412,9 @@ impl System<'_> {
         } else {
             self.queue.now().0
         };
-        self.transactions.get_mut(&tx).unwrap().delivered_at = Some(self.queue.now().0);
-        if let Some(receiver) = self.cache_receivers.remove(&tx) {
+        let tracked = self.transactions.get_mut(&tx).unwrap();
+        tracked.record.delivered_at = Some(self.queue.now().0);
+        if let Some(receiver) = tracked.cache_receiver.take() {
             self.release_cache(receiver)?;
         }
         if ready > self.queue.now().0 {

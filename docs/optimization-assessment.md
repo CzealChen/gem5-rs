@@ -1,5 +1,7 @@
 # 宿主性能优化总结
 
+详细内存、事件循环、PGO 复测和流水线选型见[详细内存性能评估](research/dram-host.md)。
+
 范围为 `680ccbb` 后的快速哈希表、短读响应存储，以及后续保留的编译配置、队列和内部事件优化。实验数据与校验分别索引至[本机研究](research/local-host-performance.md)、[编译配置](research/roofline-guided-optimization.md)、[队列账本](research/event-cost-ledger.md)和[内部事件](research/owned-events.md)，不合并不同基线的收益百分比。
 
 ## 结果与测量口径

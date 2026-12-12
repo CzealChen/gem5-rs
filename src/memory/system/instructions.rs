@@ -64,18 +64,13 @@ impl InstructionEvent {
 
 impl System<'_> {
     pub(super) fn advance_instruction_sync(&mut self) -> Result<(), String> {
-        if self
-            .instruction_sync
-            .as_ref()
-            .is_none_or(|sync| sync.scheduled)
-            || self.stopping.is_some()
-            || !self.live.values().all(BTreeMap::is_empty)
-        {
+        if self.stopping.is_some() || !self.live.values().all(BTreeMap::is_empty) {
             return Ok(());
         }
-        let Some(sync) = self.instruction_sync.as_mut().filter(|s| !s.scheduled) else {
-            return Ok(());
-        };
+        let sync = self
+            .instruction_sync
+            .as_mut()
+            .expect("pending instruction synchronization");
         let now = self.queue.now().0;
         if let Some(port) = sync.current {
             let cache = self.caches.get_mut(&port).unwrap();
@@ -131,7 +126,10 @@ impl System<'_> {
     }
 
     pub(super) fn finish_instruction_write(&mut self, tx: usize) -> Result<(), String> {
-        let mut record = self
+        let TrackedTransaction {
+            mut record,
+            cache_receiver,
+        } = self
             .transactions
             .remove(&tx)
             .expect("instruction writeback");
@@ -165,7 +163,7 @@ impl System<'_> {
         if self.trace {
             self.completed_transfers.push(record);
         }
-        if let Some(receiver) = self.cache_receivers.remove(&tx) {
+        if let Some(receiver) = cache_receiver {
             self.release_cache(receiver)?;
         }
         Ok(())

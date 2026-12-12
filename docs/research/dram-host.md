@@ -1,0 +1,66 @@
+# 详细内存下的宿主性能与流水线选型
+
+[测量数据](../observations/host_2026-12-13.json.gz) · [基准入口](../workflows.md) · [PGO 环境与构建](../pgo.md) · [内存时序对照](dram-comparison.md)
+
+## 普通 Release 的事件分发与事务跟踪
+
+[对照数据](../observations/release-dispatch.json.gz) 中的 `final` 比较 `534cb09` 和 `9b1e129`。Apple M4，devenv 普通 Release，五级核，冻结的 MicroBench test。每轮按 NativeDram、FixedRam、Ramulator 顺序运行[基准](../../tools/benchmark.py)，版本顺序 ABBA，每个进程预热一次、正式计时四次。下表为各版本八次宿主耗时中位数。各后端分别核对 ELF、时钟、配置、控制台、事件、ROI 与分层统计，结果一致，自检与排空通过。
+
+| 后端 | 原版 | 优化后 | 耗时降幅 |
+|---|---:|---:|---:|
+| NativeDram | 510.3 ms | 478.1 ms | 6.3% |
+| FixedRam | 494.6 ms | 470.7 ms | 4.8% |
+| Ramulator | 629.6 ms | 611.4 ms | 2.9% |
+
+其余组仅测 NativeDram。`r8b` 对比原版与 `3c05ef2`，`check10` 对比 `3c05ef2` 与最终版。`r9`、`r10`、`r10retry` 分别以 `3c05ef2` 为对照，测试事件携带缓存端口、事务保存端口的初版及其复测。`r10` 第三个进程中位耗时超过一秒，保留全部样本。各组独立计时，宿主负载有波动，短测不代表 train 的持续吞吐。
+
+## PGO 下的事件分发与事务跟踪
+
+[配对数据](../observations/pgo-dispatch.json.gz)中的 A 为 `534cb09`，B 为 `9b1e129`。两个提交在 Apple M4 上分别按[同一流程](../pgo.md)训练。三种后端的 test 和 DMA 参与训练，NativeDram 的 train 为同一程序的留出输入。两版独立训练后的比较衡量代码变更在 PGO 下的净收益。
+
+按 ABBA 串行运行，每个版本先后测 NativeDram、FixedRam、Ramulator 的 test，每进程预热一次、计时六次。随后单独按 ABBA 跑 NativeDram 的 train，每进程一次，无预热。表中为各版本全部样本的中位数。
+
+| 输入与后端 | A 宿主耗时 | B 宿主耗时 | 耗时降幅 | 进程 CPU 时间降幅 |
+|---|---:|---:|---:|---:|
+| train · NativeDram | 98.22 s | 94.92 s | 3.4% | 3.0% |
+| test · NativeDram | 377.1 ms | 363.7 ms | 3.5% | 3.1% |
+| test · FixedRam | 370.1 ms | 365.5 ms | 1.2% | 0.2% |
+| test · Ramulator | 479.4 ms | 466.8 ms | 2.6% | 2.9% |
+
+train 正反两对的宿主耗时分别下降 5.1% 和 1.5%。每版只有两个长测样本，幅度仍有不确定性。FixedRam 短测两对方向不同。各组的配置、ELF、控制台、tick、事件、ROI 与分层统计均与对应参考结果相同。四个采集和优化包的 DMA 仿真结果一致。
+
+## 宿主耗时
+
+Apple M4，Rust 1.100.0，LLVM 23.1.5。NativeDram 的冻结 MicroBench test，计时覆盖 `machine.run` 和结果解码。按 A、B、C、C、B、A 顺序，每个进程预热一次、正式运行四次。各版配置、输出、模拟 tick、事件和分层统计相同，客户机自检与排空通过。测量记录见归档 `end`，各版代码身份见 `commits`。
+
+| 构建 | 版本 | 八次宿主耗时中位数 |
+|---|---|---:|
+| A 普通 release | `0862af4` | 633.9 ms |
+| B 普通 release | `53bf504` | 543.4 ms |
+| C devenv PGO | `1ca689a` | 337.6 ms |
+
+B 比 A 缩短 14.3%，C 比 A 缩短 46.7%。test 参与 PGO 训练。独立输入 train 在 devenv PGO 下耗时 109.00 秒，配置和完整模拟结果与搜索基线一致，见 `managed_train`。长测每种构建仅一个样本，宿主耗时波动大，不用于估算稳定加速比。各轮的训练数据摘要、扩展摘要和 DMA 结果见 `pgo`。其中 `managed` 使用 devenv 的 pgo profile，`p1` 和 `final` 使用普通 devenv 加匹配的 Rust 官方 LLVM 工具。复测使用 [pgo profile](../pgo.md)。
+
+## 热点和边界
+
+- `sampling` 为两种详细后端各 4 秒、1 ms 间隔的主线程栈顶采样。事件循环和五级核推进在两组中均居前。采样与正式计时分开，内联影响符号归属。
+- `pressure.p2` 对照 `0862af4` 与 `2285d50` 的[调度选择](../../src/memory/dram/scheduler.rs)。单个 Traffic 直连 16 MiB RAM，tick 0 提交 128 个 64 B 请求，起始地址为零。顺序读、128 KiB 步长读和每三次请求首个为写的顺序混合流量，ABBA 四个进程各 13 次，合并中位数分别下降 10.4%、8.4%、7.9%。事件、结束 tick、重试次数逐组相同。
+- `pressure.p34` 覆盖相同流量下的 [Rust 接入层](../../src/memory/ramulator.rs)与[仲裁](../../src/memory/system/targets.rs)。对照 `2285d50` 和 `b2696f4`。数据漂移明显，不据此声称稳定提速。跨行读仍有 250,896 次重试。上游库和补丁未变，拒收后同址写仍可能被合并，不能把一次拒收当作全部请求都不能前进的依据。
+- `short` 为 `b2696f4` 和 `53bf504` 的事件循环 ABBA 对照。NativeDram 和 Ramulator 在同一短输入下的中位耗时分别下降 27.9% 和 22.6%。与上表的基线、执行时段不同，百分比不能相加。
+- [双核、DMA 与积压请求](../../tests/native_dram_system.rs)在 System 层核对交付、竞争、排空和分段恢复。[单核裸机 DMA](../../tests/e2e/dma.py)和[队列顺序](../../tests/queue_ordering.rs)分别验证真实设备装配及队列排序。未测多核 Linux 或缓存一致性。
+
+## NativeDram 下的流水线参数
+
+固定同一 PGO 扩展和 train ELF。归档 `search` 的键 `dN-sM` 对应[基准](../../tools/benchmark.py)参数 `--memory native_dram --input train --fetch-depth N --store-capacity M --warmups 0 --repeats 1`。独立进程并行搜索，只比较十个计量区间的模拟 tick。七组的逐项提交量相同，总计 316,163,296 条。其余参数取[均衡配置](../p5_balanced_results.md)。
+
+| 取指深度 | 写缓冲容量 | 模拟 ms |
+|---:|---:|---:|
+| 2 | 32 | 335.802684 |
+| 1 | 32 | 335.793082 |
+| 4 | 32 | 335.798773 |
+| 2 | 4 | 336.407834 |
+| 2 | 16 | 335.975661 |
+| 4 | 16 | 335.981003 |
+| 2 | 64 | 335.775855 |
+
+在所测组合中，容量翻倍到 64 的总时间收益仅 0.008%。保留默认 2/32。容量 4 的总时间只增加 0.18%，但 15pz 增加 3.55%。本次聚焦取指和写缓冲，未重新搜索预测器或缓存参数。归档 `replay` 在优化后的实现上重放默认与最低 tick 组合，两组均与搜索时对应的完整结果一致。

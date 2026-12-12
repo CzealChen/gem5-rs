@@ -39,10 +39,11 @@ impl System<'_> {
                 self.schedule_arbitration(base)
             }
             Err(fault) => {
-                if self.trace && self.transactions[&tx].accepted_at.is_none() {
+                if self.trace && self.transactions[&tx].record.accepted_at.is_none() {
                     self.transactions
                         .get_mut(&tx)
                         .expect("live transaction")
+                        .record
                         .attempts
                         .push(self.queue.now().0);
                 }
@@ -96,7 +97,11 @@ impl System<'_> {
         let mut ready = BTreeMap::<usize, VecDeque<usize>>::new();
         let mut blocked = Vec::new();
         for tx in pending {
-            let record = self.transactions.get_mut(&tx).expect("live transaction");
+            let record = &mut self
+                .transactions
+                .get_mut(&tx)
+                .expect("live transaction")
+                .record;
             let retry = self.ram_waiters.contains(&tx);
             if !retry || retry_waiters {
                 self.routes.get_mut(&base).unwrap().stats.retries += u64::from(retry);
@@ -138,7 +143,7 @@ impl System<'_> {
             if txs.is_empty() {
                 ready.remove(&rank);
             }
-            let request = &self.transactions[&tx].request;
+            let request = &self.transactions[&tx].record.request;
             let offset = (request.address.0 - base) as usize;
             let id = TargetRequestId(tx as u64);
             let mut ctx = TargetContext::new(Tick(at));
@@ -158,10 +163,11 @@ impl System<'_> {
             match outcome {
                 TargetSend::Accepted => {
                     self.ram_waiters.remove(&tx);
-                    if self.trace && self.transactions[&tx].accepted_at.is_some() {
+                    if self.trace && self.transactions[&tx].record.accepted_at.is_some() {
                         self.transactions
                             .get_mut(&tx)
                             .expect("live transaction")
+                            .record
                             .attempts
                             .pop();
                     }
@@ -217,12 +223,15 @@ impl System<'_> {
         self.record_acceptance(tx, at);
         if self
             .network
-            .enters_direct_router(self.transactions[&tx].request.source)
+            .enters_direct_router(self.transactions[&tx].record.request.source)
         {
             self.direct_stats.accepted += 1;
             self.direct_stats.forwarded += 1;
-            self.direct_stats.request_bytes +=
-                self.transactions[&tx].request.operation.payload_bytes();
+            self.direct_stats.request_bytes += self.transactions[&tx]
+                .record
+                .request
+                .operation
+                .payload_bytes();
         }
         if self
             .in_target
@@ -334,7 +343,7 @@ impl System<'_> {
             ));
         }
         let at = self.queue.now().0;
-        let arrived_at = self.transactions[&entry.tx].arrived_at;
+        let arrived_at = self.transactions[&entry.tx].record.arrived_at;
         let route = self.routes.get_mut(&base).unwrap();
         route.stats.completed += 1;
         route.stats.service_ticks = route

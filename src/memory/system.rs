@@ -29,6 +29,34 @@ struct Mounted<'a> {
     scheduled_wakes: BTreeSet<Tick>,
 }
 
+struct TrackedTransaction {
+    record: Transaction,
+    cache_receiver: Option<SourceId>,
+}
+
+impl TrackedTransaction {
+    fn new(request: Request, at: u64, parent: Option<&Request>) -> Self {
+        Self {
+            record: Transaction {
+                parent_id: parent.map(|p| p.id),
+                parent_source: parent.map(|p| p.source),
+                merged_into: None,
+                request,
+                arrived_at: at,
+                attempts: Vec::new(),
+                retries: Vec::new(),
+                accepted_at: None,
+                completed_at: None,
+                withdrawn_at: None,
+                delivered_at: None,
+                delivery_order: None,
+                result: None,
+            },
+            cache_receiver: None,
+        }
+    }
+}
+
 struct TargetInFlight {
     base: u64,
     tx: usize,
@@ -157,6 +185,7 @@ enum Event {
         exit: Option<u64>,
     },
     Respond {
+        owner: SourceId,
         tx: usize,
         exit: Option<u64>,
     },
@@ -188,9 +217,8 @@ pub struct System<'a> {
     interrupt_waiters: BTreeSet<SourceId>,
     routes: BTreeMap<u64, Mounted<'a>>,
     in_target: HashMap<TargetRequestId, TargetInFlight>,
-    transactions: HashMap<usize, Transaction>,
+    transactions: HashMap<usize, TrackedTransaction>,
     caches: BTreeMap<SourceId, PortCache>,
-    cache_receivers: BTreeMap<usize, SourceId>,
     completed_transfers: Vec<Transaction>,
     drain_budget: u64,
     region_start: Option<Layers>,
@@ -246,7 +274,6 @@ impl<'a> System<'a> {
             in_target: HashMap::default(),
             transactions: HashMap::default(),
             caches: BTreeMap::new(),
-            cache_receivers: BTreeMap::new(),
             completed_transfers: Vec::new(),
             drain_budget: 1_000_000,
             region_start: None,
@@ -317,7 +344,11 @@ impl<'a> System<'a> {
         let at = self.queue.now().0;
         let grants =
             self.arbiters[hop].arbitrate(self.awakened.remove(&hop), |tx, retry, accepted| {
-                let record = self.transactions.get_mut(&tx).expect("live transaction");
+                let record = &mut self
+                    .transactions
+                    .get_mut(&tx)
+                    .expect("live transaction")
+                    .record;
                 self.stats.retries += u64::from(retry);
                 if retry && self.trace {
                     record.retries.push(at);
@@ -329,7 +360,7 @@ impl<'a> System<'a> {
             });
         for (tx, rank) in grants {
             self.record_acceptance(tx, at);
-            let record = &self.transactions[&tx];
+            let record = &self.transactions[&tx].record;
             let stats = &mut self.arbiters[hop].stats;
             stats.accepted += 1;
             stats.request_bytes += record.request.operation.payload_bytes();
@@ -367,7 +398,7 @@ impl<'a> System<'a> {
     }
 
     fn forward(&mut self, hop: usize, tx: usize) -> Result<(), String> {
-        let req = &self.transactions[&tx].request;
+        let req = &self.transactions[&tx].record.request;
         let next =
             super::access::AccessSpan::new(req.address, req.operation.size()).and_then(|span| {
                 let link = self.network.hops[hop]
@@ -408,7 +439,7 @@ impl<'a> System<'a> {
             let stage = &self.network.hops[hop];
             let mut start = self.queue.now().0;
             if let Some(rate) = stage.bandwidth {
-                let bytes = match &self.transactions[&tx].result {
+                let bytes = match &self.transactions[&tx].record.result {
                     Some(ResponseResult::ReadData(data)) => data.len() as u64,
                     _ => 0,
                 };
@@ -755,7 +786,13 @@ impl<'a> System<'a> {
         let mut drain = DrainState::Running;
         let mut measured_layers = None;
         let stop = 'running: loop {
-            self.advance_instruction_sync()?;
+            if self
+                .instruction_sync
+                .as_ref()
+                .is_some_and(|sync| !sync.scheduled)
+            {
+                self.advance_instruction_sync()?;
+            }
             if self.stopping.is_some() && measurement_end.is_none() {
                 measurement_end = Some(tick);
                 drain_start = events;
@@ -770,7 +807,7 @@ impl<'a> System<'a> {
                         requests.iter().map(move |(id, tx)| ((*port, *id), tx))
                     })
                     .filter(|((port, id), tx)| {
-                        self.transactions[tx].accepted_at.is_none()
+                        self.transactions[tx].record.accepted_at.is_none()
                             && !self.buffered_request(*port, *id)
                     })
                     .map(|(key, _)| key)
@@ -948,7 +985,9 @@ impl<'a> System<'a> {
                         .round_trip_ticks
                         .checked_add(at - entered)
                         .ok_or("interconnect round trip counter overflow")?;
-                    if let Some(ResponseResult::ReadData(data)) = &self.transactions[&tx].result {
+                    if let Some(ResponseResult::ReadData(data)) =
+                        &self.transactions[&tx].record.result
+                    {
                         stats.response_bytes += data.len() as u64;
                     }
                     self.release_hop(hop)?;
@@ -969,7 +1008,7 @@ impl<'a> System<'a> {
                 } => self.complete_target(base, id, completion)?,
                 Event::FaultComplete { tx, fault } => self.complete_fault(tx, fault)?,
                 Event::RouterResponse { tx, exit } => self.direct_response(at, tx, exit)?,
-                Event::Respond { tx, exit } => self.respond(tx, exit)?,
+                Event::Respond { owner, tx, exit } => self.respond(owner, tx, exit)?,
                 Event::Private(_) | Event::Wake(_) if self.stopping.is_some() => {}
                 Event::Private(id) => {
                     if let Some(delay) = self.private[id].on_wake(Tick(at))? {
@@ -1052,7 +1091,11 @@ impl<'a> System<'a> {
             + extra_target_pending
             + extra_source_pending
             + usize::from(self.instruction_sync.is_some());
-        let mut transactions: Vec<_> = self.transactions.into_iter().collect();
+        let mut transactions: Vec<_> = self
+            .transactions
+            .into_iter()
+            .map(|(id, tracked)| (id, tracked.record))
+            .collect();
         transactions.sort_unstable_by_key(|(id, _)| *id);
         if let Some(boot) = &self.boot
             && !matches!(stop, StopReason::Exit(0))
@@ -1224,14 +1267,12 @@ impl<'a> System<'a> {
             if self.stopping.is_some() && !matches!(action, SourceAction::WriteFailure { .. }) {
                 continue;
             }
-            let owner = self.owners.get(&id).copied().unwrap_or(id);
-            if self.finished_inputs.contains(&owner)
-                && matches!(
-                    action,
-                    SourceAction::Send { .. } | SourceAction::SynchronizeInstructions { .. }
-                )
+            if matches!(
+                action,
+                SourceAction::Send { .. } | SourceAction::SynchronizeInstructions { .. }
+            ) && self.finished_inputs.contains(&id)
             {
-                return Err(format!("source {owner} produced input after FinishInput"));
+                return Err(format!("source {id} produced input after FinishInput"));
             }
             match action {
                 SourceAction::SynchronizeInstructions { id: request } => {
@@ -1277,7 +1318,7 @@ impl<'a> System<'a> {
                         .flat_map(|(&port, live)| {
                             live.iter().map(move |(&request, &tx)| (port, request, tx))
                         })
-                        .filter(|&(_, _, tx)| self.transactions[&tx].accepted_at.is_none())
+                        .filter(|&(_, _, tx)| self.transactions[&tx].record.accepted_at.is_none())
                         .map(|(port, request, _)| (port, request))
                         .collect();
                     for (port, request) in pending {
@@ -1294,7 +1335,7 @@ impl<'a> System<'a> {
                     self.schedule_wake(Tick(at), Event::Wake(id))?;
                 }
                 SourceAction::FinishInput => {
-                    self.finished_inputs.insert(owner);
+                    self.finished_inputs.insert(id);
                 }
                 SourceAction::WriteFailure {
                     id: request,
@@ -1388,33 +1429,17 @@ impl<'a> System<'a> {
         let tx = self.next_tx;
         live.insert(request.id, tx);
         self.next_tx = tx.checked_add(1).ok_or("transaction sequence exhausted")?;
-        self.transactions.insert(
-            tx,
-            Transaction {
-                parent_id: None,
-                parent_source: None,
-                merged_into: None,
-                request,
-                arrived_at: at,
-                attempts: Vec::new(),
-                retries: Vec::new(),
-                accepted_at: None,
-                completed_at: None,
-                withdrawn_at: None,
-                delivered_at: None,
-                delivery_order: None,
-                result: None,
-            },
-        );
+        self.transactions
+            .insert(tx, TrackedTransaction::new(request, at, None));
         Ok(tx)
     }
 
     fn arrive(&mut self, tx: usize) -> Result<(), String> {
         self.pending_arrivals.remove(&tx);
-        let Some(record) = self.transactions.get(&tx) else {
+        let Some(tracked) = self.transactions.get(&tx) else {
             return Ok(());
         };
-        if record.withdrawn_at.is_some() {
+        if tracked.record.withdrawn_at.is_some() {
             return Ok(());
         }
         self.issue(tx)
@@ -1426,7 +1451,7 @@ impl<'a> System<'a> {
             .get(&port)
             .and_then(|requests| requests.get(&id))
             .ok_or("withdrawal requires a live request")?;
-        let record = self.transactions.get_mut(&tx).unwrap();
+        let record = &mut self.transactions.get_mut(&tx).unwrap().record;
         if record.accepted_at.is_some() {
             return Err("cannot withdraw an accepted request".into());
         }
@@ -1456,11 +1481,11 @@ impl<'a> System<'a> {
     }
 
     fn issue(&mut self, tx: usize) -> Result<(), String> {
-        let port = self.transactions[&tx].request.source;
+        let port = self.transactions[&tx].record.request.source;
         if let Some(&receiver) = self.network.entries.get(&port) {
             self.dispatch(receiver, tx)
         } else {
-            let base = self.target_base(&self.transactions[&tx].request);
+            let base = self.target_base(&self.transactions[&tx].record.request);
             self.enqueue_target(tx, base)
         }
     }
@@ -1475,7 +1500,7 @@ impl<'a> System<'a> {
                 Event::Receive { receiver, tx },
             );
         }
-        let request = &self.transactions[&tx].request;
+        let request = &self.transactions[&tx].record.request;
         match receiver {
             Receiver::Router(input) => self.offer(input, tx),
             Receiver::Cache(id) => self.start_cache(tx, id),
@@ -1500,7 +1525,7 @@ impl<'a> System<'a> {
     }
 
     fn record_acceptance(&mut self, tx: usize, at: u64) {
-        let record = self.transactions.get_mut(&tx).unwrap();
+        let record = &mut self.transactions.get_mut(&tx).unwrap().record;
         if record.accepted_at.is_none() {
             record.accepted_at = Some(at);
             if record.parent_id.is_none() {
@@ -1524,12 +1549,15 @@ impl<'a> System<'a> {
         self.record_acceptance(tx, at);
         if self
             .network
-            .enters_direct_router(self.transactions[&tx].request.source)
+            .enters_direct_router(self.transactions[&tx].record.request.source)
         {
             self.direct_stats.accepted += 1;
             self.direct_stats.forwarded += 1;
-            self.direct_stats.request_bytes +=
-                self.transactions[&tx].request.operation.payload_bytes();
+            self.direct_stats.request_bytes += self.transactions[&tx]
+                .record
+                .request
+                .operation
+                .payload_bytes();
         }
         Ok(())
     }
@@ -1545,7 +1573,11 @@ impl<'a> System<'a> {
         exit: Option<u64>,
     ) -> Result<(), String> {
         let at = self.queue.now().0;
-        let record = self.transactions.get_mut(&tx).expect("live transaction");
+        let record = &mut self
+            .transactions
+            .get_mut(&tx)
+            .expect("live transaction")
+            .record;
         record.completed_at = Some(at);
         record.result = Some(result);
         if self.paths.contains_key(&tx) {
@@ -1570,9 +1602,9 @@ impl<'a> System<'a> {
     fn direct_response(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
         if self
             .network
-            .enters_direct_router(self.transactions[&tx].request.source)
+            .enters_direct_router(self.transactions[&tx].record.request.source)
         {
-            let record = &self.transactions[&tx];
+            let record = &self.transactions[&tx].record;
             self.direct_stats.responses += 1;
             self.direct_stats.round_trip_ticks = self
                 .direct_stats
@@ -1592,7 +1624,7 @@ impl<'a> System<'a> {
                 .queue
                 .schedule_after(Tick(delay), RESPOND, Event::Deliver { tx, exit });
         }
-        let port = self.transactions[&tx].request.source;
+        let port = self.transactions[&tx].record.request.source;
         if self
             .instruction_sync
             .as_ref()
@@ -1613,11 +1645,13 @@ impl<'a> System<'a> {
             at
         };
         self.queue
-            .schedule(Tick(delivery), RESPOND, Event::Respond { tx, exit })
+            .schedule(Tick(delivery), RESPOND, Event::Respond { owner, tx, exit })
     }
 
-    fn respond(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let record = self.transactions.get_mut(&tx).unwrap();
+    fn respond(&mut self, owner: SourceId, tx: usize, exit: Option<u64>) -> Result<(), String> {
+        let tracked = self.transactions.get_mut(&tx).unwrap();
+        let receiver = tracked.cache_receiver.take();
+        let record = &mut tracked.record;
         record.delivered_at = Some(self.queue.now().0);
         record.delivery_order = Some(self.deliveries);
         self.deliveries += 1;
@@ -1631,11 +1665,6 @@ impl<'a> System<'a> {
             }
             .expect("completed transaction has a response"),
         };
-        let owner = self
-            .owners
-            .get(&response.source)
-            .copied()
-            .unwrap_or(response.source);
         self.live
             .get_mut(&response.source)
             .unwrap()
@@ -1661,7 +1690,7 @@ impl<'a> System<'a> {
         } else {
             self.notify(owner, SourceEvent::Response(response))?;
         }
-        if let Some(receiver) = self.cache_receivers.remove(&tx) {
+        if let Some(receiver) = receiver {
             self.release_cache(receiver)?;
         }
         Ok(())

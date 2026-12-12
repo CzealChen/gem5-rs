@@ -1,6 +1,6 @@
 # PGO 备选构建
 
-PGO 是可选的宿主编译策略，不改变模拟模型或默认 Cargo 配置。当前 Python wheel 的已测产物、运行入口与适用边界见[PGO 实验](research/pgo-evaluation.md)；上游 gem5 的构建接口见[gem5 PGO](research/gem5-pgo.md)。
+PGO 是可选的宿主编译策略，不改变模拟模型或默认 Cargo 配置。详细内存实测见[性能评估](research/dram-host.md)，早期基线见[PGO 实验](research/pgo-evaluation.md)；上游 gem5 的构建接口见[gem5 PGO](research/gem5-pgo.md)。
 
 ## Python wheel
 
