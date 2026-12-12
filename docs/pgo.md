@@ -17,7 +17,7 @@ rustc 使用 LLVM 的执行频率记录，通过 `RUSTFLAGS` 将 `-Cprofile-gene
 ```sh
 pgo_work="$PWD/target/pgo-cli"
 rust_host="$(rustc -vV | sed -n 's/^host: //p')"
-profdata=/absolute/path/to/matching/llvm-profdata
+profdata=./tools/llvm/bin/llvm-profdata
 mkdir -p "$pgo_work/raw"
 
 CARGO_TARGET_DIR="$pgo_work/generate" \
@@ -25,7 +25,7 @@ RUSTFLAGS="-Cprofile-generate=$pgo_work/raw" \
 cargo build --release --locked --target "$rust_host" --bin linux-boot
 
 LLVM_PROFILE_FILE="$pgo_work/raw/training-%m-%p.profraw" \
-"$pgo_work/generate/$rust_host/release/linux-boot" /absolute/path/to/config.json
+"$pgo_work/generate/$rust_host/release/linux-boot" ./target/pgo-cli/config.json
 
 "$profdata" merge "$pgo_work"/raw/training-*.profraw \
   -o "$pgo_work/training.profdata"

@@ -1,6 +1,12 @@
 # gem5-rs
 
-用 Python 装配 Rust 的 RISC-V 仿真模型。日常运行只有两个入口，使用同一套[均衡性能配置](configs/performance.json)。
+用 Rust 重写 gem5 的核心仿真能力，以 Python 装配和运行模型。当前平台以单 hart RISC-V 为主，支持裸机程序、OpenSBI 与 Linux。项目范围和对照边界见[项目目标](docs/PLAN.md#项目目标)。
+
+[文档索引](docs/README.md) · [开发规范](AGENTS.md) · [后续路线](docs/next_plan.md)
+
+## 快速开始
+
+在仓库根目录通过 [devenv](devenv.nix) 运行。两个入口共用[均衡性能配置](configs/performance.json)。
 
 ```sh
 devenv --profile linux shell -- just linux
@@ -15,10 +21,4 @@ devenv shell -- just benchmark
 devenv shell -- just benchmark --input test --warmups 0 --repeats 1
 ```
 
-- [运行、输出与开发验证索引](docs/workflows.md)
-- [Ramulator、DMA 与双后端冷启动验收](docs/p7_plan.md#交付记录)
-- [共享配置与 Linux 内存层次](docs/linux-memory.md)
-- [Linux 镜像与参考环境](docs/p6_reference.md)
-- [性能与资源均衡的测量依据](docs/p5_balanced_results.md)
-- [宿主优化总结](docs/optimization-assessment.md)与[可选 PGO](docs/pgo.md)
-- [Python 装配与裸机工作负载](workloads/README.md)、[AM 高级实验](workloads/am/README.md)
+完整命令、内存后端选择和输出见[运行与验证](docs/workflows.md)。组装自定义实验可从[类型示例](tests/typing/valid.py)和[工作负载](workloads/README.md)开始。

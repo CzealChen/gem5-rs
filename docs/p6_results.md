@@ -2,7 +2,7 @@
 
 默认使用与 AM 性能评测相同的内存参数；缓存拓扑、时间单位与配置对照入口见[Linux 内存层次](linux-memory.md)。
 
-性能配置的[自动与串口验收记录](observations/linux_performance_profile_2026-12-05.json)对应[自动启动串口](../target/linux/performance/linux.serial.log)和[命令往返串口](../target/linux/performance/shell.serial.log)。
+[性能配置下的自动启动与串口命令往返记录](observations/linux_performance_profile_2026-12-05.json)。
 
 使用[参考环境与冻结镜像](p6_reference.md#复现)。在仓库根目录运行以下命令，执行 BusyBox init 自动自检并关机。日常入口与输出见[运行索引](workflows.md)。
 
@@ -26,7 +26,7 @@ devenv --profile linux shell -- bash tools/check-linux-terminal.sh
 
 ## 观测
 
-- [BusyBox init 验收](observations/linux_busybox_2026-12-04.json)：Mac 本机自动自检、脚本串口往返、真实终端输入与关机；镜像在 lizhirui 构建并通过 QEMU 参考检查。[完整串口](../target/linux/system/linux.serial.log)、[运行报告](../target/linux/system/linux.json)。
+- [BusyBox init 验收](observations/linux_busybox_2026-12-04.json)：Mac 本机自动自检、脚本串口往返、真实终端输入与关机；镜像在 lizhirui 构建并通过 QEMU 参考检查。
 
 - [lizhirui 启动验收](observations/p6_boot_2026-12-04.json)：历史自定义 PID 1 镜像的源码身份、镜像身份、QEMU 对照与自检关机结果。该记录不代表当前 BusyBox init 镜像。
 

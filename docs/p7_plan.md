@@ -72,7 +72,7 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 
 ### P7.1 定案契约与代码索引
 
-- 依赖锁定与构建：[Ramulator 及依赖版本](../configs/ramulator/identity.json)、[Nix 配方](../tools/ramulator.nix)、[devenv 入口](../devenv.nix)、[Cargo 构建脚本](../build.rs)。
+- 依赖锁定与构建：[Ramulator 及依赖版本](../configs/ramulator/identity.json)、[Nix 配方](../vendor/ramulator/default.nix)、[devenv 入口](../devenv.nix)、[Cargo 构建脚本](../build.rs)。
 - 最小配置与桥接：[DDR4-2400R 单通道配置](../configs/ramulator/ddr4_2400r_1ch.json)、[C 桥接声明](../cpp/ramulator_bridge.h)、[C++ 桥接实现](../cpp/ramulator_bridge.cc)、[Rust 封装与领域类型](../src/memory/ramulator.rs)及[桥接验证测试](../tests/ramulator_bridge.rs)。
 - 读写可见性与退休时点：功能读写、原子操作及 LR/SC 失效在目标接受（`try_send` 成功）时于宿主 `StorageDomain` 序列化，拒收无副作用；上游 `ReadData`/`WriteAck` 仅在 Ramulator callback 经事件内核交付后返回（写 callback 表示控制器退休，不代表含 `nCWL+nBL` 的物理数据总线结束）。
 - 回调与身份：提交前登记 `RamulatorToken`，拒收立即撤销；桥接层吸收同步合并写与异步 callback，禁止重入调用栈；对 `External` 前端固定传入 `source_id = 0`，请求方区分通过 `ingress_id` 与 token 完成。
@@ -82,7 +82,7 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 
 - 通用请求方与 CPU 分离：`Source` / `CpuSource`（[src/memory.rs](../src/memory.rs)）、`System::add_source` / `System::add_cpu_source`（[src/memory/system.rs](../src/memory/system.rs)）、[BlockingCore](../src/cpu.rs) 与 [FiveStageCore](../src/cpu/pipeline.rs)。
 - 统一异步目标协议：`MemoryTarget`、`TargetRequestId`、`TargetSend`、`TargetContext`（[src/memory.rs](../src/memory.rs)）、事件调度与同 tick 排序/排空校验（[src/memory/system.rs](../src/memory/system.rs)）。
-- 固定延迟适配迁移：`FixedDevice` / `FixedTarget`（[src/memory/fixed.rs](../src/memory/fixed.rs)），覆盖 FixedRam、BankedRam、ExitRegister、[SimpleUart](../src/console.rs)、[平台 MMIO](../src/devices.rs) 及 [Timer MMIO](../src/timer.rs)。
+- [固定调度与 MMIO 适配器](../src/memory/fixed.rs)、[固定与分 bank RAM](../src/memory/ram.rs)、[功能存储](../src/memory/store.rs)和[统一挂载](../src/memory/mount.rs)。
 - 协议验证测试：[tests/async_target_protocol.rs](../tests/async_target_protocol.rs)。
 
 ### P7.3 后端索引
@@ -130,6 +130,6 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 
 复用 [CI 编排](../.github/workflows/check.yml)，将快速协议/类型检查、真实库机制测试、DMA 客户程序及 Linux 验收分层。依赖按锁定身份缓存；必需后端缺失、构建失败、超时、跳过用例和未排空均使对应必需 job 失败。错误注入必须证明门禁能拒绝损坏数据、丢完成通知、错误时序及伪成功退出。
 
-开发及验收仅运行相关检查，不把全量测试作为日常前置条件；Python 修改必须在 devenv 环境通过 `ruff check`、`ruff format --check` 和 `mypy --strict`，原生绑定需对安装包验证。完成后检查接口是否分叉、数据和配置是否多源、临时适配是否残留，并经人工允许和 Code Review 后提交。
+工程检查与提交要求见[开发规范](../AGENTS.md)。
 
 P7 完成必须同时满足 A–C、必需 CI 门禁和架构审查。交付记录链接到代码、可执行用例及归档报告；无法通过的必需项明确标为未完成，不降低验收范围或用模拟结果替代真实后端运行。

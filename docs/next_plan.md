@@ -4,17 +4,17 @@
 
 ## 原生 Rust DRAM
 
-沿用 P7 接入主线，按[原生 DRAM 实施计划](native_dram_plan.md)规定的前置条件推进 gem5 内存控制器与设备时序能力；范围和验收只在该计划维护。当前状态为待确认，不替代 P7 的交付要求。
+[原生 DRAM 验收](native_dram_plan.md)覆盖命令时序、重试、统计守恒和 DMA 争用。涉及全系统路径时按[运行索引](workflows.md)在匹配的参考环境复验冷启动。
 
 ## 运行生命周期与 checkpoint
 
-持久运行实例沿[运行装配](../src/board/run.rs)和[事件与事务生命周期](../src/memory/system.rs)收敛；暂停保留 CPU、设备、DMA、外部内存库及在途状态，继续执行须与连续运行具有相同结果和时序，不隐式排空或重置统计。
+进程内继续执行见[暂停与继续](workflows.md#暂停与继续)。
 
 checkpoint 在详细内存和 DMA 状态所有权明确后单独设计，首先考虑排空边界，不承诺任意在途序列化。恢复须核对配置及镜像，覆盖 CPU/CSR、RAM、缓存策略、设备、外部库与统计；必须明确 DRAM bank/row/refresh 状态如何保存或规范化，并比较同一边界继续执行的结果与 tick。配置 snapshot 和引导后 checkpoint 不能替代该验收。
 
 ## 基础验证契约
 
-时间契约以 [CpuClock](../src/clock.rs)、[流水线](../src/cpu/pipeline.rs)和[CPU 测试](../src/cpu.rs)为入口；真实完成时间溢出必须失败，边界覆盖通过公开运行路径验证。
+公开 CPU 构造入口应拒绝零周期。时间契约以 [CpuClock](../src/clock.rs)、[流水线](../src/cpu/pipeline.rs)和[CPU 测试](../src/cpu.rs)为入口；真实完成时间溢出必须失败，边界覆盖通过公开运行路径验证。
 
 差分契约以[驱动](../src/difftest.rs)、[参考适配器](../tools/spike/adapter.cc)及[故障注入](../tests/spike_difftest.rs)为入口。MMIO、时钟与中断输入同步保留参考机独立执行和中断资格判断；M5 只注入[服务 ABI](../src/m5.rs)约定结果，不能覆盖完整 DUT 寄存器状态掩盖错误。设备返回值和时间来源另由板级验收负责。
 
@@ -29,6 +29,6 @@ checkpoint 在详细内存和 DMA 状态所有权明确后单独设计，首先�
 
 ## 后续优先级
 
-P7、P8 完成后，按目标工作负载推进 O3、Linux DMA 设备驱动、virtio 块设备或网络。O3 复用现有 ISA、特权态和事务接口；设备复用 P7 的 DMA 引擎，并在接入 Linux 前验证 DMA API、缓存维护及共享映射契约。增加 C/F/D 或其他 ISA 由明确软件兼容需求驱动。
+双核验收后，按目标工作负载推进 O3、Linux DMA 设备驱动、virtio 块设备或网络。O3 复用现有 ISA、特权态和事务接口；设备复用 P7 的 DMA 引擎，并在接入 Linux 前验证 DMA API、缓存维护及共享映射契约。增加 C/F/D 或其他 ISA 由明确软件兼容需求驱动。
 
-各阶段实现前确认具体设计；相关 devenv 检查与代码审查完成后，单独获得提交授权。
+设计确认、检查和提交遵循[开发规范](../AGENTS.md)。

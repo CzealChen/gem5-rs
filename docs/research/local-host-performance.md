@@ -18,7 +18,6 @@
 - [本机测量与采样摘要](../observations/microbench_host_2026-12-04.json)：机器、源码/ELF/native 摘要、全部样本、生效配置、模拟结果及原始文件身份的唯一记录。
 - [一手来源与限制](host-performance-primary-sources.md)：Verilator、QEMU、gem5 和代际 arena；外部机制不是本项目的加速证明。
 - [执行脚本](../../tools/benchmark.py)、[内存配置](../../tools/memory_experiments.py)、[客户机自检](../../tools/am_benchmark.py)。
-- 原始采样：[microbench.sample.txt](../../target/host-performance-research/microbench.sample.txt)；原始报告：[microbench-test.json](../../target/host-performance-research/microbench-test.json)。
 
 本次采用冻结 MicroBench `test` ELF，2 次预热、9 次正式测量；每次从新装配的机器启动，整套十个 ROI 按客户机顺序运行。正式样本的宿主中位数约 **0.6731 s**，中位绝对偏差约 **0.00644 s**，范围 **0.6618–0.7853 s**。计时范围是 `machine.run`，包含原生结果序列化和 Python 解码，不含装配、自检及报告文件写入；不是纯 Rust 内核计时。
 
