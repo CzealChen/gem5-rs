@@ -1,9 +1,8 @@
 use super::{RamulatorAccessKind, RamulatorBackend, RamulatorPreset, RamulatorToken, SendOutcome};
 use crate::address::PhysicalAddress;
-use crate::clock::Tick;
 use crate::memory::{
-    Counters, Fault, MemoryTarget, store::RamStore, Request, ResponseResult, StorageDomain,
-    TargetCompletion, TargetContext, TargetRequestId, TargetSend, counters,
+    Counters, Fault, MemoryTarget, Request, ResponseResult, StorageDomain, TargetCompletion,
+    TargetContext, TargetRequestId, TargetSend, counters, store::RamStore,
 };
 use foldhash::HashMap;
 use std::ops::Range;
@@ -160,7 +159,11 @@ impl MemoryTarget for RamulatorTarget {
     }
 
     fn validate(&self, _offset: usize, request: &Request) -> Result<(), Fault> {
-        if request.address.0.is_multiple_of(request.operation.size() as u64) {
+        if request
+            .address
+            .0
+            .is_multiple_of(request.operation.size() as u64)
+        {
             Ok(())
         } else {
             Err(Fault::Misaligned)

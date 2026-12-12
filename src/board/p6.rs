@@ -1,6 +1,4 @@
-use crate::{
-    cpu::PipelineConfig, devices::Kind, elf, machine::Sv39Config,
-};
+use crate::{cpu::PipelineConfig, devices::Kind, elf, machine::Sv39Config};
 use serde::Deserialize;
 use std::{fs, num::NonZeroU64, ops::Range, path::PathBuf};
 
@@ -44,7 +42,9 @@ pub(super) enum Memory {
         latency: NonZeroU64,
     },
     #[cfg(feature = "ramulator")]
-    Ramulator { preset: crate::memory::ramulator::RamulatorPreset },
+    Ramulator {
+        preset: crate::memory::ramulator::RamulatorPreset,
+    },
     NativeDram {
         #[serde(default)]
         controller: Option<crate::memory::dram::ControllerSettings>,

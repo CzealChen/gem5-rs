@@ -289,11 +289,13 @@ pub(super) fn run(
             MountTarget::Memory(config) => machine.mount(config.clone()),
             MountTarget::Dma { source, latency } => {
                 memory::FixedTarget::new(&[1], dmas[source].mmio(*source, *latency)).and_then(
-                    |target| machine.mount(memory::MemoryMount::device(
-                        PhysicalAddress(mount.range.start),
-                        crate::devices::dma::Register::SPAN,
-                        target,
-                    )),
+                    |target| {
+                        machine.mount(memory::MemoryMount::device(
+                            PhysicalAddress(mount.range.start),
+                            crate::devices::dma::Register::SPAN,
+                            target,
+                        ))
+                    },
                 )
             }
             MountTarget::Console {

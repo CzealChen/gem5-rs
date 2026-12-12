@@ -50,10 +50,10 @@ impl Refresh {
     }
 
     pub(crate) fn prepare_if_due(&mut self, tick: Tick) {
-        if let Phase::Idle { next_prepare } = self.phase {
-            if tick.0 >= next_prepare.0 {
-                self.phase = Phase::Preparing { due: next_prepare };
-            }
+        if let Phase::Idle { next_prepare } = self.phase
+            && tick.0 >= next_prepare.0
+        {
+            self.phase = Phase::Preparing { due: next_prepare };
         }
     }
 
@@ -86,11 +86,10 @@ impl Refresh {
             next_prepare,
             done_at,
         } = self.phase
+            && tick.0 >= done_at.0
         {
-            if tick.0 >= done_at.0 {
-                self.phase = Phase::Idle { next_prepare };
-                return true;
-            }
+            self.phase = Phase::Idle { next_prepare };
+            return true;
         }
         false
     }

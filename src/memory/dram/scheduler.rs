@@ -28,12 +28,12 @@ pub(crate) fn choose(
     let mut min_activate: Option<Tick> = None;
     for (bank, (activate_at, column_at, hidden)) in &banks {
         let seamless = column_at.0 <= min_column.0;
-        let earliest = min_activate.map_or(true, |min| activate_at.0 <= min.0);
+        let earliest = min_activate.is_none_or(|min| activate_at.0 <= min.0);
         if !seamless && (found_seamless_bank || !earliest) {
             continue;
         }
         if !found_seamless_bank
-            && (seamless || min_activate.map_or(true, |min| activate_at.0 < min.0))
+            && (seamless || min_activate.is_none_or(|min| activate_at.0 < min.0))
         {
             mask.clear();
         }

@@ -558,9 +558,18 @@ impl<'a> System<'a> {
                 };
                 let (size, latency, capacities, bank_bytes, issue_interval) = match target {
                     #[cfg(feature = "ramulator")]
-                    Target::Ramulator { size_bytes, ticks_per_second, preset } => {
+                    Target::Ramulator {
+                        size_bytes,
+                        ticks_per_second,
+                        preset,
+                    } => {
                         let end = self.route_end(base, size_bytes)?;
-                        let target = ramulator::RamulatorTarget::new(preset, ticks_per_second, size_bytes, self.storage.clone())?;
+                        let target = ramulator::RamulatorTarget::new(
+                            preset,
+                            ticks_per_second,
+                            size_bytes,
+                            self.storage.clone(),
+                        )?;
                         return self.install(base, end, kind, Box::new(target));
                     }
                     Target::FixedRam {

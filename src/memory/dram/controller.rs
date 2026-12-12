@@ -1,7 +1,9 @@
 use super::config::{Config, DecodedAddress};
 use super::refresh::Refresh;
 use super::scheduler::choose;
-use super::timing::{Burst, Command, Device, Direction, PreparedCommand};
+#[cfg(test)]
+use super::timing::PreparedCommand;
+use super::timing::{Burst, Command, Device, Direction};
 use crate::address::PhysicalAddress;
 use crate::clock::{Tick, ticks_from_picoseconds};
 use crate::memory::{Fault, TargetRequestId};
@@ -270,6 +272,7 @@ impl<Payload> ControllerState<Payload> {
 
 pub(crate) struct Advance<Payload> {
     pub due: Vec<(TargetRequestId, Payload)>,
+    #[cfg(test)]
     pub commands: Vec<PreparedCommand>,
     pub retry: bool,
 }
@@ -435,6 +438,7 @@ impl<Payload> Controller<Payload> {
 
     pub(crate) fn advance(&mut self, now: Tick) -> Result<Advance<Payload>, String> {
         let mut due = Vec::new();
+        #[cfg(test)]
         let mut commands = Vec::new();
         let mut read_buffer_released = false;
         let mut write_buffer_released = false;
@@ -584,12 +588,11 @@ impl<Payload> Controller<Payload> {
 
             self.refresh.prepare_if_due(tick);
 
-            if !self.refresh.is_idle() {
-                if let Some(at) = self.state.request_event {
-                    if at.0 <= tick.0 {
-                        self.state.request_event = None;
-                    }
-                }
+            if !self.refresh.is_idle()
+                && let Some(at) = self.state.request_event
+                && at.0 <= tick.0
+            {
+                self.state.request_event = None;
             }
 
             if let Some(due) = self.refresh.waiting_to_start() {
@@ -598,16 +601,17 @@ impl<Payload> Controller<Payload> {
                         .device
                         .prepare_refresh(tick)
                         .map_err(|error| format!("DRAM refresh preparation failed: {error:?}"))?;
-                    let issued: Vec<PreparedCommand> = plan.commands().collect();
                     let next_refresh = self.refresh.started(due, plan.completion_at())?;
+                    #[cfg(test)]
+                    commands.extend(plan.commands());
                     plan.commit();
                     self.refresh = next_refresh;
-                    commands.extend(issued);
                 }
-            } else if self.refresh.finish_if_done(tick) {
-                if self.state.request_event.is_none() && self.arbitration_pending() {
-                    self.state.request_event = Some(tick);
-                }
+            } else if self.refresh.finish_if_done(tick)
+                && self.state.request_event.is_none()
+                && self.arbitration_pending()
+            {
+                self.state.request_event = Some(tick);
             }
 
             if self.state.request_event == Some(tick) {
@@ -723,9 +727,8 @@ impl<Payload> Controller<Payload> {
                     .device
                     .prepare_burst(burst, tick, burst_min_column)
                     .map_err(|error| format!("DRAM burst preparation failed: {error:?}"))?;
-                let issued: Vec<PreparedCommand> = plan.commands().collect();
-                let column_issue = issued
-                    .iter()
+                let column_issue = plan
+                    .commands()
                     .rev()
                     .find_map(|command| match command.command {
                         Command::Read { .. } | Command::Write { .. } => Some(command.issue_at),
@@ -806,8 +809,9 @@ impl<Payload> Controller<Payload> {
                     }
                 }
 
+                #[cfg(test)]
+                commands.extend(plan.commands());
                 plan.commit();
-                commands.extend(issued);
                 self.next_burst_at = next_burst_at;
                 self.bus_state = direction;
                 self.bus_next = next_bus_next;
@@ -860,6 +864,7 @@ impl<Payload> Controller<Payload> {
         }
         Ok(Advance {
             due,
+            #[cfg(test)]
             commands,
             retry,
         })

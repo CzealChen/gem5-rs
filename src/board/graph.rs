@@ -240,9 +240,10 @@ impl MountTarget {
     pub(super) fn kind(&self) -> memory::MemoryKind {
         match self {
             Self::Memory(config) => config.kind(),
-            Self::Dma { .. } | Self::PlatformDevice { .. } | Self::Timer { .. } | Self::Console { .. } => {
-                memory::MemoryKind::Device
-            }
+            Self::Dma { .. }
+            | Self::PlatformDevice { .. }
+            | Self::Timer { .. }
+            | Self::Console { .. } => memory::MemoryKind::Device,
         }
     }
 }
@@ -1318,11 +1319,14 @@ impl Node {
                 (
                     router_base,
                     size_bytes,
-                    MountTarget::Memory(MemoryConfig::Route(Route { base: router_base, target: Target::Ramulator {
-                        size_bytes: size,
-                        ticks_per_second,
-                        preset,
-                    }})),
+                    MountTarget::Memory(MemoryConfig::Route(Route {
+                        base: router_base,
+                        target: Target::Ramulator {
+                            size_bytes: size,
+                            ticks_per_second,
+                            preset,
+                        },
+                    })),
                 )
             }
             Model::DualBankRam {

@@ -15,7 +15,7 @@ enum TimingBackend {
         latency: NonZeroU64,
         scheduler: FixedScheduler<TargetCompletion>,
     },
-    Native(Controller<TargetCompletion>),
+    Native(Box<Controller<TargetCompletion>>),
 }
 
 pub(crate) struct RamTarget {
@@ -50,7 +50,8 @@ impl RamTarget {
         let span = snapshot.aperture_end.0 - snapshot.aperture_start.0;
         let size = usize::try_from(span)
             .map_err(|_| format!("DRAM aperture of {span} bytes is too large"))?;
-        let timing = TimingBackend::Native(Controller::new(config, settings, start_tick)?);
+        let timing =
+            TimingBackend::Native(Box::new(Controller::new(config, settings, start_tick)?));
         Ok(Self {
             store: RamStore::new(size, domain)?,
             timing,
@@ -239,10 +240,10 @@ impl MemoryTarget for RamTarget {
     }
 
     fn start(&mut self, ctx: &mut TargetContext) -> Result<(), String> {
-        if let TimingBackend::Native(controller) = &self.timing {
-            if let Some(next) = controller.next_wake() {
-                ctx.wake_at(next);
-            }
+        if let TimingBackend::Native(controller) = &self.timing
+            && let Some(next) = controller.next_wake()
+        {
+            ctx.wake_at(next);
         }
         Ok(())
     }

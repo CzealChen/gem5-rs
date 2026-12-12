@@ -58,7 +58,7 @@ pub(crate) struct PreparedCommands<'a> {
 }
 
 impl PreparedCommands<'_> {
-    pub(crate) fn commands(&self) -> impl Iterator<Item = PreparedCommand> + '_ {
+    pub(crate) fn commands(&self) -> impl DoubleEndedIterator<Item = PreparedCommand> + '_ {
         self.commands.iter().flatten().copied()
     }
 
@@ -214,14 +214,14 @@ impl Device {
         let mut commands: [Option<PreparedCommand>; 3] = [None; 3];
         let mut next = 0;
 
-        if let Some(open) = preview.bank(burst.bank)?.open_row {
-            if open != burst.row {
-                let command = Command::Precharge { bank: burst.bank };
-                let issue_at = preview.earliest(command, now)?;
-                preview.commit(command, issue_at)?;
-                commands[next] = Some(PreparedCommand { command, issue_at });
-                next += 1;
-            }
+        if let Some(open) = preview.bank(burst.bank)?.open_row
+            && open != burst.row
+        {
+            let command = Command::Precharge { bank: burst.bank };
+            let issue_at = preview.earliest(command, now)?;
+            preview.commit(command, issue_at)?;
+            commands[next] = Some(PreparedCommand { command, issue_at });
+            next += 1;
         }
 
         if preview.bank(burst.bank)?.open_row.is_none() {

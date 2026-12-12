@@ -14,6 +14,8 @@ let
   identity = builtins.fromJSON (builtins.readFile ../../configs/ramulator/identity.json);
   repository = lib.splitString "/" (lib.removePrefix "https://github.com/" identity.repository);
 in
+assert fmt.version == identity.fmt;
+assert yaml-cpp.version == identity.yaml-cpp;
 stdenv.mkDerivation (finalAttrs: {
   pname = "ramulator";
   version = "2.1-unstable-2026-11-04";

@@ -139,13 +139,7 @@ impl std::fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 #[derive(Clone, Debug)]
-pub struct Config {
-    aperture_start: PhysicalAddress,
-    aperture_end: PhysicalAddress,
-    ticks_per_second: u64,
-    timing: Timing,
-    geometry: Geometry,
-}
+pub struct Config(Box<Snapshot>);
 
 impl Config {
     pub fn ddr4_2400_8x8(
@@ -204,38 +198,33 @@ impl Config {
             });
         }
         let timing = Timing::ddr4_2400_8x8(ticks_per_second)?;
-        Ok(Self {
+        Ok(Self(Box::new(Snapshot {
             aperture_start: aperture.start,
             aperture_end: aperture.end,
             ticks_per_second,
             timing,
             geometry,
-        })
+        })))
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            aperture_start: self.aperture_start,
-            aperture_end: self.aperture_end,
-            ticks_per_second: self.ticks_per_second,
-            timing: self.timing,
-            geometry: self.geometry,
-        }
+        self.0.as_ref().clone()
     }
 
     pub fn decode(&self, address: PhysicalAddress) -> Result<DecodedAddress, Fault> {
-        if address.0 < self.aperture_start.0 || address.0 >= self.aperture_end.0 {
+        let config = &self.0;
+        if address.0 < config.aperture_start.0 || address.0 >= config.aperture_end.0 {
             return Err(Fault::Unmapped);
         }
-        let offset = address.0 - self.aperture_start.0;
-        let byte_in_burst = offset % self.geometry.burst_bytes;
-        let burst_index = offset / self.geometry.burst_bytes;
-        let columns_per_row = self.geometry.row_buffer_bytes / self.geometry.burst_bytes;
+        let offset = address.0 - config.aperture_start.0;
+        let byte_in_burst = offset % config.geometry.burst_bytes;
+        let burst_index = offset / config.geometry.burst_bytes;
+        let columns_per_row = config.geometry.row_buffer_bytes / config.geometry.burst_bytes;
         let column = burst_index % columns_per_row;
         let bank_index = burst_index / columns_per_row;
-        let bank = bank_index % u64::from(self.geometry.banks_per_rank);
-        let row = bank_index / u64::from(self.geometry.banks_per_rank);
-        let bank_group = bank % u64::from(self.geometry.bank_groups_per_rank);
+        let bank = bank_index % u64::from(config.geometry.banks_per_rank);
+        let row = bank_index / u64::from(config.geometry.banks_per_rank);
+        let bank_group = bank % u64::from(config.geometry.bank_groups_per_rank);
         let to_u32 = |value: u64| u32::try_from(value).map_err(|_| Fault::AddressOverflow);
         Ok(DecodedAddress {
             bank: Bank(to_u32(bank)?),

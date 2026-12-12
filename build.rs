@@ -11,7 +11,18 @@ fn main() {
         .expect("Ramulator package must expose source_revision");
     let identity: serde_json::Value =
         serde_json::from_str(include_str!("configs/ramulator/identity.json")).unwrap();
-    assert_eq!(revision, identity["commit"], "unexpected Ramulator revision");
+    assert_eq!(
+        revision, identity["commit"],
+        "unexpected Ramulator revision"
+    );
+    for package in ["fmt", "yaml-cpp"] {
+        let version = identity[package].as_str().expect("missing locked version");
+        pkg_config::Config::new()
+            .cargo_metadata(false)
+            .exactly_version(version)
+            .probe(package)
+            .unwrap_or_else(|error| panic!("expected {package} {version}: {error}"));
+    }
     println!("cargo:rustc-env=RAMULATOR_SOURCE_COMMIT={revision}");
 
     let mut bridge = cc::Build::new();
