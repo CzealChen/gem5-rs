@@ -144,7 +144,7 @@ MicroBench 的实际边界是 `prepare → 读时间 → run → 读时间 → v
 
 尚需验证的具体差异：gem5 的 SimpleTimingPort 在收到请求时调用设备处理，再按返回延迟调度响应。因此字符产生时刻与响应时刻不同；gem5-rs 必须明确采用相同的接收副作用规则，或记录差异，不能只配置相同 `pio_latency` 就宣称完全一致。拒收仍不得重复输出。[23]
 
-当前离线 Spike 参考工具不自动支持这些 m5 指令和 console 地址。选定方案新增固定版本 Spike 独立参考进程，加载与 DUT 相同的 ELF：普通指令逐条比较，成功完成的白名单平台操作跳过参考执行，并同步 DUT 提交后的全部 GPR 和 next PC；服务语义由独立测试覆盖。协议、边界和阶段见 [实施计划 §8–9](am_benchmark_plan.md#8-spike-参考进程与-difftest)。该能力尚未实现；与 gem5 共用 ELF 也仍是待验证目标。
+AM 差分入口见[参考协议](../tools/spike/README.md)与[验收计划](am_benchmark_plan.md#8-spike-参考进程与-difftest)。
 
 [18]: https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/arch/riscv/bare_metal/fs_workload.cc
 [19]: https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/dev/serial/simple.cc

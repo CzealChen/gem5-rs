@@ -180,7 +180,7 @@ int main(int argc, char** argv) {
       input >> command;
       if (command == "hello") {
         end(input);
-        std::cout << "hello 4 " << SPIKE_SOURCE_COMMIT << " pc_gpr_mem_msu\n";
+        std::cout << "hello 5 " << SPIKE_SOURCE_COMMIT << " pc_gpr_mem_msu\n";
       } else if (command == "init") {
         require(!cpu, "already initialized");
         std::string isa;

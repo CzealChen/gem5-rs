@@ -84,7 +84,7 @@ def check_matrix_counts(
 def spike_evidence(value: object) -> tuple[int, dict[str, object]]:
     evidence = record(value)
     version = evidence.pop("protocol_version", None)
-    if type(version) is not int or version not in (2, 3, 4):
+    if type(version) is not int or version not in (2, 3, 4, 5):
         raise ValueError(f"unsupported AM Spike report protocol: {version!r}")
     return version, evidence
 

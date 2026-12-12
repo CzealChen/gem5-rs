@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const SPIKE_COMMIT: &str = "d140cbc0ae4ef4fc64ad323f3f175ff15f6dca56";
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 const MAX_MESSAGE: usize = 16384;
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
