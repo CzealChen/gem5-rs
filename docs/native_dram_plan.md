@@ -1,6 +1,6 @@
 # 原生 Rust DRAM 实施计划
 
-[独立命令时序](../src/memory/dram/controller/tests/lifecycle.rs) · [混合流量与统计守恒](../tests/native_dram_system.rs) · [三后端 CPU/DMA 争用](../tests/e2e/dma.py) · [Linux 冷启动历史记录](observations/native_dram_linux_2026-12-11.json.gz)
+[独立命令时序](../src/memory/dram/controller/tests/lifecycle.rs) · [混合流量与统计守恒](../tests/native_dram_system.rs) · [三后端 CPU/DMA 争用](../tests/e2e/dma.py) · [实测报告](observations/dma_2026-12-12.json.gz) · [Linux 冷启动历史记录](observations/native_dram_linux_2026-12-11.json.gz)
 
 [D4 与 D5](#实施阶段)分别核验机制与板级负载。冷启动证据限于归档版本，独立验收不证明与 gem5 整体时序等价。
 
