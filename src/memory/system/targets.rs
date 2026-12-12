@@ -138,7 +138,7 @@ impl System<'_> {
             if txs.is_empty() {
                 ready.remove(&rank);
             }
-            let request = self.transactions[&tx].request.clone();
+            let request = &self.transactions[&tx].request;
             let offset = (request.address.0 - base) as usize;
             let id = TargetRequestId(tx as u64);
             let mut ctx = TargetContext::new(Tick(at));
@@ -147,7 +147,7 @@ impl System<'_> {
                 .get_mut(&base)
                 .unwrap()
                 .target
-                .try_send(id, offset, &request, &mut ctx)?;
+                .try_send(id, offset, request, &mut ctx)?;
             if let Some(next) = ctx.next_wake {
                 wake_at = Some(match wake_at {
                     Some(current) => current.min(next),

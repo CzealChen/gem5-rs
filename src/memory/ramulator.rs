@@ -5,6 +5,7 @@ use crate::address::PhysicalAddress;
 use crate::clock::{PicosecondTickError, Tick, ticks_from_picoseconds};
 use foldhash::HashMap;
 use snafu::Snafu;
+use std::collections::hash_map::Entry;
 use std::ffi::{CStr, c_char};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::ptr::NonNull;
@@ -409,11 +410,9 @@ impl RamulatorBackend {
         ingress_id: i32,
     ) -> Result<SendOutcome, RamulatorError> {
         let validated_size = self.granularity.validate_access(address, size_bytes)?;
-        if self.in_flight.contains_key(&token.0) {
+        let Entry::Vacant(slot) = self.in_flight.entry(token.0) else {
             return Err(RamulatorError::DuplicateToken { token });
-        }
-        self.in_flight
-            .insert(token.0, InFlightRequest { address, kind });
+        };
 
         let mut accepted: u8 = 0;
         let mut sync_completions: usize = 0;
@@ -433,13 +432,12 @@ impl RamulatorBackend {
             )
         };
         if status != 0 {
-            self.in_flight.remove(&token.0);
             return Err(decode_error(&err_buf));
         }
         if accepted == 0 {
-            self.in_flight.remove(&token.0);
             return Ok(SendOutcome::Rejected);
         }
+        slot.insert(InFlightRequest { address, kind });
         Ok(SendOutcome::Accepted {
             synchronous_completions: sync_completions,
         })

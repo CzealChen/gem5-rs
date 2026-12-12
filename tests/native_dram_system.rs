@@ -881,3 +881,71 @@ fn mixed_burst_accounting_survives_backpressure_and_refresh() {
         assert!(stats["switches"] > 0 && stats["wait_ticks"] > 0 && stats["service_ticks"] > 0);
     }
 }
+
+#[test]
+fn two_cores_and_deep_input_queue_replay_across_dram_backpressure() {
+    let run = |events| {
+        let limits = RunLimits {
+            events,
+            ticks: 100_000_000,
+        };
+        let mut system = System::new(vec![0, 1, 2]).unwrap();
+        system
+            .mount(MemoryConfig::NativeDram {
+                config: config(),
+                settings: settings(),
+            })
+            .unwrap();
+        system
+            .mount(gem5rs::memory::Route {
+                base: 512,
+                target: gem5rs::memory::Target::ExitMmio {
+                    width: 8,
+                    latency: 2,
+                },
+            })
+            .unwrap();
+        let program = [0x02a0_0513_u32, 0x2000_0593, 0x00a5_b023];
+        let bytes: Vec<_> = program.into_iter().flat_map(u32::to_le_bytes).collect();
+        let clock = gem5rs::clock::CpuClock::new(Tick(1000)).unwrap();
+        for id in 0..2 {
+            let pc = BASE + id as u64 * 8192;
+            system.load_ram(pc, &bytes).unwrap();
+            system
+                .add_cpu_source(id, 0, gem5rs::cpu::BlockingCore::new(pc, BASE + MIB, clock))
+                .unwrap();
+        }
+        let traffic = ScriptSource {
+            actions: (0..256)
+                .map(|id| SourceAction::Send {
+                    at: id,
+                    id,
+                    address: PhysicalAddress(BASE + 16384 + 64 * id),
+                    operation: Operation::Read { size: 64 },
+                })
+                .collect(),
+            ..ScriptSource::default()
+        };
+        system.add_source(2, 0, traffic).unwrap();
+        system
+            .run_with_pauses(limits, |count, boundary| {
+                assert!(count < 1_000_000 && boundary.0 < limits.ticks);
+                Ok(Some(limits))
+            })
+            .unwrap()
+    };
+    let continuous = run(1_000_000);
+    assert_eq!(continuous.stop, StopReason::Exit(42));
+    assert!(continuous.drain_complete);
+    assert!(continuous.stats.retries > 0);
+    assert!(continuous.events > 256);
+    for core in 0..2 {
+        assert!(
+            continuous
+                .transactions
+                .iter()
+                .any(|tx| tx.request.source == core && tx.delivered_at.is_some())
+        );
+    }
+    assert_eq!(run(31), continuous);
+}

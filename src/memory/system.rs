@@ -805,11 +805,6 @@ impl<'a> System<'a> {
                     )?;
                 }
             }
-            let target_waiters = self.routes.values().any(|route| !route.pending.is_empty());
-            let source_pending = self
-                .sources
-                .values()
-                .any(|source| source.as_source().has_pending_work());
             let next_interrupt = if !self.interrupt_waiters.is_empty() && self.stopping.is_none() {
                 self.interrupt_waiters
                     .iter()
@@ -830,70 +825,73 @@ impl<'a> System<'a> {
                 self.interrupt_waiters.remove(&id);
                 self.schedule_wake(Tick(deadline), Event::Wake(id))?;
             }
-            let scheduled_target_wakes: usize = self
-                .routes
-                .values()
-                .map(|route| route.scheduled_wakes.len())
-                .sum();
-            let active_queue_events = self.queue.len().saturating_sub(scheduled_target_wakes);
-            let finished_inputs = self.stopping.is_none()
-                && !self.sources.is_empty()
-                && self.sources.iter().all(|(owner, source)| {
-                    self.finished_inputs.contains(owner)
-                        || (source.as_source().is_reactive()
-                            && !source.as_source().has_pending_work()
-                            && self.routes.values().all(|route| {
-                                route.kind != MemoryKind::Device
-                                    || (route.pending.is_empty()
-                                        && route.target.pending_work() == 0)
-                            }))
-                })
-                && self.pending_arrivals.is_empty()
-                && self.pending_input_wakes == 0
-                && self.instruction_sync.is_none();
-            let natural_exhaustion = self.stopping.is_none()
-                && active_queue_events == 0
-                && self.in_flight == 0
-                && !target_waiters
-                && !source_pending
-                && self.instruction_sync.is_none()
-                && next_interrupt.is_none()
-                && self.live.values().all(BTreeMap::is_empty);
-            let target_pending: usize = self
-                .routes
-                .values()
-                .map(|route| route.target.pending_work())
-                .sum();
-            let clean = self.in_flight == 0
-                && target_pending == 0
-                && !target_waiters
-                && !source_pending
-                && self.instruction_sync.is_none()
-                && self
-                    .live
-                    .iter()
-                    .all(|(port, live)| live.keys().all(|id| !self.buffered_request(*port, *id)))
-                && (self.stopping.is_some()
-                    || (self.live.values().all(BTreeMap::is_empty)
-                        && self.pending_arrivals.is_empty()
-                        && self.pending_input_wakes == 0));
-            if matches!(drain, DrainState::Running)
-                && (self.stopping.is_some() || natural_exhaustion || finished_inputs)
+            if self.stopping.is_some()
+                || (self.pending_input_wakes == 0 && self.pending_arrivals.is_empty())
             {
-                if clean {
+                let target_waiters = self.routes.values().any(|route| !route.pending.is_empty());
+                let source_pending = self
+                    .sources
+                    .values()
+                    .any(|source| source.as_source().has_pending_work());
+                let scheduled_target_wakes: usize = self
+                    .routes
+                    .values()
+                    .map(|route| route.scheduled_wakes.len())
+                    .sum();
+                let active_queue_events = self.queue.len().saturating_sub(scheduled_target_wakes);
+                let finished_inputs = self.stopping.is_none()
+                    && !self.sources.is_empty()
+                    && self.sources.iter().all(|(owner, source)| {
+                        self.finished_inputs.contains(owner)
+                            || (source.as_source().is_reactive()
+                                && !source.as_source().has_pending_work()
+                                && self.routes.values().all(|route| {
+                                    route.kind != MemoryKind::Device
+                                        || (route.pending.is_empty()
+                                            && route.target.pending_work() == 0)
+                                }))
+                    })
+                    && self.instruction_sync.is_none();
+                let natural_exhaustion = self.stopping.is_none()
+                    && active_queue_events == 0
+                    && self.in_flight == 0
+                    && !target_waiters
+                    && !source_pending
+                    && self.instruction_sync.is_none()
+                    && next_interrupt.is_none()
+                    && self.live.values().all(BTreeMap::is_empty);
+                let target_pending: usize = self
+                    .routes
+                    .values()
+                    .map(|route| route.target.pending_work())
+                    .sum();
+                let clean = self.in_flight == 0
+                    && target_pending == 0
+                    && !target_waiters
+                    && !source_pending
+                    && self.instruction_sync.is_none()
+                    && self.live.iter().all(|(port, live)| {
+                        live.keys().all(|id| !self.buffered_request(*port, *id))
+                    })
+                    && (self.stopping.is_some() || self.live.values().all(BTreeMap::is_empty));
+                if matches!(drain, DrainState::Running)
+                    && (self.stopping.is_some() || natural_exhaustion || finished_inputs)
+                {
+                    if clean {
+                        break self.stopping.take().unwrap_or(StopReason::Idle);
+                    }
+                    let notify_at = self
+                        .queue
+                        .now()
+                        .0
+                        .checked_add(1)
+                        .ok_or("drain notification tick overflow")?;
+                    self.queue
+                        .schedule(Tick(notify_at), COMPLETE, Event::DrainNotify)?;
+                    drain = DrainState::NotificationQueued;
+                } else if matches!(drain, DrainState::Active) && clean {
                     break self.stopping.take().unwrap_or(StopReason::Idle);
                 }
-                let notify_at = self
-                    .queue
-                    .now()
-                    .0
-                    .checked_add(1)
-                    .ok_or("drain notification tick overflow")?;
-                self.queue
-                    .schedule(Tick(notify_at), COMPLETE, Event::DrainNotify)?;
-                drain = DrainState::NotificationQueued;
-            } else if matches!(drain, DrainState::Active) && clean {
-                break self.stopping.take().unwrap_or(StopReason::Idle);
             }
             if self.stopping.is_some() && events - drain_start >= self.drain_budget {
                 break self.stopping.take().unwrap();
