@@ -89,3 +89,12 @@ fn seamless_row_hit_breaks_ahead_of_earlier_prepped_hit() {
     assert_eq!(plan.completion_at(), Tick(67_492));
     plan.commit();
 }
+
+#[test]
+fn tied_banks_preserve_queue_order_across_repeated_rows() {
+    let device = device();
+    let bursts = [read(15, 1), read(0, 0), read(15, 0), read(3, 2)];
+    assert_eq!(choose(&device, Tick(0), Tick(20_000), &bursts), Ok(Some(0)));
+    let invalid = [bursts[0], read(16, 1)];
+    assert!(choose(&device, Tick(0), Tick(20_000), &invalid).is_err());
+}

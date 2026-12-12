@@ -141,6 +141,8 @@ impl std::error::Error for ConfigError {}
 #[derive(Clone, Debug)]
 pub struct Config(Box<Snapshot>);
 
+pub(super) const BANKS_PER_RANK: u32 = 16;
+
 impl Config {
     pub fn ddr4_2400_8x8(
         aperture: Range<PhysicalAddress>,
@@ -149,7 +151,6 @@ impl Config {
         const CHANNELS: u32 = 1;
         const RANKS_PER_CHANNEL: u32 = 1;
         const BANK_GROUPS_PER_RANK: u32 = 4;
-        const BANKS_PER_RANK: u32 = 16;
         const DEVICES_PER_RANK: u64 = 8;
         const DEVICE_BUS_WIDTH_BITS: u64 = 8;
         const BURST_LENGTH: u64 = 8;

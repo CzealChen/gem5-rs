@@ -1,6 +1,6 @@
+use super::config::BANKS_PER_RANK;
 use super::timing::{Burst, Device, TimingError};
 use crate::clock::Tick;
-use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn choose(
     device: &Device,
@@ -8,63 +8,51 @@ pub(crate) fn choose(
     min_column: Tick,
     candidates: &[Burst],
 ) -> Result<Option<usize>, TimingError> {
-    let timings = candidates
-        .iter()
-        .map(|burst| device.candidate(*burst, now, min_column))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut banks = BTreeMap::new();
-    for (burst, timing) in candidates.iter().zip(timings.iter()) {
-        banks.entry(burst.bank.0).or_insert((
-            timing.activate_at,
-            timing.column_at,
-            timing.hidden_prep,
-        ));
+    let mut banks = [None; BANKS_PER_RANK as usize];
+    let mut ready_hit = None;
+    let mut pending_hit = None;
+    for (index, &burst) in candidates.iter().enumerate() {
+        let timing = device.candidate(burst, now, min_column)?;
+        let (_, miss) = banks[burst.bank.0 as usize].get_or_insert((timing, None));
+        if !timing.row_hit {
+            miss.get_or_insert(index);
+        } else if timing.column_allowed_at <= min_column {
+            ready_hit.get_or_insert(index);
+        } else {
+            pending_hit.get_or_insert(index);
+        }
+    }
+    if ready_hit.is_some() {
+        return Ok(ready_hit);
     }
 
-    let mut mask = BTreeSet::new();
+    let mut earliest_miss: Option<usize> = None;
     let mut found_seamless_bank = false;
     let mut hidden_bank_prep = false;
     let mut min_activate: Option<Tick> = None;
-    for (bank, (activate_at, column_at, hidden)) in &banks {
-        let seamless = column_at.0 <= min_column.0;
-        let earliest = min_activate.is_none_or(|min| activate_at.0 <= min.0);
+    for (timing, miss) in banks.into_iter().flatten() {
+        let seamless = timing.column_at <= min_column;
+        let earliest = min_activate.is_none_or(|min| timing.activate_at <= min);
         if !seamless && (found_seamless_bank || !earliest) {
             continue;
         }
         if !found_seamless_bank
-            && (seamless || min_activate.is_none_or(|min| activate_at.0 < min.0))
+            && (seamless || min_activate.is_none_or(|min| timing.activate_at < min))
         {
-            mask.clear();
+            earliest_miss = None;
         }
         found_seamless_bank |= seamless;
-        hidden_bank_prep = *hidden;
-        mask.insert(*bank);
-        min_activate = Some(*activate_at);
-    }
-
-    let mut selected = None;
-    let mut found_hidden_bank = false;
-    let mut found_prepped_pkt = false;
-    let mut found_earliest_pkt = false;
-    for (position, (burst, timing)) in candidates.iter().zip(timings.iter()).enumerate() {
-        if timing.row_hit {
-            if timing.column_allowed_at.0 <= min_column.0 {
-                selected = Some(position);
-                break;
-            } else if !found_hidden_bank && !found_prepped_pkt {
-                selected = Some(position);
-                found_prepped_pkt = true;
-            }
-        } else if !found_earliest_pkt && mask.contains(&burst.bank.0) {
-            found_earliest_pkt = true;
-            found_hidden_bank = hidden_bank_prep;
-            if hidden_bank_prep || !found_prepped_pkt {
-                selected = Some(position);
-            }
+        hidden_bank_prep = timing.hidden_prep;
+        if let Some(index) = miss {
+            earliest_miss = Some(earliest_miss.map_or(index, |old| old.min(index)));
         }
+        min_activate = Some(timing.activate_at);
     }
-    Ok(selected)
+    Ok(if hidden_bank_prep {
+        earliest_miss.or(pending_hit)
+    } else {
+        pending_hit.or(earliest_miss)
+    })
 }
 
 #[cfg(test)]
