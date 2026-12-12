@@ -182,7 +182,7 @@ impl Stall {
 
 pub(crate) struct FiveStageCore {
     arch: ArchState,
-    cycle: u64,
+    cycle: crate::clock::CpuClock,
     requests: Requests,
     timing: Timing,
     last_event: u64,
@@ -193,7 +193,7 @@ pub(crate) struct FiveStageCore {
     access: std::sync::Arc<crate::memory::access::PortAccess>,
     predictor: Predictor,
     config: PipelineConfig,
-    next_lookup: u64,
+    next_lookup: Option<u64>,
     execute_ready: Option<u64>,
     sleeping: Option<IdleSpan>,
     decode: Option<Fetch>,
@@ -210,10 +210,14 @@ pub(crate) struct FiveStageCore {
 
 impl FiveStageCore {
     #[cfg(test)]
-    pub(crate) fn new(arch: ArchState, cycle: u64) -> Self {
+    pub(crate) fn new(arch: ArchState, cycle: crate::clock::CpuClock) -> Self {
         Self::configured(arch, cycle, PipelineConfig::default())
     }
-    pub(crate) fn configured(arch: ArchState, cycle: u64, config: PipelineConfig) -> Self {
+    pub(crate) fn configured(
+        arch: ArchState,
+        cycle: crate::clock::CpuClock,
+        config: PipelineConfig,
+    ) -> Self {
         Self {
             fetch_pc: arch.pc,
             arch,
@@ -232,7 +236,7 @@ impl FiveStageCore {
                 config.return_stack_entries,
             ),
             config,
-            next_lookup: 0,
+            next_lookup: Some(0),
             execute_ready: None,
             sleeping: None,
             decode: None,
@@ -278,7 +282,7 @@ impl FiveStageCore {
     fn reset_fetch(&mut self, at: u64, pc: u64) {
         self.timing.discarded_fetches +=
             u64::from(self.decode.is_some()) + self.frontend.redirect() as u64;
-        self.next_lookup = at;
+        self.next_lookup = Some(at);
         self.fetch_pc = pc;
         self.decode = None;
     }
@@ -360,7 +364,7 @@ impl FiveStageCore {
         self.metrics.retire(
             at,
             self.arch.committed,
-            self.cycle,
+            self.cycle.period().0,
             matches!(
                 service,
                 Some(crate::m5::Operation::WorkBegin | crate::m5::Operation::WorkEnd)
@@ -433,7 +437,7 @@ impl FiveStageCore {
                         self.config.return_stack_entries,
                     );
                     self.fetch_pc = commit.next_pc;
-                    self.next_lookup = at;
+                    self.next_lookup = Some(at);
                     self.timing.instruction_syncs += 1;
                     let id = self.requests.next_id;
                     actions.push(self.requests.synchronize_instructions());
@@ -469,7 +473,15 @@ impl FiveStageCore {
                 Mem::Ready(ResultSlot::Plain(commit, None, ValueKind::Alu, training))
             }
             Ok(Step::Memory(pending)) => {
-                let ready = self.arch.lookup_tick(at, self.cycle, pending.location().2);
+                let Some(ready) = self.arch.lookup_tick(at, self.cycle, pending.location().2)
+                else {
+                    return Mem::Ready(ResultSlot::Fault(Fault {
+                        reason: "data lookup tick overflow".into(),
+                        pc: pending.pc(),
+                        addr: None,
+                        architectural: None,
+                    }));
+                };
                 self.translate_data(at, pending, ready, actions)
             }
             Err(fault) => Mem::Ready(ResultSlot::Fault(isa_fault(fault, None))),
@@ -509,9 +521,13 @@ impl FiveStageCore {
                 self.metrics.add(metrics::Counter::StoreOrderWait, 1);
                 return Mem::Deferred(pending, physical);
             }
-            let Some(ready) = u64::from(self.config.store_lookup_cycles)
-                .checked_mul(self.cycle)
-                .and_then(|ticks| at.checked_add(ticks))
+            let Some(ready) = self
+                .cycle
+                .after_cycles(
+                    crate::clock::Tick(at),
+                    u64::from(self.config.store_lookup_cycles),
+                )
+                .map(|t| t.0)
             else {
                 return Mem::Ready(ResultSlot::Fault(Fault {
                     reason: "store lookup tick overflow".into(),
@@ -767,7 +783,7 @@ impl FiveStageCore {
                             d.as_ref().is_ok_and(|d| d.word & 0x7000 != 0)
                         }))
             {
-                boot.stalled_csr(self.cycle);
+                boot.stalled_csr(self.cycle.period().0);
             }
             if issue
                 && let Some((_, _, Ok(d))) = &self.execute
@@ -779,9 +795,9 @@ impl FiveStageCore {
                     riscv::ArithmeticUnit::Divide => self.config.divide_cycles,
                 };
                 self.execute_ready = Some(
-                    (u64::from(cycles.get() - 1))
-                        .checked_mul(self.cycle)
-                        .and_then(|ticks| at.checked_add(ticks))
+                    self.cycle
+                        .after_cycles(crate::clock::Tick(at), u64::from(cycles.get() - 1))
+                        .map(|t| t.0)
                         .ok_or_else(|| Fault {
                             reason: "arithmetic completion tick overflow".into(),
                             pc: self.arch.pc,
@@ -810,7 +826,7 @@ impl FiveStageCore {
             }
         }
         if !matches!(self.memory, Some(Mem::Synchronizing(..)))
-            && at >= self.next_lookup
+            && self.next_lookup.is_some_and(|ready| at >= ready)
             && self
                 .frontend
                 .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())
@@ -818,10 +834,13 @@ impl FiveStageCore {
             let pc = self.fetch_pc;
             let prediction = self.predictor.lookup(pc);
             self.fetch_pc = prediction.next;
-            let interval = self
+            self.next_lookup = self
                 .cycle
-                .saturating_mul(1 + u64::from(self.config.lookup_cycles));
-            self.next_lookup = at.saturating_add(interval);
+                .after_cycles(
+                    crate::clock::Tick(at),
+                    1 + u64::from(self.config.lookup_cycles),
+                )
+                .map(|t| t.0);
             self.start_fetch(at, pc, prediction, actions);
         }
         self.advance_fetch_lookups(at, actions);
@@ -864,7 +883,11 @@ impl FiveStageCore {
             self.sleeping = Some(self.stage_state());
             return Ok(());
         }
-        match at.checked_add(self.cycle) {
+        match self
+            .cycle
+            .after_cycles(crate::clock::Tick(at), 1)
+            .map(|t| t.0)
+        {
             Some(next) => actions.push(SourceAction::WakeAt(next)),
             None => actions.push(SourceAction::Stop("execution tick overflow".into())),
         }
@@ -901,7 +924,8 @@ impl FiveStageCore {
             let kind = match p.access() {
                 Access::Atomic { .. } => ValueKind::Load,
                 Access::Read { .. } => {
-                    self.metrics.load_completed(at - issued_at, self.cycle);
+                    self.metrics
+                        .load_completed(at - issued_at, self.cycle.period().0);
                     ValueKind::Load
                 }
                 Access::Write { .. } => ValueKind::Alu,
@@ -961,7 +985,7 @@ impl crate::memory::CpuSource for FiveStageCore {
         }
         if let Some(span) = self.sleeping {
             let mut metrics = self.metrics.clone();
-            metrics.idle(span, (at - self.last_event) / self.cycle);
+            metrics.idle(span, (at - self.last_event) / self.cycle.period().0);
             counters.extend(metrics.counters());
         } else {
             counters.extend(self.metrics.counters());
@@ -990,7 +1014,7 @@ impl Source for FiveStageCore {
         if matches!(event, SourceEvent::Response(_))
             && let Some(span) = self.sleeping.take()
         {
-            let skipped = (at - self.last_event).saturating_sub(1) / self.cycle;
+            let skipped = (at - self.last_event).saturating_sub(1) / self.cycle.period().0;
             self.metrics.idle(span, skipped);
             actions.push(SourceAction::WakeAt(at));
         }
@@ -998,7 +1022,7 @@ impl Source for FiveStageCore {
             SourceEvent::Response(response) if self.stores.inflight == Some(response.id) => {
                 if response.result == ResponseResult::WriteAck {
                     let ticks = self.stores.acknowledge(at);
-                    self.metrics.store_completed(ticks, self.cycle);
+                    self.metrics.store_completed(ticks, self.cycle.period().0);
                 } else {
                     let address = self.stores.front().expect("outstanding store").address;
                     actions.push(SourceAction::WriteFailure {
@@ -1076,7 +1100,10 @@ mod tests {
             instruction_budget: budget,
         })
         .unwrap();
-        let cpu = FiveStageCore::new(ArchState::new(0, 256).with_experiment(experiment), 1);
+        let cpu = FiveStageCore::new(
+            ArchState::new(0, 256).with_experiment(experiment),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
         drive_core(cpu, words, data, latency, observe)
     }
 
@@ -1227,7 +1254,10 @@ mod tests {
             instruction_budget: 1,
         })
         .unwrap();
-        let mut cpu = FiveStageCore::new(ArchState::new(0, 256).with_experiment(experiment), 1);
+        let mut cpu = FiveStageCore::new(
+            ArchState::new(0, 256).with_experiment(experiment),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
         cpu.on_event(0, SourceEvent::Wake);
         cpu.on_event(
             1,
@@ -1257,7 +1287,10 @@ mod tests {
     #[test]
     fn stale_fetch_fault_after_redirect_is_consumed_before_refetch() {
         // jal x0,0 keeps returning to the only mapped instruction.
-        let mut cpu = FiveStageCore::new(ArchState::new(0, 256), 1);
+        let mut cpu = FiveStageCore::new(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
         let wake = |cpu: &mut FiveStageCore, at| cpu.on_event(at, SourceEvent::Wake);
         let respond = |cpu: &mut FiveStageCore, at, id, result| {
             cpu.on_event(

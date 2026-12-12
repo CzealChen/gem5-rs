@@ -23,6 +23,18 @@ impl CpuClock {
         NonZeroU64::new(period.0).map(|period| Self { period })
     }
 
+    pub fn period(self) -> Tick {
+        Tick(self.period.get())
+    }
+
+    pub fn after_cycles(self, at: Tick, cycles: u64) -> Option<Tick> {
+        self.period
+            .get()
+            .checked_mul(cycles)?
+            .checked_add(at.0)
+            .map(Tick)
+    }
+
     /// First CPU edge eligible to consume a response delivered at this tick.
     pub fn edge_at_or_after(self, tick: Tick) -> Option<Tick> {
         let offset = tick.0 % self.period;
@@ -84,6 +96,12 @@ mod tests {
         assert_eq!(clock.edge_at_or_after(Tick(u64::MAX)), None);
         let last = Tick(u64::MAX - 1);
         assert_eq!(clock.edge_at_or_after(last), Some(last));
+        assert_eq!(
+            clock.after_cycles(Tick(1), u64::MAX / 2),
+            Some(Tick(u64::MAX))
+        );
+        assert_eq!(clock.after_cycles(Tick(2), u64::MAX / 2), None);
+        assert_eq!(clock.after_cycles(Tick(0), u64::MAX), None);
         let slow = CpuClock::new(Tick(u64::MAX)).unwrap();
         assert_eq!(slow.edge_at_or_after(Tick(1)), Some(Tick(u64::MAX)));
     }

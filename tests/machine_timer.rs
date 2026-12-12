@@ -14,16 +14,20 @@ fn csr(address: u32, rd: u32, rs1: u32, op: u32) -> u32 {
 #[test]
 fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc() {
     let line = Rc::new(RefCell::new(timer::Timer::new(NonZeroU64::new(1).unwrap())));
-    let mut cpu = BlockingCore::new(0, 4096, 1)
-        .with_machine_mode(true)
-        .with_timer(line.clone())
-        .with_experiment(
-            Experiment::new(Config {
-                tick_femtoseconds: 1000,
-                instruction_budget: 100,
-            })
-            .unwrap(),
-        );
+    let mut cpu = BlockingCore::new(
+        0,
+        4096,
+        gem5rs::clock::CpuClock::new(gem5rs::clock::Tick(1)).unwrap(),
+    )
+    .with_machine_mode(true)
+    .with_timer(line.clone())
+    .with_experiment(
+        Experiment::new(Config {
+            tick_femtoseconds: 1000,
+            instruction_budget: 100,
+        })
+        .unwrap(),
+    );
     let mut words = vec![
         0x0800_0093,
         csr(0x305, 0, 1, 1), // handler at 128

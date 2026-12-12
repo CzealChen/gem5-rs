@@ -8,7 +8,11 @@ use gem5rs::{
 use std::{cell::RefCell, num::NonZeroU64};
 
 fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
-    let mut cpu = BlockingCore::new(0, 4096, 2);
+    let mut cpu = BlockingCore::new(
+        0,
+        4096,
+        gem5rs::clock::CpuClock::new(gem5rs::clock::Tick(2)).unwrap(),
+    );
     if enabled {
         cpu = cpu.with_experiment(
             Experiment::new(Config {
@@ -185,7 +189,12 @@ fn failure_is_distinct_even_with_zero_code_and_preserves_all_bits() {
 fn speculative_and_faulting_paths_never_reach_console() {
     for first in [0x00c0006f, 0x00100073] {
         let output = RefCell::new(Vec::new());
-        let mut cpu = BlockingCore::new(0, 4096, 1).with_experiment(
+        let mut cpu = BlockingCore::new(
+            0,
+            4096,
+            gem5rs::clock::CpuClock::new(gem5rs::clock::Tick(1)).unwrap(),
+        )
+        .with_experiment(
             Experiment::new(Config {
                 tick_femtoseconds: 1000,
                 instruction_budget: 100,

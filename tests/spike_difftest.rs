@@ -551,19 +551,23 @@ fn machine_run(
             ..Default::default()
         },
     )?));
-    let mut cpu = BlockingCore::new(BASE, BASE + 4096, 1)
-        .with_machine_mode(true)
-        .with_experiment(
-            experiment::Experiment::new(experiment::Config {
-                tick_femtoseconds: 1000,
-                instruction_budget: 1000,
-            })
-            .unwrap(),
-        )
-        .with_observer(MachineObserver {
-            driver: driver.clone(),
-            corrupt,
-        });
+    let mut cpu = BlockingCore::new(
+        BASE,
+        BASE + 4096,
+        gem5rs::clock::CpuClock::new(gem5rs::clock::Tick(1)).unwrap(),
+    )
+    .with_machine_mode(true)
+    .with_experiment(
+        experiment::Experiment::new(experiment::Config {
+            tick_femtoseconds: 1000,
+            instruction_budget: 1000,
+        })
+        .unwrap(),
+    )
+    .with_observer(MachineObserver {
+        driver: driver.clone(),
+        corrupt,
+    });
     if sv39 {
         cpu = cpu.with_sv39(Default::default());
     }

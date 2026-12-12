@@ -6,7 +6,7 @@ fn partial_store_lookup_retries_count_each_waiting_edge_once() {
     for cycles in [0, 1, 3, 12] {
         let cpu = FiveStageCore::configured(
             ArchState::new(0, 256),
-            1,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
             PipelineConfig {
                 store_capacity: 4,
                 store_lookup_cycles: cycles,
@@ -41,7 +41,7 @@ fn store_lookup_latency_delays_forwarding_and_dependent_execution() {
     for cycles in [0, 1, 3, 12] {
         let cpu = FiveStageCore::configured(
             ArchState::new(0, 256),
-            1,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
             PipelineConfig {
                 store_capacity: 4,
                 store_lookup_cycles: cycles,
@@ -80,7 +80,7 @@ fn nonoverlapping_load_waits_for_store_lookup_before_accessing_memory() {
     for cycles in [0, 1, 3, 12] {
         let cpu = FiveStageCore::configured(
             ArchState::new(0, 256),
-            1,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
             PipelineConfig {
                 store_capacity: 4,
                 store_lookup_cycles: cycles,
@@ -118,7 +118,11 @@ fn configured_multiply_and_divide_occupy_execute_for_their_full_latency() {
             divide_cycles: divide.try_into().unwrap(),
             ..PipelineConfig::default()
         };
-        let cpu = FiveStageCore::configured(ArchState::new(0, 256), 1, config);
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            config,
+        );
         let (cpu, _) = super::tests::drive_core(
             cpu,
             &[0x00600093, 0x02108133, 0x021141b3, 0x00318233, 0],
@@ -435,7 +439,11 @@ fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
         suspend_idle: true,
         ..Default::default()
     };
-    let mut cpu = FiveStageCore::configured(ArchState::new(0, 256), 2, config);
+    let mut cpu = FiveStageCore::configured(
+        ArchState::new(0, 256),
+        crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+        config,
+    );
     let actions = cpu.on_event(0, SourceEvent::Wake);
     assert!(!actions.iter().any(|a| matches!(a, SourceAction::WakeAt(_))));
     assert_eq!(cpu.cpu_counters(8)["pipeline.edges"], 5);
@@ -498,7 +506,7 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
         .unwrap();
         let mut cpu = FiveStageCore::configured(
             ArchState::new(0, 256).with_experiment(experiment),
-            1,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
             PipelineConfig {
                 store_capacity: 1,
                 ..Default::default()
@@ -577,7 +585,7 @@ fn buffered_failure_during_drain_keeps_measurement_reason_and_store_address() {
 fn fetch_request_credits_and_instruction_slots_are_independent() {
     let cpu = FiveStageCore::configured(
         ArchState::new(0, 256),
-        1,
+        crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
         PipelineConfig {
             fetch_depth: std::num::NonZeroUsize::new(4).unwrap(),
             fetch_buffer_entries: std::num::NonZeroUsize::new(1),
@@ -618,7 +626,7 @@ fn buffered_store_allows_independent_execution_and_forwards_before_retirement() 
     for (next, expected) in [(0x00100193, 1), (0x00013183, 256)] {
         let cpu = FiveStageCore::configured(
             ArchState::new(0, 256),
-            1,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
             PipelineConfig {
                 store_capacity: 4,
                 ..Default::default()
@@ -653,7 +661,7 @@ fn buffered_store_allows_independent_execution_and_forwards_before_retirement() 
 fn pending_store_shadows_full_fifo_before_the_younger_load_executes() {
     let cpu = FiveStageCore::configured(
         ArchState::new(0, 256),
-        1,
+        crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
         PipelineConfig {
             store_capacity: 1,
             ..Default::default()
@@ -685,7 +693,7 @@ fn store_capacity_and_fence_order_retirement_after_full_fifo() {
     let words = [0x00213023, 0x00013423, 0x0000000f, 0x00013183, 0];
     let mut cpu = FiveStageCore::configured(
         ArchState::new(0, 256),
-        1,
+        crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
         PipelineConfig {
             store_capacity: 1,
             ..Default::default()
@@ -718,7 +726,7 @@ fn dynamic_loop_trains_at_commit_and_lookup_delay_controls_issue() {
     for latency in [0, 2] {
         let cpu = FiveStageCore::configured(
             ArchState::new(0, 256),
-            1,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
             PipelineConfig {
                 btb_entries: 8,
                 lookup_cycles: latency,
@@ -746,7 +754,7 @@ fn dynamic_loop_trains_at_commit_and_lookup_delay_controls_issue() {
 fn ready_fetch_blocked_by_decode_is_not_waiting_for_a_younger_response() {
     let mut cpu = FiveStageCore::configured(
         ArchState::new(0, 256),
-        1,
+        crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
         PipelineConfig {
             fetch_depth: std::num::NonZeroUsize::new(2).unwrap(),
             ..Default::default()

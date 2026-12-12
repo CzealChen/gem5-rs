@@ -67,9 +67,15 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
             arch.machine = Some(Default::default());
             arch.timer = Some(platform.timer());
             let mut core: Box<dyn CoreModel> = if five {
-                Box::new(FiveStageCore::new(arch, 1))
+                Box::new(FiveStageCore::new(
+                    arch,
+                    crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+                ))
             } else {
-                Box::new(BlockingCore::from_arch(arch, 1))
+                Box::new(BlockingCore::from_arch(
+                    arch,
+                    crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+                ))
             };
             let console = RefCell::default();
             let mut bus = System::new(vec![0, 1]).unwrap();

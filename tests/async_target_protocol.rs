@@ -642,7 +642,11 @@ fn generic_source_and_blocking_cpu_contend_on_shared_async_ram_target() {
     }
 
     let accepted = Rc::new(RefCell::new(Vec::new()));
-    let mut cpu = gem5rs::cpu::BlockingCore::new(0, 256, 1);
+    let mut cpu = gem5rs::cpu::BlockingCore::new(
+        0,
+        256,
+        gem5rs::clock::CpuClock::new(gem5rs::clock::Tick(1)).unwrap(),
+    );
     let mut dma_like = ScriptSource {
         actions: vec![
             write(0, 0, 128, &0x1122_3344_u32.to_le_bytes()),

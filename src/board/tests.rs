@@ -362,7 +362,11 @@ fn period_one_public_core_matches_direct_reference_per_transaction_and_commit() 
         board["nodes"][0]["cycle"] = json!(1);
         board["nodes"][2]["latency"] = json!(latency);
         let public = run_board(&board, 1000);
-        let mut cpu = crate::cpu::BlockingCore::new(0x100, 0x140, 1);
+        let mut cpu = crate::cpu::BlockingCore::new(
+            0x100,
+            0x140,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
         let mut system = System::new(vec![0]).unwrap();
         system
             .mount(Route {

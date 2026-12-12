@@ -379,9 +379,7 @@ pub(super) fn run(
                     .and_then(|()| {
                         if let Some(port) = req.data_port {
                             machine.bind_output(req.id, 1, port)?;
-                            let clock = crate::clock::CpuClock::new(crate::clock::Tick(*cycle))
-                                .expect("validated period");
-                            machine.set_input_clock(req.id, clock)?;
+                            machine.set_input_clock(req.id, *cycle)?;
                         }
                         Ok(())
                     })

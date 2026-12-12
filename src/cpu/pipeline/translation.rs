@@ -15,9 +15,13 @@ impl FiveStageCore {
         prediction: Prediction,
         actions: &mut Vec<SourceAction>,
     ) {
-        let ready = self
+        let Some(ready) = self
             .arch
-            .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch);
+            .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch)
+        else {
+            actions.push(SourceAction::Stop("fetch lookup tick overflow".into()));
+            return;
+        };
         let token = self.requests.allocate();
         if at == ready {
             let result = self.arch.fetch_translation(pc, at);
@@ -200,7 +204,10 @@ mod tests {
     fn interrupt_redirect_discards_a_late_instruction_pte_without_issuing_an_ad_write() {
         let mut arch = ArchState::new(0x4000, 0);
         arch.machine = Some(supervisor(true));
-        let mut cpu = FiveStageCore::new(arch, 1);
+        let mut cpu = FiveStageCore::new(
+            arch,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
         let prediction = cpu.predictor.lookup(0x4000);
         let mut actions = Vec::new();
         cpu.start_fetch(0, 0x4000, prediction, &mut actions);
@@ -258,7 +265,7 @@ mod tests {
             );
             let mut cpu = FiveStageCore::configured(
                 arch,
-                1,
+                crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
                 PipelineConfig {
                     fetch_depth: 4.try_into().unwrap(),
                     store_capacity: 4,
@@ -322,7 +329,10 @@ mod tests {
         arch.machine = Some(supervisor(false));
         arch.registers[1] = 0x4000;
         arch.registers[4] = 77;
-        let mut cpu = FiveStageCore::new(arch, 1);
+        let mut cpu = FiveStageCore::new(
+            arch,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
         let mut system = System::new(vec![0]).unwrap();
         system
             .mount(Route {

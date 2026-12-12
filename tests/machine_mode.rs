@@ -10,15 +10,19 @@ fn csr(address: u32, rd: u32, rs1: u32, op: u32) -> u32 {
 }
 
 fn run(words: &[u32], enabled: bool) -> (BlockingCore, RunResult) {
-    let mut cpu = BlockingCore::new(0, 4096, 1)
-        .with_machine_mode(enabled)
-        .with_experiment(
-            Experiment::new(Config {
-                tick_femtoseconds: 1000,
-                instruction_budget: 100,
-            })
-            .unwrap(),
-        );
+    let mut cpu = BlockingCore::new(
+        0,
+        4096,
+        gem5rs::clock::CpuClock::new(gem5rs::clock::Tick(1)).unwrap(),
+    )
+    .with_machine_mode(enabled)
+    .with_experiment(
+        Experiment::new(Config {
+            tick_femtoseconds: 1000,
+            instruction_budget: 100,
+        })
+        .unwrap(),
+    );
     let mut bus = System::new(vec![0]).unwrap();
     bus.mount(Route {
         base: 0,

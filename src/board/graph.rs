@@ -194,7 +194,7 @@ pub(super) struct Core {
     pub pipeline_config: crate::cpu::PipelineConfig,
     pub image: elf::Image,
     pub stack_pointer: u64,
-    pub cycle: u64,
+    pub cycle: crate::clock::CpuClock,
     pub experiment: Option<crate::experiment::Config>,
     pub difftest: Option<crate::difftest::Config>,
     pub machine_mode: bool,
@@ -802,11 +802,7 @@ impl Graph {
                         if pipeline_config.history_bits > 32 || (pipeline_config.direction_entries == 0 && pipeline_config.history_bits != 0) {
                             return Err(ConfigError::from(format!("{label}: history_bits must be at most 32 and requires a direction table")));
                         }
-                        if *cycle == 0 {
-                            return Err(ConfigError::from(format!(
-                                "{label}: cycle must be positive"
-                            )));
-                        }
+                        let cycle = crate::clock::CpuClock::new(crate::clock::Tick(*cycle)).ok_or_else(|| ConfigError::from(format!("{label}: cycle must be positive")))?;
                         if sv39.is_some() && !machine_mode {
                             return Err(ConfigError::from("Sv39 requires machine_mode"));
                         }
@@ -821,7 +817,7 @@ impl Graph {
                                 })? },
                             machine_mode: *machine_mode,
                             stack_pointer: *stack_pointer,
-                            cycle: *cycle,
+                            cycle,
                             experiment: experiment
                                 .map(crate::experiment::Config::validate)
                                 .transpose()?,

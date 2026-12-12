@@ -106,7 +106,7 @@ impl Requests {
 
 pub struct BlockingCore {
     arch: ArchState,
-    cycle: u64,
+    cycle: crate::clock::CpuClock,
     requests: Requests,
     timing: Timing,
     last_event: u64,
@@ -138,11 +138,11 @@ impl CoreModel for BlockingCore {
 }
 
 impl BlockingCore {
-    pub fn new(entry: u64, stack_pointer: u64, cycle: u64) -> Self {
+    pub fn new(entry: u64, stack_pointer: u64, cycle: crate::clock::CpuClock) -> Self {
         Self::from_arch(ArchState::new(entry, stack_pointer), cycle)
     }
 
-    pub(crate) fn from_arch(arch: ArchState, cycle: u64) -> Self {
+    pub(crate) fn from_arch(arch: ArchState, cycle: crate::clock::CpuClock) -> Self {
         Self {
             arch,
             cycle,
@@ -219,9 +219,12 @@ impl BlockingCore {
     }
 
     fn fetch(&mut self, at: u64) -> SourceAction {
-        let ready = self
+        let Some(ready) = self
             .arch
-            .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch);
+            .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch)
+        else {
+            return SourceAction::Stop("fetch lookup tick overflow".into());
+        };
         if ready != at {
             self.phase = Phase::FetchLookup;
             return SourceAction::WakeAt(ready);
@@ -275,8 +278,15 @@ impl BlockingCore {
             self.phase = Phase::Stopped;
             return self.arch.stop_on_fault(fault);
         }
-        let Some(next) = at.checked_add(self.cycle) else {
-            return SourceAction::Stop(format!("execution tick overflow: {at} + {}", self.cycle));
+        let Some(next) = self
+            .cycle
+            .after_cycles(crate::clock::Tick(at), 1)
+            .map(|t| t.0)
+        else {
+            return SourceAction::Stop(format!(
+                "execution tick overflow: {at} + {}",
+                self.cycle.period()
+            ));
         };
         self.phase = Phase::Execute(instruction);
         SourceAction::WakeAt(next)
@@ -333,7 +343,10 @@ impl BlockingCore {
                 self.commit(at, commit, None, None)
             }
             Step::Memory(pending) => {
-                let ready = self.arch.lookup_tick(at, self.cycle, pending.location().2);
+                let Some(ready) = self.arch.lookup_tick(at, self.cycle, pending.location().2)
+                else {
+                    return Ok(SourceAction::Stop("data lookup tick overflow".into()));
+                };
                 if ready != at {
                     self.phase = Phase::DataLookup(pending);
                     return Ok(SourceAction::WakeAt(ready));
@@ -527,7 +540,11 @@ mod tests {
         ] {
             let image = crate::elf::load_at(bytes, base..base + 4096, base + 4080, 16).unwrap();
             for (latency, tick) in [3, 7].into_iter().zip(expected) {
-                let mut cpu = BlockingCore::new(image.entry, image.initial_sp(), 2);
+                let mut cpu = BlockingCore::new(
+                    image.entry,
+                    image.initial_sp(),
+                    crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+                );
                 let mut system = System::new(vec![0]).unwrap();
                 system
                     .mount(Route {
@@ -608,7 +625,11 @@ mod tests {
 
     #[test]
     fn fetch_execute_data_and_exit_ack_timeline() {
-        let mut cpu = BlockingCore::new(0, 32, 2);
+        let mut cpu = BlockingCore::new(
+            0,
+            32,
+            crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+        );
         let result = program(&mut cpu, PROGRAM, 3, LIMITS);
         assert_eq!((result.stop, result.tick), (StopReason::Exit(42), 22));
         let transfers: Vec<_> = result
@@ -674,9 +695,21 @@ mod tests {
 
     #[test]
     fn repeated_runs_reproduce_the_trace_and_ram_latency_moves_commits() {
-        let mut first = BlockingCore::new(0, 32, 2);
-        let mut repeated = BlockingCore::new(0, 32, 2);
-        let mut slower = BlockingCore::new(0, 32, 2);
+        let mut first = BlockingCore::new(
+            0,
+            32,
+            crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+        );
+        let mut repeated = BlockingCore::new(
+            0,
+            32,
+            crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+        );
+        let mut slower = BlockingCore::new(
+            0,
+            32,
+            crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+        );
         let result = program(&mut first, PROGRAM, 3, LIMITS);
         assert_eq!(program(&mut repeated, PROGRAM, 3, LIMITS), result);
         assert_eq!(repeated.commits(), first.commits());
@@ -705,7 +738,11 @@ mod tests {
 
     #[test]
     fn budgets_preserve_the_last_committed_state() {
-        let mut before_load_response = BlockingCore::new(0, 32, 2);
+        let mut before_load_response = BlockingCore::new(
+            0,
+            32,
+            crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+        );
         let result = program(
             &mut before_load_response,
             PROGRAM,
@@ -720,7 +757,11 @@ mod tests {
         assert!(before_load_response.commits().is_empty());
         assert_eq!(before_load_response.registers()[3], 0);
 
-        let mut before_exit_ack = BlockingCore::new(0, 32, 2);
+        let mut before_exit_ack = BlockingCore::new(
+            0,
+            32,
+            crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+        );
         let result = program(
             &mut before_exit_ack,
             PROGRAM,
@@ -754,7 +795,11 @@ mod tests {
             (0, 128, 6, 128, "AccessFault(Read): Unmapped", 2),
             (128, 32, 1, 128, "AccessFault(Fetch): Unmapped", 1),
         ] {
-            let mut cpu = BlockingCore::new(entry, stack, 2);
+            let mut cpu = BlockingCore::new(
+                entry,
+                stack,
+                crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap(),
+            );
             let result = program(&mut cpu, PROGRAM, 3, LIMITS);
             assert_eq!(result.tick, tick);
             assert_eq!(
@@ -778,7 +823,11 @@ mod tests {
 
     #[test]
     fn overflowing_execution_tick_stops_at_fetch_delivery() {
-        let mut cpu = BlockingCore::new(0, 32, u64::MAX);
+        let mut cpu = BlockingCore::new(
+            0,
+            32,
+            crate::clock::CpuClock::new(crate::clock::Tick(u64::MAX)).unwrap(),
+        );
         let result = program(&mut cpu, PROGRAM, 3, LIMITS);
         assert_eq!(result.tick, 3);
         assert_eq!(

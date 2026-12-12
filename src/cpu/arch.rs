@@ -110,9 +110,13 @@ impl ArchState {
         }
     }
 
-    pub(super) fn counters(&self, at: u64, cycle: u64) -> crate::machine::CounterValues {
+    pub(super) fn counters(
+        &self,
+        at: u64,
+        cycle: crate::clock::CpuClock,
+    ) -> crate::machine::CounterValues {
         crate::machine::CounterValues {
-            cycle: at / cycle,
+            cycle: at / cycle.period().0,
             time: self
                 .timer
                 .as_ref()
@@ -121,12 +125,19 @@ impl ArchState {
         }
     }
 
-    pub(super) fn lookup_tick(&self, at: u64, cycle: u64, kind: riscv::AccessKind) -> u64 {
+    pub(super) fn lookup_tick(
+        &self,
+        at: u64,
+        cycle: crate::clock::CpuClock,
+        kind: riscv::AccessKind,
+    ) -> Option<u64> {
         let cycles = self
             .machine
             .as_ref()
             .map_or(0, |m| m.translation_cycles(kind));
-        at.saturating_add(cycle.saturating_mul(u64::from(cycles)))
+        cycle
+            .after_cycles(crate::clock::Tick(at), u64::from(cycles))
+            .map(|t| t.0)
     }
 
     pub(super) fn fetch_translation(&mut self, pc: u64, at: u64) -> Translation {
@@ -178,7 +189,11 @@ impl ArchState {
             ) << 11)
     }
 
-    pub(super) fn next_interrupt_wake(&self, at: u64, cycle: u64) -> Option<u64> {
+    pub(super) fn next_interrupt_wake(
+        &self,
+        at: u64,
+        cycle: crate::clock::CpuClock,
+    ) -> Option<u64> {
         let machine = self.machine.as_ref()?;
         let tick = if machine.wake_pending(self.interrupt_lines(at)) {
             at
@@ -188,7 +203,7 @@ impl ArchState {
                 .borrow()
                 .next_event(at, machine.timer_enabled())?
         };
-        crate::clock::CpuClock::new(crate::clock::Tick(cycle))?
+        cycle
             .edge_at_or_after(crate::clock::Tick(tick))
             .map(|edge| edge.0)
     }
