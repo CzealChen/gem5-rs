@@ -11,9 +11,9 @@ pub(super) struct Uart {
     fifo: u8,
     rx: VecDeque<u8>,
     tx: VecDeque<u8>,
-    shift: Option<(u64, u8)>,
-    incoming: Option<u64>,
-    timeout: Option<u64>,
+    shift: Option<(u128, u8)>,
+    incoming: Option<u128>,
+    timeout: Option<u128>,
     timed_out: bool,
     ticks_per_second: NonZeroU64,
     clock_hz: NonZeroU64,
@@ -77,7 +77,7 @@ impl Uart {
             .saturating_sub(self.rx.len() + self.host.len())
     }
 
-    pub(super) fn frame_ticks(&self) -> u64 {
+    pub(super) fn frame_ticks(&self) -> u128 {
         let bits = 5 + (self.lcr & 3);
         let stop_halves = if self.lcr & 4 == 0 {
             2
@@ -90,9 +90,7 @@ impl Uart {
         let divisor = u16::from_le_bytes(self.divisor).max(1);
         let numerator =
             u128::from(self.ticks_per_second.get()) * u128::from(divisor) * 8 * u128::from(halves);
-        numerator
-            .div_ceil(u128::from(self.clock_hz.get()))
-            .min(u128::from(u64::MAX)) as u64
+        numerator.div_ceil(u128::from(self.clock_hz.get()))
     }
 
     fn schedule_input(&mut self, at: u64) {
@@ -102,16 +100,14 @@ impl Uart {
             && !self.host.is_empty()
             && self.rx.len() < self.capacity()
         {
-            self.incoming = at.checked_add(self.frame_ticks());
+            self.incoming = Some(u128::from(at) + self.frame_ticks());
         }
     }
 
     fn receive_activity(&mut self, at: u64) {
         self.timed_out = false;
         self.timeout = if self.fifo & 1 != 0 && !self.rx.is_empty() {
-            self.frame_ticks()
-                .checked_mul(4)
-                .and_then(|delta| at.checked_add(delta))
+            Some(u128::from(at) + 4 * self.frame_ticks())
         } else {
             None
         };
@@ -128,9 +124,7 @@ impl Uart {
 
     fn load_shift(&mut self, at: u64) {
         if let Some(byte) = self.tx.pop_front() {
-            self.shift = at
-                .checked_add(self.frame_ticks())
-                .map(|finish| (finish, byte & self.word_mask()));
+            self.shift = Some((u128::from(at) + self.frame_ticks(), byte & self.word_mask()));
             if self.tx.is_empty() {
                 self.thre = true;
             }
@@ -139,7 +133,8 @@ impl Uart {
 
     pub fn advance(&mut self, at: u64) {
         while let Some(next) = self.next_change().filter(|next| *next <= at) {
-            if let Some((_, byte)) = self.shift.filter(|(tick, _)| *tick == next) {
+            let deadline = u128::from(next);
+            if let Some((_, byte)) = self.shift.filter(|(tick, _)| *tick == deadline) {
                 self.shift = None;
                 if self.mcr & 0x10 != 0 {
                     self.receive(next, byte);
@@ -162,7 +157,7 @@ impl Uart {
                 }
                 self.load_shift(next);
             }
-            if self.incoming == Some(next) {
+            if self.incoming == Some(deadline) {
                 self.incoming = None;
                 if self.mcr & 0x10 == 0
                     && let Some(byte) = self.host.pop_front()
@@ -171,14 +166,14 @@ impl Uart {
                 }
                 self.schedule_input(next);
             }
-            if self.timeout == Some(next) {
+            if self.timeout == Some(deadline) {
                 self.timeout = None;
                 self.timed_out = true;
             }
         }
     }
 
-    pub fn next_change(&self) -> Option<u64> {
+    fn deadlines(&self) -> impl Iterator<Item = u128> {
         [
             self.shift.map(|(tick, _)| tick),
             self.incoming,
@@ -186,7 +181,17 @@ impl Uart {
         ]
         .into_iter()
         .flatten()
-        .min()
+    }
+
+    pub fn next_change(&self) -> Option<u64> {
+        self.deadlines().min().and_then(|at| at.try_into().ok())
+    }
+
+    pub fn validate_deadlines(&self) -> Result<(), String> {
+        if let Some(at) = self.deadlines().find(|&at| at > u128::from(u64::MAX)) {
+            return Err(format!("UART event tick overflow: {at}"));
+        }
+        Ok(())
     }
 
     fn modem_status(&self) -> u8 {

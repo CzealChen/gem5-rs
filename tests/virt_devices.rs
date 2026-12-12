@@ -150,6 +150,94 @@ fn uart_fifo_trigger_timeout_loopback_modem_delta_and_tx_interrupt_acknowledgeme
 }
 
 #[test]
+fn uart_deadlines_preserve_the_last_tick_and_reject_later_completions() {
+    for (start, frames, delivered) in [(u64::MAX - 1, 1, 1), (u64::MAX, 1, 0), (u64::MAX - 1, 2, 1)]
+    {
+        let platform = Platform::new(
+            ClockConfig::Simulated {
+                tick_period: NonZeroU64::MIN,
+            },
+            1,
+            1,
+            NonZeroU64::MIN,
+            NonZeroU64::new(256).unwrap(),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let output = RefCell::default();
+        let mut uart = platform.target(Kind::Uart, NonZeroU64::MIN, &output);
+        for _ in 0..frames {
+            access(&mut uart, start, 0, write(1, 1));
+        }
+        let result = platform.flush_console(u64::MAX, &output);
+        assert_eq!(output.borrow().len(), delivered);
+        if delivered == frames {
+            result.unwrap();
+            assert_eq!(output.borrow()[0].at, u64::MAX);
+        } else {
+            assert!(result.unwrap_err().contains("UART"));
+            assert_eq!(
+                access(&mut uart, u64::MAX, 5, Operation::Read { size: 1 }) & 0x40,
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn uart_receive_timeout_beyond_last_tick_is_not_an_immediate_interrupt() {
+    let platform = Platform::new(
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::MIN,
+        },
+        1,
+        1,
+        NonZeroU64::MIN,
+        NonZeroU64::new(256).unwrap(),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let output = RefCell::default();
+    let mut uart = platform.target(Kind::Uart, NonZeroU64::MIN, &output);
+    for (register, value) in [(4, 0x10), (2, 0x41), (1, 1), (0, 7)] {
+        access(&mut uart, u64::MAX - 1, register, write(value, 1));
+    }
+    assert_eq!(
+        access(&mut uart, u64::MAX, 2, Operation::Read { size: 1 }),
+        0xc1
+    );
+    assert!(
+        platform
+            .flush_console(u64::MAX, &output)
+            .unwrap_err()
+            .contains("UART")
+    );
+    assert_eq!(
+        access(&mut uart, u64::MAX, 0, Operation::Read { size: 1 }),
+        7
+    );
+    platform.flush_console(u64::MAX, &output).unwrap();
+}
+
+#[test]
+fn uart_rejects_an_input_frame_longer_than_the_tick_domain() {
+    let platform = Platform::new(
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::MIN,
+        },
+        1,
+        1,
+        NonZeroU64::MAX,
+        NonZeroU64::MIN,
+        vec![1],
+        vec![],
+    );
+    assert!(platform.is_err_and(|error| error.contains("UART")));
+}
+
+#[test]
 fn serial_shift_obeys_dlab_and_dt_clock_independently_of_pio_latency() {
     let p = Platform::new(
         ClockConfig::Simulated {

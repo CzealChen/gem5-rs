@@ -53,7 +53,8 @@ impl Signals {
         if let Some(serial) = &mut self.serial
             && serial.poll.is_some_and(|when| when <= at)
         {
-            serial.poll = at.checked_add(self.poll_interval.min(self.uart.frame_ticks()));
+            let delay = u128::from(self.poll_interval).min(self.uart.frame_ticks());
+            serial.poll = (u128::from(at) + delay).try_into().ok();
             let slots = self.uart.receive_slots();
             if slots != 0 {
                 match serial.rx.try_recv() {
@@ -113,8 +114,10 @@ impl Platform {
         let ClockConfig::Simulated { .. } = clock else {
             return Err("CLINT requires a simulated timebase".into());
         };
+        let uart = uart::Uart::new(ticks_per_second, uart_clock_hz, rx, rx_after_tx);
+        uart.validate_deadlines()?;
         let signals = Rc::new(RefCell::new(Signals {
-            uart: uart::Uart::new(ticks_per_second, uart_clock_hz, rx, rx_after_tx),
+            uart,
             plic: plic::Plic::new(sources),
             uart_source,
             msip: false,
@@ -166,7 +169,7 @@ impl Platform {
         {
             return Err(format!("serial output failed: {error}"));
         }
-        Ok(())
+        signals.uart.validate_deadlines()
     }
 }
 

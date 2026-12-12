@@ -17,7 +17,7 @@
 | P6.0 参考启动 | `devenv --profile linux shell -- bash tools/check-linux-reference.sh` | [参考环境、镜像摘要与启动记录](p6_reference.md) |
 | P6.1 两种核模型的共享特权态 | `devenv shell -- bash tools/check-privileged-core.sh privilege` | [共享特权状态](../src/machine.rs)、[PMP](../src/machine/pmp.rs)、[特权探针](../workloads/p6_privilege.S)、[计数器与权限测试](../src/machine/privilege_tests.rs) |
 | P6.2 乘除与原子访存 | `devenv shell -- bash tools/check-privileged-core.sh ma` | [RV64M](../src/riscv/multiply.rs)、[原子操作与保留状态](../src/memory/atomic.rs)、[M/A 探针](../workloads/p6_ma.S)、[并发、故障与失效测试](../tests/memory_transactions/atomic.rs) |
-| P6.3 固件与标准设备 | `devenv --profile linux shell -- bash tools/run-linux.sh supervisor` | [板级装配与镜像放置](../src/board/p6.rs)、[设备模型](../src/devices.rs)、[独立 S 态载荷](../workloads/linux/supervisor.S) |
+| P6.3 固件与标准设备 | `devenv --profile linux shell -- bash tools/run-linux.sh supervisor` | [板级装配与镜像放置](../src/board/p6.rs)、[设备模型](../src/devices.rs)、[串口时间边界和中断测试](../tests/virt_devices.rs)、[独立 S 态载荷](../workloads/linux/supervisor.S) |
 | P6.4 Sv39 | `devenv shell -- bash tools/check-privileged-core.sh sv39` | [翻译、TLB 与页表遍历](../src/machine/sv39.rs)、[五级核翻译事务](../src/cpu/pipeline/translation.rs)、[特权与翻译探针](../workloads/p6_sv39.S) |
 | P6.5 Linux 与用户态 | `devenv --profile linux shell -- just linux` | [五级核启动入口](../src/bin/linux-boot.rs)、[具名 Python 启动配置](../python/gem5rs/_p6.py)、[自检与串口往返验收](../tools/linux.py) |
 | P6.6 时序与性能 | `devenv --profile linux shell -- just benchmark` | [启动统计](../src/boot_stats.rs)、[Linux 时序摘要](../tools/linux.py)、[MicroBench 性能测量](../tools/benchmark.py) |
