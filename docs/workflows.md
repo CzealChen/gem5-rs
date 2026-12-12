@@ -13,6 +13,7 @@
 | Ramulator 冷启动 | `devenv --profile linux shell -- just linux --ramulator ddr4_2400r_1ch` |
 | 实时串口交互 | `devenv --profile linux shell -- bash tools/run-linux.sh shell --live` |
 | 详细内存基准 | `devenv shell -- just benchmark --memory native_dram` · `devenv shell -- just benchmark --memory ramulator` |
+| [PGO 构建与验证](pgo.md) | `devenv --profile pgo shell -- just pgo` |
 | 基准测量 | `devenv shell -- just benchmark` |
 | 快速测量 | `devenv shell -- just benchmark --input test --warmups 0 --repeats 1` |
 

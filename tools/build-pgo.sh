@@ -3,9 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 host=$(rustc -vV | awk '/^host:/ {print $2}')
 llvm=$(rustc -vV | awk '/^LLVM version:/ {print $3}')
-profdata=${LLVM_PROFDATA:-$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata}
-if [[ ! -x "$profdata" ]] || ! "$profdata" --version | grep -Fq "LLVM version $llvm"; then
-    printf 'Set LLVM_PROFDATA to the llvm-profdata executable for rustc LLVM %s\n' "$llvm" >&2
+profdata=${LLVM_PROFDATA:?Run devenv --profile pgo shell -- just pgo}
+version=$("$profdata" --version | awk '/LLVM version/ {print $3}')
+if [[ -z "$llvm" || "${version%%-*}" != "$llvm" ]]; then
+    printf 'Expected llvm-profdata for LLVM %s, got %s\n' "$llvm" "$version" >&2
     exit 1
 fi
 export GEM5RS_REPO_ROOT="$PWD"

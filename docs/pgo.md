@@ -4,12 +4,12 @@ PGO 是可选的宿主编译策略，不改变模拟模型或默认 Cargo 配置
 
 ## Python wheel
 
-运行 `devenv shell -- just pgo`。若 sysroot 缺少匹配工具，在仓库根目录用 `LLVM_PROFDATA="$PWD/tools/llvm/bin/llvm-profdata" devenv shell -- just pgo` 指向实际安装位置。工具来源见[匹配工具链](#匹配工具链)。
+运行 `devenv --profile pgo shell -- just pgo`。该[环境](../devenv.nix)从锁定的 Rust 工具链提供匹配的 llvm-profdata。
 
 [构建与训练](../tools/build-pgo.sh)复用[隔离安装](../tools/install-wheel.sh)。输出目录包括采集包、训练数据和优化包。使用末行打印的相对目录作为 `package`，在同一源码下测量未参与训练的完整输入。
 
 ```sh
-devenv shell -- env GEM5RS_REPO_ROOT="$PWD" python -Es "$package/benchmark.py" --input train --memory native_dram --warmups 0 --repeats 1 --output "$package/train.json"
+devenv --profile pgo shell -- env GEM5RS_REPO_ROOT="$PWD" python -Es "$package/benchmark.py" --input train --memory native_dram --warmups 0 --repeats 1 --output "$package/train.json"
 ```
 
 ## 更高层的入口
