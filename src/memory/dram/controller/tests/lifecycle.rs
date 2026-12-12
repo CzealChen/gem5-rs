@@ -272,3 +272,78 @@ fn jump_ahead_matches_next_event_across_refreshes_and_explicit_drain() {
         "explicit drain must issue the deferred write"
     );
 }
+
+#[test]
+fn mixed_rows_obey_bank_and_rank_deadlines_across_refresh() {
+    let snapshot = config().snapshot();
+    let timing = snapshot.timing;
+    let geometry = snapshot.geometry;
+    let mut arrivals = Vec::new();
+    for group in 0..50 {
+        for lane in 0..4 {
+            let id = group * 4 + lane;
+            let at = group * 1_000_000;
+            let bank = (lane + group % 2) % 3;
+            let row = (group / 2 + lane) % 4;
+            let address = (row * u64::from(geometry.banks_per_rank) + bank)
+                * geometry.row_buffer_bytes
+                + lane * 64;
+            arrivals.push(if lane == 3 {
+                write(id, at, address)
+            } else {
+                read(id, at, address)
+            });
+        }
+    }
+    let mut trace = drive(Mode::NextEvent, &arrivals);
+    assert_eq!(trace.completions.len(), arrivals.len());
+    assert_eq!(trace.commands, drive(Mode::JumpAhead, &arrivals).commands);
+    trace.commands.sort_by_key(|c| c.issue_at);
+    let mut open = BTreeMap::new();
+    let mut next_activate = vec![0; geometry.banks_per_rank as usize];
+    let mut activations = Vec::new();
+    let mut available = 0;
+    let mut next_column = 0;
+    for prepared in trace.commands {
+        let at = prepared.issue_at.0;
+        assert!(at >= available);
+        match prepared.command {
+            Command::Activate { bank, row } => {
+                assert!(at >= next_activate[bank.0 as usize]);
+                assert!(open.insert(bank.0, (row, at)).is_none());
+                let limit = timing.activation_limit as usize;
+                if activations.len() >= limit {
+                    assert!(at >= activations[activations.len() - limit] + timing.t_xaw.0);
+                }
+                activations.push(at);
+            }
+            Command::Read { bank, row } | Command::Write { bank, row } => {
+                let (active, since) = open[&bank.0];
+                assert_eq!(row, active);
+                let delay = if matches!(prepared.command, Command::Read { .. }) {
+                    timing.t_rcd
+                } else {
+                    timing.t_rcd_wr
+                };
+                assert!(at >= since + delay.0 && at >= next_column);
+                next_column = at + timing.t_burst.0;
+            }
+            Command::Precharge { bank } => {
+                let (_, since) = open.remove(&bank.0).unwrap();
+                assert!(at >= since + timing.t_ras.0);
+                next_activate[bank.0 as usize] = at + timing.t_rp.0;
+            }
+            Command::PrechargeAll => {
+                for (bank, (_, since)) in std::mem::take(&mut open) {
+                    assert!(at >= since + timing.t_ras.0);
+                    next_activate[bank as usize] = at + timing.t_rp.0;
+                }
+            }
+            Command::Refresh => {
+                assert!(open.is_empty());
+                assert!(next_activate.iter().all(|ready| at >= *ready));
+                available = at + timing.t_rfc.0;
+            }
+        }
+    }
+}

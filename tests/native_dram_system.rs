@@ -773,38 +773,49 @@ fn native_system_two_sources_cross_refresh_with_causal_reads_and_retries() {
 
 #[test]
 fn buffer_retry_survives_a_later_parent_slot_conflict() {
-    let mut settings = settings();
-    settings.read_buffer = NonZeroUsize::new(2).unwrap();
-    settings.max_parent_requests = NonZeroUsize::new(2).unwrap();
-    let mut source = ScriptSource {
-        actions: [(1, 0, 64), (2, 128, 128), (3, 64, 64)]
-            .into_iter()
-            .map(|(id, offset, size)| SourceAction::Send {
-                at: 0,
-                id,
-                address: PhysicalAddress(BASE + offset),
-                operation: Operation::Read { size },
+    for write in [false, true] {
+        let mut settings = settings();
+        settings.write_buffer = NonZeroUsize::new(2).unwrap();
+        settings.write_low_threshold = NonZeroUsize::MIN;
+        settings.write_high_threshold = NonZeroUsize::MIN;
+        settings.read_buffer = NonZeroUsize::new(2).unwrap();
+        settings.max_parent_requests = NonZeroUsize::new(2).unwrap();
+        let mut source = ScriptSource {
+            actions: [(1, 0, 64), (2, 128, 128), (3, 64, 64)]
+                .into_iter()
+                .map(|(id, offset, size)| SourceAction::Send {
+                    at: 0,
+                    id,
+                    address: PhysicalAddress(BASE + offset),
+                    operation: if write {
+                        Operation::Write {
+                            data: vec![id as u8; size],
+                        }
+                    } else {
+                        Operation::Read { size }
+                    },
+                })
+                .collect(),
+            ..ScriptSource::default()
+        };
+        let mut system = System::new(vec![0]).unwrap();
+        system
+            .mount(MemoryConfig::NativeDram {
+                config: config(),
+                settings,
             })
-            .collect(),
-        ..ScriptSource::default()
-    };
-    let mut system = System::new(vec![0]).unwrap();
-    system
-        .mount(MemoryConfig::NativeDram {
-            config: config(),
-            settings,
-        })
-        .unwrap();
-    system.add_source(0, 0, &mut source).unwrap();
-    let run = system
-        .run(RunLimits {
-            events: 10000,
-            ticks: 1_000_000_000_000,
-        })
-        .unwrap();
-    assert!(run.drain_complete);
-    assert!(run.stats.retries > 0);
-    assert_eq!(source.received.len(), 3);
+            .unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 10000,
+                ticks: 1_000_000_000_000,
+            })
+            .unwrap();
+        assert!(run.drain_complete);
+        assert!(run.stats.retries > 0);
+        assert_eq!(source.received.len(), 3);
+    }
 }
 
 #[test]
