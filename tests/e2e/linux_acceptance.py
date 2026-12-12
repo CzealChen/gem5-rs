@@ -1,17 +1,16 @@
-import asyncio
-from io import BytesIO
-
 import argparse
+import asyncio
 import json
 import subprocess
 import sys
 import tempfile
+from io import BytesIO
 from pathlib import Path
 
 from tools.linux import (
     configuration,
-    read_prompt,
     memory_backend,
+    read_prompt,
     record,
     validate,
     validate_memory,

@@ -90,7 +90,9 @@ def validate_serial(case: str, serial: str) -> None:
         raise ValueError(f"{case} missing serial marker {markers[0]!r}")
 
 
-def validate_platform(report: dict[str, object], memory: MemoryBackend, ramulator: str | None) -> int | None:
+def validate_platform(
+    report: dict[str, object], memory: MemoryBackend, ramulator: str | None
+) -> int | None:
     validate_memory(memory, report)
     instances = record(record(report["configuration"])["instances"])
     cpu = record(instances["cpu"])
@@ -128,7 +130,12 @@ def validate_platform(report: dict[str, object], memory: MemoryBackend, ramulato
 
 
 def validate(
-    case: str, report: dict[str, object], serial: str, ramulator: str | None = None, *, memory: MemoryBackend = "fixed"
+    case: str,
+    report: dict[str, object],
+    serial: str,
+    ramulator: str | None = None,
+    *,
+    memory: MemoryBackend = "fixed",
 ) -> None:
     if (
         report["stop_reason"] != "exit"
@@ -144,7 +151,9 @@ def validate(
         raise ValueError("outstanding transactions after shutdown")
     validate_serial(case, serial)
     boot = record(report["boot"])
-    cycle_ticks = validate_platform(report, "ramulator" if ramulator is not None else memory, ramulator)
+    cycle_ticks = validate_platform(
+        report, "ramulator" if ramulator is not None else memory, ramulator
+    )
     retired = record(boot["retired"])
     milestones = record(boot["milestones"])
     required = ["firmware", "payload"]

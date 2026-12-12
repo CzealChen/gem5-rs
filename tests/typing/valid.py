@@ -14,8 +14,8 @@ from gem5rs import (
     CpuStatistics,
     DifftestStatistics,
     DmaHandle,
-    DramStatistics,
     DramControllerConfig,
+    DramStatistics,
     DualBankRam,
     Exit,
     Fault,
@@ -29,9 +29,11 @@ from gem5rs import (
     MachineTimer,
     MemoryMover,
     NativeDram,
+    NativeDramStatistics,
     P6Boot,
     P6FixedMemory,
     P6NativeMemory,
+    Paused,
     PipelineConfig,
     PipelineStatistics,
     RamulatorPreset,
@@ -39,8 +41,10 @@ from gem5rs import (
     Read,
     RequestorHandle,
     RunLimit,
+    RunResult,
     SimpleUart,
     SimulatedTimerClock,
+    Simulation,
     StageStatistics,
     Statistics,
     StopReason,
@@ -122,6 +126,14 @@ def native_dram_assembly() -> None:
     )
     assert_type(dram, TargetHandle)
     board.connect(source.requests, dram.input)
+    with board.build().start() as session:
+        assert_type(session, Simulation)
+        result = session.advance(events=10, until=Tick(100))
+        assert_type(result, Paused | RunResult)
+        if isinstance(result, Paused):
+            assert_type(result.tick, Tick)
+        else:
+            assert_type(result.layers.native_drams, dict[str, NativeDramStatistics])
 
 
 def assemble(elf: bytes) -> None:

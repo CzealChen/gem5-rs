@@ -6,7 +6,14 @@ from pathlib import Path
 from typing import ClassVar
 
 from . import _defaults, _native
-from ._types import DramControllerConfig, PipelineConfig, RamulatorPreset, RunResult, Sv39Config, Tick
+from ._types import (
+    DramControllerConfig,
+    PipelineConfig,
+    RamulatorPreset,
+    RunResult,
+    Sv39Config,
+    Tick,
+)
 from ._wire import decode_result
 
 
@@ -41,7 +48,9 @@ class P6Boot:
     ticks: Tick
     instructions: int
     cpu_period: Tick = field(default_factory=lambda: Tick(_defaults.BOOT_CPU_PERIOD))
-    memory: P6FixedMemory | P6NativeMemory | RamulatorPreset = field(default_factory=P6FixedMemory)
+    memory: P6FixedMemory | P6NativeMemory | RamulatorPreset = field(
+        default_factory=P6FixedMemory
+    )
     pio_latency: Tick = field(default_factory=lambda: Tick(_defaults.BOOT_PIO_LATENCY))
     rx: bytes = b""
     rx_after_tx: bytes = b""
