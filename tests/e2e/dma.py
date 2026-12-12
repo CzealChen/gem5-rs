@@ -241,11 +241,7 @@ def snapshot_record(
     }
 
 
-def main(output: Path) -> None:
-    root = Path(os.environ["GEM5RS_REPO_ROOT"])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.unlink(missing_ok=True)
-    elf = output.with_suffix(".elf")
+def build_guest(root: Path, elf: Path) -> bytes:
     registers = dma_registers()
     defines = {f"DMA_{name.upper()}": value for name, value in registers.items()}
     defines.update(
@@ -275,7 +271,7 @@ def main(output: Path) -> None:
             "-nostdlib",
             "-nostartfiles",
             "-static",
-            "-Wl,--no-relax,--build-id=none",
+            "-Wl,--no-relax,--build-id=none,--discard-all",
             *[f"-D{name}={value}" for name, value in sorted(defines.items())],
             "-T",
             str(root / "workloads/link.ld"),
@@ -286,7 +282,17 @@ def main(output: Path) -> None:
         ],
         check=True,
     )
-    image = elf.read_bytes()
+    return elf.read_bytes()
+
+
+def main(output: Path) -> None:
+    root = Path(os.environ["GEM5RS_REPO_ROOT"])
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.unlink(missing_ok=True)
+    elf = output.with_suffix(".elf")
+    image = build_guest(root, elf)
+    if build_guest(root, elf) != image:
+        raise ValueError("DMA guest ELF changed across consecutive builds")
     fixed = FixedRam(RAM_BYTES, Tick(1000), 1)
     backends: dict[str, FixedRam | RamulatorRam] = {
         "fixed": fixed,
