@@ -23,6 +23,7 @@ from gem5rs import (
     L1Cache,
     Machine,
     MemoryMover,
+    NativeDram,
     RamulatorRam,
     RunLimit,
     RunResult,
@@ -65,7 +66,7 @@ class Mode(IntEnum):
 
 def assemble(
     elf: bytes,
-    ram: FixedRam | RamulatorRam,
+    ram: FixedRam | NativeDram | RamulatorRam,
     *,
     pipeline: bool,
     shared: AddressRange = SHARED,
@@ -237,6 +238,9 @@ def snapshot_record(
         "interconnects": {
             name: asdict(counts) for name, counts in result.layers.interconnects.items()
         },
+        "native_dram": {
+            name: asdict(counts) for name, counts in result.layers.native_drams.items()
+        },
         "dram": {name: asdict(counts) for name, counts in result.layers.drams.items()},
     }
 
@@ -294,8 +298,9 @@ def main(output: Path) -> None:
     if build_guest(root, elf) != image:
         raise ValueError("DMA guest ELF changed across consecutive builds")
     fixed = FixedRam(RAM_BYTES, Tick(1000), 1)
-    backends: dict[str, FixedRam | RamulatorRam] = {
+    backends: dict[str, FixedRam | NativeDram | RamulatorRam] = {
         "fixed": fixed,
+        "native_dram": NativeDram(RAM_BYTES, TICKS_PER_SECOND),
         "ramulator": RamulatorRam(RAM_BYTES, TICKS_PER_SECOND),
     }
     try:
@@ -338,6 +343,16 @@ def main(output: Path) -> None:
                 start = perf_counter()
                 result = machine.run(limit)
                 case = snapshot_record(machine, result, perf_counter() - start)
+                if isinstance(ram, NativeDram):
+                    stats = result.layers.native_drams["memory.input"]
+                    target = result.layers.targets["memory.input"]
+                    assert stats.reads + stats.writes == target.accepted
+                    assert stats.completed == target.completed
+                    assert (
+                        stats.read_rejections + stats.write_rejections
+                        == target.rejected
+                    )
+                    assert stats.read_bursts and stats.writes
                 functional[label] = case
                 require_shutdown(result)
                 requests = [tx for tx in result.transactions if tx.source == "dma"]

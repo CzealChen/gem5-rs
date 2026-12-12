@@ -228,6 +228,13 @@ impl MemoryTarget for RamTarget {
         }
     }
 
+    fn native_dram_statistics(&self) -> Option<&super::dram::Statistics> {
+        match &self.timing {
+            TimingBackend::Native(controller) => Some(controller.statistics()),
+            TimingBackend::Fixed { .. } => None,
+        }
+    }
+
     fn pending_work(&self) -> usize {
         match &self.timing {
             TimingBackend::Fixed { scheduler, .. } => scheduler.pending(),

@@ -368,6 +368,10 @@ pub trait MemoryTarget {
 
     fn pending_work(&self) -> usize;
 
+    fn native_dram_statistics(&self) -> Option<&dram::Statistics> {
+        None
+    }
+
     fn dram_counters(&self) -> Option<Counters> {
         None
     }

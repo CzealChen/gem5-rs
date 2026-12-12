@@ -24,6 +24,7 @@ from ._types import (
     InterconnectCounters,
     InterconnectStatistics,
     LayerStatistics,
+    NativeDramStatistics,
     ObservedByte,
     OccupancyBucket,
     OperandStatistics,
@@ -404,6 +405,28 @@ def _layers(value: object) -> LayerStatistics:
                 completed=stats["completed"],
                 service_ticks=Tick(stats["service_ticks"]),
                 completion_latency_ticks=Tick(stats["completion_latency_ticks"]),
+            )
+        elif kind == "native_dram":
+            layers.native_drams[name] = NativeDramStatistics(
+                reads=stats["reads"],
+                writes=stats["writes"],
+                read_rejections=stats["read_rejections"],
+                write_rejections=stats["write_rejections"],
+                completed=stats["completed"],
+                forwarded=stats["forwarded"],
+                merged=stats["merged"],
+                read_bursts=stats["read_bursts"],
+                write_bursts=stats["write_bursts"],
+                peak_read_buffer=stats["peak_read_buffer"],
+                peak_write_buffer=stats["peak_write_buffer"],
+                row_hits=stats["row_hits"],
+                row_misses=stats["row_misses"],
+                row_conflicts=stats["row_conflicts"],
+                switches=stats["switches"],
+                refreshes=stats["refreshes"],
+                refresh_ticks=Tick(stats["refresh_ticks"]),
+                wait_ticks=Tick(stats["wait_ticks"]),
+                service_ticks=Tick(stats["service_ticks"]),
             )
         elif kind == "dram":
             layers.drams[name] = DramStatistics(**stats)

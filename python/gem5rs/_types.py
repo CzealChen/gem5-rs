@@ -599,6 +599,29 @@ class TargetStatistics:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeDramStatistics:
+    reads: int
+    writes: int
+    read_rejections: int
+    write_rejections: int
+    completed: int
+    forwarded: int
+    merged: int
+    read_bursts: int
+    write_bursts: int
+    peak_read_buffer: int
+    peak_write_buffer: int
+    row_hits: int
+    row_misses: int
+    row_conflicts: int
+    switches: int
+    refreshes: int
+    refresh_ticks: Tick
+    wait_ticks: Tick
+    service_ticks: Tick
+
+
+@dataclass(frozen=True, slots=True)
 class DramStatistics:
     cycles: int
     read_bursts: int
@@ -615,6 +638,7 @@ class LayerStatistics:
     interconnects: dict[str, InterconnectCounters] = field(default_factory=dict)
     targets: dict[str, TargetStatistics] = field(default_factory=dict)
     transactions: dict[str, int] = field(default_factory=dict)
+    native_drams: dict[str, NativeDramStatistics] = field(default_factory=dict)
     drams: dict[str, DramStatistics] = field(default_factory=dict)
 
 

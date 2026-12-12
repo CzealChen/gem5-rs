@@ -1151,6 +1151,9 @@ impl<'a> System<'a> {
         }
         for target in self.routes.values() {
             layers.insert(format!("target/{}", target.name), counters(&target.stats));
+            if let Some(stats) = target.target.native_dram_statistics() {
+                layers.insert(format!("native_dram/{}", target.name), counters(stats));
+            }
             if let Some(counts) = target.target.dram_counters() {
                 layers.insert(format!("dram/{}", target.name), counts);
             }

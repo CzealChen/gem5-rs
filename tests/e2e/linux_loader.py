@@ -59,6 +59,9 @@ def check_firmware_reset(reference: Path) -> None:
     for config in configurations:
         result = config.run()
         assert result.stop_reason == StopReason.EVENT_LIMIT
+        assert bool(result.layers.native_drams) == isinstance(
+            config.memory, P6NativeMemory
+        )
         assert bool(result.layers.drams) == isinstance(config.memory, RamulatorPreset)
         assert result.stats.events == 2 and result.stats.committed == 0
         assert result.boot is not None and result.boot.stopped_hart is not None

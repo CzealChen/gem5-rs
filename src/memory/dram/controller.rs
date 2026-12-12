@@ -125,6 +125,7 @@ impl ResponseLatency {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Fragment {
+    accepted: Tick,
     start: PhysicalAddress,
     end: PhysicalAddress,
     decoded: DecodedAddress,
@@ -202,7 +203,32 @@ impl<T> PartialOrd for Scheduled<T> {
     }
 }
 
+#[derive(Default, serde::Serialize)]
+pub struct Statistics {
+    pub reads: u64,
+    pub writes: u64,
+    pub read_rejections: u64,
+    pub write_rejections: u64,
+    pub completed: u64,
+    pub forwarded: u64,
+    pub merged: u64,
+    pub read_bursts: u64,
+    pub write_bursts: u64,
+    pub peak_read_buffer: u64,
+    pub peak_write_buffer: u64,
+    pub row_hits: u64,
+    pub row_misses: u64,
+    pub row_conflicts: u64,
+    pub switches: u64,
+    pub refreshes: u64,
+    pub refresh_ticks: u64,
+    pub wait_ticks: u64,
+    pub service_ticks: u64,
+}
+
 struct ControllerState<Payload> {
+    stats: Statistics,
+    last_direction: Option<Direction>,
     device_ready: BinaryHeap<Reverse<Scheduled<usize>>>,
     host_due: BinaryHeap<Reverse<Scheduled<usize>>>,
     read_queue: VecDeque<QueueEntry>,
@@ -221,6 +247,8 @@ struct ControllerState<Payload> {
 impl<Payload> Default for ControllerState<Payload> {
     fn default() -> Self {
         Self {
+            stats: Statistics::default(),
+            last_direction: None,
             device_ready: BinaryHeap::new(),
             host_due: BinaryHeap::new(),
             read_queue: VecDeque::new(),
@@ -340,7 +368,7 @@ impl<Payload> Controller<Payload> {
         size: usize,
     ) -> Result<Option<Admission<'_, Payload>>, AdmissionError> {
         let capacity = self.settings.read_buffer.get();
-        let fragments = split_fragments(&self.config, address, size, capacity)?;
+        let fragments = split_fragments(&self.config, address, size, capacity, now)?;
         let remaining = capacity.checked_sub(self.state.read_bursts).ok_or(
             AdmissionError::RequestExceedsBuffer {
                 at_least_bursts: self.state.read_bursts,
@@ -349,10 +377,12 @@ impl<Payload> Controller<Payload> {
         )?;
         let parent_blocked = self.state.parent_count >= self.settings.max_parent_requests.get();
         if parent_blocked || fragments.len() > remaining {
+            self.state.stats.read_rejections += 1;
             self.state.read_retry = Some(RetryWait { parent_blocked });
             return Ok(None);
         }
-        let mut pending = Vec::with_capacity(fragments.len());
+        let total = fragments.len();
+        let mut pending = Vec::with_capacity(total);
         for fragment in fragments {
             let forwarded = self.state.write_queue.iter().any(|write| {
                 write.decoded.burst == fragment.decoded.burst
@@ -381,6 +411,7 @@ impl<Payload> Controller<Payload> {
         };
         Ok(Some(Admission {
             state: &mut self.state,
+            forwarded: total - pending.len(),
             fragments: pending,
             now,
             reply,
@@ -394,7 +425,7 @@ impl<Payload> Controller<Payload> {
         size: usize,
     ) -> Result<Option<WriteAdmission<'_, Payload>>, AdmissionError> {
         let capacity = self.settings.write_buffer.get();
-        let fragments = split_fragments(&self.config, address, size, capacity)?;
+        let fragments = split_fragments(&self.config, address, size, capacity, now)?;
         let remaining = capacity.checked_sub(self.state.write_queue.len()).ok_or(
             AdmissionError::RequestExceedsBuffer {
                 at_least_bursts: self.state.write_queue.len(),
@@ -403,6 +434,7 @@ impl<Payload> Controller<Payload> {
         )?;
         let parent_blocked = self.state.parent_count >= self.settings.max_parent_requests.get();
         if parent_blocked || fragments.len() > remaining {
+            self.state.stats.write_rejections += 1;
             self.state.write_retry = Some(RetryWait { parent_blocked });
             return Ok(None);
         }
@@ -582,6 +614,7 @@ impl<Payload> Controller<Payload> {
                     .and_then(Option::take)
                     .expect("host parent slot validated");
                 self.state.parent_count = next_parent_count;
+                self.state.stats.completed += 1;
                 due.push((parent.id, parent.payload));
                 parent_slot_released = true;
             }
@@ -602,6 +635,8 @@ impl<Payload> Controller<Payload> {
                         .prepare_refresh(tick)
                         .map_err(|error| format!("DRAM refresh preparation failed: {error:?}"))?;
                     let next_refresh = self.refresh.started(due, plan.completion_at())?;
+                    self.state.stats.refreshes += 1;
+                    self.state.stats.refresh_ticks += plan.completion_at().0 - due.0;
                     #[cfg(test)]
                     commands.extend(plan.commands());
                     plan.commit();
@@ -722,6 +757,10 @@ impl<Payload> Controller<Payload> {
                     }
                 };
 
+                let accepted = match selected {
+                    Selected::Read(entry) => self.fragment(entry)?.accepted,
+                    Selected::Write => self.state.write_queue[selected_index].accepted,
+                };
                 let burst_min_column = Tick(self.next_burst_at.0.max(tick.0));
                 let plan = self
                     .device
@@ -811,6 +850,24 @@ impl<Payload> Controller<Payload> {
 
                 #[cfg(test)]
                 commands.extend(plan.commands());
+                let stats = &mut self.state.stats;
+                match plan.commands().next().map(|c| c.command) {
+                    Some(Command::Precharge { .. }) => stats.row_conflicts += 1,
+                    Some(Command::Activate { .. }) => stats.row_misses += 1,
+                    _ => stats.row_hits += 1,
+                }
+                stats.switches += u64::from(
+                    self.state
+                        .last_direction
+                        .replace(direction)
+                        .is_some_and(|previous| previous != direction),
+                );
+                match direction {
+                    Direction::Read => stats.read_bursts += 1,
+                    Direction::Write => stats.write_bursts += 1,
+                }
+                stats.wait_ticks += column_issue.0 - accepted.0;
+                stats.service_ticks += data_ready_at.0 - column_issue.0;
                 plan.commit();
                 self.next_burst_at = next_burst_at;
                 self.bus_state = direction;
@@ -923,6 +980,10 @@ impl<Payload> Controller<Payload> {
         next
     }
 
+    pub(crate) fn statistics(&self) -> &Statistics {
+        &self.state.stats
+    }
+
     pub(crate) fn pending(&self) -> usize {
         self.state.parent_count
             + self.state.write_queue.len()
@@ -932,6 +993,7 @@ impl<Payload> Controller<Payload> {
 }
 
 pub(crate) struct Admission<'a, Payload> {
+    forwarded: usize,
     state: &'a mut ControllerState<Payload>,
     fragments: Vec<Fragment>,
     now: Tick,
@@ -945,7 +1007,10 @@ impl<Payload> Admission<'_, Payload> {
             fragments,
             now,
             reply,
+            forwarded,
         } = self;
+        state.stats.reads += 1;
+        state.stats.forwarded += forwarded as u64;
         if let Some(reply) = reply {
             state.schedule_ready_parent(id, payload, reply);
             return;
@@ -967,6 +1032,7 @@ impl<Payload> Admission<'_, Payload> {
             });
         }
         state.read_bursts += burst_count;
+        state.stats.peak_read_buffer = state.stats.peak_read_buffer.max(state.read_bursts as u64);
         if state.request_event.is_none() {
             state.request_event = Some(now);
         }
@@ -988,6 +1054,7 @@ impl<Payload> WriteAdmission<'_, Payload> {
             now,
             reply,
         } = self;
+        state.stats.writes += 1;
         state.schedule_ready_parent(id, payload, reply);
         for fragment in fragments {
             if !state
@@ -996,8 +1063,14 @@ impl<Payload> WriteAdmission<'_, Payload> {
                 .any(|queued| queued.decoded.burst == fragment.decoded.burst)
             {
                 state.write_queue.push_back(fragment);
+            } else {
+                state.stats.merged += 1;
             }
         }
+        state.stats.peak_write_buffer = state
+            .stats
+            .peak_write_buffer
+            .max(state.write_queue.len() as u64);
         if state.request_event.is_none() {
             state.request_event = Some(now);
         }
@@ -1009,6 +1082,7 @@ fn split_fragments(
     address: PhysicalAddress,
     size: usize,
     capacity: usize,
+    accepted: Tick,
 ) -> Result<Vec<Fragment>, AdmissionError> {
     if size == 0 {
         return Err(AdmissionError::Fault(Fault::ZeroSize));
@@ -1041,6 +1115,7 @@ fn split_fragments(
             .ok_or(AdmissionError::Fault(Fault::AddressOverflow))?;
         let fragment_end = end.min(burst_end);
         fragments.push(Fragment {
+            accepted,
             start: PhysicalAddress(cursor),
             end: PhysicalAddress(fragment_end),
             decoded,

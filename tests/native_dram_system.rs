@@ -806,3 +806,67 @@ fn buffer_retry_survives_a_later_parent_slot_conflict() {
     assert!(run.stats.retries > 0);
     assert_eq!(source.received.len(), 3);
 }
+
+#[test]
+fn mixed_burst_accounting_survives_backpressure_and_refresh() {
+    for seed in 1..=8u64 {
+        let mut random = seed;
+        let mut bursts = [0u64; 2];
+        let mut source = ScriptSource::default();
+        for id in 0..160 {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let offset = ((random >> 32) % 4) * 131072 + ((random >> 24) % 8) * 64 + (random % 32);
+            let size = ((random >> 16) % 128 + 1) as usize;
+            let write = random >> 63 != 0;
+            bursts[usize::from(write)] += ((offset % 64) + size as u64).div_ceil(64);
+            source.actions.push(SourceAction::Send {
+                at: (id / 80) * 8_000_000,
+                id,
+                address: PhysicalAddress(BASE + offset),
+                operation: if write {
+                    Operation::Write {
+                        data: vec![id as u8; size],
+                    }
+                } else {
+                    Operation::Read { size }
+                },
+            });
+        }
+        let mut system = System::new(vec![0]).unwrap();
+        system
+            .mount(MemoryConfig::NativeDram {
+                config: config(),
+                settings: settings(),
+            })
+            .unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 100_000,
+                ticks: 100_000_000,
+            })
+            .unwrap();
+        assert!(run.drain_complete, "seed {seed}");
+        assert_eq!(source.received.len(), 160);
+        assert_eq!(
+            source.received.iter().map(|r| r.1).collect::<BTreeSet<_>>(),
+            (0..160).collect()
+        );
+        let stats = &run.layers[&format!("native_dram/{BASE:#x}")];
+        assert_eq!(stats["reads"] + stats["writes"], 160);
+        assert_eq!(stats["completed"], 160);
+        assert_eq!(
+            stats["read_rejections"] + stats["write_rejections"],
+            run.stats.rejected
+        );
+        assert_eq!(stats["read_bursts"] + stats["forwarded"], bursts[0]);
+        assert_eq!(stats["write_bursts"] + stats["merged"], bursts[1]);
+        assert_eq!(
+            stats["row_hits"] + stats["row_conflicts"] + stats["row_misses"],
+            stats["read_bursts"] + stats["write_bursts"]
+        );
+        assert!(stats["peak_read_buffer"] <= 4 && stats["peak_write_buffer"] <= 4);
+        assert!(stats["refresh_ticks"] >= config().snapshot().timing.t_rfc.0);
+        assert!(stats["switches"] > 0 && stats["wait_ticks"] > 0 && stats["service_ticks"] > 0);
+    }
+}
