@@ -369,8 +369,24 @@ impl Driver {
             if commit.next_pc != commit.pc.wrapping_add(4) {
                 return Err("platform operation has nonsequential next PC".into());
             }
-            self.reference
-                .ok(state_command("sync", commit.next_pc, &commit.registers))?;
+            let reply = self
+                .reference
+                .exchange(format!("service {}", commit.registers[crate::m5::RESULT]))?;
+            let mut fields = reply.split_whitespace();
+            if fields.next() != Some("service") || number(&mut fields)? != commit.next_pc {
+                return Err(format!("invalid service state: {reply}"));
+            }
+            for (index, expected) in commit.registers.iter().enumerate() {
+                let actual = number(&mut fields)?;
+                if actual != *expected {
+                    return Err(format!(
+                        "service x{index} DUT={expected:#x}, reference={actual:#x}"
+                    ));
+                }
+            }
+            if fields.next().is_some() {
+                return Err("extra service state fields".into());
+            }
             if let Some(machine) = commit.machine {
                 self.inspect_machine(commit.next_pc, &commit.registers, machine)?;
             }

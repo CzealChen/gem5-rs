@@ -237,13 +237,18 @@ int main(int argc, char** argv) {
         }
         std::copy(decoded.begin(), decoded.end(), memory.ram.begin() + offset);
         std::cout << "ok\n";
-      } else if (command == "sync") {
+      } else if (command == "service") {
         require(bool(cpu), "not initialized");
         auto* state = cpu->get_state();
-        sync(input, state);
+        const auto result = number(input);
+        end(input);
+        state->XPR.write(10, result);
+        state->pc += 4;
         if (!(state->mcountinhibit->read() & MCOUNTINHIBIT_IR)) state->minstret->bump(1);
         started = true;
-        std::cout << "ok\n";
+        std::cout << "service " << state->pc;
+        for (size_t i = 0; i < 32; ++i) std::cout << ' ' << state->XPR[i];
+        std::cout << '\n';
       } else if (command == "pending") {
         require(cpu && machine, "pending requires machine mode");
         uint64_t pending = number(input);

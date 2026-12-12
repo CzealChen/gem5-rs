@@ -87,7 +87,7 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
         m5::Operation::Exit.instruction(),
     ];
     let image = image(&words);
-    for _ in 0..2 {
+    for corrupt in [None, Some(5), Some(8)] {
         let mut driver =
             Driver::start(config(), BASE..BASE + 4096, &image, Platform::default()).unwrap();
         let mut regs = image.initial_registers();
@@ -95,9 +95,9 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
         for (index, word) in words.into_iter().enumerate() {
             let pc = BASE + index as u64 * 4;
             let record = if let Some(service) = m5::Operation::decode(word) {
-                // Arbitrary full state, not only a0, exercises the synchronization contract.
-                for (index, value) in regs.iter_mut().enumerate().skip(1) {
-                    *value = index as u64 * 11;
+                regs[m5::RESULT] = index as u64;
+                if corrupt == Some(index) {
+                    regs[15] ^= 1;
                 }
                 Retirement {
                     pc,
@@ -112,7 +112,14 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
             } else {
                 ordinary(pc, word, &mut regs, &mut ram)
             };
+            if corrupt == Some(index) {
+                assert!(driver.retired(&record).unwrap_err().contains("x15"));
+                break;
+            }
             driver.retired(&record).unwrap();
+        }
+        if corrupt.is_some() {
+            continue;
         }
         let stats = driver
             .finish(Some(Exit {
@@ -363,7 +370,7 @@ fn console_and_legacy_exit_are_decoded_before_sync() {
 
 #[test]
 #[ignore = "run devenv shell -- bash tools/check-spike.sh"]
-fn protocol_rejects_bad_isa_sync_and_reports_repeated_traps() {
+fn protocol_rejects_invalid_initial_state_and_reports_traps() {
     let mut reference = Reference::start(&config()).unwrap();
     assert!(
         reference
@@ -371,29 +378,22 @@ fn protocol_rejects_bad_isa_sync_and_reports_repeated_traps() {
             .unwrap_err()
             .contains("unsupported ISA")
     );
-    let mut reference = Reference::start(&config()).unwrap();
-    assert_eq!(
-        reference
-            .exchange(state(&format!("init {ISA} bare {BASE} 4096"), BASE))
-            .unwrap(),
-        "ok"
-    );
-    assert_eq!(
-        reference.exchange(format!("load {BASE} 73001000")).unwrap(),
-        "ok"
-    );
-    for _ in 0..2 {
-        assert_eq!(reference.exchange(state("sync", BASE)).unwrap(), "ok");
+    for pc in [BASE, BASE, BASE + 2] {
+        let mut reference = Reference::start(&config()).unwrap();
+        let init = reference.exchange(state(&format!("init {ISA} bare {BASE} 4096"), pc));
+        if pc != BASE {
+            assert!(init.unwrap_err().contains("invalid PC/x0"));
+            continue;
+        }
+        assert_eq!(init.unwrap(), "ok");
+        assert_eq!(
+            reference.exchange(format!("load {BASE} 73001000")).unwrap(),
+            "ok"
+        );
         let fault = reference.exchange("step".into()).unwrap();
         assert!(fault.starts_with(&format!("fault {BASE} 1048691 3 {BASE} ")));
         assert_eq!(fault.split_whitespace().count(), 6);
     }
-    assert!(
-        reference
-            .exchange(state("sync", BASE + 2))
-            .unwrap_err()
-            .contains("invalid PC/x0")
-    );
     let mut reference = Reference::start(&config()).unwrap();
     let bad = format!("init {ISA} bare {BASE} 4096 {BASE} 1{}", " 0".repeat(31));
     assert!(
