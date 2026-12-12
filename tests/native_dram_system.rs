@@ -883,13 +883,17 @@ fn mixed_burst_accounting_survives_backpressure_and_refresh() {
 }
 
 #[test]
-fn two_cores_and_deep_input_queue_replay_across_dram_backpressure() {
+fn two_cores_dma_and_deep_input_queue_replay_across_dram_backpressure() {
+    use gem5rs::devices::dma::{Config as DmaConfig, MemoryMover, Register, START, Status};
+    const MMIO: u64 = 4096;
+    const FROM: u64 = BASE + 0x10000;
+    const TO: u64 = FROM + 128;
     let run = |events| {
         let limits = RunLimits {
             events,
             ticks: 100_000_000,
         };
-        let mut system = System::new(vec![0, 1, 2]).unwrap();
+        let mut system = System::new(vec![0, 1, 2, 3]).unwrap();
         system
             .mount(MemoryConfig::NativeDram {
                 config: config(),
@@ -906,7 +910,10 @@ fn two_cores_and_deep_input_queue_replay_across_dram_backpressure() {
             })
             .unwrap();
         let program = [0x02a0_0513_u32, 0x2000_0593, 0x00a5_b023];
-        let bytes: Vec<_> = program.into_iter().flat_map(u32::to_le_bytes).collect();
+        let bytes: Vec<_> = std::iter::repeat_n(0x13_u32, 128)
+            .chain(program)
+            .flat_map(u32::to_le_bytes)
+            .collect();
         let clock = gem5rs::clock::CpuClock::new(Tick(1000)).unwrap();
         for id in 0..2 {
             let pc = BASE + id as u64 * 8192;
@@ -915,6 +922,38 @@ fn two_cores_and_deep_input_queue_replay_across_dram_backpressure() {
                 .add_cpu_source(id, 0, gem5rs::cpu::BlockingCore::new(pc, BASE + MIB, clock))
                 .unwrap();
         }
+        let dma = MemoryMover::new(DmaConfig {
+            shared_start: PhysicalAddress(FROM),
+            shared_bytes: 256,
+            window: NonZeroUsize::new(4).unwrap(),
+        })
+        .unwrap();
+        system.load_ram(FROM, &[0x5a; 128]).unwrap();
+        system
+            .mount(MemoryMount::device(
+                PhysicalAddress(MMIO),
+                Register::SPAN,
+                FixedTarget::new(&[1], dma.mmio(3, NonZeroU64::MIN)).unwrap(),
+            ))
+            .unwrap();
+        system.add_source(3, 0, dma.source()).unwrap();
+        let registers = [
+            (Register::Source, FROM),
+            (Register::Destination, TO),
+            (Register::Length, 128),
+            (Register::Command, START),
+        ];
+        let commands = registers
+            .into_iter()
+            .enumerate()
+            .map(|(index, (register, value))| SourceAction::Send {
+                at: index as u64,
+                id: 256 + index as u64,
+                address: PhysicalAddress(MMIO + register as u64),
+                operation: Operation::Write {
+                    data: value.to_le_bytes().to_vec(),
+                },
+            });
         let traffic = ScriptSource {
             actions: (0..256)
                 .map(|id| SourceAction::Send {
@@ -923,28 +962,63 @@ fn two_cores_and_deep_input_queue_replay_across_dram_backpressure() {
                     address: PhysicalAddress(BASE + 16384 + 64 * id),
                     operation: Operation::Read { size: 64 },
                 })
+                .chain(commands)
                 .collect(),
             ..ScriptSource::default()
         };
         system.add_source(2, 0, traffic).unwrap();
-        system
+        let report = system
             .run_with_pauses(limits, |count, boundary| {
                 assert!(count < 1_000_000 && boundary.0 < limits.ticks);
                 Ok(Some(limits))
             })
-            .unwrap()
+            .unwrap();
+        assert_eq!(dma.status(), Status::Done);
+        report
     };
     let continuous = run(1_000_000);
     assert_eq!(continuous.stop, StopReason::Exit(42));
     assert!(continuous.drain_complete);
     assert!(continuous.stats.retries > 0);
-    assert!(continuous.events > 256);
+    let completed: BTreeSet<_> = continuous
+        .transactions
+        .iter()
+        .filter(|tx| tx.request.source == 2 && tx.request.id < 256 && tx.delivered_at.is_some())
+        .map(|tx| tx.request.id)
+        .collect();
+    assert!(completed.into_iter().eq(0..256));
+    let transfers: Vec<_> = continuous
+        .transactions
+        .iter()
+        .filter(|tx| tx.request.source == 3)
+        .collect();
+    let start = transfers
+        .iter()
+        .map(|tx| tx.accepted_at.unwrap())
+        .min()
+        .unwrap();
+    let end = transfers
+        .iter()
+        .map(|tx| tx.delivered_at.unwrap())
+        .max()
+        .unwrap();
+    let mut written = BTreeSet::new();
+    for tx in transfers {
+        if let Operation::Write { data } = &tx.request.operation {
+            assert_eq!(tx.result, Some(ResponseResult::WriteAck));
+            assert!(data.iter().all(|&byte| byte == 0x5a));
+            written.extend(tx.request.address.0..tx.request.address.0 + data.len() as u64);
+        }
+    }
+    assert!(written.into_iter().eq(TO..TO + 128));
     for core in 0..2 {
         assert!(
             continuous
                 .transactions
                 .iter()
-                .any(|tx| tx.request.source == core && tx.delivered_at.is_some())
+                .any(|tx| tx.request.source == core
+                    && tx.accepted_at.is_some_and(|at| at < end)
+                    && tx.delivered_at.is_some_and(|at| at > start))
         );
     }
     assert_eq!(run(31), continuous);

@@ -379,11 +379,12 @@ def prepare_guest(
         rate, remainder = divmod(10**15, platform.tick_femtoseconds)
         if remainder:
             raise ValueError("DRAM requires an integral number of ticks per second")
-        backend = (
-            NativeDram(size, rate)
-            if memory == BenchmarkMemory.NATIVE
-            else RamulatorRam(size, rate)
-        )
+        if memory == BenchmarkMemory.NATIVE:
+            backend = NativeDram(size, rate)
+        elif memory == BenchmarkMemory.RAMULATOR:
+            backend = RamulatorRam(size, rate)
+        else:
+            raise ValueError(f"unknown benchmark memory: {memory}")
     ram = board.add(backend, name="ram")
     uart = board.add(
         SimpleUart(
