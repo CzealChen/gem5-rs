@@ -215,7 +215,7 @@ pub(super) fn execute(
             };
             crate::devices::Platform::new(
                 crate::timer::ClockConfig::Simulated {
-                    tick_period: b.tick_period,
+                    tick_period: b.platform.timer_period,
                 },
                 b.platform.uart_source,
                 b.platform.plic_sources,

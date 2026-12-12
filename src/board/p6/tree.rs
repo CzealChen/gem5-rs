@@ -155,12 +155,17 @@ impl Platform {
                 }
             }
         }
+        let timebase = NonZeroU64::new(u64::from(word(cpus, "timebase-frequency")?))
+            .ok_or("timebase-frequency must be positive")?;
+        let ticks = super::super::performance::MEMORY.ticks_per_second.get();
+        let timer_period = NonZeroU64::new(ticks / timebase)
+            .filter(|_| ticks.is_multiple_of(timebase.get()))
+            .ok_or("DT timebase must resolve to an integer number of simulation ticks")?;
         Ok(Self {
             ram,
             reserved,
             hart: u64::from(hart),
-            timebase: NonZeroU64::new(u64::from(word(cpus, "timebase-frequency")?))
-                .ok_or("timebase-frequency must be positive")?,
+            timer_period,
             uart_hz: NonZeroU64::new(u64::from(word(uart, "clock-frequency")?))
                 .ok_or("UART clock must be positive")?,
             uart_source: word(uart, "interrupts")?,

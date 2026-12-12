@@ -19,7 +19,9 @@ fn live_input_and_output_follow_the_same_uart_fifo_and_shift_register() {
         }
     }
     let p = Platform::new(
-        ClockConfig::Simulated { tick_period: 1 },
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::MIN,
+        },
         10,
         95,
         NonZeroU64::MIN,
@@ -47,7 +49,9 @@ fn live_input_and_output_follow_the_same_uart_fifo_and_shift_register() {
 #[test]
 fn a_full_receive_register_backpressures_a_live_host() {
     let p = Platform::new(
-        ClockConfig::Simulated { tick_period: 1 },
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::MIN,
+        },
         10,
         95,
         NonZeroU64::MIN,
@@ -85,7 +89,9 @@ fn a_full_receive_register_backpressures_a_live_host() {
 fn uart_line_control_selects_the_transmitted_and_received_data_bits() {
     for format in 0..4 {
         let p = Platform::new(
-            ClockConfig::Simulated { tick_period: 1 },
+            ClockConfig::Simulated {
+                tick_period: NonZeroU64::MIN,
+            },
             10,
             95,
             NonZeroU64::MIN,
@@ -110,7 +116,9 @@ fn uart_line_control_selects_the_transmitted_and_received_data_bits() {
 #[test]
 fn uart_fifo_trigger_timeout_loopback_modem_delta_and_tx_interrupt_acknowledgement() {
     let platform = Platform::new(
-        ClockConfig::Simulated { tick_period: 1 },
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::MIN,
+        },
         10,
         95,
         NonZeroU64::MIN,
@@ -144,7 +152,9 @@ fn uart_fifo_trigger_timeout_loopback_modem_delta_and_tx_interrupt_acknowledgeme
 #[test]
 fn serial_shift_obeys_dlab_and_dt_clock_independently_of_pio_latency() {
     let p = Platform::new(
-        ClockConfig::Simulated { tick_period: 100 },
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::new(100).unwrap(),
+        },
         10,
         95,
         NonZeroU64::new(1_000_000_000).unwrap(),
@@ -224,7 +234,9 @@ fn write(value: u64, size: usize) -> Operation {
 #[test]
 fn uart_feeds_plic_gateway_and_level_reasserts_after_completion() {
     let p = Platform::new(
-        ClockConfig::Simulated { tick_period: 10 },
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::new(10).unwrap(),
+        },
         10,
         95,
         NonZeroU64::MIN,
@@ -268,7 +280,9 @@ fn uart_feeds_plic_gateway_and_level_reasserts_after_completion() {
 #[test]
 fn clint_partial_access_software_interrupt_and_finisher_codes() {
     let p = Platform::new(
-        ClockConfig::Simulated { tick_period: 10 },
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::new(10).unwrap(),
+        },
         10,
         95,
         NonZeroU64::MIN,

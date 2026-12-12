@@ -222,8 +222,12 @@ impl ArchState {
         self.waiting_since.is_some()
     }
 
+    pub(super) fn has_interrupt_sources(&self) -> bool {
+        self.timer.is_some() || self.machine_external.is_some()
+    }
+
     pub(super) fn interrupt_counters(&self, at: u64, counts: &mut crate::memory::Counters) {
-        if self.timer.is_some() || self.machine_external.is_some() {
+        if self.has_interrupt_sources() {
             counts.insert(
                 "wfi_wait_ticks".into(),
                 self.wfi_wait_ticks + self.waiting_since.map_or(0, |start| at - start),

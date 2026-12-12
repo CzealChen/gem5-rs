@@ -95,7 +95,7 @@ pub(super) struct Platform {
     pub ram: Range<u64>,
     pub reserved: Vec<Range<u64>>,
     pub devices: [(Kind, Range<u64>); 4],
-    pub timebase: NonZeroU64,
+    pub timer_period: NonZeroU64,
     pub uart_hz: NonZeroU64,
     pub uart_source: u32,
     pub plic_sources: u32,
@@ -108,7 +108,6 @@ pub(super) struct Boot {
     pub payload_entry: u64,
     pub rx: Vec<u8>,
     pub rx_after_tx: Vec<u8>,
-    pub tick_period: u64,
     pub cpu_period: NonZeroU64,
     pub memory: Memory,
     pub pio_latency: NonZeroU64,
@@ -180,14 +179,6 @@ impl Config {
         let dtb = read(&self.dtb)?;
         let platform = Platform::parse(&dtb)?;
         let ram = &platform.ram;
-        let timebase = platform.timebase.get();
-        if !super::performance::MEMORY
-            .ticks_per_second
-            .get()
-            .is_multiple_of(timebase)
-        {
-            return Err("DT timebase must resolve to an integer number of simulation ticks".into());
-        }
         let dtb_addr = ram
             .end
             .checked_sub(dtb.len() as u64)
@@ -254,7 +245,6 @@ impl Config {
                 dtb: dtb_addr,
                 rx: self.rx,
                 rx_after_tx: self.rx_after_tx,
-                tick_period: super::performance::MEMORY.ticks_per_second.get() / timebase,
                 cpu_period: self.cpu_period,
                 memory: self.memory,
                 pio_latency: self.pio_latency,

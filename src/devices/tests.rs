@@ -50,7 +50,9 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
     for five in [false, true] {
         for (doorbell, budget) in [(None, None), (Some(200), None), (None, Some(3))] {
             let platform = Platform::new(
-                ClockConfig::Simulated { tick_period: 1 },
+                ClockConfig::Simulated {
+                    tick_period: NonZeroU64::MIN,
+                },
                 10,
                 95,
                 NonZeroU64::MIN,

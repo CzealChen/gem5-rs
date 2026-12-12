@@ -866,16 +866,17 @@ impl FiveStageCore {
         } else {
             Stall::None
         };
-        let waiting_for_response = matches!(self.memory, Some(Mem::Waiting(..)))
+        let response_required_to_progress = matches!(self.memory, Some(Mem::Waiting(..)))
             || (self.memory.is_none()
                 && self.execute.is_none()
                 && self.decode.is_none()
-                && !self.frontend.ready());
+                && !self.frontend.ready()
+                && !self.arch.has_interrupt_sources());
         if self.config.suspend_idle
             && self.wb.is_none()
             && self.stores.len() == 0
             && self.fetch_translations.lookups.is_empty()
-            && waiting_for_response
+            && response_required_to_progress
             && !self
                 .frontend
                 .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())

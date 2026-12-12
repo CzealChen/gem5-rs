@@ -122,7 +122,7 @@ impl Platform {
             poll_interval: ticks_per_second.get().div_ceil(1000),
             serial: None,
         }));
-        let mut timer = clock.validate()?.build();
+        let mut timer = clock.build();
         timer.devices = Some(signals.clone());
         Ok(Self {
             timer: Rc::new(RefCell::new(timer)),

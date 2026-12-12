@@ -1231,7 +1231,6 @@ impl Node {
             if addr % 8 != 0 {
                 return Err(err("timer address must be 8-byte aligned".into()));
             }
-            let clock = clock.validate().map_err(err)?;
             let latency = std::num::NonZeroU64::new(latency)
                 .ok_or_else(|| err("timer latency must be positive".into()))?;
             if let Some((window, _)) = window

@@ -12,30 +12,17 @@ pub type Line = Rc<RefCell<Timer>>;
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClockConfig {
-    Simulated { tick_period: u64 },
-    Wall { frequency_hz: u64 },
+    Simulated { tick_period: NonZeroU64 },
+    Wall { frequency_hz: NonZeroU64 },
 }
 
 impl ClockConfig {
-    pub fn validate(self) -> Result<Self, String> {
-        let value = match self {
-            Self::Simulated { tick_period } => tick_period,
-            Self::Wall { frequency_hz } => frequency_hz,
-        };
-        if value == 0 {
-            Err("timer clock period/frequency must be positive".into())
-        } else {
-            Ok(self)
-        }
-    }
     pub fn build(self) -> Timer {
         match self {
-            Self::Simulated { tick_period } => {
-                Timer::new(NonZeroU64::new(tick_period).expect("validated period"))
-            }
+            Self::Simulated { tick_period } => Timer::new(tick_period),
             Self::Wall { frequency_hz } => Timer {
                 clock: Clock::Wall {
-                    frequency_hz: NonZeroU64::new(frequency_hz).expect("validated frequency"),
+                    frequency_hz,
                     start: Instant::now(),
                 },
                 compare: u64::MAX,
@@ -221,6 +208,23 @@ mod tests {
     }
 
     #[test]
+    fn clock_config_rejects_zero_before_construction_and_round_trips_valid_clocks() {
+        for (kind, field) in [("simulated", "tick_period"), ("wall", "frequency_hz")] {
+            let invalid = serde_json::json!({"kind": kind, (field): 0});
+            assert!(
+                serde_json::from_value::<ClockConfig>(invalid).is_err(),
+                "{kind}"
+            );
+            for value in [1, u64::MAX] {
+                let encoded = serde_json::json!({"kind": kind, (field): value});
+                let clock: ClockConfig = serde_json::from_value(encoded.clone()).unwrap();
+                assert_eq!(serde_json::to_value(clock).unwrap(), encoded);
+                assert_eq!(clock.build().simulated(), kind == "simulated");
+            }
+        }
+    }
+
+    #[test]
     fn wall_frequency_uses_monotonic_elapsed_time_not_simulation_ticks() {
         assert_eq!(
             wall_count(
@@ -244,17 +248,11 @@ mod tests {
             u64::MAX
         );
         let timer = ClockConfig::Wall {
-            frequency_hz: 1_000_000,
+            frequency_hz: NonZeroU64::new(1_000_000).unwrap(),
         }
         .build();
         let before = timer.time(u64::MAX);
         std::thread::sleep(Duration::from_millis(2));
         assert!(timer.time(0) >= before + 1000);
-        assert!(ClockConfig::Wall { frequency_hz: 0 }.validate().is_err());
-        assert!(
-            ClockConfig::Simulated { tick_period: 0 }
-                .validate()
-                .is_err()
-        );
     }
 }

@@ -434,6 +434,64 @@ fn branch_chooses_mem_over_same_register_wb_and_flushes_younger_writer() {
 }
 
 #[test]
+fn idle_fetch_observes_timer_interrupt_before_memory_responds() {
+    use crate::clock::{CpuClock, Tick};
+    use crate::memory::{Route, RunLimits, StopReason, System, Target};
+    use std::{cell::RefCell, num::NonZeroU64, rc::Rc};
+
+    for suspend_idle in [false, true] {
+        let mut arch = ArchState::new(0, 4096);
+        arch.machine = Some(Default::default());
+        let mut timer = crate::timer::Timer::new(NonZeroU64::MIN);
+        timer.compare = 70;
+        arch.timer = Some(Rc::new(RefCell::new(timer)));
+        let mut cpu = FiveStageCore::configured(
+            arch,
+            CpuClock::new(Tick(1)).unwrap(),
+            PipelineConfig {
+                suspend_idle,
+                ..Default::default()
+            },
+        );
+        let mut bus = System::new(vec![0]).unwrap();
+        bus.mount(Route {
+            base: 0,
+            target: Target::FixedRam {
+                size_bytes: 4096,
+                latency: 20,
+                capacity: 1,
+                bandwidth: None,
+                issue_interval: Tick(0),
+            },
+        })
+        .unwrap();
+        let program = [0x08000093_u32, 0x3040a073, 0x30046073, 0x13];
+        bus.load_ram(
+            0,
+            &program
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        bus.add_cpu_source(0, 0, &mut cpu).unwrap();
+        let run = bus
+            .run(RunLimits {
+                events: 500,
+                ticks: 70,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::TickLimit);
+        assert_eq!(cpu.report().committed, 3);
+        assert_eq!(
+            cpu.report().timer_interrupts,
+            1,
+            "suspend_idle={suspend_idle}"
+        );
+    }
+}
+
+#[test]
 fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
     let config = PipelineConfig {
         suspend_idle: true,
