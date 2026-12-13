@@ -166,17 +166,9 @@ fn instruction_fence_retires_before_fetching_mmio_fault() {
     }
 }
 
-fn self_modifying_board(five_stage: bool, buffered: bool, shared: bool) -> Value {
-    let mut words = vec![
-        0x14000093, 0x03c002ef, 0x02a00337, 0x51330313, 0x0060a023, 0x0000100f, 0x028002ef,
-        0x20000093, 0x00a0b023,
-    ];
-    words.resize(16, 0x13);
-    words.extend([0x00100513, 0x00028067]);
-    let mut board = cpu_board(&words);
-    board["nodes"][0]["stack_pointer"] = json!(0x1f0);
+fn split_l1_board(words: &[u32], five_stage: bool) -> Value {
+    let mut board = cpu_board(words);
     board["nodes"][0]["five_stage"] = json!(five_stage);
-    board["nodes"][0]["pipeline_config"] = json!({"store_capacity":if buffered {4} else {0}});
     board["nodes"][1]["ranges"][0]["size_bytes"] = json!(256);
     board["nodes"][1]["capacity"] = json!(8);
     board["nodes"][2]["size_bytes"] = json!(256);
@@ -191,6 +183,19 @@ fn self_modifying_board(five_stage: bool, buffered: bool, shared: bool) -> Value
         .as_array_mut()
         .unwrap()
         .extend([edge(4, 0, 1, 0), edge(5, 0, 1, 1)]);
+    board
+}
+
+fn self_modifying_board(five_stage: bool, buffered: bool, shared: bool) -> Value {
+    let mut words = vec![
+        0x14000093, 0x03c002ef, 0x02a00337, 0x51330313, 0x0060a023, 0x0000100f, 0x028002ef,
+        0x20000093, 0x00a0b023,
+    ];
+    words.resize(16, 0x13);
+    words.extend([0x00100513, 0x00028067]);
+    let mut board = split_l1_board(&words, five_stage);
+    board["nodes"][0]["stack_pointer"] = json!(0x1f0);
+    board["nodes"][0]["pipeline_config"] = json!({"store_capacity":if buffered {4} else {0}});
     if shared {
         let mut l2 = board["nodes"][5].clone();
         l2["name"] = json!("shared");
@@ -202,6 +207,31 @@ fn self_modifying_board(five_stage: bool, buffered: bool, shared: bool) -> Value
             .push(edge(6, 0, 2, 0));
     }
     board
+}
+
+#[test]
+fn instruction_fence_suppresses_prefetches_still_waiting_for_tag_lookup() {
+    let words = [0x00013183, 0x0000100f, 0x20000093, 0x0030b023];
+    for five_stage in [false, true] {
+        for (interval, expected) in [(1, 1), (100, 0)] {
+            let mut board = split_l1_board(&words, five_stage);
+            board["nodes"][0]["stack_pointer"] = json!(0x180);
+            let data = &mut board["nodes"][5]["config"];
+            data["next_line_prefetch"] = json!(true);
+            data["mshrs"] = json!(3);
+            data["tag_ports"] = json!({"ports":1,"issue_interval":interval});
+            let result = run_board(&board, 10000);
+            assert_eq!(result["exit_code"], 0);
+            assert_eq!(result["drain_complete"], true);
+            assert_eq!(result["caches"]["data"]["tag_accesses"], 18);
+            assert_eq!(result["caches"]["data"]["prefetches"], expected);
+            assert_eq!(result["caches"]["data"]["fill_bytes"], 16 * (1 + expected));
+            assert_eq!(
+                result["layers"]["cpu/core"]["instruction_sync_completed"],
+                1
+            );
+        }
+    }
 }
 
 #[test]

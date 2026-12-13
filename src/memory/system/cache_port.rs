@@ -7,6 +7,11 @@ enum Transfer {
     Writeback { demand_address: u64 },
 }
 
+enum Wait {
+    Order,
+    Resource(cache::Stall),
+}
+
 pub(super) enum TagAccess {
     Lookup,
     Retry,
@@ -23,7 +28,7 @@ pub(super) struct PortCache {
     active: usize,
     queued_accesses: usize,
     transfers: BTreeMap<usize, Transfer>,
-    stalled: VecDeque<usize>,
+    stalled: VecDeque<(usize, Wait)>,
     lookup_order: VecDeque<usize>,
     offer_limit: usize,
     waiting: VecDeque<usize>,
@@ -57,10 +62,7 @@ impl PortCache {
     pub(super) fn restore(&mut self, state: PortState) -> Result<(), String> {
         self.tags.restore(state.tags)?;
         self.data.restore(state.data)?;
-        self.model.restore(
-            state.model,
-            self.config.start..self.config.start + self.config.size_bytes,
-        )
+        self.model.restore(state.model, self.config.coverage())
     }
 
     pub(super) fn tag_ready(&mut self, now: u64, access: TagAccess) -> Result<u64, String> {
@@ -109,10 +111,11 @@ impl CacheEvent {
         match self {
             Self::Lookup(tx) => system.cache_lookup(tx),
             Self::Prefetch(tx) => {
+                let allowed = system.prefetch_allowed();
                 let req = &system.transactions[&tx].record.request;
                 let port = req.source;
                 let cache = system.caches.get_mut(&port).unwrap();
-                if system.stopping.is_none() && cache.model.reserve_prefetch(tx, req.address.0) {
+                if allowed && cache.model.reserve_prefetch(tx, req.address.0) {
                     system
                         .queue
                         .schedule(system.queue.now(), SOURCE, Self::Issue(tx).into())
@@ -132,6 +135,10 @@ impl CacheEvent {
 }
 
 impl System<'_> {
+    fn prefetch_allowed(&self) -> bool {
+        self.stopping.is_none() && self.instruction_sync.is_none()
+    }
+
     pub(crate) fn add_cache(
         &mut self,
         port: SourceId,
@@ -184,9 +191,7 @@ impl System<'_> {
         cache.active += 1;
         cache.lookup_order.push_back(tx);
         cache.model.stats.accepted += 1;
-        let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
-            .contains(&record.request.address.0)
-        {
+        let at = if cache.config.coverage().contains(&record.request.address.0) {
             cache.tag_ready(now, TagAccess::Lookup)?
         } else {
             now.checked_add(cache.config.lookup_latency)
@@ -197,20 +202,13 @@ impl System<'_> {
             .schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())
     }
 
-    fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
-        let tracked = &self.transactions[&tx];
-        let req = &tracked.record.request;
-        let port = tracked.cache_receiver.expect("cache lookup");
-        let cache = self.caches.get_mut(&port).unwrap();
+    fn blocked_by_older(&self, port: SourceId, tx: usize) -> bool {
+        let cache = &self.caches[&port];
         let cfg = &cache.config;
-        let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&req.address.0);
-        let coverage = cfg.start..cfg.start + cfg.size_bytes;
-        let crosses = |end: u64| {
-            req.address.0 < coverage.end
-                && end >= coverage.start
-                && !(cached && coverage.contains(&end))
-        };
-        let blocked_by_older = cache
+        let coverage = cfg.coverage();
+        let req = &self.transactions[&tx].record.request;
+        let cached = coverage.contains(&req.address.0);
+        cache
             .lookup_order
             .iter()
             .take_while(|&&older| older != tx)
@@ -219,13 +217,37 @@ impl System<'_> {
                 !coverage.contains(&previous.0)
                     || !cached
                     || previous.0 / cfg.line_bytes as u64 == req.address.0 / cfg.line_bytes as u64
-            });
-        let action = if blocked_by_older {
-            cache::Action::Blocked
-        } else if let Err(fault) = range_end(req.address.0, req.operation.size()) {
-            cache::Action::Respond(ResponseResult::Fault(fault))
+            })
+    }
+
+    fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
+        let prefetch_allowed = self.prefetch_allowed();
+        let tracked = &self.transactions[&tx];
+        let req = &tracked.record.request;
+        let port = tracked.cache_receiver.expect("cache lookup");
+        if self.blocked_by_older(port, tx) {
+            self.caches
+                .get_mut(&port)
+                .unwrap()
+                .stalled
+                .push_back((tx, Wait::Order));
+            return Ok(());
+        }
+        let cache = self.caches.get_mut(&port).unwrap();
+        let cfg = &cache.config;
+        let coverage = cfg.coverage();
+        let cached = coverage.contains(&req.address.0);
+        let crosses = |end: u64| {
+            req.address.0 < coverage.end
+                && end >= coverage.start
+                && !(cached && coverage.contains(&end))
+        };
+        let action = if let Err(fault) = range_end(req.address.0, req.operation.size()) {
+            Ok(cache::Action::Respond(ResponseResult::Fault(fault)))
         } else if crosses(req.address.0 + (req.operation.size() - 1) as u64) {
-            cache::Action::Respond(ResponseResult::Fault(Fault::CrossesRoute))
+            Ok(cache::Action::Respond(ResponseResult::Fault(
+                Fault::CrossesRoute,
+            )))
         } else {
             cache.model.lookup_for(
                 tx,
@@ -236,10 +258,14 @@ impl System<'_> {
             )
         };
         let delay = if cached { 0 } else { cfg.bypass_latency };
-        let progress = action != cache::Action::Blocked;
-        if progress {
-            cache.lookup_order.retain(|pending| *pending != tx);
-        }
+        let action = match action {
+            Ok(action) => action,
+            Err(stall) => {
+                cache.stalled.push_back((tx, Wait::Resource(stall)));
+                return Ok(());
+            }
+        };
+        cache.lookup_order.retain(|pending| *pending != tx);
         let candidate = if cfg.next_line_prefetch
             && cached
             && matches!(
@@ -250,8 +276,7 @@ impl System<'_> {
                 req.operation,
                 Operation::Read { .. } | Operation::Fetch { .. }
             )
-            && self.stopping.is_none()
-            && self.instruction_sync.is_none()
+            && prefetch_allowed
             && !cache
                 .transfers
                 .values()
@@ -272,26 +297,24 @@ impl System<'_> {
                 .is_ok_and(|base| self.routes[&base].kind == MemoryKind::Ram)
         {
             let now = self.queue.now().0;
-            let at = self
-                .caches
-                .get_mut(&port)
-                .unwrap()
-                .tag_ready(now, TagAccess::Lookup)?;
+            let at = Tick(
+                self.caches
+                    .get_mut(&port)
+                    .unwrap()
+                    .tag_ready(now, TagAccess::Lookup)?,
+            );
             let tx = self.reserve_background(
                 port,
                 tx,
                 address,
                 Operation::Read { size },
                 Transfer::Prefetch,
+                at,
             )?;
             self.queue
-                .schedule(Tick(at), COMPLETE, CacheEvent::Prefetch(tx).into())?;
+                .schedule(at, COMPLETE, CacheEvent::Prefetch(tx).into())?;
         }
-        if progress {
-            self.retry_cache(port)
-        } else {
-            Ok(())
-        }
+        self.retry_cache(port)
     }
 
     fn reserve_background(
@@ -301,6 +324,7 @@ impl System<'_> {
         address: u64,
         operation: Operation,
         transfer: Transfer,
+        issue_at: Tick,
     ) -> Result<usize, String> {
         let request = &self.transactions[&parent].record.request;
         let (source, id) = (request.source, request.id);
@@ -312,7 +336,7 @@ impl System<'_> {
                 address: crate::address::PhysicalAddress(address),
                 operation,
             },
-            self.queue.now().0,
+            issue_at.0,
         )?;
         let record = &mut self.transactions.get_mut(&child).unwrap().record;
         record.parent_source = Some(source);
@@ -353,10 +377,7 @@ impl System<'_> {
                 self.transactions.get_mut(&tx).unwrap().record.merged_into = Some(key);
                 Ok(())
             }
-            cache::Action::Blocked => {
-                self.caches.get_mut(&port).unwrap().stalled.push_back(tx);
-                Ok(())
-            }
+            cache::Action::Blocked => unreachable!("serial cache lookup"),
             cache::Action::Replace { fill, victim, data } => {
                 self.cache_action(
                     port,
@@ -366,7 +387,7 @@ impl System<'_> {
                     None,
                 )?;
                 let now = self.queue.now().0;
-                let ready = self.caches.get_mut(&port).unwrap().data_ready(now)?;
+                let ready = Tick(self.caches.get_mut(&port).unwrap().data_ready(now)?);
                 let demand_address = self.transactions[&tx].record.request.address.0;
                 let child = self.reserve_background(
                     port,
@@ -374,9 +395,10 @@ impl System<'_> {
                     victim,
                     Operation::Write { data },
                     Transfer::Writeback { demand_address },
+                    ready,
                 )?;
                 self.queue
-                    .schedule(Tick(ready), SOURCE, CacheEvent::Issue(child).into())
+                    .schedule(ready, SOURCE, CacheEvent::Issue(child).into())
             }
             cache::Action::Send(address, operation) => {
                 let child = self.next_tx;
@@ -403,7 +425,7 @@ impl System<'_> {
                             address: crate::address::PhysicalAddress(address),
                             operation,
                         },
-                        now,
+                        issue_at,
                         Some(parent),
                     ),
                 );
@@ -532,13 +554,19 @@ impl System<'_> {
 
     fn retry_cache(&mut self, port: SourceId) -> Result<(), String> {
         let stalled = std::mem::take(&mut self.caches.get_mut(&port).unwrap().stalled);
-        for tx in stalled {
+        for (tx, wait) in stalled {
+            let ready = match &wait {
+                Wait::Order => !self.blocked_by_older(port, tx),
+                Wait::Resource(stall) => self.caches[&port].model.ready(stall),
+            };
             let cache = self.caches.get_mut(&port).unwrap();
+            if !ready {
+                cache.stalled.push_back((tx, wait));
+                continue;
+            }
             let now = self.queue.now().0;
             let address = self.transactions[&tx].record.request.address;
-            let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
-                .contains(&address.0)
-            {
+            let at = if cache.config.coverage().contains(&address.0) {
                 cache.tag_ready(now, TagAccess::Retry)?
             } else {
                 now

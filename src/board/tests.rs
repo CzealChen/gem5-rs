@@ -50,6 +50,12 @@ fn ingress_priority_controls_read_visibility_and_backpressure() {
     let result = run_board(&board, 100);
     assert_eq!(result["stop_reason"], "idle");
     assert_eq!(result["final_tick"], 20);
+    let bus = &result["interconnects"]["bus"];
+    assert_eq!(bus["accepted"], 2);
+    assert_eq!(bus["forwarded"], 2);
+    assert_eq!(bus["responses"], 2);
+    assert_eq!(bus["rejected"], 1);
+    assert_eq!(bus["retries"], 1);
     assert_eq!(
         result["transactions"],
         json!([
@@ -999,6 +1005,15 @@ fn exit_drains_a_speculative_fill_without_retiring_a_demand() {
     let stopped = run_board(&board, 200);
     assert_eq!(stopped["caches"]["cache"]["prefetches"], 0);
     assert_eq!(stopped["final_tick"], 18);
+    board["nodes"][1]["config"]["lookup_latency"] = json!(1);
+    board["nodes"][1]["config"]["tag_ports"] = json!({"ports":1,"issue_interval":8});
+    let pending = run_board(&board, 200);
+    assert_eq!(pending["caches"]["cache"]["tag_accesses"], 2);
+    assert_eq!(pending["caches"]["cache"]["prefetches"], 0);
+    assert_eq!(pending["cache_transfers"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["final_tick"], 11);
+    assert_eq!(pending["outstanding"], 0);
+    assert_eq!(pending["drain_complete"], true);
 }
 
 #[test]

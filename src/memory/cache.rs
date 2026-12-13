@@ -39,6 +39,10 @@ pub struct Config {
 }
 
 impl Config {
+    pub(super) fn coverage(&self) -> std::ops::Range<u64> {
+        self.start..self.start + self.size_bytes
+    }
+
     pub(crate) fn background_window(&self) -> Result<std::num::NonZeroUsize, String> {
         self.writeback_slots
             .checked_add(usize::from(self.next_line_prefetch))
@@ -101,10 +105,25 @@ struct Demand {
     operation: Operation,
 }
 
+struct Victim {
+    way: usize,
+    dirty: bool,
+}
+
 struct Miss {
     base: u64,
     way: usize,
     demands: Vec<(usize, Demand)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Stall {
+    Mshr,
+    Fill(usize),
+    Bypass,
+    Drain,
+    Writeback(u64),
+    Replacement(u64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -352,30 +371,35 @@ impl Cache {
         set * self.ways..(set + 1) * self.ways
     }
 
-    fn victim(&self, address: u64) -> Option<usize> {
+    fn victim(&self, address: u64) -> Option<Victim> {
         self.set(address)
             .filter(|&w| {
                 !self.misses.values().any(|m| m.way == w)
                     && !self.accesses.values().any(|(way, _)| *way == w)
             })
             .min_by_key(|&w| self.lines[w].as_ref().map(|l| l.last_used))
+            .map(|way| Victim {
+                way,
+                dirty: self.lines[way].as_ref().is_some_and(|line| line.dirty),
+            })
+    }
+
+    fn can_evict(&self, dirty: bool) -> bool {
+        !dirty || self.writebacks.len() < self.writeback_limit
     }
 
     pub(super) fn reserve_prefetch(&mut self, tx: usize, base: u64) -> bool {
-        if self.bypass.is_some()
+        if !self.ready(&Stall::Bypass)
             || self.misses.len() + 1 >= self.mshr_limit
             || self.resident_way(base).is_some()
             || self.misses.values().any(|m| m.base == base)
-            || self.writebacks.contains_key(&base)
+            || !self.ready(&Stall::Writeback(base))
         {
             return false;
         }
-        let Some(way) = self.victim(base) else {
+        let Some(Victim { way, dirty: false }) = self.victim(base) else {
             return false;
         };
-        if self.lines[way].as_ref().is_some_and(|line| line.dirty) {
-            return false;
-        }
         self.misses.insert(
             tx,
             Miss {
@@ -450,12 +474,29 @@ impl Cache {
         if !self.misses.is_empty() || self.bypass.is_some() {
             return Err("serial lookup has an outstanding transfer".into());
         }
-        let action = self.lookup_for(0, Some(0), address, operation, cacheable);
+        let action = self
+            .lookup_for(0, Some(0), address, operation, cacheable)
+            .unwrap_or(Action::Blocked);
         Ok(if action == Action::Access {
             self.complete_access(0)
         } else {
             action
         })
+    }
+
+    pub(super) fn ready(&self, stall: &Stall) -> bool {
+        match stall {
+            Stall::Mshr => self.misses.len() < self.mshr_limit,
+            Stall::Fill(leader) => !self.waiting_for_fill(*leader),
+            Stall::Bypass => self.bypass.is_none(),
+            Stall::Drain => {
+                self.misses.is_empty() && self.accesses.is_empty() && self.writebacks.is_empty()
+            }
+            Stall::Writeback(base) => !self.writebacks.contains_key(base),
+            Stall::Replacement(base) => self
+                .victim(*base)
+                .is_some_and(|victim| self.can_evict(victim.dirty)),
+        }
     }
 
     pub(super) fn lookup_for(
@@ -465,37 +506,39 @@ impl Cache {
         address: u64,
         operation: Operation,
         cacheable: bool,
-    ) -> Action {
+    ) -> Result<Action, Stall> {
         let size = operation.size();
         if cacheable && size > 0 && !address.is_multiple_of(size as u64) {
-            return Action::Respond(ResponseResult::Fault(Fault::Misaligned));
+            return Ok(Action::Respond(ResponseResult::Fault(Fault::Misaligned)));
         }
         if self.read_only && operation.carries_write_data() {
-            return Action::Respond(ResponseResult::Fault(Fault::InvalidMmioAccess));
+            return Ok(Action::Respond(ResponseResult::Fault(
+                Fault::InvalidMmioAccess,
+            )));
         }
-        if self.bypass.is_some() {
-            return Action::Blocked;
+        if !self.ready(&Stall::Bypass) {
+            return Err(Stall::Bypass);
         }
         if !cacheable {
-            if !self.misses.is_empty() || !self.accesses.is_empty() || !self.writebacks.is_empty() {
-                return Action::Blocked;
+            if !self.ready(&Stall::Drain) {
+                return Err(Stall::Drain);
             }
             self.stats.bypasses += 1;
             self.bypass = Some(tx);
-            return Action::Send(address, operation);
+            return Ok(Action::Send(address, operation));
         }
         let offset = address as usize & (self.bytes - 1);
         let base = address - offset as u64;
         if size == 0 {
-            return Action::Respond(ResponseResult::Fault(Fault::ZeroSize));
+            return Ok(Action::Respond(ResponseResult::Fault(Fault::ZeroSize)));
         }
         if size > self.bytes - offset {
-            return Action::Respond(ResponseResult::Fault(Fault::CrossesRoute));
+            return Ok(Action::Respond(ResponseResult::Fault(Fault::CrossesRoute)));
         }
         if let Some((&leader, miss)) = self.misses.iter_mut().find(|(_, m)| m.base == base) {
             if miss.demands.len() == self.target_limit {
                 self.stats.target_list_full += 1;
-                return Action::Blocked;
+                return Err(Stall::Fill(leader));
             }
             self.stats.misses += 1;
             self.stats.merged += 1;
@@ -508,16 +551,16 @@ impl Cache {
                     operation,
                 },
             ));
-            return Action::Merged(leader);
+            return Ok(Action::Merged(leader));
         }
-        if self.writebacks.contains_key(&base) {
+        if !self.ready(&Stall::Writeback(base)) {
             self.stats.writeback_conflicts += 1;
-            return Action::Blocked;
+            return Err(Stall::Writeback(base));
         }
         if let Some(way) = self.resident_way(base) {
-            if self.misses.values().any(|m| m.way == way) {
+            if let Some((&leader, _)) = self.misses.iter().find(|(_, m)| m.way == way) {
                 self.stats.reserved_way_stalls += 1;
-                return Action::Blocked;
+                return Err(Stall::Fill(leader));
             }
             self.stats.hits += 1;
             let line = self.lines[way].as_mut().unwrap();
@@ -533,20 +576,19 @@ impl Cache {
                     },
                 ),
             );
-            return Action::Access;
+            return Ok(Action::Access);
         }
-        if self.misses.len() == self.mshr_limit {
+        if !self.ready(&Stall::Mshr) {
             self.stats.mshr_full += 1;
-            return Action::Blocked;
+            return Err(Stall::Mshr);
         }
-        let Some(way) = self.victim(address) else {
+        let Some(Victim { way, dirty }) = self.victim(address) else {
             self.stats.reserved_way_stalls += 1;
-            return Action::Blocked;
+            return Err(Stall::Replacement(base));
         };
-        let dirty = self.lines[way].as_ref().is_some_and(|line| line.dirty);
-        if dirty && self.writebacks.len() == self.writeback_limit {
+        if !self.can_evict(dirty) {
             self.stats.writeback_full += 1;
-            return Action::Blocked;
+            return Err(Stall::Replacement(base));
         }
         self.stats.misses += 1;
         self.stats.write_allocations += u64::from(operation.carries_write_data());
@@ -565,7 +607,7 @@ impl Cache {
                 )],
             },
         );
-        if dirty {
+        Ok(if dirty {
             let victim = self.remove_line(way).unwrap();
             let action = Action::Replace {
                 fill: base,
@@ -576,7 +618,7 @@ impl Cache {
             action
         } else {
             Action::Send(base, Operation::Read { size: self.bytes })
-        }
+        })
     }
 
     pub(super) fn complete_access(&mut self, tx: usize) -> Action {
@@ -687,7 +729,7 @@ mod tests {
         for tx in [2, 3] {
             assert_eq!(
                 cache.lookup_for(tx, Some(0), 0, Operation::Read { size: 1 }, true),
-                Action::Merged(1)
+                Ok(Action::Merged(1))
             );
         }
         let fault = ResponseResult::Fault(Fault::Unmapped);

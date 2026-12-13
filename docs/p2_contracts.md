@@ -129,6 +129,8 @@ capacity 是该实例可同时持有的事务数。请求获准进入后占一�
 
 RunResult.interconnects 按实例名提供计数。accepted、forwarded 和 responses 记录本跳接收、转发和返回的事务数；rejected 和 retries 记录背压及重试，peak_occupied 可与 capacity 核对。request_bytes 与 response_bytes 统计请求及响应实际携带的数据字节。
 
+直连与有限容量互连按相同的路由边界统计 [forwarded](../src/board/tests/bandwidth.rs)。未映射或跨越本跳输出窗口的请求在本跳返回故障，计入接收与响应。成功选中输出后，即使下游目标因未对齐等原因返回故障，也计入转发。直连路径上因下游反压而重试的请求只在最终接收时计一次转发。
+
 运行 bash tools/check-all.sh 可复核 Traffic 争用、乱序返回、逐跳延迟、端口类型和裸机 Spike 差分。bash tools/check-am.sh 重放冻结的 ELF，同时以零延迟的双跳内存路径核对模拟时间、架构计数、ROI 和串口输出。互连仲裁和传输各自产生事件，因此事件数按拓扑分别核对。
 
 ## M3 独立阻塞式 L1
@@ -196,6 +198,8 @@ devenv shell -- bash tools/check-am.sh 包含 frozen_am 的冻结 ELF 四组合�
 `RunResult.layers` 和每个 `region_layers` 元素都是 LayerStatistics。CPU 和缓存按实例名取值，目标按输入端口名取值。完整运行从 tick 0 到 `measurement_end`。程序停止后，已接收的传输可以继续到 `final_tick`。独立的 `RunLimit.drain_events` 默认允许 100 万个排空事件；事件与 tick 硬上限继续生效。`drain_complete` 和 `outstanding` 报告排空结果和未完成责任。最终一致视图在成功退出或空闲并完成排空后发布。
 
 ROI 从 work_begin 提交后持续到 work_end 提交前；同 tick 按事件相位及交付顺序归属，两个标记本身不计入提交。边界只取累计值快照。缓存的接收与响应各按自身发生的事件归属，独占需求槽的 busy tick 取占用区间与 ROI 的交集。互连的往返 tick 在响应时累计；有缓冲互连从本跳获准进入算起，无缓冲路径从下游请求抵达算起。目标服务 tick 在接收时累计，完成延迟在完成时累计，包含该请求自发出以来的等待。峰值占用属于全程互连统计。
+
+缓存发往下游的请求从实际发送 tick 开始计时。旁路延迟、预取标签查找和脏行写回前的数据读取属于缓存内部耗时。发出后等待目标重试的时间仍计入目标完成延迟和直连互连的往返时间，见[分层计时验收](../src/board/tests/bandwidth.rs)。
 
 五级核每个时钟区间只计一个等待原因。MEM 等待期间，EX 消费未返回 load 的寄存器时计 load-use，其余计 data；随后按分支重定向等待、前端缺指令的顺序计 control、fetch。阻塞核按实际等待 IF/D 应答的时间累计。branches 包含条件分支和直接、间接跳转，redirects 记录实际后继偏离顺序地址的次数。IPC/CPI 以区间内 CPU 边沿数计算，零分母输出 null。每个 ROI 保留之前的打印、准备和前序子项留下的状态。
 

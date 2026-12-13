@@ -143,6 +143,40 @@ fn heterogeneous_links_align_headers_and_take_the_slowest_payload() {
 }
 
 #[test]
+fn only_faults_that_reach_a_target_count_as_forwarded() {
+    for capacity in [Value::Null, json!(2)] {
+        for (address, fault, forwarded) in [
+            (64, "Unmapped", 0),
+            (63, "CrossesRoute", 0),
+            (1, "Misaligned", 1),
+        ] {
+            let board = graph(
+                vec![
+                    traffic(
+                        "source",
+                        vec![json!({"kind":"write","at":0,"addr":address,"data":[1,2]})],
+                    ),
+                    json!({"kind":"interconnect","name":"bus","inputs":1,"priority":[0],
+                           "capacity":capacity,"response_latency":3,"ranges":[{"start":0,"size_bytes":64}]}),
+                    fix_ram("memory"),
+                ],
+                vec![edge(0, 0, 1, 0), edge(1, 0, 2, 0)],
+            );
+            let result = run_board(&board, 100);
+            assert_eq!(result["transactions"][0]["fault"], fault);
+            assert_eq!(times(&result), [(1, 4)]);
+            let bus = &result["interconnects"]["bus"];
+            assert_eq!(bus["accepted"], 1);
+            assert_eq!(bus["forwarded"], forwarded, "{capacity} {fault}");
+            assert_eq!(bus["responses"], 1);
+            assert_eq!(bus["request_bytes"], 2);
+            assert_eq!(bus["response_bytes"], 0);
+            assert_eq!(result["drain_complete"], true);
+        }
+    }
+}
+
+#[test]
 fn rejected_write_payload_does_not_delay_fault_response() {
     let mut board = network(true, false, 1, false);
     board["nodes"][0]["operations"][0]["addr"] = json!(120);
@@ -247,6 +281,46 @@ fn sustained_capacity_pressure_rotates_senders_and_counts_each_offer_once() {
     assert_eq!(bus["capacity_wait_ticks"], 150);
     assert_eq!(bus["request_wait_ticks"], 0);
     assert_eq!(bus["round_trip_ticks"], 60);
+}
+
+#[test]
+fn downstream_latency_starts_when_the_cache_issues_the_transfer() {
+    let prefetch = json!({"sets":4,"mshrs":3,"next_line_prefetch":true,
+        "lookup_latency":4,"tag_ports":{"ports":1,"issue_interval":6}});
+    for (ops, config, capacity, transfers, wait) in [
+        (
+            vec![read(0, 64)],
+            json!({"size_bytes":64,"bypass_latency":7}),
+            1,
+            1,
+            0,
+        ),
+        (
+            vec![write(0, 0, 1), read(30, 8)],
+            json!({"data_latency":3}),
+            2,
+            3,
+            0,
+        ),
+        (vec![read(0, 0)], prefetch.clone(), 2, 2, 0),
+        (vec![read(0, 0)], prefetch, 1, 2, 4),
+    ] {
+        let mut board = cache_traffic(ops, config);
+        board["nodes"][2]["capacity"] = json!(capacity);
+        board["nodes"].as_array_mut().unwrap().push(json!({
+            "kind":"interconnect","name":"bus","inputs":1,"priority":[0],
+            "response_latency":3,"ranges":[{"start":0,"size_bytes":128}]
+        }));
+        board["connections"] = json!([edge(0, 0, 1, 0), edge(1, 0, 3, 0), edge(3, 0, 2, 0)]);
+        let result = run_board(&board, 200);
+        let bus = &result["interconnects"]["bus"];
+        let ram = &result["layers"]["target/ram.input"];
+        assert_eq!(bus["forwarded"], transfers);
+        assert_eq!(ram["service_ticks"], 10 * transfers);
+        assert_eq!(ram["completion_latency_ticks"], 10 * transfers + wait);
+        assert_eq!(bus["round_trip_ticks"], 13 * transfers + wait);
+        assert_eq!(result["drain_complete"], true);
+    }
 }
 
 #[test]

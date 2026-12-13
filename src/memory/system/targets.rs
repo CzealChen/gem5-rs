@@ -33,7 +33,11 @@ impl System<'_> {
         tx: usize,
         target: Result<u64, Fault>,
     ) -> Result<(), String> {
-        match target {
+        let checked = target.and_then(|base| {
+            self.check_target_access(base, &self.transactions[&tx].record.request)?;
+            Ok(base)
+        });
+        match checked {
             Ok(base) => {
                 self.routes.get_mut(&base).unwrap().pending.push(tx);
                 self.schedule_arbitration(base)
@@ -47,8 +51,18 @@ impl System<'_> {
                         .attempts
                         .push(self.queue.now().0);
                 }
+                self.record_direct_acceptance(tx, target.is_ok());
                 self.accept_fault(tx, fault)
             }
+        }
+    }
+
+    fn record_direct_acceptance(&mut self, tx: usize, forwarded: bool) {
+        let request = &self.transactions[&tx].record.request;
+        if self.network.enters_direct_router(request.source) {
+            self.direct_stats.accepted += 1;
+            self.direct_stats.forwarded += u64::from(forwarded);
+            self.direct_stats.request_bytes += request.operation.payload_bytes();
         }
     }
 
@@ -162,7 +176,6 @@ impl System<'_> {
             retry_signaled |= ctx.retry_ready;
             match outcome {
                 TargetSend::Accepted => {
-                    self.ram_waiters.remove(&tx);
                     if self.trace && self.transactions[&tx].record.accepted_at.is_some() {
                         self.transactions
                             .get_mut(&tx)
@@ -186,15 +199,17 @@ impl System<'_> {
                     }
                     self.stats.rejected += 1;
                     blocked.push(tx);
+                    continue;
                 }
                 TargetSend::Fault(fault) => {
                     if !ctx.completions.is_empty() {
                         return Err("target emitted completion for a faulted request".into());
                     }
-                    self.ram_waiters.remove(&tx);
                     self.accept_fault(tx, fault)?;
                 }
             }
+            self.ram_waiters.remove(&tx);
+            self.record_direct_acceptance(tx, true);
         }
         {
             let route = self.routes.get_mut(&base).unwrap();
@@ -221,18 +236,6 @@ impl System<'_> {
     ) -> Result<(), String> {
         self.payloads.remove(&tx);
         self.record_acceptance(tx, at);
-        if self
-            .network
-            .enters_direct_router(self.transactions[&tx].record.request.source)
-        {
-            self.direct_stats.accepted += 1;
-            self.direct_stats.forwarded += 1;
-            self.direct_stats.request_bytes += self.transactions[&tx]
-                .record
-                .request
-                .operation
-                .payload_bytes();
-        }
         if self
             .in_target
             .insert(

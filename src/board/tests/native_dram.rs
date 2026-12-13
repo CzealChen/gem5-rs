@@ -16,6 +16,25 @@ fn native_board(size_bytes: u64) -> Value {
 }
 
 #[test]
+fn direct_router_counts_a_dram_admission_fault_as_one_forward() {
+    let mut board = native_board(65536);
+    board["nodes"][0]["operations"][0]["size_bytes"] = json!(65536);
+    board["nodes"].as_array_mut().unwrap().push(json!({
+        "kind":"interconnect","name":"bus","inputs":1,"priority":[0],
+        "ranges":[{"start":0,"size_bytes":65536}]
+    }));
+    board["connections"] = json!([edge(0, 0, 2, 0), edge(2, 0, 1, 0)]);
+    let result = run_board(&board, 100);
+    assert_eq!(result["transactions"][0]["fault"], "RequestTooLarge");
+    let bus = &result["interconnects"]["bus"];
+    assert_eq!(bus["accepted"], 1);
+    assert_eq!(bus["forwarded"], 1);
+    assert_eq!(bus["responses"], 1);
+    assert_eq!(bus["retries"], 0);
+    assert_eq!(result["drain_complete"], true);
+}
+
+#[test]
 fn cold_read_at_zero_returns_zero_data_and_reference_tick() {
     let result = run_board(&native_board(64), 1_000);
     assert_eq!(result["stop_reason"], "idle");

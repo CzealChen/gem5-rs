@@ -1192,12 +1192,6 @@ impl<'a> System<'a> {
         }
     }
 
-    fn target_base(&self, request: &Request) -> Result<u64, Fault> {
-        let base = self.route(request.address.0, request.operation.size())?;
-        self.check_target_access(base, request)?;
-        Ok(base)
-    }
-
     fn check_target_access(&self, base: u64, request: &Request) -> Result<(), Fault> {
         let route = &self.routes[&base];
         if matches!(
@@ -1523,7 +1517,8 @@ impl<'a> System<'a> {
         if let Some(&receiver) = self.network.entries.get(&port) {
             self.dispatch(receiver, tx)
         } else {
-            let base = self.target_base(&self.transactions[&tx].record.request);
+            let request = &self.transactions[&tx].record.request;
+            let base = self.route(request.address.0, request.operation.size());
             self.enqueue_target(tx, base)
         }
     }
@@ -1550,12 +1545,7 @@ impl<'a> System<'a> {
                             Receiver::Target(target) => target == base,
                             _ => self.network.direct_targets.contains(&base),
                         };
-                        if connected {
-                            self.check_target_access(base, request)?;
-                            Ok(base)
-                        } else {
-                            Err(Fault::Unmapped)
-                        }
+                        connected.then_some(base).ok_or(Fault::Unmapped)
                     });
                 self.enqueue_target(tx, target)
             }
@@ -1585,18 +1575,6 @@ impl<'a> System<'a> {
             Event::FaultComplete { tx, fault },
         )?;
         self.record_acceptance(tx, at);
-        if self
-            .network
-            .enters_direct_router(self.transactions[&tx].record.request.source)
-        {
-            self.direct_stats.accepted += 1;
-            self.direct_stats.forwarded += 1;
-            self.direct_stats.request_bytes += self.transactions[&tx]
-                .record
-                .request
-                .operation
-                .payload_bytes();
-        }
         Ok(())
     }
 
