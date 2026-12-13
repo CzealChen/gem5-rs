@@ -58,3 +58,30 @@ with machine.start() as simulation:
 - Ramulator 的[构建开关](../Cargo.toml)、[Nix 配方](../vendor/ramulator/default.nix)和[消费者检查](../vendor/ramulator/tests/default.nix)分别控制链接、打包和独立使用。仓库根目录运行 `devenv build outputs.ramulator-consumer-test`。无 FFI 构建用 `devenv shell -- cargo check --locked --no-default-features --lib`。
 - [常规 CI](../.github/workflows/check.yml)维护运行矩阵与产物路径。[gem5 手工对照](../.github/workflows/gem5-diff.yml)使用 `gem5` profile，探针见[参考工具](../tools/reference)，可比较范围见[独立验收与可选差分](native_dram_plan.md#d4-独立验收与可选参考差分)。
 - `target/` 是可清理目录，包含编译产物、生成镜像和运行报告。需要留存的实测结果应先归档到[观测目录](observations/)，保留当时的版本、输入与配置。
+
+## AM 单核对照
+
+在 Linux 的 `devenv --profile gem5 shell` 中，从仓库根目录运行[裸机参考](../tools/reference/am_core.py)。使用[冻结输入](../tests/baselines/p2/microbench-test.json)，每组保留 `log`、`stats.txt`、`config.ini` 和 `system.uart.device`。
+
+```bash
+set -eu
+for cpu in simple minor; do
+  for ns in 10 50; do
+    out="target/am-reference/$cpu-$ns"
+    mkdir -p "$out"
+    gem5 -d "$out" tools/reference/am_core.py "$cpu" "$ns" >"$out/log" 2>&1
+  done
+done
+```
+
+[对照工具](../tools/am_comparison.py)读取这四组输出并运行本地 Rust 模型。可将整个 `target/am-reference` 复制到另一台机器。在相同源码的仓库根目录执行以下命令。
+
+```bash
+devenv shell -- bash -ec '
+  wheel=$(mktemp -d)
+  bash tools/install-wheel.sh "$wheel" --release
+  PYTHONPATH="$wheel" python tools/am_comparison.py target/am-reference target/am-comparison.json.gz
+'
+```
+
+参考脚本的端口与 [gem5 类型声明](../tools/reference/stubs/m5/objects.pyi)在 `tools/reference` 下用 `MYPYPATH=stubs mypy --strict am_core.py workload.py` 核验。[同向连接反例](../tools/reference/am_ports.py.case)单独检查，应有七条赋值错误。

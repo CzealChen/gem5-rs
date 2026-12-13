@@ -1,4 +1,4 @@
-# 单核冷启动与稳态时序对照
+# 单核时序与 AM MicroBench 对照
 
 [逐指令周期、缓存与停顿统计](../observations/single_core_2026-12-13.json.gz) · [统计口径](../pipeline_statistics.md) · [互连差异](../p3_gem5_alignment.md)
 
@@ -50,3 +50,24 @@
 - 关闭 BTB 后，五级核在纯算术循环每轮多用 3 周期，在额外跳转循环多用 6 周期。额外跳转循环还跨越了缓存行，横比不同循环时需考虑取指布局。Minor 取指收窄在本组稳态探针中降低了吞吐，冷启动偏差缩小不足以支持修改默认取指宽度。
 
 归档的 `pc` 为 Spike 序列，`pc_by_run` 为各次实际轨迹。`windows` 保存起止提交的零基下标，周期数为 `commit_cycle_deltas[run][begin + 1:end + 1]` 的和。运行名中的数字表示 RAM 延迟（ns），`slow` 表示 D 命中 3 周期，`narrow` 表示 Minor 4，`ref-minor` 和 `slow-minor` 为 Minor 32。
+
+## AM MicroBench 算法对照
+
+[复现入口](../workflows.md#am-单核对照) · [14 组运行归档](../observations/am_core_2026-12-13.json.gz) · [算法与测量标记](../../workloads/am/runner.c)
+
+2026-12-13，Rust `50cca6c` 与 gem5 26.0 裸机运行同一份[冻结 test ELF](../../tests/baselines/p2/microbench-test.json)。各次冷启动后按来宾顺序执行，算法之间保留缓存和预测状态。每组十项串口自检均通过，各项 ROI 提交指令数分别一致，合计 711,905 条。周期取 WorkBegin 到 WorkEnd 的时间差，指令数不含两个标记。此处未做逐条 PC 差分。
+
+两端均为 1 GHz、独立 16 KiB 直接映射 I/D L1、32 B 行、1 周期命中，无 L2 和预取。归档键的数字后缀为 RAM 延迟（ns）。下表 I/D 缺失和 IPC 取 50 ns 组，IPC 用十项总提交数除以总周期。所有数字均为模拟结果。
+
+| 模型 | 10 ns 周期 | 50 ns 周期 | IPC | I 缺失 | D 缺失 |
+|---|---:|---:|---:|---:|---:|
+| Blocking | 1,510,649 | 1,548,209 | 0.460 | 382 | 295 |
+| TimingSimple | 798,040 | 825,120 | 0.863 | 382 | 295 |
+| FiveStage | 757,537 | 795,657 | 0.895 | 397 | 295 |
+| FiveStage 关闭 BTB | 1,004,445 | 1,042,485 | 0.683 | 395 | 295 |
+| Minor | 1,051,472 | 1,078,147 | 0.660 | 413 | 317 |
+
+- **延迟敏感性**。RAM 增加 40 周期，Blocking 增加 37,560 周期，TimingSimple 增加 27,080 周期。逐项复算，前者等于 40 乘以缺失与脏行写回次数之和，后者等于 40 乘以缺失次数。差值恰为 262 次写回的延迟。[Rust 缓存](../../src/memory/cache.rs#L525-L605)等待写回确认再读取新行。将 RAM 在途容量从 1 调至 2，Blocking 总周期不变，50 ns 下 FiveStage 只减少 740 周期。
+- **分支**。50 ns 下 FiveStage 开启 64 项 BTB 后，101,856 条条件分支中发生重定向的次数从 78,348 降至 6,446，总周期减少 246,828。gem5 的 [condIncorrect](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/bpred_unit.cc#L398-L410)累计各类已提交误预测，不能用它除以条件预测查询次数来比较两端条件分支错误率。
+- **算法差异**。50 ns 下，FiveStage 仅在 lzip 的周期数高于 Minor（20,767 对 17,119）。该项占 Blocking 全部 262 次脏行写回中的 118 次，适合继续核验回填与写回的并行性。取指粒度、预测器、访存并发和设备模型仍不同，不能将总差距归给单一部件。
+- **无效地址**。50 ns 下 Minor 在 15pz 期间对低地址行 `0x20` 发出了六次数据读取。参考平台按 gem5 Classic 的惯例连接 BadAddr，[调试轨迹](../observations/am_15pz_minor_50.txt)确认返回 BadAddressError。该区间最终通过算法自检，未将这些请求计为有效 RAM 读取。D 缓存请求数包含可能未退休的访问。

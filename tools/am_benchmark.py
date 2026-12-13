@@ -489,6 +489,20 @@ def run_guest(
     return machine.run(limit)
 
 
+def source_identity() -> dict[str, object]:
+    return {
+        "git_revision": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip(),
+        "git_dirty": bool(
+            subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
+        ),
+        "devenv_lock_sha256": hashlib.sha256(
+            (ROOT / "devenv.lock").read_bytes()
+        ).hexdigest(),
+    }
+
+
 def validate(result: RunResult, workload: Workload) -> list[dict[str, str]]:
     if workload == "thread-os":
         output = bytes(byte.value for byte in result.console).decode("ascii")
@@ -537,6 +551,10 @@ def validate(result: RunResult, workload: Workload) -> list[dict[str, str]]:
         if not output.startswith("Hi\ntime=") or len(result.regions) != 1:
             raise ValueError(f"unexpected hello result: {output!r}")
         return [{"name": "hello", "status": "passed"}]
+    return validate_microbench(output, tuple(region.id for region in result.regions))
+
+
+def validate_microbench(output: str, ids: tuple[int, ...]) -> list[dict[str, str]]:
     actual: list[dict[str, str]] = []
     for line in output.splitlines():
         if not line.startswith("AM_RESULT"):
@@ -546,9 +564,7 @@ def validate(result: RunResult, workload: Workload) -> list[dict[str, str]]:
             raise ValueError(f"unexpected benchmark output: {line!r}")
         actual.append({"name": fields[1], "status": fields[2]})
     expected = [{"name": name, "status": "passed"} for name in EXPECTED]
-    if actual != expected or tuple(region.id for region in result.regions) != tuple(
-        range(1, len(EXPECTED) + 1)
-    ):
+    if actual != expected or ids != tuple(range(1, len(EXPECTED) + 1)):
         raise ValueError(f"benchmark execution/validation mismatch: {actual!r}")
     return actual
 
@@ -1076,15 +1092,7 @@ def run_case(
         "model_version": "p2.1",
         "statistics_version": 4,
         "initial_state": "cold at ELF entry; suite runs in guest order",
-        "git_revision": subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
-        ).strip(),
-        "git_dirty": bool(
-            subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
-        ),
-        "devenv_lock_sha256": hashlib.sha256(
-            (ROOT / "devenv.lock").read_bytes()
-        ).hexdigest(),
+        **source_identity(),
     }
     destination.parent.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()

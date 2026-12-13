@@ -1,0 +1,10 @@
+from m5.objects import RiscvSystem
+
+def invalid(system: RiscvSystem) -> None:
+    system.cpu.icache_port = system.d.mem_side
+    system.cpu.dcache_port = system.system_port
+    system.bus.default = system.i.mem_side
+    system.bus.cpu_side_ports = system.uart.pio
+    system.mem.port = system.i.cpu_side
+    system.uart.pio = system.mem.port
+    system.i.mem_side = system.system_port

@@ -1,0 +1,25 @@
+gem5 version 26.0.0.0
+gem5 compiled Dec 11 2026 09:01:23
+AM_ELF 89489ac59c38941e520394efe40cf7354805f42a5046f03badabb6824356514e
+MARK workbegin 6 683567000
+711018000: system.d: createMissPacket: created ReadSharedReq [20:3f] from ReadReq [36:36]
+711119001: system.d: recvTimingResp: Cache received BadAddressError [20:3f] with error
+711119001: system.d: recvTimingResp: Handling response BadAddressError [20:3f]
+711300000: system.d: createMissPacket: created ReadSharedReq [20:3f] from ReadReq [2c:2c]
+711401001: system.d: recvTimingResp: Cache received BadAddressError [20:3f] with error
+711401001: system.d: recvTimingResp: Handling response BadAddressError [20:3f]
+718763000: system.d: createMissPacket: created ReadSharedReq [20:3f] from ReadReq [2c:2c]
+718864001: system.d: recvTimingResp: Cache received BadAddressError [20:3f] with error
+718864001: system.d: recvTimingResp: Handling response BadAddressError [20:3f]
+723901000: system.d: createMissPacket: created ReadSharedReq [20:3f] from ReadReq [36:36]
+724002001: system.d: recvTimingResp: Cache received BadAddressError [20:3f] with error
+724002001: system.d: recvTimingResp: Handling response BadAddressError [20:3f]
+724184000: system.d: createMissPacket: created ReadSharedReq [20:3f] from ReadReq [2c:2c]
+724285001: system.d: recvTimingResp: Cache received BadAddressError [20:3f] with error
+724285001: system.d: recvTimingResp: Handling response BadAddressError [20:3f]
+725379000: system.d: createMissPacket: created ReadSharedReq [20:3f] from ReadReq [2c:2c]
+725480001: system.d: recvTimingResp: Cache received BadAddressError [20:3f] with error
+725480001: system.d: recvTimingResp: Handling response BadAddressError [20:3f]
+MARK workend 6 727701000
+MARK m5_exit instruction encountered 0 1858388000
+AM_RESULT 15pz passed
