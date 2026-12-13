@@ -32,8 +32,7 @@ pub(crate) struct ArchState {
 
 impl ArchState {
     pub(super) fn check_checkpoint(&self) -> Result<(), String> {
-        if self.boot.is_some()
-            || self.observer.is_some()
+        if self.observer.is_some()
             || self.fault.is_some()
             || self.observation_error.is_some()
             || self.registers[0] != 0
@@ -55,6 +54,7 @@ impl ArchState {
         {
             return Err("CPU configuration mismatch".into());
         }
+        self.boot = previous.boot.take();
         self.timer = previous.timer.take();
         self.machine_external = previous.machine_external.take();
         Ok(())

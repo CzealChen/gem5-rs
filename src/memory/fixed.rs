@@ -8,6 +8,9 @@ use std::collections::BinaryHeap;
 use std::num::NonZeroU64;
 
 pub trait FixedDevice {
+    fn checkpoint_source(&self) -> Option<super::SourceId> {
+        None
+    }
     fn save_device(&self) -> Result<super::DeviceState, String> {
         Err("device does not support checkpoints".into())
     }
@@ -313,6 +316,10 @@ impl<D: FixedDevice> FixedTarget<D> {
 }
 
 impl<D: FixedDevice> MemoryTarget for FixedTarget<D> {
+    fn checkpoint_source(&self) -> Option<super::SourceId> {
+        self.device.checkpoint_source()
+    }
+
     fn supports_checkpoint(&self) -> bool {
         true
     }

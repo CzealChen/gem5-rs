@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{collections::BTreeMap, num::NonZeroUsize, ops::Range};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum Status {
     Idle = 0,
@@ -14,7 +14,7 @@ pub enum Status {
     Reset = 4,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum Error {
     None = 0,
@@ -55,7 +55,60 @@ pub(crate) struct Engine {
     stopped: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct DrainedEngine {
+    status: Status,
+    error: Error,
+    next_id: u64,
+    written: BTreeMap<u64, u64>,
+}
+
 impl Engine {
+    pub(super) fn save(&self) -> Result<DrainedEngine, String> {
+        if self.status() == Status::Busy
+            || !self.pending.is_empty()
+            || self.cancel_pending
+            || self.stopped
+        {
+            return Err("DMA engine is not drained".into());
+        }
+        Ok(DrainedEngine {
+            status: self.status(),
+            error: self.error(),
+            next_id: self.next_id,
+            written: self.written.clone(),
+        })
+    }
+
+    pub(super) fn restore(&mut self, saved: DrainedEngine) -> Result<(), String> {
+        let mut previous = None;
+        for (&start, &end) in &saved.written {
+            if start >= end
+                || end > self.shared.end - self.shared.start
+                || previous.is_some_and(|p| p >= start)
+            {
+                return Err("invalid DMA completion ranges".into());
+            }
+            previous = Some(end);
+        }
+        let phase = match (saved.status, saved.error) {
+            (Status::Idle, Error::None) if saved.written.is_empty() => Phase::Idle,
+            (Status::Done | Status::Reset, Error::None) => {
+                Phase::Finished(saved.status, saved.error)
+            }
+            (Status::Error, Error::None) => return Err("missing DMA error".into()),
+            (Status::Error, error) => Phase::Finished(Status::Error, error),
+            _ => return Err("invalid drained DMA status".into()),
+        };
+        *self = Self {
+            phase,
+            next_id: saved.next_id,
+            written: saved.written,
+            ..Self::new(self.shared.clone(), self.window)
+        };
+        Ok(())
+    }
+
     pub fn new(shared: Range<u64>, window: NonZeroUsize) -> Self {
         Self {
             shared,

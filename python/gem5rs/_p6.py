@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import ClassVar
 
 from . import _defaults, _native
+from ._board import Simulation
 from ._types import (
+    DEFAULT_DRAIN_EVENTS,
     DramControllerConfig,
     PipelineConfig,
     RamulatorPreset,
@@ -100,3 +102,11 @@ class P6Boot:
 
     def run(self) -> RunResult:
         return decode_result(_native.p6_boot(self.configuration_json()))
+
+    def start(self, *, trace: bool = False) -> Simulation:
+        machine = _native.p6_configure(self.configuration_json())
+        return Simulation(machine.start(trace, DEFAULT_DRAIN_EVENTS))
+
+    def restore(self, data: bytes) -> Simulation:
+        machine = _native.p6_configure(self.configuration_json())
+        return Simulation(machine.restore(data))

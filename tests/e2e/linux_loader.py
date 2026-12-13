@@ -1,6 +1,8 @@
 import argparse
 import json
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
+from multiprocessing import get_context
 from pathlib import Path
 
 from gem5rs import (
@@ -8,12 +10,17 @@ from gem5rs import (
     P6Boot,
     P6FixedMemory,
     P6NativeMemory,
+    Paused,
     Privilege,
     RamulatorPreset,
+    RunResult,
+    Simulation,
     StopReason,
     Tick,
     _native,
 )
+
+from tools.linux import validate_serial
 
 SHORT_EVENTS = 100_000
 SHORT_TICKS = Tick(1_000_000)
@@ -100,9 +107,59 @@ def check_native_short_run(reference: Path) -> None:
     assert _integer(device["ticks_per_second"]) == _integer(report["ticks_per_second"])
 
 
+def finish(session: Simulation, boot: P6Boot, at: Paused) -> RunResult:
+    assert session.advance(events=0) == at
+    result = session.advance(events=boot.events - at.events, until=boot.ticks)
+    assert isinstance(result, RunResult)
+    return result
+
+
+def resume(boot: P6Boot, data: bytes, at: Paused) -> RunResult:
+    with boot.restore(data) as session:
+        return finish(session, boot, at)
+
+
+def check_checkpoint(
+    boot: P6Boot, events: int, *, trace: bool
+) -> tuple[Paused, RunResult]:
+    with boot.start(trace=trace) as session:
+        assert isinstance(session.advance(events=events, until=boot.ticks), Paused)
+        at = session.drain(events=100_000)
+        assert isinstance(at, Paused)
+        saved = session.checkpoint()
+        print(f"Saved {len(saved)} bytes at {at}", flush=True)
+        with ProcessPoolExecutor(
+            max_workers=1, mp_context=get_context("spawn")
+        ) as worker:
+            restored = worker.submit(resume, boot, saved, at)
+            original = finish(session, boot, at)
+            assert original == restored.result()
+            return at, original
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("reference", type=Path)
-    reference = parser.parse_args().reference
+    parser.add_argument("--linux-checkpoint", action="store_true")
+    args = parser.parse_args()
+    reference = args.reference
     check_firmware_reset(reference)
     check_native_short_run(reference)
+    for backend in (None, P6NativeMemory()):
+        short = _boot(reference, backend, 1_000_000, Tick(10**12), 1_000)
+        at, firmware = check_checkpoint(short, 1_000, trace=True)
+        assert len(firmware.commits) == firmware.stats.committed == short.instructions
+        assert firmware.commits[-1].at > at.tick
+    if args.linux_checkpoint:
+        linux = _boot(reference, None, 10**10, Tick(5 * P6Boot.ticks_per_second), 10**9)
+        at, result = check_checkpoint(linux, 1_500_000_000, trace=False)
+        assert result.stop_reason == StopReason.EXIT and result.exit_code == 0
+        assert result.drain_complete and result.outstanding == 0
+        assert result.boot is not None and result.boot.retired[Privilege.USER] > 0
+        serial = bytes(byte.value for byte in result.console)
+        validate_serial("linux", serial.decode())
+        assert result.console[serial.index(b"Linux version")].at < at.tick
+        assert at.tick < result.console[serial.index(b"LINUX-SELFTEST: PASS")].at
+        print(
+            f"Linux shutdown matched at tick {result.final_tick}, {result.stats.committed} commits"
+        )

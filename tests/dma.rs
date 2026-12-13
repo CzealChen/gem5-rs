@@ -507,3 +507,38 @@ fn invalid_commands_do_not_issue_any_memory_requests() {
         }
     }
 }
+
+#[test]
+fn checkpoint_restores_the_dma_interrupt_on_the_bound_line_until_acknowledged() {
+    use gem5rs::memory::{FixedDevice, Request};
+    let config = Config {
+        shared_start: PhysicalAddress(0x80),
+        shared_bytes: 512,
+        window: NonZeroUsize::MIN,
+    };
+    let original = MemoryMover::new(config).unwrap();
+    let mut mmio = original.mmio(1, NonZeroU64::MIN);
+    let command = |value: u64| Request {
+        source: 0,
+        initiator: None,
+        id: 0,
+        address: PhysicalAddress(MMIO + Register::Command as u64),
+        operation: Operation::Write {
+            data: value.to_le_bytes().to_vec(),
+        },
+    };
+    mmio.complete(Tick(1), Register::Command as usize, &command(START));
+    assert_eq!(original.status(), Status::Error);
+    assert!(original.interrupt_pending());
+    let saved = serde_json::to_vec(&mmio.save_device().unwrap()).unwrap();
+    let restored = MemoryMover::new(config).unwrap();
+    let mut target = restored.mmio(1, NonZeroU64::MIN);
+    target
+        .restore_device(serde_json::from_slice(&saved).unwrap())
+        .unwrap();
+    assert_eq!(restored.status(), Status::Error);
+    assert!(restored.interrupt_pending());
+    target.complete(Tick(2), Register::Command as usize, &command(ACKNOWLEDGE));
+    assert!(!restored.interrupt_pending());
+    assert!(original.interrupt_pending());
+}

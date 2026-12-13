@@ -246,3 +246,59 @@ fn rejected_drain_keeps_traffic_session_runnable() {
         matches!(sim.advance(100,Tick(u64::MAX)).unwrap(),Outcome::Finished(report) if report==expected)
     );
 }
+
+#[test]
+fn resumes_timer_wait_across_refresh_without_repeating_uart_output() {
+    let mut board = cpu_board(&[
+        0x30000193, 0x4b000213, 0x0041b423, 0x08000293, 0x3042a073, 0x40000313, 0x04100393,
+        0x00730023, 0x10500073, 0x04200393, 0x00730023, 0x0081b203, 0x20000193, 0x0041b023,
+    ]);
+    board["nodes"][0]["stack_pointer"] = json!(0x180);
+    board["nodes"][1]["ranges"][0]["size_bytes"] = json!(128);
+    board["nodes"][2]["size_bytes"] = json!(128);
+    board["nodes"][0]["machine_mode"] = json!(true);
+    board["nodes"][0]["cycle"] = json!(1000);
+    board["nodes"].as_array_mut().unwrap().extend([
+        json!({"kind":"machine_timer","name":"timer","addr":0x300,"latency":2,"clock":{"kind":"simulated","tick_period":10000}}),
+        json!({"kind":"simple_uart","name":"uart","addr":0x400,"size_bytes":32,"latency":3}),
+    ]);
+    board["nodes"][1]["ranges"].as_array_mut().unwrap().extend([
+        json!({"start":0x300,"size_bytes":16}),
+        json!({"start":0x400,"size_bytes":32}),
+    ]);
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .extend([edge(1, 2, 4, 0), edge(1, 3, 5, 0)]);
+    board["interrupt_connections"] = json!([edge(4, 0, 0, 0)]);
+    for native in [false, true] {
+        if native {
+            board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":128,"ticks_per_second":1_000_000_000_000u64});
+        }
+        for pipeline in [false, true] {
+            board["nodes"][0]["five_stage"] = json!(pipeline);
+            let config = Configuration::build(&board.to_string()).unwrap();
+            let expected = config.run(5000).unwrap();
+            let result: Value = serde_json::from_str(&expected).unwrap();
+            assert_eq!(result["exit_code"], 1200);
+            assert_eq!(result["console"].as_array().unwrap().len(), 2);
+            assert_eq!(result["console"][0]["value"], 65);
+            assert_eq!(result["console"][1]["value"], 66);
+            assert!(result["console"][0]["at"].as_u64().unwrap() < 5_000_000);
+            assert!(result["console"][1]["at"].as_u64().unwrap() >= 12_000_000);
+            assert_eq!(result["layers"]["cpu/core"]["wfi_wakeups"], 1);
+            let mut sim = config.start(true, 10000).unwrap();
+            for at in [5_000_000, 10_000_000] {
+                assert!(
+                    matches!(sim.advance(5000,Tick(at)).unwrap(),Outcome::Paused {tick,..} if tick==Tick(at))
+                );
+                let saved = sim.checkpoint().unwrap();
+                let mut restored = config.restore(&saved).unwrap();
+                assert_eq!(restored.checkpoint().unwrap(), saved);
+                assert!(
+                    matches!(restored.advance(5000,Tick(u64::MAX)).unwrap(),Outcome::Finished(report) if report==expected)
+                );
+            }
+        }
+    }
+}

@@ -368,6 +368,22 @@ def main(output: Path) -> None:
                 functional[label] = case
                 require_shutdown(result)
                 requests = [tx for tx in result.transactions if tx.source == "dma"]
+                if not isinstance(ram, RamulatorRam):
+                    first = delivered(requests[0])[0]
+                    with machine.start() as original:
+                        assert isinstance(
+                            original.advance(events=limit.events, until=Tick(first)),
+                            Paused,
+                        )
+                        drained = original.drain(events=limit.events)
+                        assert isinstance(drained, Paused) and drained.tick > first
+                        saved = original.checkpoint()
+                        resumed_result = original.advance(events=limit.events)
+                        assert isinstance(resumed_result, RunResult)
+                        require_shutdown(resumed_result)
+                    with machine.restore(saved) as restored:
+                        assert restored.advance(events=0) == drained
+                        assert restored.advance(events=limit.events) == resumed_result
                 reset_reads = [
                     tx
                     for tx in requests

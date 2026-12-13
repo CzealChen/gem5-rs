@@ -382,12 +382,18 @@ enum TargetContents {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum DeviceState {
+    Platform(Box<crate::devices::PlatformState>),
+    Dma(Box<crate::devices::dma::DmaState>),
     Timer { compare: u64, offset: u64 },
     Console(Vec<crate::console::Byte>),
     Exit,
 }
 
 pub trait MemoryTarget {
+    fn checkpoint_source(&self) -> Option<SourceId> {
+        None
+    }
+
     fn supports_checkpoint(&self) -> bool {
         false
     }
@@ -485,7 +491,7 @@ pub struct Transaction {
     pub result: Option<ResponseResult>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TransactionState {
     Withdrawn,

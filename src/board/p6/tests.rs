@@ -273,3 +273,48 @@ fn uart_requires_unshifted_byte_registers() {
         assert!(Platform::validate_uart(&uart).is_err());
     }
 }
+
+#[test]
+fn checkpoint_preserves_boot_milestones_traps_and_the_instruction_budget() {
+    use crate::board::Outcome;
+    use crate::clock::Tick;
+    for memory in [
+        Memory::Fixed {
+            latency: NonZeroU64::MIN,
+        },
+        Memory::NativeDram { controller: None },
+    ] {
+        let make = |byte| {
+            let (mut boot, image) = fixture(memory);
+            boot.rx.push(byte);
+            boot.instructions = NonZeroU64::new(150).unwrap();
+            assemble(boot, image, pipeline(), Sv39Config::default()).unwrap()
+        };
+        let machine = make(65);
+        let mut original = machine.start(false, 10000).unwrap();
+        assert!(matches!(
+            original.advance(400, Tick(u64::MAX)).unwrap(),
+            Outcome::Paused { .. }
+        ));
+        let Outcome::Paused { events, tick } = original.drain(10000).unwrap() else {
+            panic!()
+        };
+        let saved = original.checkpoint().unwrap();
+        assert!(make(66).restore(&saved).is_err());
+        let mut restored = make(65).restore(&saved).unwrap();
+        assert!(
+            matches!(restored.advance(0,tick).unwrap(),Outcome::Paused{events:n,tick:t} if n==events && tick==t)
+        );
+        let Outcome::Finished(expected) = original.advance(100000, Tick(u64::MAX)).unwrap() else {
+            panic!()
+        };
+        let report: serde_json::Value = serde_json::from_str(&expected).unwrap();
+        assert_eq!(report["stats"]["committed"], 150);
+        assert_eq!(report["boot"]["milestones"]["firmware"]["retired"], 1);
+        assert_eq!(report["boot"]["traps"]["machine"]["2"], 1);
+        let Outcome::Finished(actual) = restored.advance(100000, Tick(u64::MAX)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(actual, expected);
+    }
+}

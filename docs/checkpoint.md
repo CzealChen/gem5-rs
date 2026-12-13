@@ -10,7 +10,19 @@
 
 [Rust 会话](../src/board/session.rs)通过 `Simulation::checkpoint` 导出已暂停实例，通过 `Configuration::restore` 恢复为暂停实例。使用同一构建、相同节点顺序、有效配置和 ELF。只加载可信来源的存档，[校验和](../src/board/checkpoint.rs)用于检测损坏。
 
-[板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空且有后续 CPU 唤醒。阻塞 CPU 还需已完成取指并等待执行。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
+[板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指完成后或 WFI 等待期间保存。定时器与串口对照覆盖刷新前后的等待和输出。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
+
+[P6 启动对照](../src/board/p6/tests.rs)覆盖启动阶段、异常记录、指令预算和串口输入身份。使用 `P6Boot.start()` 或 `P6Boot.restore(data)` 获取会话。指令上限随机器生效，分段推进时由调用方给出本段事件预算和绝对 tick 上限，见[安装包跨进程对照](../tests/e2e/linux_loader.py)。
+
+[终端检查](../tools/check-linux-terminal.sh)默认对照固定 RAM 和原生 DRAM 的固件阶段。使用[冻结镜像](p6_reference.md)验证固定 RAM 下的 Linux 恢复、用户态自检和关机时运行以下命令。
+
+```sh
+devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-checkpoint
+```
+
+[P6 设备对照](../src/devices/tests.rs)覆盖 UART 在途字符和队列、PLIC 仲裁、CLINT 时基及中断线。实时串口不支持存档。
+
+[DMA 裸机验收](../tests/e2e/dma.py)在复制中请求排空，待设备结束这次命令后保存，对照两种 CPU 搭配固定 RAM 和原生 DRAM 的完整结果。[中断线验收](../tests/dma.rs)覆盖恢复后确认中断。Ramulator 暂不支持存档。
 
 [事件队列](../src/sim.rs)支持可序列化的事件载荷。[跨进程对照](../tests/queue_ordering.rs)覆盖同 tick 阶段、FIFO、恢复后新增事件、时间倒退和序号耗尽。
 

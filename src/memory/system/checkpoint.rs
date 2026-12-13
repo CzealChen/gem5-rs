@@ -23,7 +23,9 @@ pub(crate) struct SystemState {
     pub trace: bool,
     pub drain_budget: u64,
     queue: Queue<Wake>,
+    interrupt_waiter: Option<SourceId>,
     cpu: serde_json::Value,
+    boot: Option<crate::boot_stats::State>,
     storage: atomic::Reservations,
     routes: BTreeMap<u64, RouteState>,
     caches: BTreeMap<SourceId, cache_port::PortState>,
@@ -41,7 +43,22 @@ pub(crate) struct SystemState {
 
 impl System<'_> {
     fn checkpoint_source(&self) -> Result<SourceId, String> {
-        if self.boot.is_some() || !self.private.is_empty() || self.sources.len() != 1 {
+        let mut devices = BTreeSet::new();
+        for source in self
+            .routes
+            .values()
+            .filter_map(|r| r.target.checkpoint_source())
+        {
+            if !devices.insert(source)
+                || !self
+                    .sources
+                    .get(&source)
+                    .is_some_and(|s| s.as_source().is_reactive())
+            {
+                return Err("invalid checkpoint device request port".into());
+            }
+        }
+        if !self.private.is_empty() || self.sources.len() != devices.len() + 1 {
             return Err("checkpoint requires a single CPU without private components".into());
         }
         if let Some(route) = self
@@ -102,24 +119,25 @@ impl System<'_> {
             || !self.pending_arrivals.is_empty()
             || self.live.values().any(|live| !live.is_empty())
             || self.instruction_sync.is_some()
-            || !self.interrupt_waiters.is_empty()
             || !self.finished_inputs.is_empty()
-            || self.pending_input_wakes != 1
+            || self.pending_input_wakes + self.interrupt_waiters.len() as u64 != 1
         {
             return false;
         }
-        self.sources
+        self.sources.values().all(|s| match s {
+            RegisteredSource::Cpu(cpu) => cpu.checkpoint_ready(),
+            RegisteredSource::Generic(source) => source.is_reactive() && !source.has_pending_work(),
+        }) && self
+            .routes
             .values()
-            .all(|s| s.as_cpu().is_some_and(|cpu| cpu.checkpoint_ready()))
-            && self.routes.values().all(|r| {
-                r.pending.is_empty() && !r.arbitrate_scheduled && r.target.pending_work() == 0
-            })
+            .all(|r| r.pending.is_empty() && !r.arbitrate_scheduled && r.target.pending_work() == 0)
             && self.queue.len()
-                == 1 + self
-                    .routes
-                    .values()
-                    .map(|r| r.scheduled_wakes.len())
-                    .sum::<usize>()
+                == self.pending_input_wakes as usize
+                    + self
+                        .routes
+                        .values()
+                        .map(|r| r.scheduled_wakes.len())
+                        .sum::<usize>()
     }
 
     pub(crate) fn save(&self, events: u64, tick: Tick) -> Result<SystemState, String> {
@@ -160,7 +178,9 @@ impl System<'_> {
             events,
             tick,
             queue,
+            interrupt_waiter: self.interrupt_waiters.first().copied(),
             cpu,
+            boot: self.boot.as_ref().map(crate::boot_stats::BootStats::save),
             routes,
             caches: self
                 .caches
@@ -217,17 +237,25 @@ impl System<'_> {
             }
             _ => Err("invalid checkpoint wake".into()),
         })?;
-        if !cpu_pending {
-            return Err("missing checkpoint CPU wake".into());
+        match (cpu_pending, state.interrupt_waiter) {
+            (true, None) => self.pending_input_wakes = 1,
+            (false, Some(source)) if source == id => {
+                self.interrupt_waiters.insert(id);
+            }
+            _ => return Err("invalid checkpoint CPU wake or interrupt waiter".into()),
         }
         self.source_starts.clear();
-        self.pending_input_wakes = 1;
         self.sources
             .get_mut(&id)
             .unwrap()
             .as_cpu_mut()
             .unwrap()
             .restore_cpu(state.cpu)?;
+        match (&self.boot, state.boot) {
+            (Some(boot), Some(saved)) => boot.restore(saved)?,
+            (None, None) => (),
+            _ => return Err("checkpoint boot platform mismatch".into()),
+        }
         self.storage.restore(state.storage);
         for (cache, saved) in self.caches.values_mut().zip(state.caches.into_values()) {
             cache.restore(saved)?;

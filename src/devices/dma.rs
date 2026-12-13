@@ -232,7 +232,50 @@ struct Mmio {
     wake: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct DmaState {
+    source: u64,
+    destination: u64,
+    length: u64,
+    range_index: usize,
+    irq: bool,
+    engine: engine::DrainedEngine,
+}
+
 impl FixedDevice for Mmio {
+    fn checkpoint_source(&self) -> Option<SourceId> {
+        Some(self.source)
+    }
+
+    fn save_device(&self) -> Result<crate::memory::DeviceState, String> {
+        if self.wake {
+            return Err("DMA wake pending".into());
+        }
+        let state = self.device.state.borrow();
+        Ok(crate::memory::DeviceState::Dma(Box::new(DmaState {
+            source: state.source,
+            destination: state.destination,
+            length: state.length,
+            range_index: state.range_index,
+            irq: state.irq.get(),
+            engine: state.engine.save()?,
+        })))
+    }
+
+    fn restore_device(&mut self, saved: crate::memory::DeviceState) -> Result<(), String> {
+        let crate::memory::DeviceState::Dma(saved) = saved else {
+            return Err("expected DMA checkpoint".into());
+        };
+        let mut state = self.device.state.borrow_mut();
+        state.engine.restore(saved.engine)?;
+        state.source = saved.source;
+        state.destination = saved.destination;
+        state.length = saved.length;
+        state.range_index = saved.range_index;
+        state.irq.set(saved.irq);
+        Ok(())
+    }
+
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         let register = Register::at(offset).ok_or(Fault::InvalidMmioAccess)?;
         match (&request.operation, register) {

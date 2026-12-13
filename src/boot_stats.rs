@@ -2,21 +2,21 @@ use crate::{
     machine::{Machine, Privilege},
     memory::Layers,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
     rc::Rc,
 };
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Boundary {
     tick: u64,
     retired: u64,
     layers: Layers,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Trap {
     pc: u64,
     handler: u64,
@@ -26,14 +26,14 @@ struct Trap {
     tval: u64,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct HartState {
     pub pc: u64,
     pub registers: [u64; 32],
     pub csrs: crate::machine::Snapshot,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct InFlight {
     source: usize,
     id: u64,
@@ -41,13 +41,13 @@ struct InFlight {
     state: crate::memory::TransactionState,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct BootReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) stopped_hart: Option<HartState>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     in_flight: Vec<InFlight>,
-    milestones: BTreeMap<&'static str, Boundary>,
+    milestones: BTreeMap<String, Boundary>,
     retired: BTreeMap<Privilege, u64>,
     traps: BTreeMap<Privilege, BTreeMap<u64, u64>>,
     returns: u64,
@@ -58,19 +58,48 @@ pub struct BootReport {
     recent_traps: VecDeque<Trap>,
 }
 
-struct State {
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct State {
     report: BootReport,
     entries: [u64; 2],
     next: usize,
     total: u64,
     mode: Privilege,
-    pending: Option<&'static str>,
+    pending: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct BootStats(Rc<RefCell<State>>);
 
 impl BootStats {
+    pub(crate) fn save(&self) -> State {
+        self.0.borrow().clone()
+    }
+    pub(crate) fn restore(&self, state: State) -> Result<(), String> {
+        let initial = self.0.borrow();
+        if state.entries != initial.entries
+            || state.next > 4
+            || state
+                .report
+                .retired
+                .keys()
+                .ne(initial.report.retired.keys())
+            || state
+                .report
+                .retired
+                .values()
+                .try_fold(0u64, |total, n| total.checked_add(*n))
+                != Some(state.total)
+            || !state.report.in_flight.is_empty()
+            || state.report.stopped_hart.is_some()
+        {
+            return Err("invalid boot statistics checkpoint".into());
+        }
+        drop(initial);
+        self.0.replace(state);
+        Ok(())
+    }
+
     pub fn new(firmware: u64, payload: u64) -> Self {
         Self(Rc::new(RefCell::new(State {
             report: BootReport {
@@ -106,7 +135,7 @@ impl BootStats {
             _ => None,
         };
         if let Some(name) = mark {
-            state.pending = Some(name);
+            state.pending = Some(name.into());
             state.next += 1;
         }
         state.mode = next_mode;
@@ -148,7 +177,7 @@ impl BootStats {
             && regs[17] == 142
             && regs[12] == 0x4321fedc
         {
-            state.pending = Some("poweroff_request");
+            state.pending = Some("poweroff_request".into());
             state.next += 1;
         }
         let recent = &mut state.report.recent_traps;
@@ -193,7 +222,7 @@ impl BootStats {
         let state = self.0.borrow();
         let mut report = state.report.clone();
         report.milestones.insert(
-            "stop",
+            "stop".into(),
             Boundary {
                 tick,
                 retired: state.total,

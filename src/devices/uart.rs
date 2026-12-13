@@ -1,6 +1,7 @@
 use crate::console::Byte;
 use std::{collections::VecDeque, num::NonZeroU64};
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Uart {
     ier: u8,
     lcr: u8,
@@ -26,6 +27,19 @@ pub(super) struct Uart {
 }
 
 impl Uart {
+    pub(super) fn restore(&mut self, saved: Self) -> Result<(), String> {
+        if saved.ticks_per_second != self.ticks_per_second
+            || saved.clock_hz != self.clock_hz
+            || saved.rx.len() > saved.capacity()
+            || saved.tx.len() > saved.capacity()
+        {
+            return Err("invalid UART checkpoint".into());
+        }
+        saved.validate_deadlines()?;
+        *self = saved;
+        Ok(())
+    }
+
     pub fn new(
         ticks_per_second: NonZeroU64,
         clock_hz: NonZeroU64,

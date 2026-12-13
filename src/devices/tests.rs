@@ -162,3 +162,74 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
         }
     }
 }
+
+#[test]
+fn checkpoint_restores_platform_lines_and_uart_in_flight() {
+    let platform = || {
+        Platform::new(
+            ClockConfig::Simulated {
+                tick_period: NonZeroU64::MIN,
+            },
+            3,
+            95,
+            NonZeroU64::new(1_000_000).unwrap(),
+            NonZeroU64::new(1_000_000).unwrap(),
+            vec![66],
+            vec![65],
+        )
+        .unwrap()
+    };
+    let original = platform();
+    let restored = platform();
+    let output = RefCell::new(vec![Byte { at: 0, value: 64 }]);
+    let resumed = RefCell::default();
+    {
+        let mut s = original.signals.borrow_mut();
+        s.plic.access(12, Some(3));
+        s.plic.access(0x2000, Some(8));
+        s.uart.access(0, 3, Some(3));
+        s.uart.access(0, 1, Some(1));
+        s.uart.access(0, 0, Some(65));
+        s.msip = true;
+        s.refresh();
+    }
+    original.timer.borrow_mut().compare = 400;
+    original.timer.borrow_mut().set_time(0, 12);
+    for kind in [Kind::Clint, Kind::Plic, Kind::Uart, Kind::Finisher] {
+        let data = serde_json::to_vec(
+            &original
+                .target(kind, NonZeroU64::MIN, &output)
+                .save_device()
+                .unwrap(),
+        )
+        .unwrap();
+        restored
+            .target(kind, NonZeroU64::MIN, &resumed)
+            .restore_device(serde_json::from_slice(&data).unwrap())
+            .unwrap();
+    }
+    for at in [1, 160, 320, 388] {
+        assert_eq!(
+            original.timer.borrow().interrupts(at),
+            restored.timer.borrow().interrupts(at)
+        );
+    }
+    assert_eq!(
+        restored.timer.borrow().interrupts(388),
+        (1 << 3) | (1 << 7) | (1 << 11)
+    );
+    original.flush_console(400, &output).unwrap();
+    restored.flush_console(400, &resumed).unwrap();
+    assert_eq!(output, resumed);
+    assert_eq!(resumed.borrow().len(), 2);
+    assert_eq!(restored.signals.borrow_mut().plic.access(0x200004, None), 3);
+    assert_eq!(restored.signals.borrow_mut().uart.access(400, 0, None), 66);
+    let (_, rx) = std::sync::mpsc::channel();
+    restored.attach_serial(rx, Box::new(std::io::sink()));
+    assert!(
+        restored
+            .target(Kind::Uart, NonZeroU64::MIN, &resumed)
+            .save_device()
+            .is_err()
+    );
+}

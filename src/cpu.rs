@@ -375,9 +375,25 @@ impl BlockingCore {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+enum ResumePhase {
+    Execute(u32),
+    WaitingForInterrupt,
+}
+
+impl Phase {
+    fn resume_phase(&self) -> Option<ResumePhase> {
+        match self {
+            Self::Execute(Ok(word)) => Some(ResumePhase::Execute(*word)),
+            Self::WaitingForInterrupt => Some(ResumePhase::WaitingForInterrupt),
+            _ => None,
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 struct BlockingState<A> {
     arch: A,
-    instruction: u32,
+    phase: ResumePhase,
     timing: Timing,
     last_event: u64,
     next_id: u64,
@@ -385,17 +401,18 @@ struct BlockingState<A> {
 
 impl CpuSource for BlockingCore {
     fn checkpoint_ready(&self) -> bool {
-        matches!(self.phase, Phase::Execute(Ok(_)))
+        self.phase.resume_phase().is_some()
     }
 
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
-        let Phase::Execute(Ok(instruction)) = self.phase else {
-            return Err("CPU is not at an execution boundary".into());
-        };
+        let phase = self
+            .phase
+            .resume_phase()
+            .ok_or("CPU is not at an execution boundary")?;
         self.arch.check_checkpoint()?;
         serde_json::to_value(BlockingState {
             arch: &self.arch,
-            instruction,
+            phase,
             timing: self.timing,
             last_event: self.last_event,
             next_id: self.requests.next_id,
@@ -408,7 +425,15 @@ impl CpuSource for BlockingCore {
             serde_json::from_value(state).map_err(|e| e.to_string())?;
         state.arch.rebind(&mut self.arch)?;
         self.arch = state.arch;
-        self.phase = Phase::Execute(Ok(state.instruction));
+        self.phase = match state.phase {
+            ResumePhase::Execute(word) if self.arch.waiting_since.is_none() => {
+                Phase::Execute(Ok(word))
+            }
+            ResumePhase::WaitingForInterrupt if self.arch.waiting_since.is_some() => {
+                Phase::WaitingForInterrupt
+            }
+            _ => return Err("invalid interrupt wait state".into()),
+        };
         self.timing = state.timing;
         self.last_event = state.last_event;
         self.requests.next_id = state.next_id;

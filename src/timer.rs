@@ -52,7 +52,7 @@ fn wall_count(elapsed: Duration, frequency_hz: NonZeroU64) -> u64 {
 pub struct Timer {
     clock: Clock,
     pub(crate) compare: u64,
-    offset: u64,
+    pub(crate) offset: u64,
     pub(crate) devices: Option<Rc<RefCell<crate::devices::Signals>>>,
 }
 

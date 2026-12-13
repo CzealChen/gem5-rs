@@ -47,6 +47,9 @@ pub(crate) struct Signals {
 impl Signals {
     fn refresh(&mut self) {
         self.plic.input(self.uart_source, self.uart.cause() != 1);
+        self.update_levels();
+    }
+    fn update_levels(&mut self) {
         self.levels = self.plic.interrupts() | (u64::from(self.msip) << 3);
     }
     pub(crate) fn interrupts(&mut self, at: u64) -> u64 {
@@ -181,7 +184,82 @@ pub struct Mmio<'a> {
     output: &'a RefCell<Vec<Byte>>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PlatformState(Registers);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Registers {
+    Uart(uart::Uart, Vec<Byte>),
+    Plic(plic::Plic),
+    Clint {
+        compare: u64,
+        offset: u64,
+        msip: bool,
+    },
+    Finisher,
+}
+
 impl FixedDevice for Mmio<'_> {
+    fn save_device(&self) -> Result<crate::memory::DeviceState, String> {
+        let signals = self.signals.borrow();
+        if signals.serial.is_some() {
+            return Err("live serial input cannot be checkpointed".into());
+        }
+        let regs = match self.kind {
+            Kind::Uart => {
+                signals.uart.validate_deadlines()?;
+                Registers::Uart(signals.uart.clone(), self.output.borrow().clone())
+            }
+            Kind::Plic => Registers::Plic(signals.plic.clone()),
+            Kind::Clint => {
+                let timer = self.timer.borrow();
+                Registers::Clint {
+                    compare: timer.compare,
+                    offset: timer.offset,
+                    msip: signals.msip,
+                }
+            }
+            Kind::Finisher => Registers::Finisher,
+        };
+        Ok(crate::memory::DeviceState::Platform(Box::new(
+            PlatformState(regs),
+        )))
+    }
+
+    fn restore_device(&mut self, state: crate::memory::DeviceState) -> Result<(), String> {
+        let crate::memory::DeviceState::Platform(state) = state else {
+            return Err("expected platform checkpoint".into());
+        };
+        let mut signals = self.signals.borrow_mut();
+        if signals.serial.is_some() {
+            return Err("cannot restore into live serial".into());
+        }
+        match (self.kind, state.0) {
+            (Kind::Uart, Registers::Uart(uart, output)) => {
+                signals.uart.restore(uart)?;
+                self.output.replace(output);
+            }
+            (Kind::Plic, Registers::Plic(plic)) => signals.plic.restore(plic)?,
+            (
+                Kind::Clint,
+                Registers::Clint {
+                    compare,
+                    offset,
+                    msip,
+                },
+            ) => {
+                let mut timer = self.timer.borrow_mut();
+                timer.compare = compare;
+                timer.offset = offset;
+                signals.msip = msip;
+            }
+            (Kind::Finisher, Registers::Finisher) => (),
+            _ => return Err("platform checkpoint device mismatch".into()),
+        }
+        signals.update_levels();
+        Ok(())
+    }
+
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         let size = match &request.operation {
             Operation::Read { size } => *size,

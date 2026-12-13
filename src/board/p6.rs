@@ -266,25 +266,69 @@ pub(super) struct Execution<'a> {
     pub serial: Option<Serial>,
 }
 
+fn assemble(
+    boot: Boot,
+    image: elf::Image,
+    pipeline: PipelineConfig,
+    sv39: Sv39Config,
+) -> Result<super::Configuration, super::ConfigError> {
+    use sha2::{Digest, Sha256};
+    let graph = super::Graph::p6(&boot, pipeline, sv39);
+    let mut digest = Sha256::new();
+    digest.update(boot.instructions.get().to_le_bytes());
+    digest.update(boot.pio_latency.get().to_le_bytes());
+    digest.update(Sha256::digest(&boot.rx));
+    digest.update(Sha256::digest(&boot.rx_after_tx));
+    if let Some(archive) = &boot.archive {
+        digest.update(archive.start.to_le_bytes());
+        digest.update(archive.end.to_le_bytes());
+    }
+    for segment in &image.segments {
+        digest.update(segment.address.to_le_bytes());
+        digest.update(segment.zero_fill.to_le_bytes());
+        digest.update(Sha256::digest(&segment.data));
+    }
+    let plan = graph.plan_with_image(Some(image))?;
+    let snapshot = graph.snapshot(&plan)?;
+    digest.update(graph.identity(&snapshot));
+    Ok(super::Configuration {
+        boot: Some(boot.into()),
+        plan: plan.into(),
+        snapshot,
+        identity: digest.finalize().into(),
+    })
+}
+
+pub fn configure(
+    json: &str,
+) -> Result<
+    (super::Configuration, crate::memory::RunLimits),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let config: Config = serde_json::from_str(json)?;
+    let limits = crate::memory::RunLimits {
+        events: config.events.get(),
+        ticks: config.ticks.get(),
+    };
+    let (pipeline, sv39) = (config.pipeline, config.sv39);
+    let (boot, image) = config.load()?;
+    Ok((assemble(boot, image, pipeline, sv39)?, limits))
+}
+
 pub fn run(
     json: &str,
     serial: Option<Serial>,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let config: Config = serde_json::from_str(json)?;
-    let (events, ticks) = (config.events.get(), config.ticks.get());
-    let (pipeline, sv39) = (config.pipeline, config.sv39);
-    let (boot, image) = config.load()?;
-    let graph = super::Graph::p6(&boot, pipeline, sv39);
-    let plan = graph.plan_with_image(Some(image))?;
-    let snapshot: serde_json::Value = serde_json::from_str(&graph.snapshot(&plan)?)?;
+    let (machine, limits) = configure(json)?;
+    let snapshot: serde_json::Value = serde_json::from_str(machine.snapshot())?;
     let encoded = super::run::run(
-        &plan,
-        events,
-        ticks,
+        &machine.plan,
+        limits.events,
+        limits.ticks,
         false,
         super::DEFAULT_DRAIN_EVENTS,
         Some(Execution {
-            boot: &boot,
+            boot: machine.boot.as_deref().unwrap(),
             serial,
         }),
     )?;

@@ -1,3 +1,4 @@
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Plic {
     priority: Vec<u8>,
     pending: Vec<u32>,
@@ -8,6 +9,20 @@ pub(super) struct Plic {
 }
 
 impl Plic {
+    pub(super) fn restore(&mut self, saved: Self) -> Result<(), String> {
+        let words = self.pending.len();
+        if saved.priority.len() != self.priority.len()
+            || saved.pending.len() != words
+            || saved.active.len() != words
+            || saved.level.len() != words
+            || saved.enable.iter().any(|v| v.len() != words)
+        {
+            return Err("PLIC checkpoint geometry mismatch".into());
+        }
+        *self = saved;
+        Ok(())
+    }
+
     pub fn new(sources: u32) -> Self {
         let words = vec![0; (sources as usize + 1).div_ceil(32)];
         Self {
