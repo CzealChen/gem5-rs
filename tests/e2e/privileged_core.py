@@ -127,7 +127,13 @@ def check(elf_path: Path, probe: str) -> None:
                     assert mmu.ptw_4k_leaves and mmu.ptw_2m_leaves and mmu.ptw_1g_leaves
                     assert mmu.itlb_invalidations == 3
                     assert mmu.dtlb_invalidations == 2
-                    assert result.difftest.traps == 10
+                    assert result.difftest.traps == 13
+                    counters = result.layers.transactions
+                    assert counters["load_reserved"] == 5
+                    assert counters["store_conditional_success"] == 2
+                    assert counters["store_conditional_failure"] == 4
+                    assert counters["reservation_write_invalidations"] == 3
+                    assert counters["atomic_rmw"] == 0
                     if five_stage:
                         predicted, budget = configure(
                             elf,

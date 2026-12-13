@@ -3,6 +3,7 @@
 #include <riscv/simif.h>
 #include <array>
 #include <charconv>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -46,8 +47,14 @@ class Memory final : public simif_t, public memtracer_t {
     bool used = false;
   };
   std::optional<DeviceAccess> io;
-  uint64_t reserved_value = 0;
   size_t conditional_width = 0;
+  bool in_ram(reg_t address) const {
+    return address >= base && address - base < ram.size();
+  }
+  void invalidate(reg_t address, size_t size) {
+    if (reservation && address < reservation->end && reservation->begin < address + size)
+      reservation.reset();
+  }
 public:
   reg_t base = 0;
   std::vector<char> ram;
@@ -56,9 +63,10 @@ public:
   bool interested_in_range(uint64_t, uint64_t, access_type type) override { return type != FETCH; }
   void trace(uint64_t address, size_t size, access_type type) override {
     if (type == LOAD) last_load = Span{address, address + size};
-    if (type == STORE) last_store = Span{address, address + size};
-    if (type == STORE && reservation && address < reservation->end && reservation->begin < address + size)
-      reservation.reset();
+    if (type == STORE) {
+      last_store = Span{address, address + size};
+      invalidate(address, size);
+    }
   }
   void clean_invalidate(uint64_t, size_t, bool, bool) override {}
   reg_t physical(bool write, size_t width) const {
@@ -72,13 +80,14 @@ public:
     return read(address, width);
   }
   char* addr_to_mem(reg_t address) override {
-    return address >= base && address - base < ram.size() ? ram.data() + address - base : nullptr;
+    constexpr reg_t pte_size = sizeof(uint64_t);
+    if (reservation && address == (reservation->begin & ~(pte_size - 1))) return nullptr;
+    return in_ram(address) ? ram.data() + (address - base) : nullptr;
   }
   bool reservable(reg_t address) override {
-    if (!addr_to_mem(address)) return false;
+    if (!in_ram(address)) return false;
     if (conditional_width && (!reservation || address < reservation->begin ||
-                              address + conditional_width > reservation->end ||
-                              read(reservation->begin, reservation->end - reservation->begin) != reserved_value))
+                              address + conditional_width > reservation->end))
       harts.at(0)->get_mmu()->yield_load_reservation();
     return true;
   }
@@ -96,7 +105,6 @@ public:
     if (trapped) return;
     if (conditional) reservation.reset();
     if ((instruction & MASK_LR_W) == MATCH_LR_W || (instruction & MASK_LR_D) == MATCH_LR_D) {
-      reserved_value = loaded((instruction & MASK_LR_D) == MATCH_LR_D ? 8 : 4);
       reservation = last_load;
     }
   }
@@ -110,12 +118,21 @@ public:
     io = DeviceAccess{address, width, direction == "write", direction == "read" ? number(stream) : 0};
   }
   bool mmio_load(reg_t address, size_t size, uint8_t* bytes) override {
+    if (in_ram(address)) {
+      std::memcpy(bytes, ram.data() + offset(address, size), size);
+      return true;
+    }
     if (!io || io->used || io->write || io->address != address || io->size != size) return false;
     io->used = true;
     for (size_t i = 0; i < size; ++i) bytes[i] = io->input >> (i * 8);
     return true;
   }
-  bool mmio_store(reg_t address, size_t size, const uint8_t*) override {
+  bool mmio_store(reg_t address, size_t size, const uint8_t* bytes) override {
+    if (in_ram(address)) {
+      std::memcpy(ram.data() + offset(address, size), bytes, size);
+      invalidate(address, size);
+      return true;
+    }
     if (!io || io->used || !io->write || io->address != address || io->size != size) return false;
     io->used = true;
     return true;

@@ -8,6 +8,12 @@
     pte \page, \flags
     sd t1, (t0)
 .endm
+.macro check_ad slot, expected
+    ld t0, \slot
+    andi t0, t0, 0xc0
+    li t4, \expected
+    bne t0, t4, fail
+.endm
 .macro space root, asid
     la t0, \root
     srli t0, t0, 12
@@ -59,21 +65,32 @@ supervisor:
     li s0, 0x4000
     li s3, 0x5000
     li s4, 0
+    la s2, leaf_a
+    addi t3, s2, 36
+    lr.w t5, (t3)
     ld t0, (s0)
+    sc.w t2, t5, (t3)
+    beqz t2, fail
     li t1, 0x123
     bne t0, t1, fail
-    la s2, leaf_a
-    ld t0, 32(s2)
-    andi t0, t0, 0xc0
-    li t1, 0x40
-    bne t0, t1, fail
+    check_ad 32(s2), 0x40
+    addi t3, s2, 32
+    lr.d t5, (t3)
     li t0, 0x456
     sd t0, (s0)
-    ld t0, 32(s2)
-    andi t0, t0, 0xc0
-    li t1, 0xc0
-    bne t0, t1, fail
+    sc.d t2, t5, (t3)
+    beqz t2, fail
+    check_ad 32(s2), 0xc0
     la t4, data_a
+    addi t3, t4, 4
+    lr.w t5, (t3)
+    sw zero, (t4)
+    sc.w t2, t5, (t3)
+    bnez t2, fail
+    ld t0, (s0)
+    bnez t0, fail
+    li t0, 0x456
+    sd t0, (s0)
     lr.d t1, (s0)
     addi t5, t1, 1
     sc.d t2, t5, (t4)
@@ -118,6 +135,13 @@ supervisor:
     ld t0, (s0)
     li t1, 0x789
     bne t0, t1, fail
+    la t3, leaf_b
+    check_ad 32(t3), 0x40
+    sc.d t2, zero, (s0)
+    beqz t2, fail
+    ld t0, (s0)
+    bne t0, t1, fail
+    check_ad 32(t3), 0xc0
     entry leaf_b+32, data_a, 7
     li t0, 2
     sfence.vma s0, t0
@@ -125,15 +149,23 @@ supervisor:
     li t1, 0x456
     bne t0, t1, fail
     space root_a, 1
-    entry leaf_a+32, data_a, 0x43
+    entry leaf_a+32, data_a, 3
     li t0, 1
     sfence.vma s0, t0
     li s7, 15
     mv s8, s0
+    li t2, -1
+    sc.d t2, zero, (s0)
+    amoadd.d t2, t2, (s0)
     sd zero, (s0)
+    li t0, -1
+    bne t2, t0, fail
+    check_ad 32(s2), 0
     ld t0, (s0)
     li t1, 0x456
     bne t0, t1, fail
+    amoadd.d t2, t2, (s0)
+    check_ad 32(s2), 0x40
     li s9, 0x6000
     jalr ra, (s9)
     li t1, 11
@@ -180,7 +212,7 @@ supervisor_trap:
     addi s4, s4, 1
     sret
 from_user:
-    li t0, 8
+    li t0, 11
     bne s4, t0, fail
     li a1, 0
     ecall
