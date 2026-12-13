@@ -108,7 +108,9 @@ def check(elf_path: Path, probe: str) -> None:
                     assert mmu.itlb_hits and mmu.dtlb_hits and mmu.ptw_ad_updates
                     assert mmu.itlb_misses and mmu.dtlb_misses and mmu.ptw_pte_reads
                     assert mmu.ptw_4k_leaves and mmu.ptw_2m_leaves and mmu.ptw_1g_leaves
-                    assert result.difftest.traps == 8
+                    assert mmu.itlb_invalidations == 3
+                    assert mmu.dtlb_invalidations == 2
+                    assert result.difftest.traps == 10
                     if not cached:
                         check_walk_budget_and_latency(
                             elf, result, five_stage, reference

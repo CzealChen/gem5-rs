@@ -1,8 +1,11 @@
-.macro entry slot, page, flags
-    la t0, \slot
+.macro pte page, flags
     la t1, \page
     srli t1, t1, 2
     ori t1, t1, \flags
+.endm
+.macro entry slot, page, flags
+    la t0, \slot
+    pte \page, \flags
     sd t1, (t0)
 .endm
 .macro space root, asid
@@ -30,6 +33,7 @@ _start:
     entry leaf_a+32, data_a, 7
     entry leaf_b+32, data_b, 7
     entry leaf_a+40, data_b, 0x19
+    entry leaf_a+48, code_a, 0x4b
     entry leaf_a+128, user, 0x1b
     la t0, root_a
     la t1, root_b
@@ -121,6 +125,36 @@ supervisor:
     li t1, 0x456
     bne t0, t1, fail
     space root_a, 1
+    entry leaf_a+32, data_a, 0x43
+    li t0, 1
+    sfence.vma s0, t0
+    li s7, 15
+    mv s8, s0
+    sd zero, (s0)
+    ld t0, (s0)
+    li t1, 0x456
+    bne t0, t1, fail
+    li s9, 0x6000
+    jalr ra, (s9)
+    li t1, 11
+    bne t0, t1, fail
+    entry leaf_a+48, code_b, 0x4b
+    li t0, 1
+    sfence.vma s9, t0
+    jalr ra, (s9)
+    li t1, 22
+    bne t0, t1, fail
+    pte code_a, 0x4b
+    li t0, 1
+    jalr ra, 8(s9)
+    li t1, 33
+    bne t0, t1, fail
+    entry leaf_a+48, code_a, 0x43
+    li t0, 1
+    sfence.vma s9, t0
+    li s7, 12
+    mv s8, s9
+    jalr ra, (s9)
     li t0, 0x10000
     csrw sepc, t0
     li t0, 1 << 8
@@ -134,12 +168,19 @@ supervisor_trap:
     csrr t0, stval
     bne t0, s8, fail
     csrr t0, sepc
+    li t1, 12
+    bne s7, t1, 1f
+    bne t0, s8, fail
+    mv t0, ra
+    j 2f
+1:
     addi t0, t0, 4
+2:
     csrw sepc, t0
     addi s4, s4, 1
     sret
 from_user:
-    li t0, 6
+    li t0, 8
     bne s4, t0, fail
     li a1, 0
     ecall
@@ -165,6 +206,18 @@ user:
     ld t0, (s0)
     ecall
     j .
+.macro mapped_code name, initial, remapped
+.balign 4096
+\name:
+    li t0, \initial
+    ret
+    sd t1, 48(s2)
+    sfence.vma s9, t0
+    li t0, \remapped
+    ret
+.endm
+mapped_code code_a, 11, 33
+mapped_code code_b, 22, -1
 .section .data
 .balign 4096
 data_a: .dword 0x123
