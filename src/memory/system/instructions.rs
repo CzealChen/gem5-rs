@@ -4,7 +4,7 @@ pub(super) struct InstructionSync {
     pub source: SourceId,
     pub id: u64,
     remaining: VecDeque<SourceId>,
-    current: Option<SourceId>,
+    current: Option<(SourceId, cache::DirtyScan)>,
     pub write: Option<usize>,
     pub scheduled: bool,
 }
@@ -72,9 +72,10 @@ impl System<'_> {
             .as_mut()
             .expect("pending instruction synchronization");
         let now = self.queue.now().0;
-        if let Some(port) = sync.current {
+        if let Some((port, scan)) = &mut sync.current {
+            let port = *port;
             let cache = self.caches.get_mut(&port).unwrap();
-            if let Some((address, data)) = cache.model.dirty_line() {
+            if let Some((address, data)) = cache.model.next_dirty(scan) {
                 let at = cache.data_ready(now)?.max(
                     now.checked_add(1)
                         .ok_or("instruction writeback tick overflow")?,
@@ -100,7 +101,7 @@ impl System<'_> {
             sync.current = None;
         }
         if let Some(port) = sync.remaining.pop_front() {
-            sync.current = Some(port);
+            sync.current = Some((port, cache::DirtyScan::default()));
             sync.scheduled = true;
             let cache = self.caches.get_mut(&port).unwrap();
             let mut at = now;
@@ -139,12 +140,13 @@ impl System<'_> {
         self.deliveries += 1;
         self.finish_live(port, record.request.id);
         if record.result == Some(ResponseResult::WriteAck) {
+            let sync = self.instruction_sync.as_mut().unwrap();
+            let (_, scan) = sync.current.as_ref().expect("active instruction scan");
             self.caches
                 .get_mut(&port)
                 .unwrap()
                 .model
-                .clean_line(record.request.address.0);
-            let sync = self.instruction_sync.as_mut().unwrap();
+                .acknowledge_sync_write(scan, &record.request);
             sync.write = None;
             sync.scheduled = false;
         } else {
@@ -194,6 +196,79 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn synchronization_preserves_stores_arriving_during_dirty_writeback() {
+        struct Stores;
+        impl Source for Stores {
+            fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+                let store = |id, address, value| SourceAction::Send {
+                    at,
+                    id,
+                    address: crate::address::PhysicalAddress(address),
+                    operation: Operation::Write { data: vec![value] },
+                };
+                match event {
+                    SourceEvent::Wake if at == 0 => vec![store(0, 0, 1)],
+                    SourceEvent::Wake => vec![store(3, 4, 3)],
+                    SourceEvent::Response(r) => {
+                        assert_eq!(r.result, ResponseResult::WriteAck);
+                        match r.id {
+                            0 => vec![store(1, 4, 2)],
+                            1 => vec![
+                                SourceAction::SynchronizeInstructions { id: 2 },
+                                SourceAction::WakeAt(at + 16),
+                            ],
+                            3 => vec![store(4, 0, 4)],
+                            4 => vec![],
+                            2 => vec![SourceAction::FinishInput],
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+            }
+        }
+        let mut network = fabric::Network::default();
+        network.entries.insert(0, Receiver::Cache(1));
+        network.entries.insert(1, Receiver::Target(0));
+        let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
+        let cfg = serde_json::from_value(serde_json::json!({
+            "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":2,
+            "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[0,4]
+        })).unwrap();
+        system.add_cache(1, "data".into(), cfg, 1).unwrap();
+        system
+            .mount(Route {
+                base: 0,
+                target: Target::FixedRam {
+                    size_bytes: 8,
+                    latency: 10,
+                    capacity: 1,
+                    bandwidth: None,
+                    issue_interval: Tick(0),
+                },
+            })
+            .unwrap();
+        system.add_source(0, 0, Stores).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 200,
+                ticks: 1000,
+            })
+            .unwrap();
+        assert!(run.drain_complete);
+        let writes: Vec<_> = run
+            .cache_transfers
+            .iter()
+            .filter_map(|t| match &t.request.operation {
+                Operation::Write { data } => Some((t.request.address.0, data[0])),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(writes, [(0, 1), (4, 2), (0, 4), (4, 3)]);
+        assert_eq!(run.observations["data"], [(0, 4, 4), (4, 3, 3)]);
+        assert_eq!(run.caches["data"].writebacks, 4);
     }
 
     struct FailingRam;

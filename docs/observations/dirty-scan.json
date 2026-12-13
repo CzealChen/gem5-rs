@@ -1,0 +1,280 @@
+{
+  "elf_sha256": "5af0c0a7f327cdc100927b628d84c0303397b481cc71bb055e2387c62ffa44c0",
+  "snapshot": {
+    "address_windows": {
+      "exit[5].input": {
+        "size_bytes": 4,
+        "start": 1048576
+      },
+      "fixed_ram[4].input": {
+        "size_bytes": 524288,
+        "start": 2147483648
+      }
+    },
+    "connections": [
+      {
+        "source": {
+          "instance": "core",
+          "port": 0
+        },
+        "target": {
+          "instance": "i",
+          "port": 0
+        }
+      },
+      {
+        "source": {
+          "instance": "core",
+          "port": 1
+        },
+        "target": {
+          "instance": "d",
+          "port": 0
+        }
+      },
+      {
+        "source": {
+          "instance": "d",
+          "port": 0
+        },
+        "target": {
+          "instance": "interconnect[1]",
+          "port": 1
+        }
+      },
+      {
+        "source": {
+          "instance": "i",
+          "port": 0
+        },
+        "target": {
+          "instance": "interconnect[1]",
+          "port": 0
+        }
+      },
+      {
+        "source": {
+          "instance": "interconnect[1]",
+          "port": 0
+        },
+        "target": {
+          "instance": "fixed_ram[4]",
+          "port": 0
+        }
+      },
+      {
+        "source": {
+          "instance": "interconnect[1]",
+          "port": 1
+        },
+        "target": {
+          "instance": "exit[5]",
+          "port": 0
+        }
+      }
+    ],
+    "instances": {
+      "core": {
+        "cycle": 2,
+        "difftest": null,
+        "experiment": null,
+        "five_stage": true,
+        "kind": "core",
+        "machine_mode": false,
+        "pipeline_config": {
+          "alu_cycles": 1,
+          "btb_entries": 64,
+          "direction_entries": 0,
+          "divide_cycles": 16,
+          "feedback_cycles": 0,
+          "fetch_buffer_entries": null,
+          "fetch_depth": 4,
+          "history_bits": 0,
+          "lookup_cycles": 0,
+          "lookup_interval": 1,
+          "mem_load_bypass": true,
+          "multiply_cycles": 3,
+          "return_stack_entries": 0,
+          "store_capacity": 4,
+          "store_lookup_cycles": 0,
+          "suspend_idle": true
+        },
+        "stack_bytes": 16,
+        "stack_pointer": 2148007920
+      },
+      "d": {
+        "capacity_bytes": 262144,
+        "config": {
+          "bypass_latency": 0,
+          "data_latency": 0,
+          "data_ports": null,
+          "demand_slots": 1,
+          "install_latency": 0,
+          "line_bytes": 32,
+          "lookup_latency": 1,
+          "mshrs": 1,
+          "next_line_prefetch": false,
+          "observe": [],
+          "read_only": false,
+          "response_latency": 0,
+          "sets": 8192,
+          "size_bytes": 524288,
+          "start": 2147483648,
+          "tag_ports": null,
+          "targets_per_mshr": 1,
+          "ways": 1,
+          "writeback_slots": 1
+        },
+        "kind": "cache",
+        "replacement": "lru"
+      },
+      "exit[5]": {
+        "addr": 1048576,
+        "kind": "exit",
+        "width_bytes": 4
+      },
+      "fixed_ram[4]": {
+        "bandwidth": null,
+        "capacity": 1,
+        "issue_interval": 0,
+        "kind": "fixed_ram",
+        "latency": 17,
+        "size_bytes": 524288
+      },
+      "i": {
+        "capacity_bytes": 1024,
+        "config": {
+          "bypass_latency": 0,
+          "data_latency": 0,
+          "data_ports": null,
+          "demand_slots": 1,
+          "install_latency": 0,
+          "line_bytes": 32,
+          "lookup_latency": 1,
+          "mshrs": 1,
+          "next_line_prefetch": false,
+          "observe": [],
+          "read_only": true,
+          "response_latency": 0,
+          "sets": 32,
+          "size_bytes": 524288,
+          "start": 2147483648,
+          "tag_ports": null,
+          "targets_per_mshr": 1,
+          "ways": 1,
+          "writeback_slots": 1
+        },
+        "kind": "cache",
+        "replacement": "lru"
+      },
+      "interconnect[1]": {
+        "bandwidth": null,
+        "capacity": null,
+        "forward_latency": 0,
+        "inputs": 2,
+        "kind": "interconnect",
+        "priority": [
+          0,
+          1
+        ],
+        "ranges": [
+          {
+            "size_bytes": 524288,
+            "start": 2147483648
+          },
+          {
+            "size_bytes": 4,
+            "start": 1048576
+          }
+        ],
+        "response_latency": 0
+      }
+    },
+    "interrupt_connections": [],
+    "port_order": [
+      "i.requests",
+      "d.requests",
+      "core.ifetch",
+      "core.daccess"
+    ],
+    "version": 1
+  },
+  "tick": 295114,
+  "events": 287012,
+  "writebacks": 8192,
+  "program": ".text\n.globl workload_main\nworkload_main:\n    li t0,0x80001000\n    li t1,8192\n1:\n    sd t1,0(t0)\n    addi t0,t0,32\n    addi t1,t1,-1\n    bnez t1,1b\n    .word 0x0000100f\n    ld a0,-32(t0)\n    addi a0,a0,-1\n    ret\n.data\n    .byte 0\n",
+  "build": "riscv64-none-elf-gcc -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -static -nostdlib -nostartfiles -no-pie -Wl,--no-relax,--build-id=none,--defsym=probe_ram_bytes=524288 -T workloads/link.ld target/sync-elf/start.o target/dirty.S -o target/dirty.elf",
+  "warmups": 2,
+  "trace": false,
+  "runs": [
+    {
+      "native_sha256": "08dc827994c4014fb97f666d3e7a8e9eaa6143df4efd0fd2e15a5c0796fc6bac",
+      "trace_sha256": "6e9fb41fc86a2488ab748062c2f9009069b6af4edfd01f835a163d791d40ec74",
+      "elapsed_ms": [
+        57.926209,
+        75.922292,
+        54.440042,
+        50.969042,
+        50.567708,
+        63.456375,
+        54.162875,
+        51.31925,
+        51.952167
+      ],
+      "revision": "8f0ef7c"
+    },
+    {
+      "native_sha256": "9ebd27aea09bc072ebac059a901407ca8a7426b1f304b291e68a6f04518f12de",
+      "trace_sha256": "6e9fb41fc86a2488ab748062c2f9009069b6af4edfd01f835a163d791d40ec74",
+      "elapsed_ms": [
+        22.956,
+        23.875959,
+        24.169625,
+        24.075,
+        23.85675,
+        23.311541,
+        24.535917,
+        23.198833,
+        25.730792
+      ],
+      "revision": "ce3eae7"
+    },
+    {
+      "native_sha256": "9ebd27aea09bc072ebac059a901407ca8a7426b1f304b291e68a6f04518f12de",
+      "trace_sha256": null,
+      "elapsed_ms": [
+        25.891542,
+        23.954416,
+        23.367834,
+        23.620333,
+        24.913833,
+        24.21325,
+        22.543625,
+        22.609084,
+        24.155875
+      ],
+      "revision": "ce3eae7"
+    },
+    {
+      "native_sha256": "08dc827994c4014fb97f666d3e7a8e9eaa6143df4efd0fd2e15a5c0796fc6bac",
+      "trace_sha256": null,
+      "elapsed_ms": [
+        51.196916,
+        51.838333,
+        49.973542,
+        50.592,
+        52.948417,
+        58.500917,
+        54.438375,
+        50.841583,
+        52.168834
+      ],
+      "revision": "8f0ef7c"
+    }
+  ],
+  "rebuild": [
+    "riscv64-none-elf-gcc -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -c target/dirty.S -o target/dirty.o",
+    "riscv64-none-elf-gcc -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -static -nostdlib -nostartfiles -no-pie -Wl,--no-relax,--build-id=none,--defsym=probe_ram_bytes=524288 -T workloads/link.ld target/sync-elf/start.o target/dirty.o -o target/dirty.elf"
+  ],
+  "rebuild_sha256": "c0af36ec348697f1a94e08358d0d3afcbf79fbf66e2b2c6b1a564e16d4823bb1"
+}

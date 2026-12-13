@@ -168,6 +168,12 @@ impl From<&str> for TransferError {
     }
 }
 
+#[derive(Default)]
+pub(super) struct DirtyScan {
+    sequence: u64,
+    next: usize,
+}
+
 pub struct Cache {
     domain: super::StorageDomain,
     lines: Vec<Option<Line>>,
@@ -238,23 +244,32 @@ impl Cache {
         Ok(())
     }
 
-    pub(crate) fn dirty_line(&self) -> Option<(u64, Vec<u8>)> {
-        self.lines
-            .iter()
-            .flatten()
-            .find(|line| line.dirty)
-            .map(|line| (line.address, line.data.clone()))
+    pub(super) fn next_dirty(&self, scan: &mut DirtyScan) -> Option<(u64, Vec<u8>)> {
+        if scan.sequence != self.sequence {
+            scan.sequence = self.sequence;
+            scan.next = 0;
+        }
+        while let Some(slot) = self.lines.get(scan.next) {
+            scan.next += 1;
+            if let Some(line) = slot
+                && line.dirty
+            {
+                return Some((line.address, line.data.clone()));
+            }
+        }
+        None
     }
 
-    pub(crate) fn clean_line(&mut self, address: u64) {
-        let line = self
-            .lines
-            .iter_mut()
-            .flatten()
-            .find(|line| line.address == address)
-            .expect("dirty instruction writeback");
-        assert!(line.dirty);
-        line.dirty = false;
+    pub(super) fn acknowledge_sync_write(&mut self, scan: &DirtyScan, request: &super::Request) {
+        let Operation::Write { data } = &request.operation else {
+            unreachable!("instruction writeback must carry data")
+        };
+        if let Some(line) = &mut self.lines[scan.next - 1]
+            && line.address == request.address.0
+            && line.data == *data
+        {
+            line.dirty = false;
+        }
         self.stats.writebacks += 1;
         self.stats.writeback_bytes += self.bytes as u64;
     }
@@ -751,6 +766,34 @@ mod tests {
             control.lookup(4, next, true).unwrap()
         );
         assert_eq!(observed.stats, control.stats);
+    }
+
+    #[test]
+    fn dirty_scan_visits_each_way_once_and_restarts_after_a_store() {
+        let mut cache = Cache::with_ways(4, 2, 2, false, Default::default()).unwrap();
+        for addr in [4, 0, 8, 12] {
+            cache
+                .lookup(
+                    addr,
+                    Operation::Write {
+                        data: vec![addr as u8],
+                    },
+                    true,
+                )
+                .unwrap();
+            cache
+                .complete(ResponseResult::ReadData(vec![0; 4].into()))
+                .unwrap();
+        }
+        let mut scan = DirtyScan::default();
+        let addresses: Vec<_> = std::iter::from_fn(|| cache.next_dirty(&mut scan))
+            .map(|(address, _)| address)
+            .collect();
+        assert_eq!(addresses, [0, 8, 4, 12]);
+        cache
+            .lookup(0, Operation::Write { data: vec![42] }, true)
+            .unwrap();
+        assert_eq!(cache.next_dirty(&mut scan), Some((0, vec![42, 0, 0, 0])));
     }
 
     #[test]
