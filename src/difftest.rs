@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const SPIKE_COMMIT: &str = "d140cbc0ae4ef4fc64ad323f3f175ff15f6dca56";
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = include!("../tools/spike/protocol-version");
 const MAX_MESSAGE: usize = 16384;
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
@@ -213,7 +213,7 @@ pub struct Driver {
     stats: Statistics,
     recent: VecDeque<String>,
     failure: Option<String>,
-    timer_pending: bool,
+    interrupt_lines: u64,
 }
 
 fn state_command(command: &str, pc: u64, registers: &[u64; 32]) -> String {
@@ -271,7 +271,7 @@ impl Driver {
             },
             recent: VecDeque::new(),
             failure: None,
-            timer_pending: false,
+            interrupt_lines: 0,
         })
     }
 
@@ -479,19 +479,19 @@ impl Driver {
 }
 
 impl Observer for Driver {
-    fn timer_pending(&mut self, pending: bool) -> Result<(), String> {
+    fn interrupt_lines(&mut self, levels: u64) -> Result<(), String> {
         if let Some(error) = &self.failure {
             return Err(error.clone());
         }
         if !self.platform.machine_mode {
-            return Err("timer input requires machine mode".into());
+            return Err("interrupt input requires machine mode".into());
         }
-        if pending != self.timer_pending {
-            if let Err(error) = self.reference.ok(format!("pending {}", u8::from(pending))) {
+        if levels != self.interrupt_lines {
+            if let Err(error) = self.reference.ok(format!("interrupts {levels}")) {
                 self.failure = Some(error.clone());
                 return Err(error);
             }
-            self.timer_pending = pending;
+            self.interrupt_lines = levels;
         }
         Ok(())
     }

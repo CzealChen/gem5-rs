@@ -137,6 +137,17 @@ public:
   }
 };
 
+static bool interrupt_eligible(state_t* state) {
+  const auto pending = state->mie->read() & state->mip->read();
+  const auto delegated = state->mideleg->read();
+  const auto status = state->mstatus->read();
+  const bool machine_enabled = state->prv < PRV_M || (status & MSTATUS_MIE);
+  const bool supervisor_enabled = state->prv < PRV_S ||
+                                  (state->prv == PRV_S && (status & MSTATUS_SIE));
+  return (machine_enabled && (pending & ~delegated)) ||
+         (supervisor_enabled && (pending & delegated));
+}
+
 static void machine_state(state_t* state) {
   std::cout << ' ' << state->prv << ' ' << state->mstatus->read()
             << ' ' << state->mie->read() << ' ' << state->mip->read()
@@ -180,7 +191,7 @@ int main(int argc, char** argv) {
       input >> command;
       if (command == "hello") {
         end(input);
-        std::cout << "hello 5 " << SPIKE_SOURCE_COMMIT << " pc_gpr_mem_msu\n";
+        std::cout << "hello " << SPIKE_PROTOCOL_VERSION << ' ' << SPIKE_SOURCE_COMMIT << " pc_gpr_mem_msu\n";
       } else if (command == "init") {
         require(!cpu, "already initialized");
         std::string isa;
@@ -249,12 +260,14 @@ int main(int argc, char** argv) {
         std::cout << "service " << state->pc;
         for (size_t i = 0; i < 32; ++i) std::cout << ' ' << state->XPR[i];
         std::cout << '\n';
-      } else if (command == "pending") {
-        require(cpu && machine, "pending requires machine mode");
+      } else if (command == "interrupts") {
+        require(cpu && machine, "interrupts require machine mode");
         uint64_t pending = number(input);
         end(input);
-        require(pending <= 1, "invalid timer pending level");
-        cpu->get_state()->mip->backdoor_write_with_mask(1ULL << 7, pending << 7);
+        constexpr uint64_t lines = MIP_MSIP | MIP_MTIP | MIP_MEIP;
+        if (const auto unsupported = pending & ~lines)
+          throw std::runtime_error("unsupported interrupt input mask " + std::to_string(unsupported));
+        cpu->get_state()->mip->backdoor_write_with_mask(lines, pending);
         std::cout << "ok\n";
       } else if (command == "machine") {
         require(cpu && machine, "machine state requires machine mode");
@@ -268,17 +281,7 @@ int main(int argc, char** argv) {
         require(bool(cpu), "not initialized");
         end(input);
         auto* state = cpu->get_state();
-        if (machine) {
-          const auto pending = state->mie->read() & state->mip->read();
-          const auto delegated = state->mideleg->read();
-          const auto status = state->mstatus->read();
-          const bool machine_enabled = state->prv < PRV_M || (status & MSTATUS_MIE);
-          const bool supervisor_enabled = state->prv < PRV_S ||
-                                          (state->prv == PRV_S && (status & MSTATUS_SIE));
-          require(!(machine_enabled && (pending & ~delegated)) &&
-                  !(supervisor_enabled && (pending & delegated)),
-                  "pending timer interrupt or software interrupt before platform instruction");
-        }
+        require(!machine || !interrupt_eligible(state), "eligible interrupt before platform instruction");
         auto pc = state->pc;
         const auto instruction = cpu->get_mmu()->load_insn(pc).insn.bits();
         std::cout << "instruction " << pc << ' ' << instruction << '\n';
@@ -289,8 +292,10 @@ int main(int argc, char** argv) {
         uint64_t pc = state->pc;
         uint64_t instruction = 0;
         if (sv39) {
-          try { instruction = cpu->get_mmu()->load_insn(pc).insn.bits(); }
-          catch (const trap_t&) {}
+          if (!interrupt_eligible(state)) {
+            try { instruction = cpu->get_mmu()->load_insn(pc).insn.bits(); }
+            catch (const trap_t&) {}
+          }
         } else if (pc >= memory.base && pc - memory.base <= memory.ram.size() - 4) {
           instruction = memory.read(pc, 4);
         }

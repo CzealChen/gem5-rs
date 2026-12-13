@@ -297,7 +297,7 @@ impl ArchState {
         };
         self.device_pending = level;
         if let Some(observer) = &mut self.observer
-            && let Err(reason) = observer.timer_pending(level & (1 << 7) != 0)
+            && let Err(reason) = observer.interrupt_lines(level)
         {
             self.observation_error = Some(reason.clone());
             return Err(Fault {

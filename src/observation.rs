@@ -29,8 +29,7 @@ pub struct Trap {
 }
 
 pub trait Observer {
-    /// External timer level sampled before executing the next instruction.
-    fn timer_pending(&mut self, _pending: bool) -> Result<(), String> {
+    fn interrupt_lines(&mut self, _levels: u64) -> Result<(), String> {
         Ok(())
     }
     /// Synchronous exception or interrupt entry; neither retires an instruction.
@@ -47,8 +46,8 @@ pub trait Observer {
 pub struct Shared<T>(pub std::rc::Rc<std::cell::RefCell<T>>);
 
 impl<T: Observer> Observer for Shared<T> {
-    fn timer_pending(&mut self, pending: bool) -> Result<(), String> {
-        self.0.borrow_mut().timer_pending(pending)
+    fn interrupt_lines(&mut self, levels: u64) -> Result<(), String> {
+        self.0.borrow_mut().interrupt_lines(levels)
     }
     fn trapped(&mut self, trap: &Trap) -> Result<(), String> {
         self.0.borrow_mut().trapped(trap)

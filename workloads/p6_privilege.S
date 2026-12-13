@@ -41,6 +41,12 @@ _start:
     csrw satp, t0
     csrr t1, satp
     bnez t1, failed
+    li t0, -1
+    csrw mcountinhibit, t0
+    csrr t1, mcountinhibit
+    li t2, 5
+    bne t1, t2, failed
+    csrw mcountinhibit, zero
     rdcycle s6
     rdtime s7
     csrsi mcountinhibit, 1
@@ -58,6 +64,24 @@ _start:
     csrrw t3, mcycle, t2
     rdcycle t4
     bltu t4, t2, failed
+    li t0, -2
+    csrw minstret, t0
+    rdinstret t1
+    bne t0, t1, failed
+    rdinstret t1
+    bnez t1, failed
+    csrsi mcountinhibit, 4
+    rdinstret t0
+    li t1, 3
+    bne t0, t1, failed
+    rdinstret t1
+    bne t0, t1, failed
+    li t2, 37
+    csrrw t3, minstret, t2
+    bne t3, t0, failed
+    csrci mcountinhibit, 4
+    rdinstret t1
+    bne t1, t2, failed
     la t0, irq_before_fetch
     csrw mtvec, t0
     li t0, 0x1808
@@ -66,16 +90,26 @@ _start:
     csrw mie, t0
     csrw mip, t0
     csrw mepc, zero
+    rdinstret t2
     mret
 irq_before_fetch:
+    rdinstret t3
+    sub t3, t3, t2
+    li t2, 2
+    bne t3, t2, failed
     csrr t0, mcause
     li t1, 0x8000000000000001
     bne t0, t1, failed
     csrw mip, zero
     csrw mie, zero
-    li t0, 7
+    li t0, -1
+    li t2, 7
     csrw mcounteren, t0
+    csrr t1, mcounteren
+    bne t1, t2, failed
     csrw scounteren, t0
+    csrr t1, scounteren
+    bne t1, t2, failed
     la t0, machine_trap
     csrw mtvec, t0
     la t0, supervisor_trap

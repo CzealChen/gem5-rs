@@ -514,10 +514,14 @@ impl Observer for MachineObserver {
         }
         self.driver.borrow_mut().retired(&record)
     }
-    fn timer_pending(&mut self, pending: bool) -> Result<(), String> {
+    fn interrupt_lines(&mut self, levels: u64) -> Result<(), String> {
         self.driver
             .borrow_mut()
-            .timer_pending(pending && self.corrupt != Some("irq"))
+            .interrupt_lines(if self.corrupt == Some("irq") {
+                0
+            } else {
+                levels
+            })
     }
     fn trapped(&mut self, trap: &gem5rs::observation::Trap) -> Result<(), String> {
         let mut record = trap.clone();
@@ -531,9 +535,15 @@ impl Observer for MachineObserver {
     }
 }
 
+fn timer_line() -> gem5rs::timer::Line {
+    std::rc::Rc::new(std::cell::RefCell::new(gem5rs::timer::Timer::new(
+        std::num::NonZeroU64::MIN,
+    )))
+}
+
 fn machine_run(
     words: &[u32],
-    timer: bool,
+    timer: Option<gem5rs::timer::Line>,
     sv39: bool,
     corrupt: Option<&'static str>,
 ) -> Result<gem5rs::difftest::Statistics, String> {
@@ -547,7 +557,7 @@ fn machine_run(
         Platform {
             machine_mode: true,
             sv39,
-            timers: if timer { vec![4096] } else { vec![] },
+            timers: if timer.is_some() { vec![4096] } else { vec![] },
             ..Default::default()
         },
     )?));
@@ -583,8 +593,7 @@ fn machine_run(
         },
     })
     .unwrap();
-    if timer {
-        let line = Rc::new(RefCell::new(clock::Timer::new(NonZeroU64::new(1).unwrap())));
+    if let Some(line) = timer {
         cpu = cpu.with_timer(line.clone());
         bus.mount(memory::MemoryMount::device(
             gem5rs::address::PhysicalAddress(4096),
@@ -648,12 +657,12 @@ fn machine_csrs_synchronous_traps_and_mret_are_independently_compared() {
         csr(0x341, 0, 21, 1),
         0x30200073,
     ]);
-    let stats = machine_run(&words, false, false, None).unwrap();
+    let stats = machine_run(&words, None, false, None).unwrap();
     assert_eq!(stats.traps, 1);
     assert!(stats.csr_compared > 10);
     for corrupt in ["csr", "mepc", "mstatus", "csr_after_m5"] {
         assert!(
-            machine_run(&words, false, false, Some(corrupt))
+            machine_run(&words, None, false, Some(corrupt))
                 .unwrap_err()
                 .contains("difference")
         );
@@ -668,6 +677,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
         0x08008093,
         csr(0x305, 0, 1, 1),
         0x000011b7,
+        csr(0x344, 0, 2, 6),
         0x06400213,
         0x0041b423, // timer deadline 100
         0x08000293,
@@ -688,7 +698,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
         0x0041b423,
         0x30200073,
     ]);
-    let stats = machine_run(&words, true, false, None).unwrap();
+    let stats = machine_run(&words, Some(timer_line()), false, None).unwrap();
     assert_eq!(stats.interrupts, 1);
     assert_eq!(stats.synced_mmio, 3);
     for corrupt in [
@@ -699,27 +709,25 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
         "csr_after_mmio",
     ] {
         assert!(
-            machine_run(&words, true, false, Some(corrupt))
+            machine_run(&words, Some(timer_line()), false, Some(corrupt))
                 .unwrap_err()
                 .contains("difference")
         );
     }
     assert!(
-        machine_run(&words, true, false, Some("irq"))
+        machine_run(&words, Some(timer_line()), false, Some("irq"))
             .unwrap_err()
             .contains("trap")
     );
 }
 
-#[test]
-#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
-fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
-    let words = [
+fn sv39_boot(code_pte: u32) -> Vec<u32> {
+    vec![
         0x0200006f,
         0,
         0xcf,
         0,
-        0x200000cf,
+        code_pte,
         0,
         0,
         0,
@@ -736,6 +744,39 @@ fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
         0x00100093,
         0x00b09093,
         csr(0x300, 0, 1, 1),
+    ]
+}
+
+#[test]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
+fn interrupt_before_first_supervisor_fetch_leaves_code_pte_unaccessed() {
+    let mut words = sv39_boot(0x2000008f);
+    words.extend([
+        csr(0x304, 0, 2, 6),
+        csr(0x344, 0, 2, 6),
+        0x00000297,
+        0x01428293,
+        csr(0x305, 0, 5, 1),
+        csr(0x341, 0, 5, 1),
+        0x30200073,
+        0x00000317,
+        0x00c35313,
+        0x00c31313,
+        0x01033383,
+        0x0403f393,
+        0x00038463,
+        0x00000073,
+        m5::Operation::Exit.instruction(),
+    ]);
+    let stats = machine_run(&words, None, true, None).unwrap();
+    assert_eq!((stats.interrupts, stats.traps), (1, 0));
+}
+
+#[test]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
+fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
+    let mut words = sv39_boot(0x200000cf);
+    words.extend([
         0x00000297,
         0x01028293,
         csr(0x341, 0, 5, 1),
@@ -747,23 +788,20 @@ fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
         0x0080b303,
         0x0002a403,
         m5::Operation::Exit.instruction(),
-    ];
-    let stats = machine_run(&words, true, true, None).unwrap();
+    ]);
+    let stats = machine_run(&words, Some(timer_line()), true, None).unwrap();
     assert_eq!((stats.synced_mmio, stats.traps), (3, 0));
     for corruption in ["ram_physical", "mmio_physical"] {
-        let error = machine_run(&words, true, true, Some(corruption)).unwrap_err();
+        let error = machine_run(&words, Some(timer_line()), true, Some(corruption)).unwrap_err();
         assert!(error.contains("first difference"), "{error}");
     }
 }
 
 #[test]
 #[ignore = "run devenv shell -- bash tools/check-spike.sh"]
-fn skipping_exit_cannot_hide_an_eligible_timer_interrupt() {
-    let mut reference = Reference::start(&config()).unwrap();
-    let init = format!("init {ISA} msu {BASE} 4096 {BASE}{}", " 0".repeat(32));
-    assert_eq!(reference.exchange(init).unwrap(), "ok");
+fn skipping_exit_cannot_hide_an_eligible_machine_interrupt() {
     let words = [
-        0x08000093,
+        0xfff00093,
         csr(0x304, 0, 1, 2),
         csr(0x300, 0, 8, 6),
         m5::Operation::Exit.instruction(),
@@ -773,23 +811,116 @@ fn skipping_exit_cannot_hide_an_eligible_timer_interrupt() {
         .flat_map(|w| w.to_le_bytes())
         .map(|b| format!("{b:02x}"))
         .collect();
-    assert_eq!(
-        reference.exchange(format!("load {BASE} {bytes}")).unwrap(),
-        "ok"
-    );
-    for _ in 0..3 {
+    for cause in [3, 7, 11] {
+        let mut reference = Reference::start(&config()).unwrap();
+        let init = state(&format!("init {ISA} msu {BASE} 4096"), BASE);
+        assert_eq!(reference.exchange(init).unwrap(), "ok");
+        assert_eq!(
+            reference.exchange(format!("load {BASE} {bytes}")).unwrap(),
+            "ok"
+        );
+        for _ in 0..3 {
+            assert!(
+                reference
+                    .exchange("step".into())
+                    .unwrap()
+                    .starts_with("state ")
+            );
+        }
+        assert_eq!(
+            reference
+                .exchange(format!("interrupts {}", 1 << cause))
+                .unwrap(),
+            "ok"
+        );
         assert!(
             reference
-                .exchange("step".into())
-                .unwrap()
-                .starts_with("state ")
+                .exchange("inspect".into())
+                .unwrap_err()
+                .contains("eligible interrupt")
         );
     }
-    assert_eq!(reference.exchange("pending 1".into()).unwrap(), "ok");
+}
+
+#[test]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
+fn interrupt_inputs_cannot_overwrite_guest_pending_bits() {
+    let mut reference = Reference::start(&config()).unwrap();
+    let init = state(&format!("init {ISA} msu {BASE} 4096"), BASE);
+    assert_eq!(reference.exchange(init).unwrap(), "ok");
     assert!(
         reference
-            .exchange("inspect".into())
+            .exchange("interrupts 2".into())
             .unwrap_err()
-            .contains("pending timer interrupt")
+            .contains("unsupported interrupt input")
     );
+}
+
+#[test]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
+fn machine_external_and_software_interrupts_preempt_exit_in_priority_order() {
+    use gem5rs::{
+        address::PhysicalAddress,
+        clock::Tick,
+        devices::{Kind, Platform},
+        memory::{FixedDevice, Operation, Request, ResponseResult, TargetCompletion},
+        timer::ClockConfig,
+    };
+    use std::{cell::RefCell, num::NonZeroU64};
+
+    let one = NonZeroU64::MIN;
+    let platform = Platform::new(
+        ClockConfig::Simulated { tick_period: one },
+        1,
+        1,
+        one,
+        one,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let output = RefCell::default();
+    for (kind, offset, data) in [
+        (Kind::Plic, 4, 1u32.to_le_bytes().to_vec()),
+        (Kind::Plic, 0x2000, 2u32.to_le_bytes().to_vec()),
+        (Kind::Uart, 1, vec![2]),
+        (Kind::Clint, 0, 1u32.to_le_bytes().to_vec()),
+    ] {
+        let request = Request {
+            source: 0,
+            initiator: Some(0),
+            id: 0,
+            address: PhysicalAddress(offset as u64),
+            operation: Operation::Write { data },
+        };
+        let mut target = platform.target(kind, one, &output);
+        assert_eq!(target.select_lane(offset, &request), Ok(0));
+        assert!(matches!(
+            target.complete(Tick(0), offset, &request),
+            TargetCompletion::Respond(ResponseResult::WriteAck)
+        ));
+    }
+    assert_eq!(platform.timer().borrow().interrupts(0), 0x808);
+    let mut words = vec![
+        0x00000097,
+        0x08008093,
+        csr(0x305, 0, 1, 1),
+        0x80800293,
+        csr(0x304, 0, 5, 1),
+        csr(0x300, 0, 8, 6),
+        m5::Operation::Exit.instruction(),
+    ];
+    words.resize(32, 0);
+    words.extend([
+        csr(0x342, 5, 0, 2),
+        0x00100313,
+        0x00531333,
+        csr(0x304, 0, 6, 3),
+        0x30200073,
+    ]);
+    let mismatch = machine_run(&words, Some(platform.timer()), false, Some("irq")).unwrap_err();
+    assert!(mismatch.contains("machine CSR state"), "{mismatch}");
+    let stats = machine_run(&words, Some(platform.timer()), false, None).unwrap();
+    assert_eq!(stats.interrupts, 2);
+    assert_eq!(stats.synced_m5, 1);
 }

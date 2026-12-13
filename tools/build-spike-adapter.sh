@@ -12,6 +12,7 @@ mkdir -p target/spike
 output=$(mktemp target/spike/.adapter.XXXXXXXX)
 trap 'rm -f -- "$output"' EXIT
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror \
+  -DSPIKE_PROTOCOL_VERSION="$(<tools/spike/protocol-version)" \
   '-DSPIKE_SOURCE_COMMIT="d140cbc0ae4ef4fc64ad323f3f175ff15f6dca56"' \
   -isystem "$spike_prefix/include" tools/spike/adapter.cc \
   -L"$spike_prefix/lib" -Wl,-rpath,"$spike_prefix/lib" -lriscv \
