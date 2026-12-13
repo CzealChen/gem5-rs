@@ -840,7 +840,7 @@ impl<'a> System<'a> {
                     })
                     .filter(|((port, id), tx)| {
                         self.transactions[tx].record.accepted_at.is_none()
-                            && self.transactions[tx].record.parent_id.is_none()
+                            && self.transactions[tx].record.request.initiator.is_some()
                             && !self.buffered_request(*port, *id)
                     })
                     .map(|(key, _)| key)
@@ -1060,9 +1060,39 @@ impl<'a> System<'a> {
             .values()
             .map(|s| s.as_cpu().map_or(0, |cpu| cpu.buffered_writes().0))
             .sum::<usize>();
+        let live_other = self
+            .live
+            .iter()
+            .map(|(port, live)| {
+                live.keys()
+                    .filter(|id| !self.buffered_request(*port, **id))
+                    .count()
+            })
+            .sum::<usize>();
+        let target_pending: usize = self
+            .routes
+            .values()
+            .map(|route| route.target.pending_work())
+            .sum();
+        let source_pending = self
+            .sources
+            .values()
+            .any(|source| source.as_source().has_pending_work());
+        let extra_target_pending = target_pending.saturating_sub(self.in_target.len());
+        let extra_source_pending = usize::from(source_pending && live_other == 0 && buffered == 0);
+        let outstanding = buffered
+            + live_other
+            + extra_target_pending
+            + extra_source_pending
+            + usize::from(self.instruction_sync.is_some());
+        let drain_complete = outstanding == 0
+            && self.in_flight == 0
+            && target_pending == 0
+            && !source_pending
+            && !matches!(stop, StopReason::TickLimit | StopReason::EventLimit);
         let mut observations = BTreeMap::new();
         if buffered > 0
-            || (matches!(stop, StopReason::Idle | StopReason::Exit(0)) && self.in_flight == 0)
+            || (drain_complete && matches!(stop, StopReason::Idle | StopReason::Exit(0)))
         {
             for (id, cache) in &self.caches {
                 let mut bytes = Vec::new();
@@ -1098,31 +1128,6 @@ impl<'a> System<'a> {
                 cache.model.stats.occupied_ticks += tick - since;
             }
         }
-        let live_other = self
-            .live
-            .iter()
-            .map(|(port, live)| {
-                live.keys()
-                    .filter(|id| !self.buffered_request(*port, **id))
-                    .count()
-            })
-            .sum::<usize>();
-        let target_pending: usize = self
-            .routes
-            .values()
-            .map(|route| route.target.pending_work())
-            .sum();
-        let source_pending = self
-            .sources
-            .values()
-            .any(|source| source.as_source().has_pending_work());
-        let extra_target_pending = target_pending.saturating_sub(self.in_target.len());
-        let extra_source_pending = usize::from(source_pending && live_other == 0 && buffered == 0);
-        let outstanding = buffered
-            + live_other
-            + extra_target_pending
-            + extra_source_pending
-            + usize::from(self.instruction_sync.is_some());
         let mut transactions: Vec<_> = self
             .transactions
             .into_iter()
@@ -1139,11 +1144,7 @@ impl<'a> System<'a> {
             layers,
             region_layers: self.region_layers,
             measurement_end: measurement_end.unwrap_or(tick),
-            drain_complete: outstanding == 0
-                && self.in_flight == 0
-                && target_pending == 0
-                && !source_pending
-                && !matches!(stop, StopReason::TickLimit | StopReason::EventLimit),
+            drain_complete,
             outstanding,
             observations,
             caches: self

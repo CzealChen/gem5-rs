@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn same_tick_data_ports_preserve_the_order_of_a_queued_and_an_immediate_hit() {
+    for (first, second, read_id, expected) in [
+        (write(11, 0, 65), read(11, 0), 2, 65),
+        (read(11, 0), write(11, 0, 65), 1, 0),
+    ] {
+        let board = cache_traffic(
+            vec![read(0, 0), first, second, read(20, 0)],
+            json!({"demand_slots":2,"tag_ports":{"ports":1,"issue_interval":2},
+                   "data_ports":{"ports":2,"issue_interval":3}}),
+        );
+        let result = run_board(&board, 100);
+        let txs = &result["transactions"];
+        for id in [1, 2] {
+            assert_eq!(txs[id]["id"], id);
+            assert_eq!(txs[id]["completed_at"], 14);
+        }
+        assert_eq!(txs[read_id]["data"], json!([expected]));
+        assert_eq!(txs[3]["data"], json!([65]));
+        assert_eq!(result["drain_complete"], true);
+    }
+}
+
+#[test]
 fn tag_and_data_latency_are_separate_and_misses_do_not_read_data_before_fill() {
     let board = cache_traffic(vec![read(0, 0), read(30, 0)], json!({"data_latency":2}));
     let result = run_board(&board, 200);

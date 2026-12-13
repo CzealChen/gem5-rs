@@ -7,6 +7,12 @@ enum Transfer {
     Writeback { demand_address: u64 },
 }
 
+pub(super) enum TagAccess {
+    Lookup,
+    Retry,
+    Scan,
+}
+
 pub(super) struct PortCache {
     pub(super) model: cache::Cache,
     pub(super) config: cache::Config,
@@ -15,6 +21,7 @@ pub(super) struct PortCache {
     tags: cache::arrays::Array,
     data: cache::arrays::Array,
     active: usize,
+    queued_accesses: usize,
     transfers: BTreeMap<usize, Transfer>,
     stalled: VecDeque<usize>,
     lookup_order: VecDeque<usize>,
@@ -56,15 +63,16 @@ impl PortCache {
         )
     }
 
-    pub(super) fn tag_ready(&mut self, now: u64, retry: bool) -> Result<u64, String> {
-        let at = self.tags.reserve(
-            now,
-            if retry && self.config.tag_ports.is_none() {
-                0
-            } else {
-                self.config.lookup_latency
-            },
-        )?;
+    pub(super) fn tag_ready(&mut self, now: u64, access: TagAccess) -> Result<u64, String> {
+        let latency = self.config.lookup_latency;
+        let at = match access {
+            TagAccess::Scan => {
+                self.tags
+                    .reserve_scan(now, latency, self.config.sets * self.config.ways)?
+            }
+            TagAccess::Retry if self.config.tag_ports.is_none() => self.tags.reserve(now, 0)?,
+            _ => self.tags.reserve(now, latency)?,
+        };
         self.model.stats.tag_accesses = self.tags.accesses;
         self.model.stats.tag_wait_ticks = self.tags.wait_ticks;
         Ok(at)
@@ -143,6 +151,7 @@ impl System<'_> {
                 name,
                 busy_since: None,
                 active: 0,
+                queued_accesses: 0,
                 transfers: BTreeMap::new(),
                 stalled: VecDeque::new(),
                 lookup_order: VecDeque::new(),
@@ -178,7 +187,7 @@ impl System<'_> {
         let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
             .contains(&record.request.address.0)
         {
-            cache.tag_ready(now, false)?
+            cache.tag_ready(now, TagAccess::Lookup)?
         } else {
             now.checked_add(cache.config.lookup_latency)
                 .ok_or("cache lookup time overflow")?
@@ -263,7 +272,11 @@ impl System<'_> {
                 .is_ok_and(|base| self.routes[&base].kind == MemoryKind::Ram)
         {
             let now = self.queue.now().0;
-            let at = self.caches.get_mut(&port).unwrap().tag_ready(now, false)?;
+            let at = self
+                .caches
+                .get_mut(&port)
+                .unwrap()
+                .tag_ready(now, TagAccess::Lookup)?;
             let tx = self.reserve_background(
                 port,
                 tx,
@@ -326,10 +339,11 @@ impl System<'_> {
                 let now = self.queue.now().0;
                 let cache = self.caches.get_mut(&port).unwrap();
                 let at = cache.data_ready(now)?;
-                if at == now {
+                if at == now && cache.queued_accesses == 0 {
                     let action = cache.model.complete_access(tx);
                     return self.cache_action(port, tx, action, 0, exit);
                 }
+                cache.queued_accesses += 1;
                 self.queue
                     .schedule(Tick(at), COMPLETE, CacheEvent::Access(tx).into())
             }
@@ -509,12 +523,9 @@ impl System<'_> {
 
     fn cache_access(&mut self, tx: usize) -> Result<(), String> {
         let port = self.transactions[&tx].cache_receiver.expect("cache access");
-        let action = self
-            .caches
-            .get_mut(&port)
-            .unwrap()
-            .model
-            .complete_access(tx);
+        let cache = self.caches.get_mut(&port).unwrap();
+        cache.queued_accesses -= 1;
+        let action = cache.model.complete_access(tx);
         self.cache_action(port, tx, action, 0, None)?;
         self.retry_cache(port)
     }
@@ -528,7 +539,7 @@ impl System<'_> {
             let at = if (cache.config.start..cache.config.start + cache.config.size_bytes)
                 .contains(&address.0)
             {
-                cache.tag_ready(now, true)?
+                cache.tag_ready(now, TagAccess::Retry)?
             } else {
                 now
             };

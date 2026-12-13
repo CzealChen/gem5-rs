@@ -73,6 +73,8 @@ P3 须先固定请求生命周期、顺序与副作用、故障分类以及观�
 
 `demand_slots` 限制接收后尚未交付的需求数；`mshrs` 限制在途缺失行数；`targets_per_mshr` 包含该行的首个请求。填充按接收顺序处理各目标的读写。`merged_into` 记录首个请求的来源和 ID。命中率按实际处理时的 hits 和 misses 计算，合并的需求计入 misses；fill_bytes 只计实际安装的数据。资源满和替换路冲突的计数单位是查找或重试次数，occupied_ticks 统计至少一个需求槽被占用的时间。
 
+[数据端口](../src/memory/system/cache_port.rs)允许多个命中在同一 tick 完成。同一缓存行上的读写按访问顺序生效，即使较早的访问已经排队，较晚的访问可以立即取得空闲端口。两种读写顺序的可见性和完成时间见[阵列时序验收](../src/board/tests/arrays.rs)。
+
 `writeback_slots` 限制待确认的脏行写回数。[回填和写回](../src/board/tests/arrays.rs)独立完成，共享下游容量。新行安装后即可命中，旧地址须等待写回确认，退出须排空两笔事务。普通 fill 故障逐请求返回，写回失败保留脏数据并报告系统错误。
 
 FixedRam 的 `latency` 和 `issue_interval` 均以 tick 计。前者从接收计至完成，后者约束连续两次接收。间隔未到的请求留在发送方等待仲裁。间隔为 0 时仅由 `capacity` 限制并发。手算时序见 [构图与缓存探针](../src/board/tests.rs) 和 [依赖读实验](../tests/memory_transactions.rs)。[AM 冻结装配](../tools/am_benchmark.py) 显式固定单路、单需求槽和零 RAM 发起间隔。

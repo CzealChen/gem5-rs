@@ -239,6 +239,58 @@ fn store_buffer_reports_partial_wait_occupancy_and_completion_latency() {
 }
 
 #[test]
+fn external_exit_drains_dirty_code_through_l2_without_retiring_the_fence() {
+    for five in [false, true] {
+        let mut board = self_modifying_board(five, five, true);
+        board["nodes"][1]["inputs"] = json!(3);
+        board["nodes"][1]["priority"] = json!([0, 1, 2]);
+        board["nodes"][5]["config"]["observe"] = json!([0x142]);
+        board["nodes"][6]["config"]["sets"] = json!(512);
+        board["nodes"][6]["config"]["tag_ports"] = json!({"ports":1,"issue_interval":2});
+        board["nodes"].as_array_mut().unwrap().push(traffic(
+            "stop",
+            vec![json!({"kind":"write","at":500,"addr":0x200,"data":vec![0;8]})],
+        ));
+        board["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(edge(7, 0, 1, 2));
+        let config = crate::board::Configuration::build(&board.to_string()).unwrap();
+        let truncated: Value = serde_json::from_str(
+            &config
+                .run_with_drain_budget(10000, u64::MAX, true, 0)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(truncated["exit_code"], 0);
+        assert_eq!(truncated["final_tick"], 501);
+        assert_eq!(truncated["drain_complete"], false);
+        assert_eq!(truncated["outstanding"], 1);
+        assert_eq!(truncated["observations"], json!({}));
+        let result: Value = serde_json::from_str(&config.run(10000).unwrap()).unwrap();
+        assert_eq!(truncated["layers"], result["layers"]);
+        assert_eq!(result["exit_code"], 0);
+        assert_eq!(result["measurement_end"], 501);
+        assert_eq!(result["layers"]["cpu/core"]["instruction_syncs"], 1);
+        assert_eq!(
+            result["layers"]["cpu/core"]["instruction_sync_completed"],
+            0
+        );
+        assert_eq!(result["caches"]["shared"]["writebacks"], 1);
+        assert_eq!(result["observations"]["data"], json!([[0x142, 0xa0, 0xa0]]));
+        assert!(
+            result["commits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["instruction"] != 0x100f)
+        );
+        assert!(result["final_tick"].as_u64().unwrap() > 501);
+        assert_eq!(result["drain_complete"], true);
+    }
+}
+
+#[test]
 fn instruction_sync_remains_outstanding_at_a_hard_budget() {
     let config =
         super::super::Configuration::build(&self_modifying_board(true, true, true).to_string())

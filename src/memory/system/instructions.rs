@@ -49,6 +49,9 @@ impl InstructionEvent {
                     .instruction_sync
                     .take()
                     .expect("pending instruction synchronization");
+                if system.stopping.is_some() {
+                    return Ok(());
+                }
                 system.notify(
                     source,
                     SourceEvent::Response(Response {
@@ -64,7 +67,7 @@ impl InstructionEvent {
 
 impl System<'_> {
     pub(super) fn advance_instruction_sync(&mut self) -> Result<(), String> {
-        if self.stopping.is_some() || !self.live.values().all(BTreeMap::is_empty) {
+        if self.failure.is_some() || !self.live.values().all(BTreeMap::is_empty) {
             return Ok(());
         }
         let sync = self
@@ -104,10 +107,7 @@ impl System<'_> {
             sync.current = Some((port, cache::DirtyScan::default()));
             sync.scheduled = true;
             let cache = self.caches.get_mut(&port).unwrap();
-            let mut at = now;
-            for _ in 0..cache.config.sets * cache.config.ways {
-                at = at.max(cache.tag_ready(now, false)?);
-            }
+            let at = cache.tag_ready(now, cache_port::TagAccess::Scan)?;
             self.queue
                 .schedule(Tick(at), COMPLETE, InstructionEvent::Step.into())?;
         } else {
@@ -192,7 +192,7 @@ mod tests {
                     ..
                 }) => vec![SourceAction::SynchronizeInstructions { id: 1 }],
                 SourceEvent::Response(_) => {
-                    panic!("failed synchronization cannot acknowledge completion")
+                    panic!("unexpected synchronization response after failure or exit")
                 }
             }
         }
@@ -269,6 +269,54 @@ mod tests {
         assert_eq!(writes, [(0, 1), (4, 2), (0, 4), (4, 3)]);
         assert_eq!(run.observations["data"], [(0, 4, 4), (4, 3, 3)]);
         assert_eq!(run.caches["data"].writebacks, 4);
+    }
+
+    #[test]
+    fn exit_drains_instruction_writes_without_resuming_the_stopped_source() {
+        struct Exit;
+        impl Source for Exit {
+            fn on_event(&mut self, _: u64, _: SourceEvent) -> Vec<SourceAction> {
+                vec![SourceAction::Exit(0)]
+            }
+        }
+        for stop in [4, 5, 7, 9] {
+            let mut network = fabric::Network::default();
+            network.entries.insert(0, Receiver::Cache(1));
+            network.entries.insert(1, Receiver::Target(0));
+            let mut system = System::new(vec![0, 1, 2]).unwrap().with_network(network);
+            let cfg = serde_json::from_value(serde_json::json!({
+                "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":1,
+                "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[0]
+            })).unwrap();
+            system.add_cache(1, "data".into(), cfg, 1).unwrap();
+            system
+                .mount(Route {
+                    base: 0,
+                    target: Target::FixedRam {
+                        size_bytes: 8,
+                        latency: 3,
+                        capacity: 1,
+                        bandwidth: None,
+                        issue_interval: Tick(0),
+                    },
+                })
+                .unwrap();
+            system.add_source(0, 0, Writer).unwrap();
+            system.add_source(2, stop, Exit).unwrap();
+            let run = system
+                .run(RunLimits {
+                    events: 100,
+                    ticks: 100,
+                })
+                .unwrap();
+            assert_eq!(run.stop, StopReason::Exit(0));
+            assert_eq!(run.measurement_end, stop);
+            assert_eq!(run.tick, 10);
+            assert_eq!(run.observations["data"], [(0, 42, 42)]);
+            assert_eq!(run.caches["data"].writebacks, 1);
+            assert!(run.drain_complete);
+            assert_eq!(run.outstanding, 0);
+        }
     }
 
     struct FailingRam;
