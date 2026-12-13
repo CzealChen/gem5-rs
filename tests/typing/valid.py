@@ -57,6 +57,7 @@ from gem5rs import (
     Transaction,
     WallTimerClock,
     Write,
+    dma_registers,
 )
 
 
@@ -76,13 +77,19 @@ def experiment() -> tuple[int, ...]:
 def dma_assembly(elf: bytes) -> None:
     board = Board()
     cpu = board.add(BlockingCore(elf, Address(4096), machine_mode=True))
-    dma = board.add(
-        MemoryMover(Address(4096), Tick(3), AddressRange(Address(0), 64), 4)
-    )
-    router = board.add(Interconnect(3, [AddressRange(Address(0), 4096)]))
+    shared = AddressRange(Address(0), 4096)
+    dma = board.add(MemoryMover(Address(4096), Tick(3), shared, 4))
+    mmio = AddressRange(Address(4096), dma_registers()["span"])
+    router = board.add(Interconnect(3, [shared, mmio], capacity=3))
+    cache = board.add(Cache(shared))
+    ram = board.add(FixedRam(4096, Tick(10), 1))
     assert_type(dma, DmaHandle)
+    board.connect(cpu.ifetch, router.inputs[0])
+    board.connect(cpu.daccess, router.inputs[1])
     board.connect(dma.requests, router.inputs[2])
-    board.connect(router.outputs[0], dma.input)
+    board.connect(router.outputs[0], cache.input)
+    board.connect(cache.requests, ram.input)
+    board.connect(router.outputs[1], dma.input)
     board.connect_interrupt(dma.interrupt, cpu.machine_external_interrupt)
 
 

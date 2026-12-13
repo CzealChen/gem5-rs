@@ -3,6 +3,7 @@ use super::*;
 fn fixture(memory: Memory) -> (Boot, elf::Image) {
     let boot = Boot {
         platform: Platform {
+            dma: None,
             ram: 0x8000_0000..0x8000_4000,
             devices: [
                 (Kind::Uart, 0x1000..0x1100),

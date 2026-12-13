@@ -406,3 +406,135 @@ fn ordinary_ram_remains_bufferable_through_cache_bypass_and_multiple_hops() {
     assert_eq!(result["layers"]["cpu/core"]["pipeline.store_retired"], 1);
     assert!(result["caches"]["data_cache"]["bypasses"].as_u64().unwrap() > 0);
 }
+
+fn shared_dma_board() -> Value {
+    let mut board = cpu_board(&[
+        0x30000293, 0x40000313, 0x02a00393, 0x00728023, 0x05500393, 0x00729823, 0x0ff0000f,
+        0x00533023, 0x01128393, 0x00733423, 0x00100393, 0x00733823, 0x00733c23, 0x02033e03,
+        0xffc38ee3, 0x0ff0000f, 0x0102de83, 0x0302cf03, 0x0102df83, 0x20000393, 0x0003b023,
+    ]);
+    let shared = json!({"start":0x300, "size_bytes":64});
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    nodes[0]["stack_pointer"] = json!(0x200);
+    nodes[1]["inputs"] = json!(3);
+    nodes[1]["priority"] = json!([0, 1, 2]);
+    nodes[1]["capacity"] = json!(3);
+    nodes[1]["ranges"][0]["size_bytes"] = json!(256);
+    nodes[1]["ranges"].as_array_mut().unwrap().extend([
+        shared.clone(),
+        json!({"start":0x400, "size_bytes":crate::devices::dma::Register::SPAN}),
+    ]);
+    nodes[2]["size_bytes"] = json!(256);
+    nodes.extend([
+        json!({"kind":"memory_mover","name":"dma","addr":0x400,"latency":2,"shared":shared,"window":4}),
+        json!({"kind":"cache","name":"shared","config":{
+            "read_only":false,"start":0x300,"size_bytes":64,"line_bytes":16,"sets":2,
+            "lookup_latency":2,"install_latency":1,"response_latency":1,"bypass_latency":0,"observe":[0x300,0x310,0x311]}}),
+        fix_ram("data"),
+    ]);
+    board["connections"].as_array_mut().unwrap().extend([
+        edge(4, 0, 1, 2),
+        edge(1, 2, 5, 0),
+        edge(5, 0, 6, 0),
+        edge(1, 3, 4, 0),
+    ]);
+    board
+}
+
+#[test]
+fn dma_reads_dirty_source_and_preserves_neighbors_through_eviction() {
+    for pipeline in [false, true] {
+        let mut board = shared_dma_board();
+        board["nodes"][0]["five_stage"] = json!(pipeline);
+        let result = run_board(&board, 10000);
+        assert_eq!(result["stop_reason"], "exit");
+        assert_eq!(result["exit_code"], 0);
+        let reads: Vec<_> = result["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tx| tx["kind"] == "read" && tx["addr"] == 0x310)
+            .map(|tx| &tx["data"])
+            .collect();
+        assert_eq!(json!(reads), json!([[85, 42], [85, 42]]));
+        assert_eq!(result["drain_complete"], true);
+        assert_eq!(result["caches"]["shared"]["writebacks"], 1);
+        assert_eq!(
+            result["observations"]["shared"],
+            json!([[0x300, 0, 42], [0x310, 85, 85], [0x311, 42, 42]])
+        );
+    }
+}
+
+#[test]
+fn dma_rejects_separate_writable_caches_above_a_common_cache() {
+    let mut board = shared_dma_board();
+    board["nodes"][5]["config"]["observe"] = json!([]);
+    for (port, name) in [(1, "private_data"), (2, "private_dma")] {
+        let mut cache = board["nodes"][5].clone();
+        cache["name"] = json!(name);
+        let id = board["nodes"].as_array().unwrap().len() as u64;
+        board["nodes"].as_array_mut().unwrap().push(cache);
+        let index = if port == 1 { 1 } else { 4 };
+        board["connections"][index]["target"]["node"] = json!(id);
+        board["connections"][index]["target"]["port"] = json!(0);
+        board["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(edge(id, 0, 1, port));
+    }
+    let err = validate(&board.to_string()).unwrap_err();
+    assert!(
+        err.to_string().contains("outside the common data path"),
+        "{err}"
+    );
+}
+
+#[test]
+fn dma_rejects_a_cache_line_smaller_than_its_largest_beat() {
+    let mut board = shared_dma_board();
+    board["nodes"][5]["config"]["line_bytes"] = json!(4);
+    let err = validate(&board.to_string()).unwrap_err();
+    assert!(err.to_string().contains("DMA transfer width"), "{err}");
+}
+
+#[test]
+fn dma_rejects_traffic_bypassing_dirty_shared_lines() {
+    let mut board = shared_dma_board();
+    board["nodes"].as_array_mut().unwrap().extend([
+        traffic("bypass", vec![read(100, 0x300)]),
+        json!({"kind":"interconnect","name":"downstream","inputs":2,"priority":[0,1],"capacity":2,
+        "ranges":[{"start":0x300,"size_bytes":64}]}),
+    ]);
+    board["connections"][6] = edge(5, 0, 8, 0);
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .extend([edge(7, 0, 8, 1), edge(8, 0, 6, 0)]);
+    let err = validate(&board.to_string()).unwrap_err();
+    assert!(
+        err.to_string().contains("outside the common data path"),
+        "{err}"
+    );
+}
+
+#[test]
+fn dma_rejects_private_instruction_cache_over_shared_data() {
+    let mut board = shared_dma_board();
+    let mut cache = board["nodes"][5].clone();
+    cache["name"] = json!("private_instruction");
+    cache["config"]["read_only"] = json!(true);
+    cache["config"]["observe"] = json!([]);
+    board["nodes"].as_array_mut().unwrap().push(cache);
+    board["connections"][0] = edge(0, 0, 7, 0);
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(7, 0, 1, 0));
+    let err = validate(&board.to_string()).unwrap_err();
+    assert!(
+        err.to_string().contains("outside the common data path")
+            && err.to_string().contains(".ifetch"),
+        "{err}"
+    );
+}

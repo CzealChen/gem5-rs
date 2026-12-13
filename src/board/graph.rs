@@ -1,5 +1,5 @@
 use super::{ConfigError, ContextSnafu, DecodeSnafu, ImageSnafu};
-use crate::{elf, memory};
+use crate::{devices::dma::engine::MAX_TRANSFER_BYTES, elf, memory};
 use memory::fabric::Receiver;
 use serde::Deserialize;
 use serde_json::value::Value;
@@ -163,6 +163,12 @@ enum Side {
 
 type Port = (usize, u64);
 
+#[derive(Default)]
+pub(super) struct Interrupts {
+    pub machine_external: Option<usize>,
+    pub plic: BTreeMap<usize, u32>,
+}
+
 pub(super) struct Plan {
     pub caches: BTreeMap<usize, (String, memory::cache::Config)>,
     pub sources: Vec<Requestor>,
@@ -171,7 +177,7 @@ pub(super) struct Plan {
     pub response_latency: u64,
     pub network: memory::fabric::Network,
     pub routes: Vec<Mount>,
-    pub machine_external: Option<usize>,
+    pub interrupts: Interrupts,
 }
 
 pub(super) struct Requestor {
@@ -453,7 +459,7 @@ impl Graph {
         &self,
         mut boot_image: Option<elf::Image>,
     ) -> Result<Plan, ConfigError> {
-        let machine_external = self.check_interrupts()?;
+        let interrupts = self.check_interrupts()?;
         let mut outgoing = BTreeMap::new();
         let mut incoming = BTreeMap::new();
         for (i, edge) in self.connections.iter().enumerate() {
@@ -771,7 +777,9 @@ impl Graph {
                 )
             })
             .collect();
-        let mut has_core = false;
+        let port_access =
+            |port| memory::access::PortAccess::compile(port, &network, &caches, &target_access);
+        let mut instruction_access = None;
         let sources: Vec<Requestor> = requestors
             .into_iter()
             .map(|id| {
@@ -803,7 +811,7 @@ impl Graph {
                         five_stage,
                         pipeline_config,
                     } => {
-                        if std::mem::replace(&mut has_core, true) {
+                        if instruction_access.replace(port_access(id)).is_some() {
                             return Err(ConfigError::from(format!(
                                 "{label}: a board uses one RV64 core"
                             )));
@@ -853,33 +861,19 @@ impl Graph {
                         });
                         if !route.is_some_and(|mount| {
                             mount.target.kind() == memory::MemoryKind::Ram
-                                && mount.range.start.is_multiple_of(8)
+                                && mount.range.start.is_multiple_of(MAX_TRANSFER_BYTES as u64)
                         }) {
-                            return Err(ConfigError::from(format!("{label}: DMA shared window must fit a single RAM route aligned to 8 bytes")));
-                        }
-                        if caches.values().any(|(_, cache)| {
-                            cache.start < range.end && range.start < cache.start + cache.size_bytes
-                        }) {
-                            return Err(ConfigError::from(format!("{label}: DMA shared window overlaps cache coverage")));
+                            return Err(ConfigError::from(format!("{label}: DMA shared window must fit a single RAM route aligned to {MAX_TRANSFER_BYTES} bytes")));
                         }
                         Source::Dma(config)
                     }
                     _ => unreachable!(),
                 };
+                let data_port = (node.port_count(Side::Output) == 2).then_some(self.nodes.len() + id);
                 Ok(Requestor {
-                    access: std::sync::Arc::new(memory::access::PortAccess::compile(
-                        if node.port_count(Side::Output) == 2 {
-                            self.nodes.len() + id
-                        } else {
-                            id
-                        },
-                        &network,
-                        &caches,
-                        &target_access,
-                    )),
+                    access: std::sync::Arc::new(port_access(data_port.unwrap_or(id))),
                     id,
-                    data_port: (node.port_count(Side::Output) == 2)
-                        .then_some(self.nodes.len() + id),
+                    data_port,
                     name: node.name.clone(),
                     label,
                     source,
@@ -891,23 +885,39 @@ impl Graph {
                 continue;
             };
             let shared = config.shared()?;
-            if !request.access.uncached_ram_covers(&shared) {
-                return Err(format!(
+            let path = request.access.ram_path(&shared).ok_or_else(|| {
+                format!(
                     "{}: DMA shared RAM is unreachable from the request port",
+                    request.label
+                )
+            })?;
+            if let memory::access::RamPath::Cached { line_bytes, .. } = path
+                && line_bytes < MAX_TRANSFER_BYTES
+            {
+                return Err(format!(
+                    "{}: cache line smaller than DMA transfer width",
                     request.label
                 )
                 .into());
             }
-            for cpu in sources
-                .iter()
-                .filter(|req| matches!(req.source, Source::Core(_)))
-            {
-                if !cpu.access.uncached_ram_covers(&shared) {
+            for peer in &sources {
+                let data = u64::from(peer.data_port.is_some());
+                let label = |port| self.nodes[peer.id].port(Side::Output, port);
+                if peer.data_port.is_some() && peer.access.ram_path(&shared).is_none() {
                     return Err(format!(
                         "{}: DMA shared RAM is unreachable from the CPU data port",
-                        cpu.label
+                        label(data)
                     )
                     .into());
+                }
+                let fetch = peer.data_port.and(instruction_access.as_ref());
+                for (port, access) in [(data, Some(peer.access.as_ref())), (0, fetch)] {
+                    if access.is_some_and(|access| access.conflicts_with(&shared, path)) {
+                        return Err(format!(
+                            "{}: DMA shared window overlaps cache coverage outside the common data path with {}",
+                            request.label, label(port)
+                        ).into());
+                    }
                 }
             }
         }
@@ -925,7 +935,7 @@ impl Graph {
             sources,
             routes,
             port_order,
-            machine_external,
+            interrupts,
         })
     }
 
@@ -1055,7 +1065,7 @@ impl Graph {
         Ok(net)
     }
 
-    fn check_interrupts(&self) -> Result<Option<usize>, ConfigError> {
+    fn check_interrupts(&self) -> Result<Interrupts, ConfigError> {
         let timers = self
             .nodes
             .iter()
@@ -1065,7 +1075,7 @@ impl Graph {
             return Err("a single-hart board supports at most one machine timer".into());
         }
         let mut timer_connected = false;
-        let mut machine_external = None;
+        let mut interrupts = Interrupts::default();
         for edge in &self.interrupt_connections {
             for endpoint in [&edge.source, &edge.target] {
                 if endpoint.graph_id != self.graph_id || endpoint.node >= self.nodes.len() as u64 {
@@ -1073,6 +1083,23 @@ impl Graph {
                         "invalid interrupt endpoint or cross-board interrupt connection".into(),
                     );
                 }
+            }
+            let id = edge.source.node as usize;
+            if matches!(
+                self.nodes[edge.target.node as usize].model,
+                Model::PlatformDevice {
+                    device: crate::devices::Kind::Plic
+                }
+            ) {
+                let port = u32::try_from(edge.target.port).map_err(|_| "invalid PLIC source")?;
+                if edge.source.port != 0
+                    || !matches!(self.nodes[id].model, Model::MemoryMover { .. })
+                    || interrupts.plic.values().any(|&v| v == port)
+                    || interrupts.plic.insert(id, port).is_some()
+                {
+                    return Err("invalid or duplicate PLIC connection".into());
+                }
+                continue;
             }
             if edge.source.port != 0
                 || !matches!(
@@ -1087,11 +1114,10 @@ impl Graph {
                     "interrupt connection requires a device output and a machine-mode core".into(),
                 );
             }
-            let id = edge.source.node as usize;
             match (&self.nodes[id].model, edge.target.port) {
                 (Model::MachineTimer { .. }, 0) if !timer_connected => timer_connected = true,
-                (Model::MemoryMover { .. }, 1) if machine_external.is_none() => {
-                    machine_external = Some(id)
+                (Model::MemoryMover { .. }, 1) if interrupts.machine_external.is_none() => {
+                    interrupts.machine_external = Some(id)
                 }
                 _ => {
                     return Err(
@@ -1104,7 +1130,7 @@ impl Graph {
         if timers != usize::from(timer_connected) {
             return Err("each machine timer needs exactly one interrupt connection".into());
         }
-        Ok(machine_external)
+        Ok(interrupts)
     }
 
     fn label(&self, (id, index): Port, side: Side) -> String {

@@ -23,8 +23,10 @@ impl Graph {
                 sv39: Some(sv39),
             },
         }];
+        let dma = boot.platform.dma.as_ref();
         let ranges: Vec<_> = std::iter::once(&boot.platform.ram)
             .chain(boot.platform.devices.iter().map(|(_, span)| span))
+            .chain(dma.map(|d| &d.registers))
             .map(|span| Window {
                 start: span.start,
                 size_bytes: span.end - span.start,
@@ -66,7 +68,11 @@ impl Graph {
                 },
             },
         });
+        let mut plic = None;
         for (device, _) in &boot.platform.devices {
+            if *device == crate::devices::Kind::Plic {
+                plic = Some(nodes.len() as u64);
+            }
             nodes.push(Node {
                 name: format!("{device:?}").to_ascii_lowercase(),
                 model: Model::PlatformDevice { device: *device },
@@ -79,23 +85,24 @@ impl Graph {
             ("l2", memory.l2.clone(), false),
         ] {
             config.start = boot.platform.ram.start;
-            config.size_bytes = boot.platform.ram.end - boot.platform.ram.start;
+            config.size_bytes = boot.platform.cached_end() - config.start;
             config.read_only = read_only;
             nodes.push(Node {
                 name: name.into(),
                 model: Model::Cache { config },
             });
         }
+        let inputs = 1 + u64::from(dma.is_some());
         nodes.push(Node {
             name: "memory_bus".into(),
             model: Model::Interconnect {
                 bandwidth: Some(memory.memory_bus_bandwidth),
-                inputs: 1,
+                inputs,
                 ranges: vec![Window {
                     start: boot.platform.ram.start,
                     size_bytes,
                 }],
-                priority: vec![0],
+                priority: (0..inputs).collect(),
                 response_latency: 0,
                 capacity: Some(memory.interconnect_capacity),
                 forward_latency: 0,
@@ -127,11 +134,34 @@ impl Graph {
             edge(memory_bus, 0, 2, 0),
         ];
         connections.extend((3..device_end).map(|id| edge(1, id - 2, id, 0)));
+        let mut interrupt_connections = Vec::new();
+        if let Some(dma) = dma {
+            let id = nodes.len() as u64;
+            nodes.push(Node {
+                name: "dma".into(),
+                model: Model::MemoryMover {
+                    addr: dma.registers.start,
+                    latency: boot.pio_latency,
+                    shared: Window {
+                        start: dma.shared.start,
+                        size_bytes: dma.shared.end - dma.shared.start,
+                    },
+                    window: std::num::NonZeroUsize::new(4).unwrap(),
+                },
+            });
+            connections.extend([edge(1, device_end - 2, id, 0), edge(id, 0, memory_bus, 1)]);
+            interrupt_connections.push(edge(
+                id,
+                0,
+                plic.expect("P6 requires PLIC"),
+                dma.interrupt.into(),
+            ));
+        }
         Self {
             graph_id: 1,
             nodes,
             connections,
-            interrupt_connections: Vec::new(),
+            interrupt_connections,
         }
     }
 }

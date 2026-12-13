@@ -2,6 +2,10 @@ use super::{Kind, Platform};
 use device_tree::{DeviceTree, Node};
 use std::{collections::BTreeSet, num::NonZeroU64, ops::Range};
 
+fn available(node: &Node) -> bool {
+    !node.has_prop("status") || matches!(node.prop_str("status"), Ok("ok" | "okay"))
+}
+
 fn word(node: &Node, name: &str) -> Result<u32, String> {
     node.prop_raw(name)
         .and_then(|p| p.as_slice().try_into().ok())
@@ -51,18 +55,20 @@ impl Platform {
         {
             return Err("P6 requires a 64-bit identity-mapped soc bus".into());
         }
-        let device = |compat: &str| {
+        let optional_device = |compat: &str| {
             let mut matches = soc.children.iter().filter(|n| {
-                n.prop_str("compatible")
-                    .is_ok_and(|v| v.split('\0').any(|v| v == compat))
+                available(n)
+                    && n.prop_str("compatible")
+                        .is_ok_and(|v| v.split('\0').any(|v| v == compat))
             });
-            let device = matches
-                .next()
-                .ok_or_else(|| format!("DTB missing device {compat}"))?;
+            let device = matches.next();
             if matches.next().is_some() {
                 return Err(format!("duplicate DT device {compat}"));
             }
             Ok(device)
+        };
+        let device = |compat: &str| {
+            optional_device(compat)?.ok_or_else(|| format!("DTB missing device {compat}"))
         };
         let cpus = node("/cpus")?;
         let mut harts = cpus
@@ -136,11 +142,14 @@ impl Platform {
         if memories.next().is_some() {
             return Err("P6 supports one RAM region".into());
         }
+        let uart_source = word(uart, "interrupts")?;
+        let plic_sources = word(plic, "riscv,ndev")?;
         let mut reserved = Vec::new();
         for (address, size) in tree.reserved.iter().copied().filter(|(_, size)| *size != 0) {
             reserved.push(address..address.checked_add(size).ok_or("DT reservation overflow")?);
         }
-        if let Some(node) = tree.find("/reserved-memory") {
+        let reservations = tree.find("/reserved-memory").filter(|node| available(node));
+        if let Some(node) = reservations {
             if node
                 .prop_raw("ranges")
                 .is_none_or(|ranges| !ranges.is_empty())
@@ -150,11 +159,55 @@ impl Platform {
                 return Err("P6 requires identity-mapped static DT reservations".into());
             }
             for child in &node.children {
-                if child.prop_str("status").ok() != Some("disabled") {
+                if available(child) {
                     reserved.push(span(child)?);
                 }
             }
         }
+        let dma = if let Some(mover) = optional_device("gem5rs,memory-mover")? {
+            let interrupt = word(mover, "interrupts")?;
+            if word(mover, "interrupt-parent")? != word(plic, "phandle")?
+                || !(1..=plic_sources).contains(&interrupt)
+                || interrupt == uart_source
+            {
+                return Err("DMA requires a dedicated PLIC source".into());
+            }
+            let handle = word(mover, "memory-region")?;
+            let mut pools = reservations
+                .into_iter()
+                .flat_map(|parent| &parent.children)
+                .filter(|pool| word(pool, "phandle") == Ok(handle) && available(pool));
+            let pool = pools
+                .next()
+                .ok_or("DMA requires a reserved memory-region")?;
+            let shared = span(pool)?;
+            if pools.next().is_some()
+                || matches!(handle, 0 | u32::MAX)
+                || pool
+                    .prop_raw("no-map")
+                    .is_none_or(|value| !value.is_empty())
+                || pool.has_prop("reusable")
+                || shared.start <= ram.start
+                || shared.end != ram.end
+                || !shared.start.is_multiple_of(4096)
+                || reserved
+                    .iter()
+                    .filter(|r| r.start < shared.end && shared.start < r.end)
+                    .count()
+                    != 1
+            {
+                return Err(
+                    "DMA requires an exclusive no-map reservation at the end of RAM".into(),
+                );
+            }
+            Some(super::Dma {
+                registers: span(mover)?,
+                shared,
+                interrupt,
+            })
+        } else {
+            None
+        };
         let timebase = NonZeroU64::new(u64::from(word(cpus, "timebase-frequency")?))
             .ok_or("timebase-frequency must be positive")?;
         let ticks = super::super::performance::MEMORY.ticks_per_second.get();
@@ -164,12 +217,13 @@ impl Platform {
         Ok(Self {
             ram,
             reserved,
+            dma,
             hart: u64::from(hart),
             timer_period,
             uart_hz: NonZeroU64::new(u64::from(word(uart, "clock-frequency")?))
                 .ok_or("UART clock must be positive")?,
-            uart_source: word(uart, "interrupts")?,
-            plic_sources: word(plic, "riscv,ndev")?,
+            uart_source,
+            plic_sources,
             devices: [
                 (Kind::Uart, span(uart)?),
                 (Kind::Plic, span(plic)?),

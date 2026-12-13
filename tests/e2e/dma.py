@@ -15,6 +15,7 @@ from gem5rs import (
     AddressRange,
     BlockingCore,
     Board,
+    Cache,
     ConfigurationError,
     Exit,
     FiveStageCore,
@@ -71,6 +72,7 @@ def assemble(
     *,
     pipeline: bool,
     shared: AddressRange = SHARED,
+    shared_cache: bool = False,
     window: int = 4,
     mode: Mode | None = None,
 ) -> Machine:
@@ -110,7 +112,12 @@ def assemble(
             Traffic([Write(Tick(0), MODE_ADDRESS, mode.to_bytes(8, "little"))])
         )
         board.connect(config.requests, router.inputs[3])
-    board.connect(router.outputs[0], memory.input)
+    if shared_cache:
+        cache = board.add(Cache(shared, sets=4, ways=2), name="shared")
+        board.connect(router.outputs[0], cache.input)
+        board.connect(cache.requests, memory.input)
+    else:
+        board.connect(router.outputs[0], memory.input)
     board.connect(router.outputs[1], mover.input)
     board.connect(router.outputs[2], exit_port.input)
     board.connect_interrupt(mover.interrupt, core.machine_external_interrupt)
@@ -309,7 +316,7 @@ def main(output: Path) -> None:
     except ConfigurationError as exc:
         assert "overlaps cache coverage" in str(exc)
     else:
-        raise AssertionError("DMA accepted a cacheable shared region")
+        raise AssertionError("DMA bypassed a private data cache")
 
     revision = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=root, text=True
@@ -340,6 +347,11 @@ def main(output: Path) -> None:
         for backend, ram in backends.items():
             for pipeline in (False, True):
                 label = f"{backend}-{'five-stage' if pipeline else 'blocking'}"
+                cached = assemble(image, ram, pipeline=pipeline, shared_cache=True)
+                cached_run = cached.run(limit)
+                require_shutdown(cached_run)
+                assert cached_run.caches["shared"].writebacks > 0
+                assert cached_run.caches["shared"].hits > 0
                 machine = assemble(image, ram, pipeline=pipeline)
                 start = perf_counter()
                 result = machine.run(limit)

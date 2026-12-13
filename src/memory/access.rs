@@ -65,10 +65,16 @@ impl MemoryKind {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RamPath {
+    Direct,
+    Cached { first: SourceId, line_bytes: usize },
+}
+
 struct Region {
     range: Range<u64>,
     policy: AccessPolicy,
-    line_bytes: Option<usize>,
+    path: RamPath,
 }
 
 #[derive(Default)]
@@ -87,14 +93,14 @@ impl PortAccess {
             return Self::default();
         };
         let mut regions = Vec::new();
-        let mut pending = vec![(entry, 0..u64::MAX, false, None)];
-        while let Some((receiver, range, read_only, line_bytes)) = pending.pop() {
+        let mut pending = vec![(entry, 0..u64::MAX, false, RamPath::Direct)];
+        while let Some((receiver, range, read_only, path)) = pending.pop() {
             match receiver {
                 Receiver::Router(input) => {
                     for link in &network.hops[input.hop].links {
                         let part = range.start.max(link.range.start)..range.end.min(link.range.end);
                         if !part.is_empty() {
-                            pending.push((link.receiver, part, read_only, line_bytes));
+                            pending.push((link.receiver, part, read_only, path));
                         }
                     }
                 }
@@ -110,15 +116,19 @@ impl PortAccess {
                     cuts.sort_unstable();
                     for ends in cuts.windows(2) {
                         let cached = (cfg.start..cfg.start + cfg.size_bytes).contains(&ends[0]);
-                        let line =
-                            if cached {
-                                Some(line_bytes.map_or(cfg.line_bytes, |bytes: usize| {
-                                    bytes.min(cfg.line_bytes)
-                                }))
-                            } else {
-                                line_bytes
-                            };
-                        pending.push((next, ends[0]..ends[1], read_only || cfg.read_only, line));
+                        let next_path = match (cached, path) {
+                            (true, RamPath::Direct) => RamPath::Cached {
+                                first: id,
+                                line_bytes: cfg.line_bytes,
+                            },
+                            _ => path,
+                        };
+                        pending.push((
+                            next,
+                            ends[0]..ends[1],
+                            read_only || cfg.read_only,
+                            next_path,
+                        ));
                     }
                 }
                 Receiver::Target(_) | Receiver::DirectRouter => {
@@ -140,7 +150,7 @@ impl PortAccess {
                             regions.push(Region {
                                 range: part,
                                 policy,
-                                line_bytes,
+                                path,
                             });
                         }
                     }
@@ -150,12 +160,20 @@ impl PortAccess {
         Self { regions }
     }
 
-    pub(crate) fn uncached_ram_covers(&self, range: &Range<u64>) -> bool {
+    pub(crate) fn ram_path(&self, range: &Range<u64>) -> Option<RamPath> {
+        self.regions
+            .iter()
+            .find(|region| {
+                region.policy.write == WritePolicy::Buffered
+                    && region.range.start <= range.start
+                    && range.end <= region.range.end
+            })
+            .map(|region| region.path)
+    }
+
+    pub(crate) fn conflicts_with(&self, range: &Range<u64>, path: RamPath) -> bool {
         self.regions.iter().any(|region| {
-            region.line_bytes.is_none()
-                && region.policy.write == WritePolicy::Buffered
-                && region.range.start <= range.start
-                && range.end <= region.range.end
+            region.range.start < range.end && range.start < region.range.end && region.path != path
         })
     }
 
@@ -167,9 +185,12 @@ impl PortAccess {
             .iter()
             .find(|region| {
                 span.within(&region.range).is_ok()
-                    && region.line_bytes.is_none_or(|bytes| {
-                        span.start.0 / bytes as u64 == span.last.0 / bytes as u64
-                    })
+                    && match region.path {
+                        RamPath::Direct => true,
+                        RamPath::Cached { line_bytes, .. } => {
+                            span.start.0 / line_bytes as u64 == span.last.0 / line_bytes as u64
+                        }
+                    }
             })
             .map_or_else(AccessPolicy::default, |region| region.policy)
     }

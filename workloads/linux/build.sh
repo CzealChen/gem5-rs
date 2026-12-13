@@ -8,6 +8,12 @@ mkdir -p "$cache/downloads" "$out"
 exec 9>"$cache/build.lock"
 flock 9
 
+case ${2:-} in
+    "") variant= ;;
+    --dma) variant=-dma ;;
+    *) echo "usage: $0 output [--dma]" >&2; exit 2 ;;
+esac
+
 packages=()
 while read -r component digest url; do
     archive="$cache/downloads/$digest"
@@ -21,13 +27,17 @@ while read -r component digest url; do
     case "$component" in
         linux|opensbi|zig)
             source="$cache/$digest"
-            if [[ $component == opensbi ]]; then
+            if [[ $component == linux ]]; then
+                source+="$variant"
+            elif [[ $component == opensbi ]]; then
                 source+="-$(sha256sum "$here/opensbi-carray.patch" | cut -c1-64)"
             fi
             if [[ ! -d $source ]]; then
                 staging=$(mktemp -d "$cache/.source.XXXXXXXX")
                 tar -xf "$archive" --strip-components=1 -C "$staging"
-                if [[ $component == opensbi ]]; then
+                if [[ $component == linux && $variant == -dma ]]; then
+                    printf '\nobj-y += gem5rs_dma.o\n' >> "$staging/drivers/misc/Makefile"
+                elif [[ $component == opensbi ]]; then
                     patch -d "$staging" -p1 < "$here/opensbi-carray.patch"
                 fi
                 mv "$staging" "$source"
@@ -57,7 +67,7 @@ export CROSS_COMPILE=riscv64-linux-gnu-
 export SOURCE_DATE_EPOCH=0 KBUILD_BUILD_TIMESTAMP='1970-01-01 00:00:00 +0000'
 export KBUILD_BUILD_USER=gem5rs KBUILD_BUILD_HOST=p6 KBUILD_BUILD_VERSION=1
 jobs=${JOBS:-$(nproc)}
-build="$cache/build"
+build="$cache/build$variant"
 mkdir -p "$build/linux"
 isa=$(<"$here/isa")
 IFS=_ read -r -a parts <<< "$isa"
@@ -82,10 +92,6 @@ export LINUX_USER="$build/user" LINUX_USER_BUILD="${LINUX_USER_BUILD:-$cache/use
 bash "$here/user/build.sh" "$LINUX_USER" "$zig_cpu"
 cc -O2 "$linux/usr/gen_init_cpio.c" -o "$build/gen_init_cpio"
 "$build/gen_init_cpio" -t "$SOURCE_DATE_EPOCH" "$here/initramfs.list" > "$build/linux/initramfs.cpio"
-kernel=(make -sC "$linux" ARCH=riscv "O=$build/linux")
-KCONFIG_ALLCONFIG="$here/linux.config" "${kernel[@]}" allnoconfig
-"${kernel[@]}" -j"$jobs" Image
-
 {
     printf 'riscv,isa-base = "rv64i";\n'
     printf 'riscv,isa-extensions = '
@@ -93,6 +99,14 @@ KCONFIG_ALLCONFIG="$here/linux.config" "${kernel[@]}" allnoconfig
     printf '"svadu";\n'
 } > "$build/isa.dtsi"
 dtc -i "$build" -I dts -O dtb -o "$out/platform.dtb" "$here/platform.dts"
+if [[ $variant == -dma ]]; then
+    cp "$here/gem5rs_dma.c" "$linux/drivers/misc/"
+    python "$here/../../tools/dma_tree.py" "$out/platform.dtb" "$linux/drivers/misc/gem5rs_dma_abi.h"
+fi
+kernel=(make -sC "$linux" ARCH=riscv "O=$build/linux")
+KCONFIG_ALLCONFIG="$here/linux.config" "${kernel[@]}" allnoconfig
+"${kernel[@]}" -j"$jobs" Image
+
 read -r _ firmware _ _ < <(fdtget -tx "$out/platform.dtb" ram reg)
 image="$build/linux/arch/riscv/boot/Image"
 offset=$(od -An -j8 -N8 -tu8 --endian=little "$image" | tr -d ' ')

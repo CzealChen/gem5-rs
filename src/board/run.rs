@@ -273,13 +273,21 @@ pub(super) fn execute(
             _ => None,
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
+    for (&id, &source) in &plan.interrupts.plic {
+        let platform = platform
+            .as_ref()
+            .expect("PLIC connection requires a platform");
+        dmas[&id].connect_plic(platform.plic_input(source));
+    }
     let mut cpu = plan.sources.iter().find_map(|request| {
         instantiate_core(
             &request.source,
             &request.access,
             trace,
             timer.as_ref(),
-            plan.machine_external.map(|id| dmas[&id].interrupt()),
+            plan.interrupts
+                .machine_external
+                .map(|id| dmas[&id].interrupt()),
             driver.as_ref(),
             boot.zip(boot_stats.as_ref()),
         )

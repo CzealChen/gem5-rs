@@ -23,3 +23,11 @@ Sv39 查询与 store buffer 前递组合的回归入口见[流水线翻译测试
 [均衡默认值验收](observations/balanced_defaults_2026-12-05.json.gz)保存 Linux 自检、关机和配置一致性报告。TLB 默认值以 [Sv39Config](../src/machine/sv39.rs)为准。AM MicroBench 使用裸机物理地址，其选型不覆盖 TLB。
 
 原生后端的验收范围和冷启动证据见[原生 DRAM 计划](native_dram_plan.md)。
+
+## P6 非一致性 DMA
+
+[设备树约束](../src/board/p6/tree.rs)和[设备树生成器](../tools/dma_tree.py)定义可选的 `gem5rs,memory-mover`。共享缓冲区占用 RAM 尾部独立的 `no-map` 预留区。CPU 与设备按所有权交接访问，交接时使用屏障。普通缓存页不支持直接 DMA。
+
+[终端验收](../tools/check-linux-terminal.sh)在临时设备树上运行 [S 态搬运与中断应答](../workloads/linux/dma.S)，并用相同布局检查 Linux 启动、自检和关机。该项仅验证预留区与设备共存。
+
+在[参考构建环境](p6_reference.md)运行 `devenv --profile linux shell -- just linux-dma`。该入口使用独立镜像目录 `target/linux/dma`，由[内核测试驱动](../workloads/linux/gem5rs_dma.c)在设备探测时发起搬运。[验收](../tests/e2e/p6_dma.py)要求用户态启动前出现一次驱动成功标记，并完成 Linux 自检与关机。该驱动仅用于平台验收，未注册 Linux DMAengine 服务。

@@ -4,6 +4,8 @@ use crate::{
 };
 use std::{collections::BTreeMap, num::NonZeroUsize, ops::Range};
 
+pub(crate) const MAX_TRANSFER_BYTES: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum Status {
@@ -282,7 +284,7 @@ impl Engine {
             let from = self.source + offset;
             let to = self.destination + offset;
             let remaining = self.length - offset;
-            let size = [8, 4, 2, 1]
+            let size = [MAX_TRANSFER_BYTES as u64, 4, 2, 1]
                 .into_iter()
                 .find(|&size| {
                     size <= remaining && from.is_multiple_of(size) && to.is_multiple_of(size)

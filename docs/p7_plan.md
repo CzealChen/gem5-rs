@@ -24,7 +24,7 @@ P7 通过固定版本的 Ramulator 模拟详细内存时序，CPU 与可编程 D
 - 明确的非一致性 DMA 共享区、所有权交接和可见性契约；CPU 与 DMA 共用下层互连和内存控制器，实际产生竞争。
 - 分层 CI、真实 DMA 客户程序及 Linux 冷启动报告。
 
-FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的全部策略，不实现 IOMMU、PCIe、缓存一致性协议或任意在途 checkpoint；virtio 块设备和网络设备不属于本阶段验收。Linux 冷启动验证详细内存平台，DMA 功能由真实裸机客户程序验证，不宣称已有 Linux DMA 驱动支持。
+FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的全部策略，不实现 IOMMU、PCIe、缓存一致性协议或任意在途 checkpoint；virtio 块设备和网络设备不属于本阶段验收。Linux 冷启动验证详细内存平台，DMA 功能由真实裸机客户程序验证。[Linux 专用驱动自检](linux-memory.md#p6-非一致性-dma)单独验收。
 
 ## 架构与语义判据
 
@@ -133,3 +133,7 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 工程检查与提交要求见[开发规范](../AGENTS.md)。
 
 P7 完成必须同时满足 A–C、必需 CI 门禁和架构审查。交付记录链接到代码、可执行用例及归档报告；无法通过的必需项明确标为未完成，不降低验收范围或用模拟结果替代真实后端运行。
+
+## 共享缓存与 DMA
+
+[装配示例](../tests/typing/valid.py)和[真实客户程序](../tests/e2e/dma.py)覆盖 CPU 与设备经同一可写缓存访问共享区。交接仍需屏障。[板级测试](../src/board/tests/access.rs)验证脏行读取、部分写、CPU 重读、逐出与回填，并拒绝取指、数据或其他请求端口绕过共享缓存的接线。该拓扑没有私有缓存嗅探，不能据此推断 gem5 [CoherentXBar](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/coherent_xbar.cc#L215-L250) 的时序。[P6 默认接线](linux-memory.md#p6-非一致性-dma)仍使用专用预留区。

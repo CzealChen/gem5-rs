@@ -117,13 +117,21 @@ struct Registers {
     range_index: usize,
     engine: Engine,
     irq: Rc<Cell<bool>>,
+    plic: Option<super::PlicInput>,
 }
 
 impl Registers {
+    fn set_irq(&self, high: bool) {
+        self.irq.set(high);
+        if let Some(input) = &self.plic {
+            input.set(high);
+        }
+    }
+
     fn publish(&self, before: Status) {
         let after = self.engine.status();
         if before != after && matches!(after, Status::Done | Status::Error | Status::Reset) {
-            self.irq.set(true);
+            self.set_irq(true);
         }
     }
 }
@@ -143,6 +151,7 @@ impl MemoryMover {
                 range_index: 0,
                 engine: Engine::new(config.shared()?, config.window),
                 irq: Rc::new(Cell::new(false)),
+                plic: None,
             })),
         })
     }
@@ -160,6 +169,10 @@ impl MemoryMover {
         Requestor {
             device: self.clone(),
         }
+    }
+
+    pub(crate) fn connect_plic(&self, input: super::PlicInput) {
+        self.state.borrow_mut().plic = Some(input);
     }
 
     pub(crate) fn interrupt(&self) -> Rc<Cell<bool>> {
@@ -272,7 +285,7 @@ impl FixedDevice for Mmio {
         state.destination = saved.destination;
         state.length = saved.length;
         state.range_index = saved.range_index;
-        state.irq.set(saved.irq);
+        state.set_irq(saved.irq);
         Ok(())
     }
 
@@ -318,19 +331,19 @@ impl FixedDevice for Mmio {
                     }
                     Register::Command => match value {
                         START if before != Status::Busy => {
-                            state.irq.set(false);
+                            state.set_irq(false);
                             state.range_index = 0;
                             let (source, destination, length) =
                                 (state.source, state.destination, state.length);
                             state.engine.start(source, destination, length);
                             if state.engine.status() == Status::Error {
-                                state.irq.set(true);
+                                state.set_irq(true);
                             }
                             self.wake = state.engine.status() == Status::Busy;
                         }
-                        ACKNOWLEDGE => state.irq.set(false),
+                        ACKNOWLEDGE => state.set_irq(false),
                         RESET => {
-                            state.irq.set(false);
+                            state.set_irq(false);
                             state.source = 0;
                             state.destination = 0;
                             state.length = 0;

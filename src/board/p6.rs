@@ -91,7 +91,14 @@ enum Payload {
     SupervisorElf(PathBuf),
 }
 
+pub(super) struct Dma {
+    pub registers: Range<u64>,
+    pub shared: Range<u64>,
+    pub interrupt: u32,
+}
+
 pub(super) struct Platform {
+    pub dma: Option<Dma>,
     pub ram: Range<u64>,
     pub reserved: Vec<Range<u64>>,
     pub devices: [(Kind, Range<u64>); 4],
@@ -173,14 +180,22 @@ fn check_ranges(
     Ok(())
 }
 
+impl Platform {
+    pub(super) fn cached_end(&self) -> u64 {
+        self.dma
+            .as_ref()
+            .map_or(self.ram.end, |dma| dma.shared.start)
+    }
+}
+
 impl Config {
     fn load(self) -> Result<(Boot, elf::Image), String> {
         let read = |path: &PathBuf| fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
         let dtb = read(&self.dtb)?;
         let platform = Platform::parse(&dtb)?;
         let ram = &platform.ram;
-        let dtb_addr = ram
-            .end
+        let dtb_addr = platform
+            .cached_end()
             .checked_sub(dtb.len() as u64)
             .ok_or("DTB exceeds RAM")?
             & !(SUPERPAGE - 1);
@@ -211,7 +226,7 @@ impl Config {
                 (image.segments, None)
             }
         };
-        let mut ranges = vec![ram.start..payload_entry, dtb_addr..ram.end];
+        let mut ranges = vec![ram.start..payload_entry, dtb_addr..platform.cached_end()];
         for segment in &segments {
             let end = segment
                 .address
