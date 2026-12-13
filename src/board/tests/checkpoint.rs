@@ -326,3 +326,43 @@ fn resumes_timer_wait_across_refresh_without_repeating_uart_output() {
         }
     }
 }
+
+#[test]
+fn drain_continues_terminal_native_writes_with_the_remaining_event_budget() {
+    let mut board = cpu_board(&[0x0021_3023]);
+    board["nodes"][0]["stack_pointer"] = json!(0x130);
+    board["nodes"][0]["cycle"] = json!(1000);
+    board["nodes"][0]["experiment"] = json!({"tick_femtoseconds":1000,"instruction_budget":1});
+    board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":64,"ticks_per_second":1_000_000_000_000u64});
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run(1000).unwrap();
+    let result: Value = serde_json::from_str(&expected).unwrap();
+    assert_eq!(result["stop_reason"], "instruction_limit");
+    let end = Tick(result["measurement_end"].as_u64().unwrap());
+    assert!(result["final_tick"].as_u64().unwrap() > end.0);
+    let mut session = config.start(true, 1000).unwrap();
+    let Outcome::Paused { events, tick } = session.advance(1000, end).unwrap() else {
+        panic!("expected pending native write")
+    };
+    assert_eq!(tick, end);
+    assert!(session.checkpoint().is_err());
+    assert!(
+        matches!(session.drain(0).unwrap(), Outcome::Paused {events:n,tick:t} if n==events && t==end)
+    );
+    assert!(matches!(session.drain(1).unwrap(), Outcome::Paused {events:n,..} if n==events+1));
+    assert!(session.checkpoint().is_err());
+    assert!(matches!(session.drain(1000).unwrap(), Outcome::Finished(report) if report==expected));
+
+    let limited = config
+        .run_with_drain_budget(1000, u64::MAX, true, 1)
+        .unwrap();
+    let result: Value = serde_json::from_str(&limited).unwrap();
+    assert_eq!(result["drain_complete"], false);
+    assert_eq!(result["stats"]["events"], events + 1);
+    let mut session = config.start(true, 1).unwrap();
+    assert!(matches!(
+        session.advance(1000, end).unwrap(),
+        Outcome::Paused { .. }
+    ));
+    assert!(matches!(session.drain(1000).unwrap(), Outcome::Finished(report) if report==limited));
+}

@@ -74,11 +74,12 @@ impl System<'_> {
             .ok_or_else(|| "checkpoint requires a CPU".into())
     }
 
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping.is_some()
+    }
+
     pub(crate) fn begin_checkpoint_drain(&mut self, tick: Tick) -> Result<(), String> {
         let id = self.checkpoint_source()?;
-        if self.stopping.is_some() {
-            return Err("simulation already stopping".into());
-        }
         let at = tick
             .0
             .checked_add(1)

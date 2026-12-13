@@ -111,6 +111,7 @@ pub struct BlockingCore {
     timing: Timing,
     last_event: u64,
     phase: Phase,
+    mmio_exit: Option<u64>,
 }
 
 /// Architectural observations collected after component execution.
@@ -150,6 +151,7 @@ impl BlockingCore {
             timing: Timing::default(),
             last_event: 0,
             phase: Phase::Start,
+            mmio_exit: None,
         }
     }
 
@@ -293,10 +295,6 @@ impl BlockingCore {
     }
 
     fn execute(&mut self, at: u64, instruction: Result<u32, Fault>) -> Result<SourceAction, Fault> {
-        if self.arch.budget_reached(0) {
-            self.arch.instruction_limit = true;
-            return Ok(SourceAction::Stop("instruction budget exhausted".into()));
-        }
         let level = self.arch.interrupt_lines(at);
         if self.arch.needs_interrupt_boundary(level) && self.arch.sample_interrupt(level)? {
             return Ok(self.fetch(at));
@@ -306,14 +304,7 @@ impl BlockingCore {
             && let Some(op) = crate::m5::Operation::decode(instruction)
         {
             let commit = self.arch.service(at, self.arch.pc, op)?;
-            self.arch
-                .retire(at, commit, None, &self.timing, Some(op), None)?;
-            let exit = self.arch.experiment.as_ref().and_then(|e| e.exit());
-            if let Some(exit) = exit {
-                self.phase = Phase::Stopped;
-                return Ok(SourceAction::Exit(exit.code));
-            }
-            return Ok(self.fetch(at));
+            return self.commit(at, commit, None, None, Some(op));
         }
         let counters = self.arch.counters(at, self.cycle);
         if let Some(machine) = &mut self.arch.machine
@@ -322,7 +313,7 @@ impl BlockingCore {
         {
             let prepared = result.map_err(|fault| isa_fault(fault, None))?;
             let (commit, clock) = prepared.commit(machine, counters);
-            return self.commit(at, commit, None, clock);
+            return self.commit(at, commit, None, clock, None);
         }
         let decoded = riscv::Decoded::new(instruction);
         match decoded
@@ -340,7 +331,7 @@ impl BlockingCore {
                     self.timing.redirects +=
                         u64::from(commit.next_pc != self.arch.pc.wrapping_add(4));
                 }
-                self.commit(at, commit, None, None)
+                self.commit(at, commit, None, None, None)
             }
             Step::Memory(pending) => {
                 let Some(ready) = self.arch.lookup_tick(at, self.cycle, pending.location().2)
@@ -363,9 +354,13 @@ impl BlockingCore {
         commit: riscv::Commit,
         memory: Option<crate::observation::MemoryEffect>,
         clock: Option<crate::machine::ClockSample>,
+        service: Option<crate::m5::Operation>,
     ) -> Result<SourceAction, Fault> {
         self.arch
-            .retire(at, commit, memory, &self.timing, None, clock)?;
+            .retire(at, commit, memory, &self.timing, service, clock)?;
+        if let Some(stop) = self.arch.retirement_stop(self.mmio_exit.take()) {
+            return Ok(stop);
+        }
         if self.arch.waiting_since.is_some() {
             self.phase = Phase::WaitingForInterrupt;
             return Ok(SourceAction::WaitForInterrupt);
@@ -400,6 +395,11 @@ struct BlockingState<A> {
 }
 
 impl CpuSource for BlockingCore {
+    fn defer_exit(&mut self, code: u64) -> bool {
+        self.mmio_exit = Some(code);
+        true
+    }
+
     fn checkpoint_ready(&self) -> bool {
         self.phase.resume_phase().is_some()
     }
@@ -468,6 +468,10 @@ impl CpuSource for BlockingCore {
 }
 
 impl Source for BlockingCore {
+    fn on_stop(&mut self) {
+        self.phase = Phase::Stopped;
+    }
+
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         let elapsed = at - self.last_event;
         self.last_event = at;
@@ -535,14 +539,14 @@ impl Source for BlockingCore {
                 pending
                     .complete(response)
                     .map_err(|fault| isa_fault(fault, target_fault))
-                    .and_then(|commit| self.commit(at, commit, memory, None))
+                    .and_then(|commit| self.commit(at, commit, memory, None, None))
             }
             (Phase::Synchronizing(id, commit), SourceEvent::Response(response))
                 if id == response.id =>
             {
                 assert_eq!(response.result, ResponseResult::WriteAck);
                 self.timing.instruction_sync_completed += 1;
-                self.commit(at, commit, None, None)
+                self.commit(at, commit, None, None, None)
             }
             (phase, _) => {
                 self.phase = phase;

@@ -108,6 +108,12 @@ impl Configuration {
                                     if budget == 0 || machine.checkpoint_ready() {
                                         next.send(Reply::Paused(events, tick))
                                             .map_err(|_| "simulation cancelled")?;
+                                    } else if machine.is_stopping() {
+                                        reply = next;
+                                        return Ok(Some(RunLimits {
+                                            events: budget,
+                                            ticks: u64::MAX,
+                                        }));
                                     } else if let Err(error) = machine.begin_checkpoint_drain(tick)
                                     {
                                         next.send(Reply::Rejected(error))

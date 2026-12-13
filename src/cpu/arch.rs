@@ -100,6 +100,17 @@ impl ArchState {
             .is_some_and(|budget| self.committed.saturating_add(pending) >= budget)
     }
 
+    pub(super) fn retirement_stop(&mut self, mmio_exit: Option<u64>) -> Option<SourceAction> {
+        if let Some(code) =
+            mmio_exit.or_else(|| self.experiment.as_ref()?.exit().map(|exit| exit.code))
+        {
+            return Some(SourceAction::Exit(code));
+        }
+        self.instruction_limit = self.budget_reached(0);
+        self.instruction_limit
+            .then(|| SourceAction::Stop("instruction budget exhausted".into()))
+    }
+
     pub(crate) fn with_trace(mut self, retain: bool) -> Self {
         self.retain_trace = retain;
         self

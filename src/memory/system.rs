@@ -1708,6 +1708,7 @@ impl<'a> System<'a> {
             self.transactions.remove(&tx);
         }
         if let Some(code) = exit
+            && self.stopping.is_none()
             && !self
                 .sources
                 .get_mut(&owner)

@@ -238,23 +238,53 @@ fn store_buffer_reports_partial_wait_occupancy_and_completion_latency() {
     );
 }
 
+fn add_external_exit(board: &mut Value, at: u64) {
+    board["nodes"][1]["inputs"] = json!(3);
+    board["nodes"][1]["priority"] = json!([0, 1, 2]);
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    let source = nodes.len() as u64;
+    nodes.push(traffic(
+        "stop",
+        vec![json!({"kind":"write","at":at,"addr":0x200,"data":vec![0;8]})],
+    ));
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(source, 0, 1, 2));
+}
+
+#[test]
+fn external_exit_drains_accepted_data_without_retiring_the_instruction() {
+    for (word, kind) in [(0x0001_3183, "read"), (0x0021_3023, "write")] {
+        let mut board = cpu_board(&[word]);
+        board["nodes"][0]["stack_pointer"] = json!(0x130);
+        add_external_exit(&mut board, 16);
+        let result = run_board(&board, 1000);
+        assert_eq!(result["exit_code"], 0);
+        assert_eq!(result["measurement_end"], 17);
+        assert_eq!(result["drain_complete"], true);
+        let data = result["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tx| tx["addr"] == 0x130)
+            .unwrap();
+        assert_eq!(data["kind"], kind, "{result}");
+        assert!(data["accepted_at"].as_u64().unwrap() < 17);
+        assert!(data["delivered_at"].as_u64().unwrap() > 17);
+        assert_eq!(result["stats"]["committed"], 0);
+        assert_eq!(result["commits"], json!([]));
+    }
+}
+
 #[test]
 fn external_exit_drains_dirty_code_through_l2_without_retiring_the_fence() {
     for five in [false, true] {
         let mut board = self_modifying_board(five, five, true);
-        board["nodes"][1]["inputs"] = json!(3);
-        board["nodes"][1]["priority"] = json!([0, 1, 2]);
         board["nodes"][5]["config"]["observe"] = json!([0x142]);
         board["nodes"][6]["config"]["sets"] = json!(512);
         board["nodes"][6]["config"]["tag_ports"] = json!({"ports":1,"issue_interval":2});
-        board["nodes"].as_array_mut().unwrap().push(traffic(
-            "stop",
-            vec![json!({"kind":"write","at":500,"addr":0x200,"data":vec![0;8]})],
-        ));
-        board["connections"]
-            .as_array_mut()
-            .unwrap()
-            .push(edge(7, 0, 1, 2));
+        add_external_exit(&mut board, 500);
         let config = crate::board::Configuration::build(&board.to_string()).unwrap();
         let truncated: Value = serde_json::from_str(
             &config
@@ -690,4 +720,54 @@ fn functional_memory_respects_writable_routes_and_disjoint_read_only_windows() {
         }
         assert_eq!(system.guest_memory().is_ok(), !bypass);
     }
+}
+
+#[test]
+fn blocking_instruction_limit_stops_at_retirement_before_the_next_fetch() {
+    for (word, reason) in [
+        (0x13, "instruction_limit"),
+        (0x0001_3183, "instruction_limit"),
+        (0x100f, "instruction_limit"),
+        (
+            crate::m5::Operation::Rpns.instruction(),
+            "instruction_limit",
+        ),
+        (crate::m5::Operation::Exit.instruction(), "exit"),
+        (0x2030_3023, "exit"),
+    ] {
+        let mut board = cpu_board(&[word, 0x13]);
+        board["nodes"][0]["stack_pointer"] = json!(0x130);
+        board["nodes"][0]["experiment"] = json!({"tick_femtoseconds":1000,"instruction_budget":1});
+        let result = run_board(&board, 1000);
+        assert_eq!(result["stop_reason"], reason, "{word:#x} {result}");
+        assert_eq!(result["stats"]["committed"], 1);
+        assert_eq!(
+            result["measurement_end"], result["commits"][0]["at"],
+            "{word:#x}"
+        );
+        assert_eq!(result["final_tick"], result["measurement_end"]);
+        assert_eq!(
+            result["transactions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|tx| tx["kind"] == "fetch")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn draining_a_late_exit_response_preserves_the_instruction_limit() {
+    let mut board = cpu_board(&[0x13]);
+    board["nodes"][0]["experiment"] = json!({"tick_femtoseconds":1000,"instruction_budget":1});
+    board["nodes"][1]["response_latency"] = json!(4);
+    add_external_exit(&mut board, 14);
+    let result = run_board(&board, 1000);
+    assert_eq!(result["measurement_end"], 16);
+    assert_eq!(result["final_tick"], 19);
+    assert_eq!(result["drain_complete"], true);
+    assert_eq!(result["stop_reason"], "instruction_limit");
+    assert_eq!(result["exit_code"], Value::Null);
 }

@@ -399,15 +399,7 @@ impl FiveStageCore {
             counters.extend(self.metrics.counters());
             self.roi_boundary = Some((begin, counters));
         }
-        Ok(exit
-            .or_else(|| {
-                self.arch
-                    .experiment
-                    .as_ref()
-                    .and_then(|e| e.exit())
-                    .map(|e| e.code)
-            })
-            .map(SourceAction::Exit))
+        Ok(self.arch.retirement_stop(exit))
     }
 
     fn execute_stage(
@@ -715,12 +707,6 @@ impl FiveStageCore {
                 self.reset_fetch(self.arch.pc);
                 self.stall = Stall::None;
                 actions.push(SourceAction::WaitForInterrupt);
-                return Ok(());
-            }
-            if self.arch.budget_reached(0) {
-                self.arch.instruction_limit = true;
-                actions.push(SourceAction::Stop("instruction budget exhausted".into()));
-                self.stopped = true;
                 return Ok(());
             }
         }

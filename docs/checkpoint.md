@@ -10,6 +10,8 @@
 
 暂停后可用 `simulation.drain(events=...)` 推进到可保存边界。排空消耗模拟时间和事件，可能改变后续时序。返回 `RunResult` 表示已结束，返回 `Paused` 也可能是预算耗尽，此时用 `checkpoint()` 确认能否保存。[排空对照](../src/board/tests/checkpoint.rs)从同一排空点分别原地继续和恢复。需要维持原始时序时，只在自然排空点保存。
 
+如果暂停时已经结束计量，`drain(events=...)` 继续完成[在途工作](../src/board/tests/checkpoint.rs)。每次调用只消耗本次事件额度，创建会话时设定的 `drain_events` 仍是整个停止阶段的上限。此阶段不能再保存快照。
+
 [Rust 会话](../src/board/session.rs)通过 `Simulation::checkpoint` 导出已暂停实例，通过 `Configuration::restore` 恢复为暂停实例。使用同一构建、相同节点顺序、有效配置和 ELF。只加载可信来源的存档，[校验和](../src/board/checkpoint.rs)用于检测损坏。
 
 [板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指完成后或 WFI 等待期间保存。定时器与串口对照覆盖刷新前后的等待和输出。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
