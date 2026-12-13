@@ -59,6 +59,13 @@ fn synchronous_traps_execute_guest_handler_and_return_without_retiring_fault() {
         (0x0000_0073, 11, 0), // ecall
         (0x0010_0073, 3, 12), // ebreak
         (0xffff_ffff, 2, 0xffff_ffff),
+        (0x0002_82e7, 0, 98),
+        (0x1002_b2af, 4, 99),
+        (0x1852_b2af, 6, 99),
+        (0x0052_b2af, 6, 99),
+        (0x1052_b2af, 2, 0x1052_b2af),
+        (csr(0xf14, 5, 1, 1), 2, 0xf140_92f3),
+        (csr(0xfff, 5, 0, 2), 2, 0xfff0_22f3),
         (0x0002_b383, 4, 99),   // ld t2,0(t0): misaligned
         (0x0001_3383, 5, 4096), // ld t2,0(sp): outside RAM
         (0x0001_3023, 7, 4096), // sd zero,0(sp): outside RAM

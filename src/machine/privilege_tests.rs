@@ -341,3 +341,21 @@ fn counter_writes_use_commit_boundary_and_inhibit_preserves_values() {
     assert_eq!(m.read(0xc00, again), Some(26));
     assert_eq!(m.read(0xc02, again), Some(103));
 }
+
+#[test]
+fn mip_read_modify_write_never_latches_external_interrupts() {
+    let mut m = Machine::default();
+    let external = 1 << 9;
+    let software = 1 << 1;
+    assert_eq!(m.sample_interrupt(HERE, external), None);
+    for op in [2, 3, 6, 7] {
+        let source = if op < 4 { 1 } else { 2 };
+        let instruction = 0x3440_0173 | (op << 12) | (source << 15);
+        let before = external | if op & 1 == 0 { 0 } else { software };
+        let commit = operation(&mut m, instruction, software).unwrap();
+        assert_eq!(commit.register_write, Some((2, before)));
+        assert_eq!(m.sample_interrupt(HERE, 0), None);
+        assert_eq!(m.snapshot().mip, if op & 1 == 0 { software } else { 0 });
+        assert_eq!(m.sample_interrupt(HERE, external), None);
+    }
+}

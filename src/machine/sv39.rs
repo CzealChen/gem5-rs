@@ -260,12 +260,15 @@ impl Sv39 {
                 &mut self.stats.dtlb_misses,
             )
         };
-        if let Some(entry) = tlb
+        if let Some(index) = tlb
             .iter()
-            .rev()
-            .find(|e| (e.global || e.asid == context.asid) && e.contains(req.virtual_address))
-            .copied()
+            .rposition(|e| (e.global || e.asid == context.asid) && e.contains(req.virtual_address))
         {
+            let entry = tlb[index];
+            if index + 1 != tlb.len() {
+                tlb.remove(index);
+                tlb.push_back(entry);
+            }
             if !entry.allowed(req, context) {
                 *hits += 1;
                 return req.fault(FaultReason::PageFault(req.kind));

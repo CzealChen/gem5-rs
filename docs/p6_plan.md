@@ -50,6 +50,8 @@ P6 的原子访问使用单 hart 的数据端口，按完整访存屏障排序�
 
 CPU 提交虚拟访问，翻译组件产生物理访问或精确故障。I/D TLB 共享翻译语义，容量与查找延迟独立配置；页表遍历有明确的并发上限和请求身份。PTE 读取走已有内存事务与缓存路径，不能用宿主直接读 RAM 绕过缓存中的脏页表、竞争和延迟。
 
+[替换与遍历微基准](../src/machine/sv39_tests.rs)对照 gem5 `fed0e07` 的 `src/arch/riscv/tlb.cc` 中 `lookup` 与 `evictLRU`，核对指令和数据命中后的淘汰顺序。单测按每次 PTE 响应 10 tick 核对累计值，真实访存、预算停止与查找时延见[两种 CPU 的探针](../tests/e2e/privileged_core.py)。指令与 CSR 的精确异常由[陷入处理程序](../tests/machine_mode.rs)核对，参考同版本 `src/arch/riscv/isa/decoder.isa`、`faults.hh` 与 `faults.cc`。
+
 Sv39 覆盖规范地址、三级遍历、4 KiB/2 MiB/1 GiB 页、U/S 权限、SUM/MXR、全局映射及 ASID。明确 `satp` 写和 `SFENCE.VMA` 的不同语义，验证按地址/ASID 失效以及切换期间旧请求返回；不允许旧上下文响应污染新 TLB。
 
 首版实现硬件 A/D 位更新，更新使用可验证的原子 PTE 操作，处理遍历期间 PTE 变化；不宣告尚未实现的 Svade 行为。区分原访问的 page fault、页表访问失败和最终物理访问失败，并正确生成 cause/tval。MMIO 取指和被冲刷访问继续遵守副作用约束。

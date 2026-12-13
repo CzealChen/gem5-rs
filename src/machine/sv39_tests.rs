@@ -308,3 +308,41 @@ fn asid_fence_preserves_other_roots_and_ancestor_global_mappings() {
         Translation::Physical(PhysicalAddress(0))
     ));
 }
+
+#[test]
+fn tlb_hits_refresh_recency_without_an_extra_walk() {
+    for kind in [AccessKind::Fetch, AccessKind::Read] {
+        let mut m = configured();
+        let config = &mut m.mmu.as_mut().unwrap().config;
+        config.data_entries = std::num::NonZeroUsize::new(2).unwrap();
+        config.instruction_entries = config.data_entries;
+        for (page, miss) in [
+            (0, true),
+            (1, true),
+            (0, false),
+            (2, true),
+            (0, false),
+            (1, true),
+        ] {
+            let step = m.translate(request(page << 30, kind), 0);
+            let result = if miss {
+                pte(&mut m, step, 0x1000 + page * 8, 0x4b)
+            } else {
+                step
+            };
+            assert!(
+                matches!(result, Translation::Physical(PhysicalAddress(0))),
+                "{kind:?} page {page}: {result:?}"
+            );
+        }
+        let stats = m.translation_counters();
+        assert_eq!(
+            (
+                stats["ptw_started"],
+                stats["ptw_pte_reads"],
+                stats["ptw_ticks"]
+            ),
+            (4, 4, 40)
+        );
+    }
+}
