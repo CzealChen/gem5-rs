@@ -39,8 +39,8 @@
 
 | 顺序 | 模型与验收 |
 | --- | --- |
-| 1 | [RISC-V](p4_plan.md) 指令、CSR 权限与异常现场 |
-| 2 | [地址翻译](p4_access_plan.md) TLB 命中、失效与页表遍历时序 |
+| 1 | [RISC-V](p6_plan.md#共享架构语义与精确提交) 指令、[CSR 权限与异常现场](../tests/machine_mode.rs) |
+| 2 | [地址翻译](p6_plan.md#翻译原子访问与内存时序) TLB 命中、失效与[页表遍历时序](../tests/e2e/privileged_core.py) |
 | 3 | [Classic Cache](p3_plan.md) MSHR 合并与饱和、替换和预取 |
 | 4 | [互连](p3_gem5_alignment.md) 带宽占用、反压与重试 |
 | 5 | [顺序流水线](pipeline_statistics.md) 预测恢复与数据相关停顿 |

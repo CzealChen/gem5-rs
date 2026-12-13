@@ -92,6 +92,7 @@ flowchart LR
 ## 设备时序、调度与公平
 
 - `DramTiming` 独占 rank/bank 状态与各 `*AllowedAt`，调度器只做非变异的候选查询，提交精确选中的命令序列，单线程下状态不变。控制器不复制一套合法性判断。读写与刷新复用 [Device 命令准备入口](../src/memory/dram/timing.rs)，持有设备独占借用的计划仅在全部时刻运算通过后提交；刷新后继期限也须在设备提交前校验。失败原子性验收见 [控制器测试](../src/memory/dram/controller/tests.rs) 与 [设备测试](../src/memory/dram/timing/tests.rs)。
+- [调度边界探针](../src/memory/dram/scheduler/tests.rs)覆盖首次列访问早于一个 tRCD 的候选查询，以及末尾 tick 可完成的开行读取。参考上表 `DRAMInterface::chooseNextFRFCFS` 和 `minBankPrep`。直接查询调度器时，若首次列窗口早于 tRCD，按实际准备时间判断，不复现参考实现无符号减法的回绕。[控制器初始化](../src/memory/dram/controller.rs)已为首次列访问预留准备时间。
 - FR-FCFS 按固定版本：优先无缝行命中（`col_allowed_at <= min_col_at`，队列内先到先得）；否则 `minBankPrep` 处理可隐藏的 PRE/ACT 与闭合行；否则最早可执行。平局保持先遇到者。bank group、`tXAW`/`tRRD`、读写 turnaround、命令窗口均由设备负责。参考与原生均显式设置 `page_policy=open`、`max_accesses_per_row=0`，关闭自适应和访问次数触发的自动预充电；连续同行请求超过上游默认次数仍保持开行。依据见固定版本 `doBurstAccess` 的 `auto_precharge` 条件。
 - **公平边界（已定的原生资格限定）**：有限工作负载保证排空；任意对抗性无限 FR-FCFS 流**不承诺有界延迟**。这是对 [P7 前进性](p7_plan.md)的显式限定，不是待定 aging；若未来需要更强保证应单独立项，不在本计划暗加。读写 high/low 阈值与 `minReadsPerSwitch`/`minWritesPerSwitch` 只抑制持续读下的写饥饿，并报告每请求方/每 bank 等待、最大等待与占用。
 

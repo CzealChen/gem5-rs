@@ -851,3 +851,20 @@ fn ram_access(range: std::ops::Range<u64>) -> std::sync::Arc<crate::memory::acce
             .collect(),
     ))
 }
+
+#[test]
+fn a_load_to_branch_waits_for_the_newest_writer_and_squashes_the_fallthrough() {
+    let (cpu, _) = drive(
+        &[
+            0x00100193, 0x00013183, 0x00018463, 0x00900213, 0x00300293, 0,
+        ],
+        u64::MAX,
+        ResponseResult::ReadData(0u64.to_le_bytes().into()),
+    );
+    let counters = cpu.cpu_counters(cpu.last_event);
+    assert_eq!(counters["pipeline.bypass.mem_load.branch_rs1"], 1);
+    assert_eq!(counters["pipeline.load_dependency_wait"], 6);
+    assert_eq!(cpu.arch.registers[4], 0);
+    assert_eq!(cpu.arch.registers[5], 3);
+    assert!(!cpu.report().commits.iter().any(|c| c.pc == 12));
+}

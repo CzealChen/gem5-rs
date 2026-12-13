@@ -30,6 +30,16 @@ pub(super) struct Predictor {
     entries: std::collections::BTreeMap<usize, Entry>,
 }
 
+const WEAKLY_NOT_TAKEN: u8 = 1;
+
+fn trained_counter(counter: u8, taken: bool) -> u8 {
+    if taken {
+        (counter + 1).min(3)
+    } else {
+        counter.saturating_sub(1)
+    }
+}
+
 impl Predictor {
     pub fn new(
         entries: usize,
@@ -60,7 +70,7 @@ impl Predictor {
         let taken = entry.filter(|entry| {
             !entry.conditional
                 || direction_index.map_or(entry.counter, |index| {
-                    *self.directions.get(&index).unwrap_or(&1)
+                    *self.directions.get(&index).unwrap_or(&WEAKLY_NOT_TAKEN)
                 }) >= 2
         });
         let returned = taken
@@ -105,46 +115,40 @@ impl Predictor {
         }
         if conditional {
             if let Some(index) = prediction.direction_index {
-                let counter = self.directions.entry(index).or_insert(1);
-                *counter = if taken {
-                    (*counter + 1).min(3)
-                } else {
-                    counter.saturating_sub(1)
-                };
+                let counter = self.directions.entry(index).or_insert(WEAKLY_NOT_TAKEN);
+                *counter = trained_counter(*counter, taken);
             }
             self.history = ((self.history << 1) | u64::from(taken)) & self.history_mask;
         }
         let Some(index) = (pc >> 2).checked_rem(self.capacity as u64) else {
             return;
         };
-        let entry = self.entries.entry(index as usize).or_insert(Entry {
-            pc,
-            target,
-            counter: 1,
-            conditional,
-            returning,
-        });
-        if entry.pc != pc {
-            *entry = Entry {
+        let index = index as usize;
+        let previous = self.entries.get_mut(&index).filter(|entry| entry.pc == pc);
+        if !taken {
+            if let Some(entry) = previous {
+                entry.counter = trained_counter(entry.counter, false);
+            }
+            return;
+        }
+        let counter = if conditional {
+            trained_counter(
+                previous.map_or(WEAKLY_NOT_TAKEN, |entry| entry.counter),
+                true,
+            )
+        } else {
+            3
+        };
+        self.entries.insert(
+            index,
+            Entry {
                 pc,
                 target,
-                counter: 1,
+                counter,
                 conditional,
                 returning,
-            };
-        }
-        entry.conditional = conditional;
-        entry.returning = returning;
-        if taken {
-            entry.target = target;
-        }
-        entry.counter = if !conditional {
-            3
-        } else if taken {
-            (entry.counter + 1).min(3)
-        } else {
-            entry.counter.saturating_sub(1)
-        };
+            },
+        );
     }
 }
 
@@ -213,6 +217,31 @@ mod tests {
             );
         }
         assert_eq!(errors, 0);
+    }
+
+    #[test]
+    fn untaken_alias_does_not_replace_a_trained_target() {
+        for directions in [0, 4] {
+            let mut predictor = Predictor::new(2, directions, 0, 0);
+            predictor.train(
+                0,
+                true,
+                16,
+                false,
+                predictor.lookup(0),
+                ReturnStackAction::None,
+            );
+            predictor.train(
+                8,
+                false,
+                12,
+                true,
+                predictor.lookup(8),
+                ReturnStackAction::None,
+            );
+            assert!(!predictor.lookup(8).hit);
+            assert_eq!(predictor.lookup(0).next, 16);
+        }
     }
 
     #[test]

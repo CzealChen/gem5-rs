@@ -253,9 +253,10 @@ fn refresh_recurrence_overflow_leaves_open_device_unchanged() {
     };
     let before_hit = controller
         .device
-        .candidate(burst, due, due)
+        .row_hit_at(burst)
         .expect("open bank row should be a legal candidate");
-    assert!(before_hit.row_hit);
+    assert!(before_hit.is_some());
+    let before_preparation = controller.device.bank_preparation(burst, due, due).unwrap();
     let before_refresh = controller.device.earliest(Command::Refresh, due);
     assert_eq!(
         before_refresh,
@@ -271,9 +272,13 @@ fn refresh_recurrence_overflow_leaves_open_device_unchanged() {
         .expect("refresh recurrence overflow must fail the advance");
     assert!(error.contains("refresh"), "unexpected error: {error}");
 
+    assert_eq!(
+        controller.device.bank_preparation(burst, due, due).unwrap(),
+        before_preparation
+    );
     let after_hit = controller
         .device
-        .candidate(burst, due, due)
+        .row_hit_at(burst)
         .expect("open bank row should still be a legal candidate");
     assert_eq!(
         after_hit, before_hit,
@@ -1650,7 +1655,7 @@ fn scheduled_read_response_overflow_keeps_request_and_device_legality() {
     };
     let legality = controller
         .device
-        .candidate(burst, now, now)
+        .bank_preparation(burst, now, now)
         .expect("row one should be a legal candidate after precharging");
 
     let error = controller
@@ -1663,7 +1668,7 @@ fn scheduled_read_response_overflow_keeps_request_and_device_legality() {
     assert_eq!(
         controller
             .device
-            .candidate(burst, now, now)
+            .bank_preparation(burst, now, now)
             .expect("failed preparation must not disturb the device"),
         legality
     );

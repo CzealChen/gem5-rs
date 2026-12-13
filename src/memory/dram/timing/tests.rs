@@ -1502,12 +1502,7 @@ fn prepare_refresh_on_open_bank_plans_precharge_all_then_refresh() {
     assert_eq!(plan.completion_at(), Tick(404_160));
     drop(plan);
 
-    assert!(
-        device
-            .candidate(burst, Tick(40_000), Tick(40_000))
-            .unwrap()
-            .row_hit
-    );
+    assert!(device.row_hit_at(burst).unwrap().is_some());
     assert_eq!(
         device.earliest(Command::Refresh, Tick(40_000)),
         Err(TimingError::BankOpen {
@@ -1552,15 +1547,20 @@ fn prepare_refresh_overflow_after_precharge_leaves_device_open() {
         direction: Direction::Read,
     };
     let tick = Tick(u64::MAX - 350_000);
-    let before = device.candidate(burst, tick, tick).unwrap();
-    assert!(before.row_hit);
+    let before = device.row_hit_at(burst).unwrap();
+    assert!(before.is_some());
+    let before_preparation = device.bank_preparation(burst, tick, tick).unwrap();
 
     assert_eq!(
         device.prepare_refresh(tick).err(),
         Some(TimingError::TickOverflow)
     );
 
-    assert_eq!(device.candidate(burst, tick, tick).unwrap(), before);
+    assert_eq!(
+        device.bank_preparation(burst, tick, tick).unwrap(),
+        before_preparation
+    );
+    assert_eq!(device.row_hit_at(burst).unwrap(), before);
     assert_eq!(
         device.earliest(Command::Refresh, tick),
         Err(TimingError::BankOpen {

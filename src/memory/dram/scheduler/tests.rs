@@ -52,14 +52,10 @@ fn seamless_row_hit_breaks_ahead_of_earlier_prepped_hit() {
         Ok(CommandOutcome::ReadReadyAt(Tick(63_492)))
     );
 
-    let bank0 = device
-        .candidate(read(0, 0), Tick(50_000), Tick(50_000))
-        .unwrap();
-    let bank1 = device
-        .candidate(read(1, 0), Tick(50_000), Tick(50_000))
-        .unwrap();
-    assert_eq!(bank0.column_allowed_at, Tick(51_000));
-    assert_eq!(bank1.column_allowed_at, Tick(49_332));
+    let bank0 = device.row_hit_at(read(0, 0)).unwrap();
+    let bank1 = device.row_hit_at(read(1, 0)).unwrap();
+    assert_eq!(bank0, Some(Tick(51_000)));
+    assert_eq!(bank1, Some(Tick(49_332)));
 
     let forward = [read(0, 0), read(1, 0)];
     assert_eq!(
@@ -97,4 +93,58 @@ fn tied_banks_preserve_queue_order_across_repeated_rows() {
     assert_eq!(choose(&device, Tick(0), Tick(20_000), &bursts), Ok(Some(0)));
     let invalid = [bursts[0], read(16, 1)];
     assert!(choose(&device, Tick(0), Tick(20_000), &invalid).is_err());
+}
+
+#[test]
+fn ready_row_hit_does_not_require_time_for_an_unissued_precharge() {
+    let mut device = device();
+    device
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    let now = Tick(u64::MAX - 17_492);
+    let hit = read(0, 0);
+    assert_eq!(choose(&device, now, now, &[read(0, 1), hit]), Ok(Some(1)));
+    let plan = device.prepare_burst(hit, now, now).unwrap();
+    assert_eq!(plan.completion_at(), Tick(u64::MAX));
+    assert_eq!(plan.commands().count(), 1);
+}
+
+#[test]
+fn a_cold_bank_can_be_selected_before_the_first_rcd_interval() {
+    let mut device = device();
+    let cold = read(0, 0);
+    assert_eq!(
+        choose(&device, Tick(0), Tick(0), &[cold, read(1, 0)]),
+        Ok(Some(0))
+    );
+    let plan = device.prepare_burst(cold, Tick(0), Tick(0)).unwrap();
+    assert_eq!(plan.completion_at(), Tick(31_652));
+    assert_eq!(plan.commands().count(), 2);
+}
+
+#[test]
+fn delayed_activation_cannot_hide_before_the_first_column_window() {
+    let mut device = device();
+    device
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    let candidates = [read(0, 0), read(1, 0)];
+    let preparation = device
+        .bank_preparation(candidates[1], Tick(0), Tick(0))
+        .unwrap();
+    assert_eq!(preparation.activate_at, Tick(3_332));
+    assert!(!preparation.hidden_prep);
+    assert_eq!(choose(&device, Tick(0), Tick(0), &candidates), Ok(Some(0)));
 }

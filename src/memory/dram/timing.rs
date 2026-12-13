@@ -42,9 +42,7 @@ pub(crate) struct PreparedCommand {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BurstCandidate {
-    pub row_hit: bool,
-    pub column_allowed_at: Tick,
+pub(crate) struct BankPreparation {
     pub activate_at: Tick,
     pub column_at: Tick,
     pub hidden_prep: bool,
@@ -116,6 +114,13 @@ struct BankState {
 }
 
 impl BankState {
+    fn column_allowed_at(&self, direction: Direction) -> Tick {
+        match direction {
+            Direction::Read => self.rd_allowed_at,
+            Direction::Write => self.wr_allowed_at,
+        }
+    }
+
     const CLOSED: Self = Self {
         open_row: None,
         act_allowed_at: Tick(0),
@@ -189,39 +194,39 @@ impl Device {
             });
     }
 
-    pub(crate) fn candidate(
-        &self,
-        burst: Burst,
-        now: Tick,
-        min_column: Tick,
-    ) -> Result<BurstCandidate, TimingError> {
-        let bank = burst.bank;
-        let row = burst.row;
+    pub(crate) fn row_hit_at(&self, burst: Burst) -> Result<Option<Tick>, TimingError> {
+        let Burst {
+            bank,
+            row,
+            direction,
+        } = burst;
         if row.0 >= self.rows_per_bank {
             return Err(TimingError::RowOutOfRange { bank, row });
         }
         let state = self.bank(bank)?;
-        let row_hit = state.open_row == Some(row);
-        let (column_allowed_at, t_rcd) = match burst.direction {
-            Direction::Read => (state.rd_allowed_at, self.timing.t_rcd),
-            Direction::Write => (state.wr_allowed_at, self.timing.t_rcd_wr),
+        Ok((state.open_row == Some(row)).then_some(state.column_allowed_at(direction)))
+    }
+
+    pub(crate) fn bank_preparation(
+        &self,
+        burst: Burst,
+        now: Tick,
+        min_column: Tick,
+    ) -> Result<BankPreparation, TimingError> {
+        let state = self.bank(burst.bank)?;
+        let t_rcd = match burst.direction {
+            Direction::Read => self.timing.t_rcd,
+            Direction::Write => self.timing.t_rcd_wr,
         };
         let activate_at = match state.open_row {
-            None => Tick(state.act_allowed_at.0.max(now.0)),
-            Some(_) => checked_add(Tick(state.pre_allowed_at.0.max(now.0)), self.timing.t_rp)?,
+            None => state.act_allowed_at.max(now),
+            Some(_) => checked_add(state.pre_allowed_at.max(now), self.timing.t_rp)?,
         };
-        let column_at = Tick(column_allowed_at.0.max(checked_add(activate_at, t_rcd)?.0));
-        let hidden_act_max = min_column
-            .0
-            .checked_sub(t_rcd.0)
-            .expect("min_column is at least tRCD")
-            .max(now.0);
-        Ok(BurstCandidate {
-            row_hit,
-            column_allowed_at,
+        let prepared_at = checked_add(activate_at, t_rcd)?;
+        Ok(BankPreparation {
             activate_at,
-            column_at,
-            hidden_prep: activate_at.0 <= hidden_act_max,
+            column_at: state.column_allowed_at(burst.direction).max(prepared_at),
+            hidden_prep: activate_at <= now || prepared_at <= min_column,
         })
     }
 

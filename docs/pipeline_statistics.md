@@ -62,6 +62,8 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 ## 预测与已提交写
 
+[目标表训练](../src/cpu/pipeline/predictor.rs)参考 gem5 `fed0e07` 的 `src/cpu/pred/bpred_unit.cc`，仅实际跳转分配目标。数据相关参考同版本 `src/cpu/minor/scoreboard.cc` 的生产者就绪约束，用[加载后分支和连续写者探针](../src/cpu/pipeline/performance_tests.rs)验证本项目五级核的停顿、前递与冲刷。
+
 每条在 EX 成功解析的控制流指令给 `predictions` 加一。方向错误率和 BTB 命中率以此为分母。`target_errors` 统计预测与实际都跳转而目标不同的次数；方向与目标错误互斥。冲刷由实际与预测 next PC 的比较决定，跳转到顺序地址时仍可出现方向错误。`wrong_path_fetches` 在重定向时累计失效的年轻取指请求，包含已返回和仍在途的请求。迟到响应的回收口径见阶段边沿采样。
 
 `store_retired` 计进入 CPU FIFO 的已退休写，`store_completed` 计收到写确认的条目，`store_forwarded` 计由单条更老 store 完整前递的 load。`store_full_cycles` 计 WB 的 store 因 FIFO 已满而等待的边沿。来源见 [FiveStage 统计](../src/cpu/pipeline/metrics.rs)。
