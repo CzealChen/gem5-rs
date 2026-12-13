@@ -249,6 +249,14 @@ fn machine_trap_stack_metadata_and_level_sensitive_timer() {
             2,
             0xffff_ffff,
         ),
+        (FaultReason::IllegalInstruction(0xabcd_0001), None, 2, 1),
+        (FaultReason::IllegalInstruction(0xabcd_0000), None, 2, 0),
+        (
+            FaultReason::IllegalInstruction(0xabcd_8002),
+            None,
+            2,
+            0x8002,
+        ),
         (FaultReason::Misaligned(AccessKind::Write), Some(17), 6, 17),
         (FaultReason::Breakpoint, None, 3, HERE),
     ] {

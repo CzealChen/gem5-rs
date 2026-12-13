@@ -677,26 +677,35 @@ impl Machine {
     }
 
     pub fn enter(&mut self, fault: &Fault) -> Option<u64> {
-        let (cause, value) = match fault.reason {
-            FaultReason::Misaligned(AccessKind::Fetch) => (0, fault.address.unwrap_or(fault.pc)),
-            FaultReason::AccessFault(AccessKind::Fetch) => (1, fault.address.unwrap_or(fault.pc)),
-            FaultReason::IllegalInstruction(word) => (2, u64::from(word)),
-            FaultReason::Breakpoint => (3, fault.pc),
-            FaultReason::Misaligned(AccessKind::Read) => (4, fault.address.unwrap_or(0)),
-            FaultReason::AccessFault(AccessKind::Read) => (5, fault.address.unwrap_or(0)),
-            FaultReason::Misaligned(AccessKind::Write) => (6, fault.address.unwrap_or(0)),
-            FaultReason::AccessFault(AccessKind::Write) => (7, fault.address.unwrap_or(0)),
+        let (cause, value) = fault.exception(self.mode)?;
+        Some(self.trap(fault.pc, cause, value, self.medeleg & (1 << cause) != 0))
+    }
+}
+
+impl Fault {
+    pub(crate) fn exception(&self, mode: Privilege) -> Option<(u64, u64)> {
+        Some(match self.reason {
+            FaultReason::Misaligned(AccessKind::Fetch) => (0, self.address.unwrap_or(self.pc)),
+            FaultReason::AccessFault(AccessKind::Fetch) => (1, self.address.unwrap_or(self.pc)),
+            FaultReason::IllegalInstruction(word) => {
+                let bits = if word & 3 == 3 { word } else { word & 0xffff };
+                (2, u64::from(bits))
+            }
+            FaultReason::Breakpoint => (3, self.pc),
+            FaultReason::Misaligned(AccessKind::Read) => (4, self.address.unwrap_or(0)),
+            FaultReason::AccessFault(AccessKind::Read) => (5, self.address.unwrap_or(0)),
+            FaultReason::Misaligned(AccessKind::Write) => (6, self.address.unwrap_or(0)),
+            FaultReason::AccessFault(AccessKind::Write) => (7, self.address.unwrap_or(0)),
             FaultReason::PageFault(kind) => (
                 match kind {
                     AccessKind::Fetch => 12,
                     AccessKind::Read => 13,
                     AccessKind::Write => 15,
                 },
-                fault.address.unwrap_or(fault.pc),
+                self.address.unwrap_or(self.pc),
             ),
-            FaultReason::EnvironmentCall => (8 + self.mode as u64, 0),
+            FaultReason::EnvironmentCall => (8 + mode as u64, 0),
             FaultReason::ResponseMismatch(_) => return None,
-        };
-        Some(self.trap(fault.pc, cause, value, self.medeleg & (1 << cause) != 0))
+        })
     }
 }

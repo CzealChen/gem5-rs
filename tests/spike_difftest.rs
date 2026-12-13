@@ -200,6 +200,11 @@ fn architectural_faults_are_compared_and_never_become_successful_exits() {
     use riscv::{AccessKind, Fault, FaultReason};
     for (word, reason, address) in [
         (0x00100073, FaultReason::Breakpoint, None),
+        (
+            0xabcd0001,
+            FaultReason::IllegalInstruction(0xabcd0001),
+            None,
+        ),
         (0x00000073, FaultReason::EnvironmentCall, None),
         (
             0xffffffff,
@@ -463,6 +468,36 @@ mod process_failures {
             assert!(start.elapsed() < Duration::from_secs(3));
         }
     }
+    #[test]
+    fn matching_fetch_word_cannot_hide_an_incorrect_illegal_instruction_trap_value() {
+        let word = 0xabcd_0001;
+        let script = Script::new(&format!(
+            "read request
+echo 'hello {PROTOCOL_VERSION} {SPIKE_COMMIT} pc_gpr_mem_msu'
+read request
+echo ok
+read request
+echo ok
+read request
+echo 'fault {BASE} {word} 2 {BASE} {word}'"
+        ));
+        let mut driver = Driver::start(
+            script.config(),
+            BASE..BASE + 4096,
+            &image(&[word]),
+            Platform::default(),
+        )
+        .unwrap();
+        let error = driver
+            .faulted(&riscv::Fault {
+                pc: BASE,
+                reason: riscv::FaultReason::IllegalInstruction(word),
+                address: None,
+            })
+            .unwrap_err();
+        assert!(error.contains("first fault difference"), "{error}");
+    }
+
     #[test]
     fn abnormal_exit_after_bye_is_not_success() {
         let script = Script::new(&format!(

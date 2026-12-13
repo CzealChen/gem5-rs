@@ -148,28 +148,38 @@ user:
     bne t1, t0, failed
     li s1, 0
     li s2, 0
+    .word 0xabcd0001
+    li t0, 1
+    bne s1, t0, failed
+    bne s6, t0, failed
+    li s1, 0
     beq zero, zero, user_path
     csrw sscratch, s0
 user_path:
     csrr t0, mstatus
     li t0, 42
     sd t0, 0(s0)
-    li s5, 99
+    li s5, -1
     amoadd.w.aqrl s5, s5, (s0)
     sc.w.rl s5, s5, (s0)
     la s3, writable
     addi s4, s3, 1
     amoadd.w s5, s5, (s4)
-    li t0, 99
+    addi s4, s0, 1
+    sd s5, 0(s4)
+    sc.d s5, s5, (s4)
+    li t0, -1
     bne s5, t0, failed
     ld t0, 0(s3)
     bnez t0, failed
     ecall
-    li t0, 6
+    li t0, 8
     bne s1, t0, failed
     li t0, 1
     bne s2, t0, failed
     lw t1, 0(s0)
+    bnez t1, failed
+    lw t1, 4(s0)
     bnez t1, failed
     li a0, 0
     j m5_exit
@@ -188,6 +198,7 @@ supervisor_trap:
     ecall
     j resume_user
 illegal:
+    csrr s6, stval
     bnez s1, failed
     j resume_user
 denied:
@@ -200,7 +211,9 @@ denied:
     j resume_user
 misaligned:
     li t0, 4
-    bne s1, t0, failed
+    bltu s1, t0, failed
+    li t0, 6
+    bltu t0, s1, failed
     csrr t0, stval
     bne t0, s4, failed
 resume_user:

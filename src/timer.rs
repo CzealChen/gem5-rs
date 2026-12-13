@@ -44,11 +44,10 @@ enum Clock {
 }
 
 fn wall_count(elapsed: Duration, frequency_hz: NonZeroU64) -> u64 {
-    let count = elapsed
-        .as_nanos()
-        .saturating_mul(u128::from(frequency_hz.get()))
-        / 1_000_000_000;
-    count.min(u128::from(u64::MAX)) as u64
+    let frequency = frequency_hz.get();
+    let whole = elapsed.as_secs().wrapping_mul(frequency);
+    let fraction = u128::from(elapsed.subsec_nanos()) * u128::from(frequency) / 1_000_000_000;
+    whole.wrapping_add(fraction as u64)
 }
 
 pub struct Timer {
@@ -279,6 +278,21 @@ mod tests {
     }
 
     #[test]
+    fn wall_mtime_wraps_without_losing_the_subsecond_count() {
+        let frequency = NonZeroU64::new(1 << 63).unwrap();
+        assert_eq!(wall_count(Duration::from_secs(2), frequency), 0);
+        assert_eq!(wall_count(Duration::from_millis(2500), frequency), 1 << 62);
+        assert_eq!(
+            wall_count(Duration::from_secs(u64::MAX), NonZeroU64::MAX),
+            1
+        );
+        assert_eq!(
+            wall_count(Duration::from_millis(1500), NonZeroU64::MAX),
+            (1 << 63) - 2
+        );
+    }
+
+    #[test]
     fn wall_frequency_uses_monotonic_elapsed_time_not_simulation_ticks() {
         assert_eq!(
             wall_count(
@@ -293,13 +307,6 @@ mod tests {
                 NonZeroU64::new(1_000_000).unwrap()
             ),
             0
-        );
-        assert_eq!(
-            wall_count(
-                Duration::from_secs(u64::MAX),
-                NonZeroU64::new(u64::MAX).unwrap()
-            ),
-            u64::MAX
         );
         let timer = ClockConfig::Wall {
             frequency_hz: NonZeroU64::new(1_000_000).unwrap(),

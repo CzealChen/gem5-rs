@@ -547,23 +547,9 @@ impl Observer for Driver {
         if let Some(error) = &self.failure {
             return Err(error.clone());
         }
-        use crate::riscv::{AccessKind, FaultReason};
-        let cause = match fault.reason {
-            FaultReason::Misaligned(AccessKind::Fetch) => 0,
-            FaultReason::AccessFault(AccessKind::Fetch) => 1,
-            FaultReason::IllegalInstruction(_) => 2,
-            FaultReason::Breakpoint => 3,
-            FaultReason::Misaligned(AccessKind::Read) => 4,
-            FaultReason::AccessFault(AccessKind::Read) => 5,
-            FaultReason::Misaligned(AccessKind::Write) => 6,
-            FaultReason::AccessFault(AccessKind::Write) => 7,
-            FaultReason::EnvironmentCall => 11,
-            FaultReason::PageFault(AccessKind::Fetch) => 12,
-            FaultReason::PageFault(AccessKind::Read) => 13,
-            FaultReason::PageFault(AccessKind::Write) => 15,
-            FaultReason::ResponseMismatch(_) => {
-                return Err("DUT memory protocol error is not an architectural trap".into());
-            }
+        use crate::riscv::FaultReason;
+        let Some((cause, value)) = fault.exception(crate::machine::Privilege::Machine) else {
+            return Err("DUT memory protocol error is not an architectural trap".into());
         };
         let result = (|| {
             if fault.pc != self.reference_pc {
@@ -584,7 +570,7 @@ impl Observer for Driver {
             if values[0] != fault.pc
                 || values[2] != cause
                 || values[3] != fault.pc
-                || fault.address.is_some_and(|address| values[4] != address)
+                || values[4] != value
                 || matches!(fault.reason, FaultReason::IllegalInstruction(word) if u64::from(word) != values[1])
             {
                 return Err(format!("DUT fault {fault:?}, reference {response}"));
