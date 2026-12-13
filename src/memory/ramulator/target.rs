@@ -154,8 +154,8 @@ impl MemoryTarget for RamulatorTarget {
         Ok(())
     }
 
-    fn observe(&self, offset: usize) -> Option<u8> {
-        self.storage.observe(offset)
+    fn ram_slice(&self, offset: usize, len: usize) -> Option<&[u8]> {
+        self.storage.slice(offset, len)
     }
 
     fn validate(&self, _offset: usize, request: &Request) -> Result<(), Fault> {

@@ -538,3 +538,49 @@ fn dma_rejects_private_instruction_cache_over_shared_data() {
         "{err}"
     );
 }
+
+#[test]
+fn functional_memory_respects_writable_routes_and_disjoint_read_only_windows() {
+    for bypass in [false, true] {
+        let mut board = cache_traffic(vec![read(0, 0)], json!({"size_bytes":64}));
+        let nodes = board["nodes"].as_array_mut().unwrap();
+        let mut other = nodes[1].clone();
+        other["name"] = json!("readonly");
+        other["config"]["start"] = json!(128);
+        other["config"]["read_only"] = json!(true);
+        nodes.extend([
+            json!({"kind":"interconnect","name":"bus","inputs":1,"priority":[0],"capacity":2,"ranges":[{"start":0,"size_bytes":128},{"start":128,"size_bytes":64}]}),
+            other,fix_ram("second")
+        ]);
+        board["connections"] = json!([
+            edge(0, 0, 1, 0),
+            edge(1, 0, 3, 0),
+            edge(3, 0, 2, 0),
+            edge(3, 1, 4, 0),
+            edge(4, 0, 5, 0)
+        ]);
+        if bypass {
+            board["nodes"][3]["inputs"] = json!(2);
+            board["nodes"][3]["priority"] = json!([0, 1]);
+            board["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(traffic("bypass", vec![write(1, 0, 9)]));
+            board["connections"]
+                .as_array_mut()
+                .unwrap()
+                .push(edge(6, 0, 3, 1));
+        }
+        let plan = super::super::Graph::parse(&board.to_string())
+            .unwrap()
+            .plan()
+            .unwrap();
+        let mut system = crate::memory::System::new(plan.port_order)
+            .unwrap()
+            .with_network(plan.network);
+        for (id, (name, config)) in plan.caches {
+            system.add_cache(id, name, config, 1).unwrap();
+        }
+        assert_eq!(system.guest_memory().is_ok(), !bypass);
+    }
+}

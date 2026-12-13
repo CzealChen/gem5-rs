@@ -306,6 +306,49 @@ impl Cache {
         set * self.ways..(set + 1) * self.ways
     }
 
+    fn resident_way(&self, base: u64) -> Option<usize> {
+        self.set(base).find(|&way| {
+            self.lines[way]
+                .as_ref()
+                .is_some_and(|line| line.address == base)
+        })
+    }
+
+    fn segments(
+        line_bytes: usize,
+        address: u64,
+        size: usize,
+    ) -> impl Iterator<Item = (u64, std::ops::Range<usize>, std::ops::Range<usize>)> {
+        let mut cursor = 0;
+        std::iter::from_fn(move || {
+            if cursor == size {
+                return None;
+            }
+            let current = address + cursor as u64;
+            let offset = current as usize & (line_bytes - 1);
+            let len = (size - cursor).min(line_bytes - offset);
+            let start = cursor;
+            cursor += len;
+            Some((current - offset as u64, offset..offset + len, start..cursor))
+        })
+    }
+
+    pub(super) fn overlay(&self, address: u64, bytes: &mut [u8]) {
+        for (base, line, part) in Self::segments(self.bytes, address, bytes.len()) {
+            if let Some(way) = self.resident_way(base) {
+                bytes[part].copy_from_slice(&self.lines[way].as_ref().unwrap().data[line]);
+            }
+        }
+    }
+
+    pub(super) fn patch_resident(&mut self, address: u64, bytes: &[u8]) {
+        for (base, line, part) in Self::segments(self.bytes, address, bytes.len()) {
+            if let Some(way) = self.resident_way(base) {
+                self.lines[way].as_mut().unwrap().data[line].copy_from_slice(&bytes[part]);
+            }
+        }
+    }
+
     pub fn observe(&self, address: u64) -> Option<u8> {
         let offset = address as usize & (self.bytes - 1);
         self.lines[self.set(address)]
@@ -389,11 +432,7 @@ impl Cache {
             return Action::Blocked;
         }
         let set = self.set(address);
-        if let Some(way) = set.clone().find(|&w| {
-            self.lines[w]
-                .as_ref()
-                .is_some_and(|line| line.address == base)
-        }) {
+        if let Some(way) = self.resident_way(base) {
             if self.misses.values().any(|m| m.way == way) {
                 self.stats.reserved_way_stalls += 1;
                 return Action::Blocked;

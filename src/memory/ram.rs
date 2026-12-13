@@ -156,8 +156,8 @@ impl MemoryTarget for RamTarget {
         }
     }
 
-    fn observe(&self, offset: usize) -> Option<u8> {
-        self.store.observe(offset)
+    fn ram_slice(&self, offset: usize, len: usize) -> Option<&[u8]> {
+        self.store.slice(offset, len)
     }
 
     fn validate(&self, offset: usize, request: &Request) -> Result<(), Fault> {

@@ -51,6 +51,7 @@ pub(crate) struct Hop {
 pub(crate) struct Network {
     pub direct: Option<String>,
     pub direct_targets: BTreeSet<u64>,
+    pub functional_path: Option<Vec<usize>>,
     pub observation_paths: BTreeMap<usize, Vec<usize>>,
     pub hops: Vec<Hop>,
     pub entries: BTreeMap<usize, Receiver>,

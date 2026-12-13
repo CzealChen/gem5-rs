@@ -171,6 +171,23 @@ impl PortAccess {
             .map(|region| region.path)
     }
 
+    pub(crate) fn bypasses_cache(
+        &self,
+        range: &Range<u64>,
+        id: SourceId,
+        paths: &BTreeMap<SourceId, Vec<SourceId>>,
+    ) -> bool {
+        self.regions.iter().any(|region| {
+            region.policy.write == WritePolicy::Buffered
+                && region.range.start < range.end
+                && range.start < region.range.end
+                && match region.path {
+                    RamPath::Direct => true,
+                    RamPath::Cached { first, .. } => !paths[&first].contains(&id),
+                }
+        })
+    }
+
     pub(crate) fn conflicts_with(&self, range: &Range<u64>, path: RamPath) -> bool {
         self.regions.iter().any(|region| {
             region.range.start < range.end && range.start < region.range.end && region.path != path

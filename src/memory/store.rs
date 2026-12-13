@@ -60,8 +60,8 @@ impl RamStore {
         Ok(Self { domain, bytes })
     }
 
-    pub fn observe(&self, offset: usize) -> Option<u8> {
-        self.bytes.get(offset).copied()
+    pub fn slice(&self, offset: usize, len: usize) -> Option<&[u8]> {
+        self.bytes.get(offset..offset.checked_add(len)?)
     }
 
     pub fn initialize(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {

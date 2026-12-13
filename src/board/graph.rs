@@ -880,6 +880,20 @@ impl Graph {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
+        let data_path: Vec<_> = ordered
+            .iter()
+            .copied()
+            .filter(|id| caches.get(id).is_some_and(|(_, cfg)| !cfg.read_only))
+            .collect();
+        if data_path.iter().all(|&id| {
+            let cfg = &caches[&id].1;
+            let range = cfg.start..cfg.start + cfg.size_bytes;
+            !sources
+                .iter()
+                .any(|request| request.access.bypasses_cache(&range, id, &paths))
+        }) {
+            network.functional_path = Some(data_path);
+        }
         for request in &sources {
             let Source::Dma(config) = request.source else {
                 continue;

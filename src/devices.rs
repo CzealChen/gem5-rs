@@ -3,6 +3,7 @@ mod plic;
 #[cfg(test)]
 mod tests;
 mod uart;
+pub mod virtio;
 
 use crate::{
     clock::Tick,

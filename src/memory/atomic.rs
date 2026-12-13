@@ -106,6 +106,10 @@ impl StorageDomain {
         self.0.borrow().counters
     }
 
+    pub fn invalidate(&self, address: u64, size: usize) {
+        self.0.borrow_mut().invalidate(address, size);
+    }
+
     pub fn access(
         &self,
         initiator: Option<SourceId>,
@@ -120,7 +124,7 @@ impl StorageDomain {
             Operation::Write { ref data } => {
                 bytes.copy_from_slice(data);
                 if initiator.is_some() {
-                    self.0.borrow_mut().invalidate(address, bytes.len());
+                    self.invalidate(address, bytes.len());
                 }
                 (ResponseResult::WriteAck, true)
             }
@@ -132,7 +136,7 @@ impl StorageDomain {
                 let matched = bytes == expected.to_le_bytes();
                 if matched {
                     bytes.copy_from_slice(&replacement.to_le_bytes());
-                    self.0.borrow_mut().invalidate(address, bytes.len());
+                    self.invalidate(address, bytes.len());
                 }
                 (ResponseResult::ReadData(observed), matched)
             }

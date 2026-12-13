@@ -11,7 +11,8 @@ flock 9
 case ${2:-} in
     "") variant= ;;
     --dma) variant=-dma ;;
-    *) echo "usage: $0 output [--dma]" >&2; exit 2 ;;
+    --block) variant=-block ;;
+    *) echo "usage: $0 output [--dma|--block]" >&2; exit 2 ;;
 esac
 
 packages=()
@@ -27,7 +28,7 @@ while read -r component digest url; do
     case "$component" in
         linux|opensbi|zig)
             source="$cache/$digest"
-            if [[ $component == linux ]]; then
+            if [[ $component == linux && $variant == -dma ]]; then
                 source+="$variant"
             elif [[ $component == opensbi ]]; then
                 source+="-$(sha256sum "$here/opensbi-carray.patch" | cut -c1-64)"
@@ -98,13 +99,21 @@ cc -O2 "$linux/usr/gen_init_cpio.c" -o "$build/gen_init_cpio"
     printf '"%s", ' "${extensions[@]}"
     printf '"svadu";\n'
 } > "$build/isa.dtsi"
-dtc -i "$build" -I dts -O dtb -o "$out/platform.dtb" "$here/platform.dts"
+dts=platform
+config="$here/linux.config"
+if [[ $variant == -block ]]; then
+    dts=block
+    config="$build/block.config"
+    grep -vE '^CONFIG_(BLK_DEV_INITRD|INITRAMFS_)' "$here/linux.config" > "$config"
+    cat "$here/block.config" >> "$config"
+fi
+dtc -i "$build" -I dts -O dtb -o "$out/platform.dtb" "$here/$dts.dts"
 if [[ $variant == -dma ]]; then
     cp "$here/gem5rs_dma.c" "$linux/drivers/misc/"
     python "$here/../../tools/dma_tree.py" "$out/platform.dtb" "$linux/drivers/misc/gem5rs_dma_abi.h"
 fi
 kernel=(make -sC "$linux" ARCH=riscv "O=$build/linux")
-KCONFIG_ALLCONFIG="$here/linux.config" "${kernel[@]}" allnoconfig
+KCONFIG_ALLCONFIG="$config" "${kernel[@]}" allnoconfig
 "${kernel[@]}" -j"$jobs" Image
 
 read -r _ firmware _ _ < <(fdtget -tx "$out/platform.dtb" ram reg)
@@ -131,5 +140,22 @@ for elf in "$firmware_dir/fw_jump.elf" "$build/linux/vmlinux" "$LINUX_USER/bin/l
 done > "$out/elf-attributes.txt"
 
 cp "$firmware_dir/fw_jump.bin" "$image" "$out/"
-cp "$build/linux/initramfs.cpio" "$out/initramfs.cpio"
-(cd "$out" && sha256sum fw_jump.bin Image initramfs.cpio platform.dtb > SHA256SUMS)
+if [[ $variant == -block ]]; then
+    while read -r setting; do
+        grep -Fx "$setting" "$build/linux/.config" || { echo "missing $setting" >&2; exit 1; }
+    done < "$here/block.config"
+    root=$(mktemp -d "$build/root.XXXXXXXX")
+    trap 'rm -rf "$root"' EXIT
+    (cd "$root" && cpio -id --no-absolute-filenames --no-preserve-owner -f dev/console dev/null < "$build/linux/initramfs.cpio")
+    mv "$root/sbin/check-linux" "$root/sbin/check-user"
+    install -m 755 "$here/check-block" "$root/sbin/check-linux"
+    payload=root.ext4
+    mke2fs -q -t ext4 -F -b 4096 -O ^has_journal -E root_owner=0:0 -d "$root" "$root.ext4" 4096
+    find "$root" -mindepth 1 -printf 'set_inode_field /%P uid 0\nset_inode_field /%P gid 0\n' |
+        debugfs -w -f - "$root.ext4"
+    mv "$root.ext4" "$out/$payload"
+else
+    payload=initramfs.cpio
+    cp "$build/linux/$payload" "$out/$payload"
+fi
+(cd "$out" && sha256sum fw_jump.bin Image "$payload" platform.dtb > SHA256SUMS)

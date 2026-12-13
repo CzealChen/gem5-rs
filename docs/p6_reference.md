@@ -29,3 +29,7 @@ devenv --profile linux shell -- bash tools/check-linux-reference.sh
 - 两次均进入 `/init`、完成 BusyBox 子进程与内存自检后关机，QEMU 自行退出，退出码为 0。观测到 39 次用户态 ECALL、40 次 S 态 ECALL、6 次取指缺页、3 次读缺页、18 次写缺页、11 次 M 态定时器中断、11 次 S 态定时器中断和 6 次 S 态外部中断。计数来自 QEMU 的异常轨迹，只用于绑定该次参考运行。
 
 五级核上的装载、Linux 启动和终端验收见[五级核启动与交互终端](p6_results.md)。
+
+## VirtIO 磁盘启动输入
+
+在上述 Linux 构建环境运行 `devenv --profile linux shell -- bash tools/check-linux-block.sh`。输出目录默认为 `target/linux/block`。使用[独立设备树](../workloads/linux/block.dts)与[内核选项](../workloads/linux/block.config)，根文件系统来自 ext4 镜像。该[检查](../tools/check-linux-block.sh)仅验证启动输入，整机运行边界见[后续路线](next_plan.md#virtio-块设备)。

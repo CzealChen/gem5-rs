@@ -21,6 +21,12 @@ use crate::clock::Tick;
 pub use fabric::InterconnectStats;
 use std::num::NonZeroU64;
 
+pub trait GuestMemory {
+    fn contains(&self, address: PhysicalAddress, length: u64) -> bool;
+    fn read(&self, address: PhysicalAddress, bytes: &mut [u8]) -> std::io::Result<()>;
+    fn write(&mut self, address: PhysicalAddress, bytes: &[u8]) -> std::io::Result<()>;
+}
+
 pub type SourceId = usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -406,8 +412,12 @@ pub trait MemoryTarget {
         Err("target does not support checkpoints".into())
     }
 
-    fn observe(&self, _offset: usize) -> Option<u8> {
+    fn ram_slice(&self, _offset: usize, _len: usize) -> Option<&[u8]> {
         None
+    }
+
+    fn observe(&self, offset: usize) -> Option<u8> {
+        self.ram_slice(offset, 1).map(|bytes| bytes[0])
     }
 
     fn validate(&self, _offset: usize, _request: &Request) -> Result<(), Fault> {

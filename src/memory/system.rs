@@ -122,6 +122,7 @@ pub trait PrivateComponent {
 
 mod cache_port;
 mod checkpoint;
+mod functional;
 pub(crate) use checkpoint::SystemState;
 mod instructions;
 mod targets;

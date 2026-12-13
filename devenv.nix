@@ -71,7 +71,7 @@ in
   profiles.pgo.module.env.LLVM_PROFDATA =
     "${config.languages.rust.toolchain.llvm-tools-preview}/lib/rustlib/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/bin/llvm-profdata";
 
-  profiles.linux.module.packages = with pkgs; [ bc bison dpkg flex m4 ];
+  profiles.linux.module.packages = with pkgs; [ bc bison cpio dpkg e2fsprogs flex m4 ];
 
   profiles.gem5.module.packages = [
     (let

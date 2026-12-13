@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+echo virtio-root > /block-proof
+read -r proof < /block-proof
+case "$proof" in
+    virtio-root) echo "VIRTIO-BLK: ROOT WRITE PASS" ;;
+    *) exit 1 ;;
+esac
+exec /sbin/check-user
