@@ -211,7 +211,10 @@ impl System<'_> {
     pub(super) fn restore(&mut self, state: SystemState) -> Result<(), String> {
         let id = self.checkpoint_source()?;
         if state.tick < state.queue.now()
-            || state.queue.next_tick().is_none_or(|next| next < state.tick)
+            || state
+                .queue
+                .next_tick()
+                .is_some_and(|next| next < state.tick)
             || self.caches.keys().ne(state.caches.keys())
             || self.routes.keys().ne(state.routes.keys())
             || self.arbiters.len() != state.arbiters.len()

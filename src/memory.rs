@@ -170,9 +170,15 @@ pub trait Source {
 
     fn on_stop(&mut self) {}
 
-    fn on_withdraw(&mut self, _id: u64) {}
+    fn on_withdraw(&mut self, _at: Tick, _id: u64) {}
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InterruptWake {
+    At(Tick),
+    Overflow,
 }
 
 pub trait CpuSource: Source {
@@ -188,7 +194,7 @@ pub trait CpuSource: Source {
         Err("CPU does not support checkpoints".into())
     }
 
-    fn next_interrupt_wake(&self, _at: u64) -> Option<u64> {
+    fn next_interrupt_wake(&self, _at: u64) -> Option<InterruptWake> {
         None
     }
 
@@ -238,8 +244,8 @@ impl<S: Source + ?Sized> Source for &mut S {
         (**self).on_stop();
     }
 
-    fn on_withdraw(&mut self, id: u64) {
-        (**self).on_withdraw(id);
+    fn on_withdraw(&mut self, at: Tick, id: u64) {
+        (**self).on_withdraw(at, id);
     }
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
@@ -262,7 +268,7 @@ impl<S: CpuSource + ?Sized> CpuSource for &mut S {
         (**self).restore_cpu(state)
     }
 
-    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+    fn next_interrupt_wake(&self, at: u64) -> Option<InterruptWake> {
         (**self).next_interrupt_wake(at)
     }
 

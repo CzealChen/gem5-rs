@@ -161,14 +161,27 @@ impl Frontend {
         ready
     }
 
+    pub fn discard(&mut self, id: u64) -> bool {
+        let Some((_, generation)) = self.pending.remove(&id) else {
+            return false;
+        };
+        if generation == self.generation {
+            self.slots.retain(|slot| slot.request != Some(id));
+        }
+        true
+    }
+
     pub fn complete(
         &mut self,
         id: u64,
         stopped: bool,
         decode: impl FnOnce(u64) -> Result<u32, Fault>,
     ) -> Option<bool> {
+        if stopped {
+            return self.discard(id).then_some(true);
+        }
         let (pc, generation) = self.pending.remove(&id)?;
-        let stale = stopped || generation != self.generation;
+        let stale = generation != self.generation;
         if !stale {
             let slot = self
                 .slots

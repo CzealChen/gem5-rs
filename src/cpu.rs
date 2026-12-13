@@ -1,6 +1,8 @@
 use crate::address::{PhysicalAddress, VirtualAddress};
 use crate::machine::{Translation, TranslationRequest, Walk};
-use crate::memory::{CpuSource, Operation, ResponseResult, Source, SourceAction, SourceEvent};
+use crate::memory::{
+    CpuSource, InterruptWake, Operation, ResponseResult, Source, SourceAction, SourceEvent,
+};
 use crate::riscv::{self, Access, Pending, Step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -41,6 +43,7 @@ enum Phase {
     DataLookup(Pending),
     DataWalk(u64, Walk, Pending),
     Synchronizing(u64, riscv::Commit),
+    DrainingWalk(u64, Walk),
     Stopped,
 }
 
@@ -294,9 +297,17 @@ impl BlockingCore {
         SourceAction::WakeAt(next)
     }
 
-    fn execute(&mut self, at: u64, instruction: Result<u32, Fault>) -> Result<SourceAction, Fault> {
+    fn sample_interrupt(&mut self, at: u64) -> Result<bool, Fault> {
+        if self.arch.machine.is_none() {
+            return Ok(false);
+        }
         let level = self.arch.interrupt_lines(at);
-        if self.arch.needs_interrupt_boundary(level) && self.arch.sample_interrupt(level)? {
+        Ok(self.arch.needs_interrupt_boundary(level) && self.arch.sample_interrupt(level)?)
+    }
+
+    fn execute(&mut self, at: u64, instruction: Result<u32, Fault>) -> Result<SourceAction, Fault> {
+        if self.sample_interrupt(at)? {
+            self.timing.discarded_fetches += 1;
             return Ok(self.fetch(at));
         }
         let instruction = instruction?;
@@ -365,6 +376,7 @@ impl BlockingCore {
             self.phase = Phase::WaitingForInterrupt;
             return Ok(SourceAction::WaitForInterrupt);
         }
+        self.sample_interrupt(at)?;
         Ok(self.fetch(at))
     }
 }
@@ -440,7 +452,7 @@ impl CpuSource for BlockingCore {
         Ok(())
     }
 
-    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+    fn next_interrupt_wake(&self, at: u64) -> Option<InterruptWake> {
         self.arch.next_interrupt_wake(at, self.cycle)
     }
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
@@ -469,7 +481,29 @@ impl CpuSource for BlockingCore {
 
 impl Source for BlockingCore {
     fn on_stop(&mut self) {
-        self.phase = Phase::Stopped;
+        let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
+        self.timing.discarded_fetches +=
+            u64::from(matches!(phase, Phase::Fetch(_) | Phase::FetchWalk(..)));
+        if let Phase::FetchWalk(id, walk)
+        | Phase::DataWalk(id, walk, _)
+        | Phase::DrainingWalk(id, walk) = phase
+        {
+            self.phase = Phase::DrainingWalk(id, walk);
+        }
+    }
+
+    fn on_withdraw(&mut self, at: crate::clock::Tick, id: u64) {
+        if matches!(self.phase, Phase::DrainingWalk(expected, _) if expected == id) {
+            let Phase::DrainingWalk(_, walk) = std::mem::replace(&mut self.phase, Phase::Stopped)
+            else {
+                unreachable!()
+            };
+            self.arch
+                .machine
+                .as_mut()
+                .unwrap()
+                .cancel_walk(walk, None, at.0);
+        }
     }
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
@@ -488,12 +522,20 @@ impl Source for BlockingCore {
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
         let action = match (phase, event) {
             (Phase::Start, SourceEvent::Wake) => Ok(self.fetch(at)),
+            (Phase::DrainingWalk(id, walk), SourceEvent::Response(r)) if id == r.id => {
+                self.arch
+                    .machine
+                    .as_mut()
+                    .unwrap()
+                    .cancel_walk(walk, Some(&r.result), at);
+                return Vec::new();
+            }
             (Phase::WaitingForInterrupt, SourceEvent::Wake) => {
                 if self.arch.waiting_for_interrupt(at) {
                     self.phase = Phase::WaitingForInterrupt;
                     Ok(SourceAction::WaitForInterrupt)
                 } else {
-                    Ok(self.fetch(at))
+                    self.sample_interrupt(at).map(|_| self.fetch(at))
                 }
             }
             (Phase::FetchLookup, SourceEvent::Wake) => {

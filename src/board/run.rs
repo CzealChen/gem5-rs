@@ -35,8 +35,8 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
         self.source.on_stop();
     }
 
-    fn on_withdraw(&mut self, id: u64) {
-        self.source.on_withdraw(id);
+    fn on_withdraw(&mut self, at: crate::clock::Tick, id: u64) {
+        self.source.on_withdraw(at, id);
     }
 
     fn on_event(&mut self, at: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
@@ -59,7 +59,7 @@ impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
         self.source.restore_cpu(state)
     }
 
-    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+    fn next_interrupt_wake(&self, at: u64) -> Option<memory::InterruptWake> {
         self.source.next_interrupt_wake(at)
     }
     fn buffered_byte(&self, address: u64) -> Option<u8> {

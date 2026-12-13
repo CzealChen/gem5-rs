@@ -11,8 +11,7 @@ fn csr(address: u32, rd: u32, rs1: u32, op: u32) -> u32 {
     address << 20 | rs1 << 15 | op << 12 | rd << 7 | 0x73
 }
 
-#[test]
-fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc() {
+fn run_timer(deadline: u32, instruction: u32) -> (BlockingCore, Vec<u64>) {
     let line = Rc::new(RefCell::new(timer::Timer::new(NonZeroU64::new(1).unwrap())));
     let mut cpu = BlockingCore::new(
         0,
@@ -32,14 +31,14 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
         0x0800_0093,
         csr(0x305, 0, 1, 1), // handler at 128
         0x0000_11b7,
-        0x0640_0213, // timer base 4096, deadline 100
+        deadline << 20 | 0x213,
         0x0041_b423, // sd x4,8(x3)
         0x0800_0293,
         csr(0x304, 0, 5, 2), // MTIE
         0x0000_23b7,         // x7=8192 slow RAM
         csr(0x300, 0, 8, 6), // MIE
-        0x0003_b403,         // ld x8,0(x7): crosses timer deadline
-        0x0070_0313,         // addi x6,7 (interrupted before execution)
+        instruction,
+        0x0070_0313,
         m5::Operation::Exit.instruction(),
     ];
     words.resize(32, 0);
@@ -104,13 +103,56 @@ fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc
         .unwrap();
     assert_eq!(result.stop, StopReason::Exit(0));
     assert_eq!(cpu.timer_interrupts(), 1);
-    assert_eq!(cpu.registers()[8], 42);
     assert_eq!(cpu.registers()[6], 7);
     assert_eq!(cpu.registers()[20], (1 << 63) | 7);
+    assert_eq!(cpu.committed(), 17);
+    let fetches: Vec<_> = result
+        .transactions
+        .iter()
+        .filter(|tx| matches!(tx.request.operation, Operation::Fetch { .. }))
+        .map(|tx| tx.request.address.0)
+        .collect();
+    assert_eq!(
+        fetches.len() as u64,
+        cpu.committed() + result.layers["cpu/cpu"]["discarded_fetches"]
+    );
+    (cpu, fetches)
+}
+
+#[test]
+fn pending_during_memory_transaction_waits_for_retirement_and_returns_to_next_pc() {
+    let (cpu, fetches) = run_timer(100, 0x0003_b403);
+    assert_eq!(cpu.registers()[8], 42);
     assert_eq!(cpu.registers()[21], 40);
     let pcs: Vec<_> = cpu.commits().iter().map(|c| c.pc).collect();
     let load = pcs.iter().position(|pc| *pc == 36).unwrap();
     assert_eq!(pcs[load + 1], 128);
     assert_eq!(pcs.iter().filter(|pc| **pc == 40).count(), 1);
-    assert_eq!(cpu.committed(), 17); // interrupt itself does not retire
+    assert_eq!(fetches, pcs);
+}
+
+#[test]
+fn enabling_pending_interrupt_redirects_before_fetch() {
+    let (cpu, fetches) = run_timer(1, 0x0003_b403);
+    assert_eq!(cpu.registers()[21], 36);
+    assert_eq!(cpu.registers()[8], 42);
+    assert_eq!(fetches[9], 128);
+    assert_eq!(fetches.len(), 17);
+}
+
+#[test]
+fn wfi_wakes_directly_into_enabled_interrupt_handler() {
+    let (cpu, fetches) = run_timer(100, 0x1050_0073);
+    assert_eq!(cpu.registers()[21], 40);
+    assert_eq!(fetches[10], 128);
+    assert_eq!(fetches.len(), 17);
+}
+
+#[test]
+fn timer_asserted_during_fetch_preempts_execution() {
+    let (cpu, fetches) = run_timer(22, 0x0003_b403);
+    assert_eq!(cpu.registers()[21], 36);
+    assert_eq!(cpu.registers()[8], 42);
+    assert_eq!(&fetches[9..11], &[36, 128]);
+    assert_eq!(cpu.commits()[9].pc, 128);
 }

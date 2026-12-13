@@ -300,16 +300,19 @@ impl FiveStageCore {
         );
         self.recovering = true;
         self.timing.redirects += 1;
-        self.reset_fetch(pc);
+        self.flush_to(pc);
     }
 
-    fn reset_fetch(&mut self, pc: u64) {
-        self.metrics.flushed[0] = self.frontend.buffered();
-        self.metrics.flushed[1] = self.decode.is_some();
+    fn flush_to(&mut self, pc: u64) {
+        let decoded = self.decode.take().is_some();
+        let executing = self.execute.take().is_some();
+        self.execute_ready = None;
+        self.metrics.flushed[0] |= self.frontend.buffered();
+        self.metrics.flushed[1] |= decoded;
+        self.metrics.flushed[2] |= executing;
         self.timing.discarded_fetches +=
-            u64::from(self.decode.is_some()) + self.frontend.redirect() as u64;
+            u64::from(decoded) + u64::from(executing) + self.frontend.redirect() as u64;
         self.fetch_pc = pc;
-        self.decode = None;
     }
 
     fn writeback(
@@ -349,17 +352,14 @@ impl FiveStageCore {
                 let (commit, sampled) = prepared.commit(machine, counters);
                 clock = sampled;
                 if refetch || commit.next_pc != commit.pc.wrapping_add(4) {
-                    self.execute = None;
-                    self.execute_ready = None;
-                    self.reset_fetch(commit.next_pc);
+                    self.flush_to(commit.next_pc);
                 }
                 (commit, None, None, None, ValueKind::Alu)
             }
             ResultSlot::Fault(fault) => {
                 if self.arch.handle_fault(&fault)? {
-                    self.execute = None;
-                    self.execute_ready = None;
-                    self.reset_fetch(self.arch.pc);
+                    self.metrics.flushed[4] = true;
+                    self.flush_to(self.arch.pc);
                     return Ok(None);
                 }
                 return Err(fault);
@@ -443,7 +443,7 @@ impl FiveStageCore {
         match result {
             Ok(Step::Commit(commit)) => {
                 if instruction.instruction_fence() {
-                    self.reset_fetch(commit.next_pc);
+                    self.flush_to(commit.next_pc);
                     self.predictor = Predictor::new(
                         self.config.btb_entries,
                         self.config.direction_entries,
@@ -702,9 +702,7 @@ impl FiveStageCore {
                 return Ok(());
             }
             if self.arch.waiting_since.is_some() {
-                self.execute = None;
-                self.execute_ready = None;
-                self.reset_fetch(self.arch.pc);
+                self.flush_to(self.arch.pc);
                 self.stall = Stall::None;
                 actions.push(SourceAction::WaitForInterrupt);
                 return Ok(());
@@ -779,9 +777,7 @@ impl FiveStageCore {
             let level = self.arch.interrupt_lines(at);
             let boundary = self.arch.needs_interrupt_boundary(level);
             if boundary && self.wb.is_none() && self.arch.sample_interrupt(level)? {
-                self.execute = None;
-                self.execute_ready = None;
-                self.reset_fetch(self.arch.pc);
+                self.flush_to(self.arch.pc);
             }
             let privilege_wait = self.wb.is_some()
                 && self.arch.machine.is_some()
@@ -931,7 +927,7 @@ impl FiveStageCore {
     }
 
     fn response(&mut self, at: u64, r: crate::memory::Response, actions: &mut Vec<SourceAction>) {
-        if self.translation_response(at, &r, actions) {
+        if self.finish_walk_request(at, r.id, Some(&r.result), actions) {
             return;
         }
         let (response, target) = isa_response(&r.result);
@@ -1029,7 +1025,7 @@ impl crate::memory::CpuSource for FiveStageCore {
         Ok(())
     }
 
-    fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
+    fn next_interrupt_wake(&self, at: u64) -> Option<InterruptWake> {
         self.arch.next_interrupt_wake(at, self.cycle)
     }
     fn buffered_byte(&self, address: u64) -> Option<u8> {
@@ -1080,6 +1076,24 @@ impl crate::memory::CpuSource for FiveStageCore {
 }
 
 impl Source for FiveStageCore {
+    fn on_stop(&mut self) {
+        self.stopped = true;
+        self.sleeping = None;
+        self.timing.discarded_fetches += self.frontend.redirect() as u64;
+        for (token, _, _) in self.fetch_translations.lookups.drain(..) {
+            assert!(self.frontend.discard(token));
+            self.timing.discarded_fetches += 1;
+        }
+    }
+
+    fn on_withdraw(&mut self, at: crate::clock::Tick, id: u64) {
+        if self.frontend.discard(id) {
+            self.timing.discarded_fetches += 1;
+        } else {
+            self.finish_walk_request(at.0, id, None, &mut Vec::new());
+        }
+    }
+
     fn request_window(&self) -> std::num::NonZeroUsize {
         let sv39 = self.arch.machine.as_ref().and_then(|m| m.sv39_config());
         self.config

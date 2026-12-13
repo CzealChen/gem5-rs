@@ -23,6 +23,10 @@ WFI 等待期间仍按 CPU 周期计入边沿、各级状态和占用直方图�
 
 重定向后尚未返回的旧代取指继续计等待，其响应被消耗时更新旧的 `discarded_fetches`；不虚构一次边沿级 flushed。终止后的统计保持不再采样，但迟到响应仍可增加 discarded_fetches。
 
+停止通知清空前端缓冲和[尚未发出总线请求的翻译查询](../src/cpu/pipeline/translation.rs)。已发出的取指在撤回或交付时[释放请求额度](../src/cpu/pipeline/performance_tests.rs)，每次丢弃只计一次。排空期间的变化不回写计量结束时保存的分层统计。
+
+[精确陷入测试](../src/cpu/pipeline/performance_tests.rs)核对处理程序读出的 `mepc`、`mcause` 和冲刷计数。陷入时已返回且被丢弃的取指包括 IF 缓冲、ID 和尚未完成的 EX 指令。同步异常在 WB 记一次 flushed，故障指令不计入丢弃的年轻取指。同一边沿上的特权返回和中断重定向保留各级冲刷记录，每级最多计一次。
+
 ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的 EX 活动。阶段采样在边沿末完成，因此 ROI 阶段样本包含 begin 边沿、排除 end 边沿；事件计数则精确以标记提交为边界。
 
 ## 提交间隔与前递

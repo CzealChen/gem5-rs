@@ -239,19 +239,22 @@ impl ArchState {
         &self,
         at: u64,
         cycle: crate::clock::CpuClock,
-    ) -> Option<u64> {
+    ) -> Option<InterruptWake> {
         let machine = self.machine.as_ref()?;
-        let tick = if machine.wake_pending(self.interrupt_lines(at)) {
-            at
+        let wake = if machine.wake_pending(self.interrupt_lines(at)) {
+            InterruptWake::At(crate::clock::Tick(at))
         } else {
             self.timer
                 .as_ref()?
                 .borrow()
                 .next_event(at, machine.timer_enabled())?
         };
-        cycle
-            .edge_at_or_after(crate::clock::Tick(tick))
-            .map(|edge| edge.0)
+        Some(match wake {
+            InterruptWake::At(tick) => cycle
+                .edge_at_or_after(tick)
+                .map_or(InterruptWake::Overflow, InterruptWake::At),
+            InterruptWake::Overflow => InterruptWake::Overflow,
+        })
     }
 
     pub(super) fn waiting_for_interrupt(&mut self, at: u64) -> bool {

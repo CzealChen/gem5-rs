@@ -1089,3 +1089,99 @@ fn lookup_interval_masks_target_wait_only_until_the_port_is_free() {
     }
     assert_eq!(cpu.fetch_pc, 20);
 }
+
+#[test]
+fn precise_traps_flush_younger_work_once_even_when_return_also_redirects() {
+    for (instruction, epc, fault) in [
+        (0x30046073, 24, false),
+        (0x30200073, 0, false),
+        (0x00000073, 20, true),
+    ] {
+        let mut words = [0x13; 20];
+        words[..7].copy_from_slice(&[
+            0x04000093,
+            0x30509073,
+            0x30001073,
+            0x30416073,
+            0x34416073,
+            instruction,
+            0x00100313,
+        ]);
+        words[16] = 0x341022f3;
+        words[17] = 0x342023f3;
+        let mut arch = ArchState::new(0, 256).with_boot_arguments(0, 0, 8);
+        arch.machine = Some(Default::default());
+        let cpu = FiveStageCore::new(
+            arch,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
+        let mut handler = None;
+        let (cpu, _) = super::tests::drive_core(
+            cpu,
+            &words,
+            ResponseResult::WriteAck,
+            |_| 1,
+            |cpu| {
+                if cpu
+                    .report()
+                    .commits
+                    .last()
+                    .is_some_and(|commit| commit.pc == 64)
+                {
+                    handler = Some(cpu.cpu_counters(cpu.last_event));
+                }
+            },
+        );
+        assert_eq!(cpu.arch.registers[5], epc);
+        assert_eq!(cpu.arch.registers[6], 0);
+        assert_eq!(
+            cpu.arch.registers[7],
+            if fault { 11 } else { (1 << 63) | 1 }
+        );
+        let counters = handler.unwrap();
+        for stage in ["if", "id", "ex"] {
+            assert_eq!(
+                counters[&format!("pipeline.stage.{stage}.flushed")],
+                1,
+                "{instruction:#x} {stage}"
+            );
+        }
+        assert_eq!(counters["pipeline.stage.wb.flushed"], u64::from(fault));
+        assert_eq!(counters["discarded_fetches"], 3);
+    }
+}
+
+#[test]
+fn stopped_fetch_releases_both_request_and_buffer_capacity() {
+    for withdrawn in [true, false] {
+        let mut cpu = FiveStageCore::new(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
+        let requests = cpu.on_event(0, SourceEvent::Wake);
+        let id = requests
+            .iter()
+            .find_map(|action| match action {
+                SourceAction::Send {
+                    id,
+                    operation: Operation::Fetch { .. },
+                    ..
+                } => Some(*id),
+                _ => None,
+            })
+            .unwrap();
+        cpu.on_stop();
+        if withdrawn {
+            cpu.on_withdraw(crate::clock::Tick(1), id);
+        } else {
+            let response = crate::memory::Response {
+                source: 0,
+                id,
+                result: ResponseResult::Fault(crate::memory::Fault::Unmapped),
+            };
+            assert!(cpu.on_event(1, SourceEvent::Response(response)).is_empty());
+        }
+        assert_eq!(cpu.cpu_counters(1)["discarded_fetches"], 1);
+        assert!(cpu.frontend.has_capacity(1, 1));
+    }
+}

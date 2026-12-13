@@ -885,15 +885,11 @@ impl<'a> System<'a> {
             } else {
                 None
             };
-            if let Some((deadline, id)) = next_interrupt
-                && self
-                    .queue
-                    .next_tick()
-                    .map(|tick| tick.0)
-                    .is_none_or(|next| deadline <= next)
+            if let Some((InterruptWake::At(deadline), id)) = next_interrupt
+                && self.queue.next_tick().is_none_or(|next| deadline <= next)
             {
                 self.interrupt_waiters.remove(&id);
-                self.schedule_wake(Tick(deadline), Event::Wake(id))?;
+                self.schedule_wake(deadline, Event::Wake(id))?;
             }
             if self.stopping.is_some()
                 || (self.pending_input_wakes == 0 && self.pending_arrivals.is_empty())
@@ -966,10 +962,18 @@ impl<'a> System<'a> {
             if self.stopping.is_some() && events - drain_start >= self.drain_budget {
                 break self.stopping.take().unwrap();
             }
-            if self.queue.is_empty() {
+            if self.queue.is_empty() && next_interrupt.is_none() {
                 break self.stopping.take().unwrap_or(StopReason::Idle);
             }
-            while events == limits.events || self.queue.next_tick().unwrap().0 > limits.ticks {
+            while events == limits.events
+                || self
+                    .queue
+                    .next_tick()
+                    .is_none_or(|next| next.0 > limits.ticks)
+            {
+                if self.queue.is_empty() && limits.ticks == u64::MAX && events < limits.events {
+                    return Err("interrupt wake tick overflow".into());
+                }
                 let event_limit = events == limits.events;
                 let boundary = if event_limit { tick } else { limits.ticks };
                 let Some(budget) = pause(events, Tick(boundary), &mut self)? else {
@@ -1488,7 +1492,8 @@ impl<'a> System<'a> {
         if record.accepted_at.is_some() {
             return Err("cannot withdraw an accepted request".into());
         }
-        record.withdrawn_at = Some(self.queue.now().0);
+        let at = self.queue.now();
+        record.withdrawn_at = Some(at.0);
         self.live.get_mut(&port).unwrap().remove(&id);
         self.pending_arrivals.remove(&tx);
         self.ram_waiters.remove(&tx);
@@ -1509,7 +1514,7 @@ impl<'a> System<'a> {
             .get_mut(&owner)
             .expect("registered source")
             .as_source_mut()
-            .on_withdraw(id);
+            .on_withdraw(at, id);
         Ok(())
     }
 

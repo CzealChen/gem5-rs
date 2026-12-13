@@ -1,5 +1,7 @@
 use crate::clock::Tick;
-use crate::memory::{Fault, FixedDevice, Operation, Request, ResponseResult, TargetCompletion};
+use crate::memory::{
+    Fault, FixedDevice, InterruptWake, Operation, Request, ResponseResult, TargetCompletion,
+};
 use std::{
     cell::RefCell,
     num::NonZeroU64,
@@ -102,17 +104,20 @@ impl Timer {
     pub(crate) fn simulated(&self) -> bool {
         matches!(self.clock, Clock::Simulated(_))
     }
-    pub(crate) fn next_event(&self, at: u64, timer_enabled: bool) -> Option<u64> {
+    pub(crate) fn next_event(&self, at: u64, timer_enabled: bool) -> Option<InterruptWake> {
         let timer = match self.clock {
-            Clock::Simulated(period) if timer_enabled && self.time(at) < self.compare => (at
-                / period)
-                .checked_add(self.compare - self.time(at))
-                .and_then(|t| t.checked_mul(period.get())),
+            Clock::Simulated(period) if timer_enabled && self.time(at) < self.compare => {
+                let deadline = (at / period)
+                    .checked_add(self.compare - self.time(at))
+                    .and_then(|t| t.checked_mul(period.get()));
+                Some(deadline.map_or(InterruptWake::Overflow, |t| InterruptWake::At(Tick(t))))
+            }
             _ => None,
         };
+        let device = self.devices.as_ref().and_then(|s| s.borrow().next_change());
         timer
             .into_iter()
-            .chain(self.devices.as_ref().and_then(|s| s.borrow().next_change()))
+            .chain(device.map(|t| InterruptWake::At(Tick(t))))
             .min()
     }
 }

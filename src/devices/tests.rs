@@ -48,16 +48,19 @@ impl Source for Doorbell {
 #[test]
 fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked() {
     for five in [false, true] {
-        for (doorbell, budget, ticks, period) in [
-            (None, None, 20000, 1),
-            (Some(200), None, 20000, 1),
-            (None, Some(3), 20000, 1),
-            (None, None, 9998, 3),
-            (None, None, 20000, 3),
+        for (doorbell, budget, ticks, period, timer_period, compare) in [
+            (None, None, 20000, 1, 1, 10_000),
+            (Some(200), None, 20000, 1, 1, 10_000),
+            (None, Some(3), 20000, 1, 1, 10_000),
+            (None, None, 9998, 3, 1, 10_000),
+            (None, None, 20000, 3, 1, 10_000),
+            (None, None, 9998, 3, 2, u64::MAX),
+            (None, None, 9998, 2, 1, u64::MAX),
+            (Some(200), None, 20000, 1, 2, u64::MAX),
         ] {
             let platform = Platform::new(
                 ClockConfig::Simulated {
-                    tick_period: NonZeroU64::MIN,
+                    tick_period: NonZeroU64::new(timer_period).unwrap(),
                 },
                 10,
                 95,
@@ -67,7 +70,7 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
                 vec![],
             )
             .unwrap();
-            platform.timer().borrow_mut().compare = 10_000;
+            platform.timer().borrow_mut().compare = compare;
             let mut arch = ArchState::new(0, 4096);
             if let Some(budget) = budget {
                 arch = arch.with_boot_arguments(0, 0, budget);
@@ -132,7 +135,7 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
             bus.add_cpu_source(0, 0, core.as_mut()).unwrap();
             bus.add_source(1, 0, Doorbell(doorbell)).unwrap();
             let result = bus.run(RunLimits { events: 300, ticks }).unwrap();
-            if ticks < 10000 {
+            if ticks < compare && doorbell.is_none() {
                 assert_eq!(result.stop, StopReason::TickLimit);
                 assert_eq!(core.report().committed, 3);
                 let counts = &result.layers["cpu/cpu"];
@@ -161,7 +164,7 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
                 StopReason::Exit(0),
                 "five={five} doorbell={doorbell:?}"
             );
-            let wake = doorbell.map_or(10000, |tick| tick + 1);
+            let wake = doorbell.map_or(compare, |tick| tick + 1);
             let read = core.report().commits.iter().find(|c| c.pc == 12).unwrap();
             assert!(
                 (wake..wake + 30).contains(&read.at),

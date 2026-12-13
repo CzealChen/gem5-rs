@@ -257,30 +257,83 @@ fn rejected_drain_keeps_traffic_session_runnable() {
     );
 }
 
-#[test]
-fn resumes_timer_wait_across_refresh_without_repeating_uart_output() {
-    let mut board = cpu_board(&[
-        0x30000193, 0x4b000213, 0x0041b423, 0x08000293, 0x3042a073, 0x40000313, 0x04100393,
-        0x00730023, 0x10500073, 0x04200393, 0x00730023, 0x0081b203, 0x20000193, 0x0041b023,
-    ]);
-    board["nodes"][0]["stack_pointer"] = json!(0x180);
-    board["nodes"][1]["ranges"][0]["size_bytes"] = json!(128);
-    board["nodes"][2]["size_bytes"] = json!(128);
+fn timer_board(words: &[u32], period: u64) -> Value {
+    let mut board = cpu_board(words);
     board["nodes"][0]["machine_mode"] = json!(true);
-    board["nodes"][0]["cycle"] = json!(1000);
-    board["nodes"].as_array_mut().unwrap().extend([
-        json!({"kind":"machine_timer","name":"timer","addr":0x300,"latency":2,"clock":{"kind":"simulated","tick_period":10000}}),
-        json!({"kind":"simple_uart","name":"uart","addr":0x400,"size_bytes":32,"latency":3}),
-    ]);
-    board["nodes"][1]["ranges"].as_array_mut().unwrap().extend([
-        json!({"start":0x300,"size_bytes":16}),
-        json!({"start":0x400,"size_bytes":32}),
-    ]);
+    board["nodes"].as_array_mut().unwrap().push(
+        json!({"kind":"machine_timer","name":"timer","addr":0x300,"latency":2,"clock":{"kind":"simulated","tick_period":period}}),
+    );
+    board["nodes"][1]["ranges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"start":0x300,"size_bytes":16}));
     board["connections"]
         .as_array_mut()
         .unwrap()
-        .extend([edge(1, 2, 4, 0), edge(1, 3, 5, 0)]);
+        .push(edge(1, 2, 4, 0));
     board["interrupt_connections"] = json!([edge(4, 0, 0, 0)]);
+    board
+}
+
+#[test]
+fn wfi_beyond_tick_range_preserves_wait_across_checkpoint() {
+    let words = [0x08000193, 0x3041a073, 0x10500073, 0x20000193, 0x0001b023];
+    for pipeline in [false, true] {
+        for (cycle, period) in [(2, 1), (1, 2)] {
+            let mut board = timer_board(&words, period);
+            board["nodes"][0]["five_stage"] = json!(pipeline);
+            board["nodes"][0]["cycle"] = json!(cycle);
+            let config = Configuration::build(&board.to_string()).unwrap();
+            let mut sim = config.start(true, 1000).unwrap();
+            let Outcome::Paused {
+                events,
+                tick: Tick(1000),
+            } = sim.advance(1000, Tick(1000)).unwrap()
+            else {
+                panic!("expected WFI pause");
+            };
+            let saved = sim.checkpoint().unwrap();
+            let mut restored = config.restore(&saved).unwrap();
+            for instance in [&mut sim, &mut restored] {
+                assert!(
+                    matches!(instance.advance(1000, Tick(2001)).unwrap(), Outcome::Paused { events: after, tick: Tick(2001) } if after == events)
+                );
+            }
+            assert_eq!(sim.checkpoint().unwrap(), restored.checkpoint().unwrap());
+            let error = restored.advance(1000, Tick(u64::MAX)).unwrap_err();
+            assert!(
+                error.to_string().contains("interrupt wake tick overflow"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn resumes_timer_wait_across_refresh_without_repeating_uart_output() {
+    let mut board = timer_board(
+        &[
+            0x30000193, 0x4b000213, 0x0041b423, 0x08000293, 0x3042a073, 0x40000313, 0x04100393,
+            0x00730023, 0x10500073, 0x04200393, 0x00730023, 0x0081b203, 0x20000193, 0x0041b023,
+        ],
+        10000,
+    );
+    board["nodes"][0]["stack_pointer"] = json!(0x180);
+    board["nodes"][1]["ranges"][0]["size_bytes"] = json!(128);
+    board["nodes"][2]["size_bytes"] = json!(128);
+    board["nodes"][0]["cycle"] = json!(1000);
+    board["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"simple_uart","name":"uart","addr":0x400,"size_bytes":32,"latency":3}));
+    board["nodes"][1]["ranges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"start":0x400,"size_bytes":32}));
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(1, 3, 5, 0));
     for native in [false, true] {
         if native {
             board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":128,"ticks_per_second":1_000_000_000_000u64});

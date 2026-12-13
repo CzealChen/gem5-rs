@@ -216,7 +216,7 @@ impl Source for Requestor {
         state.publish(before);
     }
 
-    fn on_withdraw(&mut self, id: u64) {
+    fn on_withdraw(&mut self, _: Tick, id: u64) {
         let mut state = self.device.state.borrow_mut();
         let before = state.engine.status();
         state.engine.withdraw(id);

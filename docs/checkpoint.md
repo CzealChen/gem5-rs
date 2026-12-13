@@ -4,6 +4,8 @@
 
 ## 已验证范围
 
+[WFI 等待](../src/board/tests/checkpoint.rs)允许事件队列为空且 CPU 仍在等待中断。定时器到期或 CPU 边沿对齐超出 tick 范围时，较早的[设备中断](../src/devices/tests.rs)仍可唤醒 CPU。没有更早的事件时，有限 tick 预算可以暂停和恢复，等待期间事件数保持不变。推进到 `u64::MAX` 仍无法表示唤醒时间时报告溢出。
+
 [Python 安装包验收](../tests/e2e/bare_metal.py)覆盖 `Simulation.checkpoint() -> bytes` 与 `Machine.restore(data) -> Simulation`，在独立进程对照五级流水线和两级缓存搭配固定 RAM 或原生 DRAM 的结果，并核对 Spike 提交轨迹。
 
 在相同的排空点，性能配置与自定义配置分别比较恢复后完整的运行结果。自定义配置同时改变预测查询间隔、跳转目标反馈、取指缓冲、整数延迟、加载前递与空闲挂起。只切换加载前递时必须拒绝恢复。
