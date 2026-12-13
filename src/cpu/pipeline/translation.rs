@@ -15,6 +15,15 @@ impl FetchTranslations {
 }
 
 impl FiveStageCore {
+    fn lookup_fetch(&mut self, pc: u64, at: u64) -> Translation {
+        if self.fetch_translations.walks.values().any(|(token, walk)| {
+            walk.same_base_page(VirtualAddress(pc)) && self.frontend.live(*token)
+        }) {
+            return Translation::Busy;
+        }
+        self.arch.fetch_translation(pc, at)
+    }
+
     pub(super) fn start_fetch(
         &mut self,
         at: u64,
@@ -32,7 +41,7 @@ impl FiveStageCore {
         };
         let token = self.requests.allocate();
         if at == ready {
-            let result = self.arch.fetch_translation(pc, at);
+            let result = self.lookup_fetch(pc, at);
             if let Translation::Fault(fault) = result {
                 self.frontend.push(
                     token,
@@ -66,7 +75,7 @@ impl FiveStageCore {
                 continue;
             }
             if at >= ready {
-                let result = self.arch.fetch_translation(pc, at);
+                let result = self.lookup_fetch(pc, at);
                 if self.finish_fetch_lookup(at, token, result, actions) {
                     continue;
                 }
@@ -183,6 +192,109 @@ mod tests {
     use crate::machine::{CounterValues, Machine, Sv39Config};
     use std::num::NonZeroUsize;
 
+    fn fetching(pc: u64, latency: u32) -> FiveStageCore {
+        let mut arch = ArchState::new(pc, 0);
+        arch.machine = Some(supervisor_config(
+            false,
+            Sv39Config {
+                instruction_lookup_cycles: latency,
+                ..Default::default()
+            },
+        ));
+        FiveStageCore::configured(
+            arch,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            PipelineConfig {
+                fetch_depth: 4.try_into().unwrap(),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn same_page_fetches_recheck_the_itlb_after_one_walk() {
+        for latency in [0, 2] {
+            let mut cpu = fetching(0x4000, latency);
+            for at in 0..=4 {
+                cpu.on_event(at, SourceEvent::Wake);
+            }
+            assert_eq!(cpu.fetch_translations.walks.len(), 1);
+            assert_eq!(cpu.fetch_translations.lookups.len(), 3);
+            let id = *cpu.fetch_translations.walks.keys().next().unwrap();
+            let mut actions = cpu.on_event(
+                5,
+                SourceEvent::Response(crate::memory::Response {
+                    source: 0,
+                    id,
+                    result: ResponseResult::ReadData(0x4bu64.to_le_bytes().to_vec().into()),
+                }),
+            );
+            actions.extend(cpu.on_event(5, SourceEvent::Wake));
+            let fetches: Vec<_> = actions
+                .iter()
+                .filter_map(|action| match action {
+                    SourceAction::Send {
+                        address,
+                        operation: Operation::Fetch { .. },
+                        ..
+                    } => Some(address.0),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(fetches, [0x4000, 0x4004, 0x4008, 0x400c]);
+            let counters = cpu.cpu_counters(5);
+            assert_eq!(counters["ptw_pte_reads"], 1);
+            assert_eq!(counters["itlb_misses"], 1);
+            assert_eq!(counters["itlb_hits"], 3);
+        }
+    }
+
+    #[test]
+    fn independent_pages_and_redirected_streams_can_use_the_other_walker() {
+        for redirect in [false, true] {
+            let mut cpu = fetching(0x4ffc, 0);
+            cpu.on_event(0, SourceEvent::Wake);
+            if redirect {
+                cpu.reset_fetch(0x4000);
+            }
+            cpu.on_event(1, SourceEvent::Wake);
+            assert_eq!(cpu.fetch_translations.walks.len(), 2);
+            assert_eq!(cpu.cpu_counters(1)["ptw_started"], 2);
+        }
+    }
+
+    #[test]
+    fn repeated_fetch_misses_leave_capacity_for_an_independent_load() {
+        let mut cpu = fetching(0x4000, 0);
+        cpu.on_event(0, SourceEvent::Wake);
+        cpu.on_event(1, SourceEvent::Wake);
+        cpu.execute = Some((
+            0x3ffc,
+            cpu.predictor.lookup(0x3ffc),
+            Ok(Decoded::new(0x00013083)),
+        ));
+        cpu.arch.registers[2] = 0x40000000;
+        let actions = cpu.on_event(2, SourceEvent::Wake);
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, SourceAction::Send { .. }))
+        );
+        let actions = cpu.on_event(3, SourceEvent::Wake);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            SourceAction::Send {
+                at: 3,
+                address: PhysicalAddress(0x1008),
+                operation: Operation::PageTableRead,
+                ..
+            }
+        )));
+        let counters = cpu.cpu_counters(3);
+        assert_eq!(counters["itlb_misses"], 1);
+        assert_eq!(counters["dtlb_misses"], 1);
+    }
+
     #[test]
     fn fetch_and_load_start_page_walks_on_the_configured_edges() {
         for (instruction, data) in [(0, 4), (4, 0), (2, 3), (3, 2)] {
@@ -292,6 +404,24 @@ mod tests {
             waiting
         );
         assert_eq!(cpu.fetch_translations.lookups[0].1, 0x4008);
+        let (_, _, Err(first)) = cpu.decode.as_ref().unwrap() else {
+            panic!()
+        };
+        assert_eq!((first.pc, first.addr), (0x4000, Some(0x4000)));
+        let id = *cpu.fetch_translations.walks.keys().next().unwrap();
+        cpu.on_event(
+            3,
+            SourceEvent::Response(crate::memory::Response {
+                source: 0,
+                id,
+                result: ResponseResult::ReadData(0u64.to_le_bytes().to_vec().into()),
+            }),
+        );
+        cpu.on_event(3, SourceEvent::Wake);
+        let (_, _, Err(second)) = cpu.decode.as_ref().unwrap() else {
+            panic!()
+        };
+        assert_eq!((second.pc, second.addr), (0x4004, Some(0x4004)));
     }
 
     fn supervisor(interrupt_pending: bool) -> Machine {

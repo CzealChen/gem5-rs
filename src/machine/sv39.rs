@@ -157,6 +157,10 @@ pub(crate) struct Walk {
 }
 
 impl Walk {
+    pub(crate) fn same_base_page(&self, address: VirtualAddress) -> bool {
+        (self.request.virtual_address.0 ^ address.0) & !Entry::mask(0) == 0
+    }
+
     fn pte_address(&self) -> u64 {
         let index = (self.request.virtual_address.0 >> (12 + 9 * self.level)) & 511;
         (self.table << 12) + index * 8

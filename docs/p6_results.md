@@ -36,3 +36,16 @@ devenv --profile linux shell -- bash tools/check-linux-terminal.sh
 - 同一版本重跑了 P5 的 `p5-gshare-slots1` train 输入。配置、测量终点、各 ROI、分层计数和串口记录全部与[冻结基线](p5_results.md)相符。复跑的原始报告位于 `target/p6/system/p5-train.json`。
 
 各阶段的独立复现命令见 [P6 计划](p6_plan.md#阶段验收入口)。
+
+## FiveStage 取指翻译仲裁回归
+
+[完整启动记录](observations/linux_sv39_2026-12-13.json.gz)保存 `483db73` 的配置、镜像与二进制摘要、验收摘要和原始报告。使用已校验的[冻结镜像](p6_reference.md)、固定 RAM 和 release 构建，运行 `devenv shell -- just linux --out target/p8-linux-final`。此命令复用已有镜像，重新构建镜像仍需参考环境。
+
+| 事件 | tick | 累计退休指令 |
+|---|---:|---:|
+| 进入内核 | 249,814,008,000 | 107,236,811 |
+| 进入用户态 | 602,955,260,000 | 205,714,184 |
+| 发出关机请求 | 2,641,436,698,000 | 216,444,308 |
+| 停止执行 | 2,643,303,753,000 | 216,838,621 |
+
+BusyBox 自检通过，退出码为 0。停止执行后再过 50,000 tick 排空，未完成事务为零。包含异步定时器的整机运行应核对启动阶段、用户态自检与排空。取指翻译的精确时序由[独立探针](../src/cpu/pipeline/translation.rs)验证。

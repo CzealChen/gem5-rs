@@ -52,6 +52,8 @@ CPU 提交虚拟访问，翻译组件产生物理访问或精确故障。I/D TLB
 
 [五级核取指翻译](../src/cpu/pipeline/translation.rs)每个边沿先处理已排队且就绪的查询，再发起新查询。零周期查找同样遵守这一顺序，避免新请求抢占刚释放的遍历器。重定向取消尚未送往遍历器的旧查询时，同一边沿即可复用取指额度。在途遍历仍需等待响应。无需遍历的 TLB 命中可以继续完成。
 
+参照 [gem5 RISC-V 遍历队列出队时重查 TLB](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/arch/riscv/pagetable_walker.cc#L237-L268)，同一取指流中落在同一 4 KiB 虚拟页的后续查询等待已有遍历结束，再独立翻译各自的 PC。成功填充后可命中 ITLB，故障时不复制前一请求的异常现场。不同页、重定向后的新取指流和数据访问仍可使用剩余遍历器。大页尺寸在读取叶 PTE 后才能确定。
+
 指令与数据查询延迟通过同一边沿发起取指与加载，核对各自首次 PTE 读取请求的发出 tick。整段程序受总线争用与并行取指影响，延长某项查询可能改变事务顺序，不能要求五级核总耗时随查询延迟单调上升。
 
 [替换与遍历微基准](../src/machine/sv39_tests.rs)对照 gem5 `fed0e07` 的 `src/arch/riscv/tlb.cc` 中 `lookup` 与 `evictLRU`，核对指令和数据命中后的淘汰顺序。单测按每次 PTE 响应 10 tick 核对累计值，真实访存、预算停止与查找时延见[两种 CPU 的探针](../tests/e2e/privileged_core.py)。指令与 CSR 的精确异常由[陷入处理程序](../tests/machine_mode.rs)核对，参考同版本 `src/arch/riscv/isa/decoder.isa`、`faults.hh` 与 `faults.cc`。
