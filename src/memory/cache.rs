@@ -91,6 +91,7 @@ struct Line {
     address: u64,
     data: Vec<u8>,
     dirty: bool,
+    prefetched: bool,
     last_used: u64,
 }
 
@@ -132,6 +133,9 @@ pub struct CacheStats {
     pub rejected: u64,
     pub occupied_ticks: u64,
     pub prefetches: u64,
+    pub prefetch_hits: u64,
+    pub prefetch_merges: u64,
+    pub prefetch_unused: u64,
     pub hits: u64,
     pub misses: u64,
     pub merged: u64,
@@ -255,6 +259,12 @@ impl Cache {
         self.stats.writeback_bytes += self.bytes as u64;
     }
 
+    fn remove_line(&mut self, way: usize) -> Option<Line> {
+        let line = self.lines[way].take()?;
+        self.stats.prefetch_unused += u64::from(line.prefetched);
+        Some(line)
+    }
+
     pub(crate) fn invalidate_clean(&mut self) {
         assert!(
             self.accesses.is_empty()
@@ -263,7 +273,9 @@ impl Cache {
                 && self.bypass.is_none()
         );
         assert!(self.lines.iter().flatten().all(|line| !line.dirty));
-        self.lines.iter_mut().for_each(|line| *line = None);
+        for way in 0..self.lines.len() {
+            self.remove_line(way);
+        }
     }
 
     pub fn new(bytes: usize, sets: usize, read_only: bool) -> Result<Self, String> {
@@ -472,6 +484,7 @@ impl Cache {
             }
             self.stats.misses += 1;
             self.stats.merged += 1;
+            self.stats.prefetch_merges += u64::from(miss.demands.is_empty());
             miss.demands.push((
                 tx,
                 Demand {
@@ -492,6 +505,8 @@ impl Cache {
                 return Action::Blocked;
             }
             self.stats.hits += 1;
+            let line = self.lines[way].as_mut().unwrap();
+            self.stats.prefetch_hits += u64::from(std::mem::take(&mut line.prefetched));
             self.accesses.insert(
                 tx,
                 (
@@ -536,7 +551,7 @@ impl Cache {
             },
         );
         if dirty {
-            let victim = self.lines[way].take().unwrap();
+            let victim = self.remove_line(way).unwrap();
             let action = Action::Replace {
                 fill: base,
                 victim: victim.address,
@@ -621,7 +636,9 @@ impl Cache {
                 .collect()),
             ResponseResult::ReadData(data) if data.len() == self.bytes => {
                 self.sequence += 1;
+                self.remove_line(miss.way);
                 self.lines[miss.way] = Some(Line {
+                    prefetched: miss.demands.is_empty(),
                     address: miss.base,
                     data: data.into_vec(),
                     dirty: false,
@@ -645,6 +662,72 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_prefetch_counts_one_merge_and_faults_every_waiter() {
+        let mut cache = Cache::new(8, 1, false).unwrap();
+        cache.mshr_limit = 3;
+        cache.target_limit = 2;
+        assert!(cache.reserve_prefetch(1, 0));
+        for tx in [2, 3] {
+            assert_eq!(
+                cache.lookup_for(tx, Some(0), 0, Operation::Read { size: 1 }, true),
+                Action::Merged(1)
+            );
+        }
+        let fault = ResponseResult::Fault(Fault::Unmapped);
+        assert_eq!(
+            cache.complete_for(1, fault.clone()).unwrap(),
+            vec![
+                (2, Action::Respond(fault.clone())),
+                (3, Action::Respond(fault))
+            ]
+        );
+        assert_eq!(cache.stats.prefetch_merges, 1);
+        assert_eq!(cache.stats.merged, 2);
+        assert_eq!(cache.stats.prefetch_hits + cache.stats.prefetch_unused, 0);
+        assert_eq!(cache.observe(0), None);
+        assert!(cache.reserve_prefetch(4, 0));
+    }
+
+    #[test]
+    fn unused_prefetch_survives_failed_replacement_and_checkpoint() {
+        let mut cache = Cache::new(8, 1, false).unwrap();
+        cache.mshr_limit = 3;
+        assert!(cache.reserve_prefetch(1, 0));
+        cache
+            .complete_for(1, ResponseResult::ReadData(vec![7; 8].into()))
+            .unwrap();
+        assert!(cache.reserve_prefetch(2, 8));
+        cache
+            .complete_for(2, ResponseResult::Fault(Fault::Unmapped))
+            .unwrap();
+        assert_eq!(cache.observe(0), Some(7));
+        assert_eq!(cache.stats.prefetch_unused, 0);
+        let saved = serde_json::to_vec(&cache.save().unwrap()).unwrap();
+        let mut restored = Cache::new(8, 1, false).unwrap();
+        restored.mshr_limit = cache.mshr_limit;
+        restored
+            .restore(serde_json::from_slice(&saved).unwrap(), 0..16)
+            .unwrap();
+        assert_eq!(
+            restored
+                .lookup(0, Operation::Read { size: 1 }, true)
+                .unwrap(),
+            Action::Respond(ResponseResult::ReadData(vec![7].into()))
+        );
+        restored.invalidate_clean();
+        assert_eq!(
+            (restored.stats.prefetch_hits, restored.stats.prefetch_unused),
+            (1, 0)
+        );
+        cache.invalidate_clean();
+        cache.invalidate_clean();
+        assert_eq!(
+            (cache.stats.prefetch_hits, cache.stats.prefetch_unused),
+            (0, 1)
+        );
+    }
 
     #[test]
     fn observation_preserves_statistics_and_the_next_victim() {

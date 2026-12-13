@@ -18,7 +18,7 @@ from am_benchmark import (
     validate,
 )
 from gem5rs import PipelineConfig, am_test_platform
-from memory_experiments import reference_models
+from memory_experiments import reference_models, sweep_models
 
 
 def main() -> None:
@@ -30,6 +30,7 @@ def main() -> None:
         choices=BenchmarkMemory,
         default=BenchmarkMemory.FIXED,
     )
+    parser.add_argument("--l2-next-line-prefetch", action="store_true")
     parser.add_argument("--elf", type=Path)
     parser.add_argument("--input", choices=("test", "train"), default="train")
     parser.add_argument(
@@ -77,6 +78,8 @@ def main() -> None:
         tick_budget=None,
     )
     model = reference_models(platform)["five-stage"]
+    if args.l2_next_line_prefetch:
+        model = sweep_models(model)["l2-next-line-prefetch"]
     elf_path = args.elf or ROOT / "tests/baselines" / (
         "p2/microbench-test.elf" if mainargs == "test" else "p5/microbench-train.elf"
     )

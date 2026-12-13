@@ -291,6 +291,9 @@ class CacheStatistics:
     data_accesses: int = 0
     tag_wait_ticks: int = 0
     data_wait_ticks: int = 0
+    prefetch_hits: int = 0
+    prefetch_merges: int = 0
+    prefetch_unused: int = 0
 
 
 @dataclass(frozen=True, slots=True)

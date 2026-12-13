@@ -668,6 +668,11 @@ def check_prefetch_bandwidth() -> None:
         assert [tx.data for tx in run.transactions] == [b"\0", b"\0"]
         stats = run.caches["data"]
         assert (stats.prefetches, stats.merged, stats.fill_bytes) == (1, 1, 16)
+        assert (stats.prefetch_hits, stats.prefetch_merges, stats.prefetch_unused) == (
+            0,
+            1,
+            0,
+        )
         link = run.interconnects["bus"]
         if capacity == 2:
             assert (link.request_wait_ticks, link.response_wait_ticks) == (3, 4)

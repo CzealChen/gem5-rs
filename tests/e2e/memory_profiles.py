@@ -44,6 +44,9 @@ def check_profiles() -> None:
     for model in models.values():
         variants = sweep_models(model)
         assert all(v.period == model.period for v in variants.values())
+        prefetch = variants["l2-next-line-prefetch"]
+        assert model.l2 is not None and not model.l2.next_line_prefetch
+        assert prefetch == replace(model, l2=replace(model.l2, next_line_prefetch=True))
         slower = variants["ram-latency-x2"]
         assert slower.ram_latency == model.ram_latency * 2
         assert replace(slower, ram_latency=model.ram_latency) == model

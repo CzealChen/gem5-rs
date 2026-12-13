@@ -173,6 +173,7 @@ def sweep_models(base: ModelConfig) -> dict[str, ModelConfig]:
             base, resources=replace(resources, mshrs=resources.mshrs * 2)
         ),
         "l2-mshrs-x2": replace(base, l2=replace(l2, mshrs=l2.mshrs * 2)),
+        "l2-next-line-prefetch": replace(base, l2=replace(l2, next_line_prefetch=True)),
         "memory-link-half": replace(
             base,
             memory_bus_bandwidth=replace(

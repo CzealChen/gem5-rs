@@ -16,10 +16,13 @@
 | [PGO 构建与验证](pgo.md) | `devenv --profile pgo shell -- just pgo` |
 | 基准测量 | `devenv shell -- just benchmark` |
 | 快速测量 | `devenv shell -- just benchmark --input test --warmups 0 --repeats 1` |
+| L2 下一行预取 | `devenv shell -- just benchmark --input test --l2-next-line-prefetch --output target/benchmark/prefetch.json` |
 
 Linux 先经[构建与镜像校验](../tools/run-linux.sh)，再由[运行器](../tools/linux.py)选择输出目录和执行验收。用 `--out` 指定独立目录。默认固定 RAM 可用 `tail -f target/linux/system/linux.serial.log` 查看串口。成功以进程状态及本次生成的 `summary.json` 为准。核对实测参数时读取同次报告的 `configuration`。
 
 [基准构建](../tools/run-benchmark.sh) · [客户程序构建](../workloads/README.md) · [AM 高级实验](../workloads/am/README.md) · [镜像和参考环境](p6_reference.md)
+
+[内存单因素扫描](../tools/memory_experiments.py)和 FiveStage 基准共用 `l2-next-line-prefetch` 变体，仅开启二级缓存的下一行预取。基准采用 `PipelineConfig.performance()`，扫描使用五级核默认配置。应在同一入口内保持输入、流水线和内存后端一致，核对逐项 ROI 退休指令数，再比较周期、L2 填充字节与[预取效果](p3_plan.md#p33-参数与时序)。
 
 ## 暂停与继续
 

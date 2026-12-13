@@ -1000,3 +1000,36 @@ fn exit_drains_a_speculative_fill_without_retiring_a_demand() {
     assert_eq!(stopped["caches"]["cache"]["prefetches"], 0);
     assert_eq!(stopped["final_tick"], 18);
 }
+
+#[test]
+fn prefetch_outcomes_distinguish_first_use_from_merging_and_unused_replacement() {
+    for (requests, hits, merges, unused) in [
+        (
+            vec![read(0, 0), read(20, 8), read(21, 8), write(40, 40, 1)],
+            1,
+            0,
+            0,
+        ),
+        (
+            vec![read(0, 0), read(4, 8), read(5, 8), read(20, 8)],
+            0,
+            1,
+            0,
+        ),
+        (vec![read(0, 0), write(20, 40, 1)], 0, 0, 1),
+        (vec![read(0, 0)], 0, 0, 0),
+    ] {
+        let board = cache_traffic(
+            requests,
+            json!({"sets":4,"demand_slots":4,"mshrs":3,
+            "targets_per_mshr":3,"next_line_prefetch":true}),
+        );
+        let run = run_board(&board, 300);
+        let stats = &run["caches"]["cache"];
+        assert_eq!(stats["prefetches"], 1);
+        assert_eq!(stats["prefetch_hits"], hits);
+        assert_eq!(stats["prefetch_merges"], merges);
+        assert_eq!(stats["prefetch_unused"], unused);
+        assert_eq!(run["drain_complete"], true);
+    }
+}

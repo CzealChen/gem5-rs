@@ -61,6 +61,14 @@ P3 须先固定请求生命周期、顺序与副作用、故障分类以及观�
 
 [下一行预取](../src/memory/system/cache_port.rs)默认关闭。启用 `Cache(next_line_prefetch=True)` 时参考 gem5 `fed0e07` 的 `src/mem/cache/prefetch/tagged.cc`，限制为同一 4 KiB 页内的一个候选，给需求保留一个 MSHR，跳过脏牺牲行。通常需至少三个 MSHR 才能与触发缺失并行。[预取与反压验收](../tests/e2e/traffic.py)覆盖合并、实际传输及发送层等待。[缓存定向测试](../src/board/tests.rs)覆盖边界与排空。
 
+[预取统计](../python/gem5rs/_types.py)参考 [gem5 预取用途计数](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/cache/prefetch/base.cc#L129-L163)。以当前缓存接收的请求为准，每次预取最多归入下列一类。
+
+- `prefetch_hits` 记录填充后首次命中该预取行的请求。
+- `prefetch_merges` 记录首次并入在途预取的请求。该请求仍需等待响应，合并时尚不能确定填充是否成功。
+- `prefetch_unused` 记录成功填充后未被请求使用就被替换或失效的预取行。驻留到结束的行不算未使用。
+
+预取发起与首次使用可能跨 ROI。功能访问和观测不消费预取标记，[恢复](../src/memory/cache.rs)保留该标记。多个层次分别计数，上层缓存发给下层的填充请求也可能命中下层预取行。
+
 缓存容量为 `sets × ways × line_bytes` 字节。每组先用空路，再取未预留路中最近最少使用的一路。命中和安装更新 LRU，观察不更新。整行写缺失也走 write-allocate。实例字段与计数定义见 [Python 接口](../python/gem5rs/_types.py)，替换和填充见 [缓存模型](../src/memory/cache.rs)。
 
 `demand_slots` 限制接收后尚未交付的需求数；`mshrs` 限制在途缺失行数；`targets_per_mshr` 包含该行的首个请求。填充按接收顺序处理各目标的读写。`merged_into` 记录首个请求的来源和 ID。命中率按实际处理时的 hits 和 misses 计算，合并的需求计入 misses；fill_bytes 只计实际安装的数据。资源满和替换路冲突的计数单位是查找或重试次数，occupied_ticks 统计至少一个需求槽被占用的时间。
