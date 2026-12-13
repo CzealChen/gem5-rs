@@ -25,6 +25,8 @@ P4.1 的逐周期验收入口为 [Blocking 提交与访存轨迹](../src/cpu.rs)
 
 ### 流水寄存器、冒险与 bypass
 
+[执行阶段](../src/cpu/pipeline.rs)按[译码类别](../src/riscv/decode.rs)选择 `alu_cycles`、`multiply_cycles` 或 `divide_cycles`，均为占用 EX 的总周期数。分支和访存不占用额外整数算术周期。单发射顺序核的 EX 一次容纳一条指令，独立算术指令也需等待。与 [Minor 功能单元](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/minor/BaseMinorCPU.py#L154-L169)比较时，不能将流水化单元的结果延迟直接用作连续发射间隔。
+
 - 明确 IF/ID/EX/MEM/WB 的输入输出、有效位和下游接收条件；基于周期开始状态计算动作，再统一更新状态，避免函数调用顺序造成意外的跨级直通。允许的组合路径必须显式定义。
 - 解码产生源/目的寄存器、立即数和操作类别，流水状态携带解码结果，不让预测器、冒险检测和 LSU 各自重复解释指令。
 - bypass 根据生产者年龄与结果就绪状态选择最新的合法值，明确 EX/MEM、MEM/WB 到 EX 的路径。分支比较、地址计算复用操作数选择，store 地址与 store 数据依赖分别处理。
@@ -46,7 +48,9 @@ CPU store buffer 属于 P4；缓存 writeback buffer 属于 P3。两者容量、
 
 访问资格、FENCE.I 和投机 load 扩展位置见 [端口访问与指令同步](p4_access_plan.md)。
 
-Python 通过 `FiveStageCore(..., pipeline=PipelineConfig(...))` 装配五级核。默认配置保留 P3 的时序。参数类型见 [PipelineConfig](../python/gem5rs/_types.py)，顺序与动态预测、取指队列深度、store buffer 和挂起模式的可运行对照见 [P4 实验](../tests/e2e/pipeline_timing.py)。`fetch_depth` 以条目计，单发射宽度固定为一条。`lookup_cycles` 是当前 PC 发出后，得到后继 PC 所需的额外 CPU 周期；EX 恢复目标在重定向边沿可用。
+Python 通过 `FiveStageCore(..., pipeline=PipelineConfig(...))` 装配五级核。默认配置保留 P3 的时序。参数类型见 [PipelineConfig](../python/gem5rs/_types.py)，顺序与动态预测、取指队列深度、store buffer 和挂起模式的可运行对照见 [P4 实验](../tests/e2e/pipeline_timing.py)。`fetch_depth` 以条目计，单发射宽度固定为一条。
+
+[取指前端](../src/cpu/pipeline/frontend.rs)按 CPU 周期计时。预测查询与指令读取并行，`lookup_cycles` 为基本一周期之外的查询延迟，指令与预测都就绪才能进入 ID。`lookup_interval` 为相邻查询的最小发起间隔，至少一周期。顺序流可重叠查询，受取指槽位限制。预测跳转时，目标查询需等预测结果再加 `feedback_cycles`。等待期间不沿顺序路径增发请求。EX 重定向取消旧目标等待，仍遵守查询端口间隔。该模型不复刻 Minor 的整行取指。
 
 提前提交资格由实际数据端口路径及目标契约派生，定义见 [端口访问契约](../src/memory/access.rs)。CPU 在退休时向 observer 提供地址和写入字节，队首保留到写响应。设备访问按响应提交。ROI 服务、同步故障、屏障和正常退出等待更老的写完成。指令预算可停在最后一条 store 退休之后；未发出的已提交写计入 `outstanding`。指定地址的缓存观察中，逻辑值优先包含已退休的缓冲字节，backing 值来自 RAM。下游迟到写失败通过 `failure` 报告，排空期间同时保留原始测量结束原因。实现见 [LSU 与写回](../src/cpu/pipeline.rs)、[缓冲字节选择](../src/cpu/pipeline/stores.rs) 和[停止与排空](../src/memory/system.rs)。
 

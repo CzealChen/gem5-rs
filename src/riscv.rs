@@ -83,7 +83,7 @@ pub struct Pending {
 mod decode;
 pub mod isa;
 mod multiply;
-pub(crate) use decode::{ArithmeticUnit, Class, Decoded, ReturnStackAction};
+pub(crate) use decode::{Class, Decoded, ReturnStackAction};
 
 impl Pending {
     pub(crate) fn pc(&self) -> u64 {

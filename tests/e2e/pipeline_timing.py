@@ -20,18 +20,23 @@ DYNAMIC = PipelineConfig(fetch_depth=4, btb_entries=64, store_capacity=4)
 
 def probes(directory: Path) -> None:
     elf = (directory / "rv64i.elf").read_bytes()
-    for depth in (0, (1 << 64) - 1):
+    for invalid in (
+        PipelineConfig(fetch_depth=0),
+        PipelineConfig(fetch_depth=(1 << 64) - 1),
+        PipelineConfig(lookup_interval=0),
+        PipelineConfig(alu_cycles=0),
+    ):
         try:
             build(
                 elf,
                 Tick(1),
                 five_stage=True,
-                pipeline=PipelineConfig(fetch_depth=depth),
+                pipeline=invalid,
             )
         except ConfigurationError:
             pass
         else:
-            raise AssertionError(f"unsupported request window accepted: {depth}")
+            raise AssertionError(f"invalid pipeline accepted: {invalid}")
     for name in (
         "rv64i",
         "loop",
@@ -97,6 +102,37 @@ def steady_state(path: Path) -> None:
         assert end - begin == 256 * 8
         windows.append((begin, end))
     elf = path.read_bytes()
+    for config, expected in (
+        (replace(DYNAMIC, mem_load_bypass=False), (8, 8, 9, 8, 8)),
+        (replace(DYNAMIC, alu_cycles=3), (22, 22, 20, 20, 20)),
+        (replace(DYNAMIC, feedback_cycles=2), (10, 10, 10, 10, 12)),
+        (replace(DYNAMIC, lookup_interval=2), (16, 16, 16, 16, 16)),
+        (replace(DYNAMIC, lookup_cycles=2), (10, 10, 10, 10, 12)),
+        (
+            replace(DYNAMIC, fetch_buffer_entries=1, lookup_cycles=2),
+            (24, 24, 24, 24, 24),
+        ),
+    ):
+        results = [
+            build(
+                elf,
+                Tick(50),
+                Tick(1),
+                five_stage=True,
+                pipeline=replace(config, suspend_idle=suspend),
+                l1=True,
+            ).run(RunLimit(500_000))
+            for suspend in (False, True)
+        ]
+        awake, asleep = results
+        assert awake.exit_code == asleep.exit_code == 0
+        assert awake.drain_complete and asleep.drain_complete
+        assert compare_trace(reference, architectural_trace(awake)) is None
+        assert awake.commits == asleep.commits and awake.final_tick == asleep.final_tick
+        assert awake.layers == asleep.layers
+        for (begin, end), per_iteration in zip(windows, expected, strict=True):
+            cycles = awake.commits[end].at - awake.commits[begin].at
+            assert cycles == 256 * per_iteration, (config, begin, cycles)
     for five_stage, btb, normal, slow in (
         (False, 0, (16, 16, 17, 17, 16), (16, 16, 19, 19, 16)),
         (True, 64, (8, 8, 8, 8, 8), (8, 8, 10, 10, 8)),

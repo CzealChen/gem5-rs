@@ -111,12 +111,13 @@ fn nonoverlapping_load_waits_for_store_lookup_before_accessing_memory() {
 }
 
 #[test]
-fn configured_multiply_and_divide_occupy_execute_for_their_full_latency() {
-    for (multiply, divide) in [(1, 1), (3, 9)] {
+fn integer_units_occupy_execute_for_their_own_latency() {
+    for (alu, multiply, divide) in [(1, 1, 1), (1, 3, 9), (3, 2, 6)] {
         let config = PipelineConfig {
+            alu_cycles: alu.try_into().unwrap(),
             multiply_cycles: multiply.try_into().unwrap(),
             divide_cycles: divide.try_into().unwrap(),
-            ..PipelineConfig::default()
+            ..Default::default()
         };
         let cpu = FiveStageCore::configured(
             ArchState::new(0, 256),
@@ -125,7 +126,9 @@ fn configured_multiply_and_divide_occupy_execute_for_their_full_latency() {
         );
         let (cpu, _) = super::tests::drive_core(
             cpu,
-            &[0x00600093, 0x02108133, 0x021141b3, 0x00318233, 0],
+            &[
+                0x00600093, 0x02108133, 0x021141b3, 0x00318233, 0x000012b7, 0x00001317, 0,
+            ],
             ResponseResult::WriteAck,
             |_| 1,
             |_| {},
@@ -136,9 +139,18 @@ fn configured_multiply_and_divide_occupy_execute_for_their_full_latency() {
         let commits = &cpu.arch.commits;
         assert_eq!(commits[1].at - commits[0].at, multiply as u64);
         assert_eq!(commits[2].at - commits[1].at, divide as u64);
+        assert_eq!(commits[0].at, 4 + alu as u64);
+        assert_eq!(commits.len(), 6);
+        assert!(
+            commits[2..]
+                .windows(2)
+                .all(|pair| pair[1].at - pair[0].at == alu as u64)
+        );
+        assert_eq!(cpu.arch.registers[5], 4096);
+        assert_eq!(cpu.arch.registers[6], 4096 + 20);
         assert_eq!(
             cpu.cpu_counters(cpu.last_event)["arithmetic_stall_ticks"],
-            (multiply + divide - 2) as u64
+            (4 * alu + multiply + divide - 6) as u64
         );
     }
 }
@@ -780,7 +792,86 @@ fn store_capacity_and_fence_order_retirement_after_full_fifo() {
 }
 
 #[test]
-fn dynamic_loop_trains_at_commit_and_lookup_delay_controls_issue() {
+fn predictor_latency_and_issue_interval_are_independent() {
+    for (latency, interval, first, spacing) in
+        [(0, 1, 5, 1), (2, 1, 7, 1), (0, 3, 5, 3), (2, 2, 7, 2)]
+    {
+        let config = PipelineConfig {
+            fetch_depth: std::num::NonZeroUsize::new(4).unwrap(),
+            btb_entries: 8,
+            lookup_cycles: latency,
+            lookup_interval: std::num::NonZeroU32::new(interval).unwrap(),
+
+            ..Default::default()
+        };
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            config,
+        );
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[0x13, 0x13, 0x13, 0],
+            ResponseResult::WriteAck,
+            |_| 1,
+            |_| {},
+        );
+        let commits = cpu.report().commits;
+        assert_eq!(commits.len(), 3);
+        assert_eq!(commits[0].at, first);
+        assert_eq!(requests[1].0 - requests[0].0, spacing);
+        assert_eq!(commits[2].at - commits[0].at, 2 * spacing);
+    }
+}
+
+#[test]
+fn trained_targets_wait_for_feedback_but_redirects_cancel_it() {
+    for (latency, interval, feedback, gap) in
+        [(0, 1, 2, 3), (2, 1, 2, 5), (0, 4, 1, 4), (0, 1, 20, 21)]
+    {
+        let config = PipelineConfig {
+            fetch_depth: std::num::NonZeroUsize::new(4).unwrap(),
+            btb_entries: 8,
+            lookup_cycles: latency,
+            lookup_interval: std::num::NonZeroU32::new(interval).unwrap(),
+            feedback_cycles: feedback,
+            ..Default::default()
+        };
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            config,
+        );
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[0x00800093, 0xfff08093, 0xfe009ee3, 0x13, 0],
+            ResponseResult::WriteAck,
+            |_| 1,
+            |_| {},
+        );
+        let predicted: Vec<_> = requests
+            .windows(2)
+            .filter(|r| r[0].1 == 8 && r[1].1 == 4)
+            .collect();
+        assert!(predicted.len() >= 4);
+        for pair in predicted {
+            assert_eq!(pair[1].0 - pair[0].0, gap);
+        }
+        assert!(
+            requests
+                .windows(2)
+                .all(|r| r[1].0 - r[0].0 >= u64::from(interval))
+        );
+        let commits = cpu.report().commits;
+        assert_eq!(commits.len(), 18);
+        if feedback == 20 {
+            assert_eq!(commits[17].at - commits[16].at, 3);
+        }
+    }
+}
+
+#[test]
+fn a_single_fetch_slot_waits_for_the_prediction_before_reuse() {
     for latency in [0, 2] {
         let cpu = FiveStageCore::configured(
             ArchState::new(0, 256),
@@ -819,10 +910,16 @@ fn ready_fetch_blocked_by_decode_is_not_waiting_for_a_younger_response() {
         },
     );
     for (id, pc) in [(0, 0), (1, 4)] {
-        cpu.frontend.push(id, pc, cpu.predictor.lookup(pc), None);
+        cpu.frontend.push(
+            id,
+            pc,
+            cpu.predictor.lookup(pc),
+            crate::clock::Tick(0),
+            None,
+        );
     }
     cpu.frontend.complete(0, false, |_| Ok(0x13));
-    let state = cpu.stage_state();
+    let state = cpu.stage_state(0);
     assert!(state.valid[0]);
     assert!(!state.waiting[0]);
 }
@@ -867,4 +964,88 @@ fn a_load_to_branch_waits_for_the_newest_writer_and_squashes_the_fallthrough() {
     assert_eq!(cpu.arch.registers[4], 0);
     assert_eq!(cpu.arch.registers[5], 3);
     assert!(!cpu.report().commits.iter().any(|c| c.pc == 12));
+}
+
+#[test]
+fn branch_and_fence_flush_returned_words_before_prediction_finishes() {
+    for first in [0x00000463u32, 0x0000100f] {
+        for returned in [true, false] {
+            let mut cpu = FiveStageCore::configured(
+                ArchState::new(0, 256),
+                crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+                PipelineConfig {
+                    lookup_cycles: 2,
+                    lookup_interval: std::num::NonZeroU32::new(3).unwrap(),
+                    fetch_depth: std::num::NonZeroUsize::new(2).unwrap(),
+                    ..Default::default()
+                },
+            );
+            for at in 0..=5 {
+                for action in cpu.on_event(at, SourceEvent::Wake) {
+                    if let SourceAction::Send { id, address, .. } = action {
+                        let word = if address.0 == 0 {
+                            first
+                        } else if returned {
+                            0x13
+                        } else {
+                            continue;
+                        };
+                        cpu.on_event(
+                            at + 1,
+                            SourceEvent::Response(crate::memory::Response {
+                                source: 0,
+                                id,
+                                result: ResponseResult::ReadData(
+                                    word.to_le_bytes().to_vec().into(),
+                                ),
+                            }),
+                        );
+                    }
+                }
+            }
+            let c = cpu.cpu_counters(5);
+            assert_eq!(c["pipeline.stage.if.flushed"], u64::from(returned));
+            assert_eq!(c["discarded_fetches"], u64::from(returned));
+        }
+    }
+}
+
+#[test]
+fn disabling_mem_load_bypass_interlocks_only_the_immediate_consumer() {
+    for (load, consumer, depends, expected) in [
+        (0x00013183, 0x00118213, true, 42),
+        (0x00013183, 0x00100213, false, 1),
+        (0x00013003, 0x00100213, false, 1),
+    ] {
+        for bypass in [true, false] {
+            let config = PipelineConfig {
+                mem_load_bypass: bypass,
+                ..Default::default()
+            };
+            let cpu = FiveStageCore::configured(
+                ArchState::new(0, 256),
+                crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+                config,
+            );
+            let (cpu, _) = super::tests::drive_core(
+                cpu,
+                &[load, consumer, 0],
+                ResponseResult::ReadData(41u64.to_le_bytes().into()),
+                |_| 1,
+                |_| {},
+            );
+            let blocked = u64::from(depends && !bypass);
+            let c = cpu.cpu_counters(cpu.last_event);
+            assert_eq!(cpu.arch.registers[4], expected);
+            assert_eq!(cpu.arch.commits[1].at - cpu.arch.commits[0].at, 1 + blocked);
+            assert_eq!(c["pipeline.load_ready_blocked"], blocked);
+            assert_eq!(c["pipeline.load_dependency_wait"], 6 * u64::from(depends));
+            assert_eq!(c["load_use_stall_ticks"], 7 * u64::from(depends) + blocked);
+            assert_eq!(
+                c["pipeline.bypass.mem_load.alu_rs1"],
+                u64::from(depends && bypass)
+            );
+            assert_eq!(c["pipeline.bypass.wb_load.alu_rs1"], blocked);
+        }
+    }
 }

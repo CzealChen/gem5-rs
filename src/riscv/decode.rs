@@ -4,6 +4,9 @@ use riscv_isa::{Instruction, decode_full};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
     Other,
+    Alu,
+    Multiply,
+    Divide,
     Load,
     Store,
     Branch,
@@ -23,11 +26,6 @@ impl Class {
     pub(crate) fn control(self) -> bool {
         matches!(self, Self::Branch | Self::Jal | Self::Jalr)
     }
-}
-
-pub(crate) enum ArithmeticUnit {
-    Multiply,
-    Divide,
 }
 
 pub(crate) struct Decoded {
@@ -73,16 +71,17 @@ impl Decoded {
             | MULH { rs1, rs2, .. }
             | MULHSU { rs1, rs2, .. }
             | MULHU { rs1, rs2, .. }
-            | MULW { rs1, rs2, .. }
-            | DIV { rs1, rs2, .. }
+            | MULW { rs1, rs2, .. } => (Class::Multiply, [Some(rs1 as usize), Some(rs2 as usize)]),
+            DIV { rs1, rs2, .. }
             | DIVU { rs1, rs2, .. }
             | DIVW { rs1, rs2, .. }
             | DIVUW { rs1, rs2, .. }
             | REM { rs1, rs2, .. }
             | REMU { rs1, rs2, .. }
             | REMW { rs1, rs2, .. }
-            | REMUW { rs1, rs2, .. }
-            | ADD { rs1, rs2, .. }
+            | REMUW { rs1, rs2, .. } => (Class::Divide, [Some(rs1 as usize), Some(rs2 as usize)]),
+            LUI { .. } | AUIPC { .. } => (Class::Alu, [None; 2]),
+            ADD { rs1, rs2, .. }
             | SUB { rs1, rs2, .. }
             | SLL { rs1, rs2, .. }
             | SLT { rs1, rs2, .. }
@@ -96,7 +95,7 @@ impl Decoded {
             | SUBW { rs1, rs2, .. }
             | SLLW { rs1, rs2, .. }
             | SRLW { rs1, rs2, .. }
-            | SRAW { rs1, rs2, .. } => (Class::Other, [Some(rs1 as usize), Some(rs2 as usize)]),
+            | SRAW { rs1, rs2, .. } => (Class::Alu, [Some(rs1 as usize), Some(rs2 as usize)]),
             ADDI { rs1, .. }
             | SLTI { rs1, .. }
             | SLTIU { rs1, .. }
@@ -109,7 +108,7 @@ impl Decoded {
             | SRAI { rs1, .. }
             | SLLIW { rs1, .. }
             | SRLIW { rs1, .. }
-            | SRAIW { rs1, .. } => (Class::Other, [Some(rs1 as usize), None]),
+            | SRAIW { rs1, .. } => (Class::Alu, [Some(rs1 as usize), None]),
             LB { rs1, .. }
             | LH { rs1, .. }
             | LW { rs1, .. }
@@ -143,24 +142,6 @@ impl Decoded {
             operation,
             class,
             sources,
-        }
-    }
-
-    pub(crate) fn arithmetic_unit(&self) -> Option<ArithmeticUnit> {
-        use Instruction::*;
-        match self.operation {
-            MUL { .. } | MULH { .. } | MULHSU { .. } | MULHU { .. } | MULW { .. } => {
-                Some(ArithmeticUnit::Multiply)
-            }
-            DIV { .. }
-            | DIVU { .. }
-            | DIVW { .. }
-            | DIVUW { .. }
-            | REM { .. }
-            | REMU { .. }
-            | REMW { .. }
-            | REMUW { .. } => Some(ArithmeticUnit::Divide),
-            _ => None,
         }
     }
 

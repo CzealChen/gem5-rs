@@ -171,7 +171,13 @@ fn restores_native_open_row_and_periodic_refresh() {
 
 #[test]
 fn restores_five_stage_latches_predictor_and_counters() {
-    for depth in [1, 4] {
+    for (depth, latency, interval, feedback, alu) in [
+        (1, 0, 1, 0, 1),
+        (4, 0, 1, 0, 1),
+        (1, 3, 2, 5, 1),
+        (4, 2, 1, 2, 1),
+        (4, 0, 1, 0, 3),
+    ] {
         let mut board = cpu_board(&[
             0x00600193, 0xfff18193, 0xfe019ee3, 0x13000193, 0x05a00213, 0x0041b023, 0x0001b283,
             0x20000193, 0x0051b023,
@@ -179,7 +185,11 @@ fn restores_five_stage_latches_predictor_and_counters() {
         board["nodes"][2]["latency"] = json!(1);
         board["nodes"][0]["five_stage"] = json!(true);
         board["nodes"][0]["machine_mode"] = json!(true);
-        board["nodes"][0]["pipeline_config"] = json!({"fetch_depth":depth,"btb_entries":8,"direction_entries":8,"history_bits":2,"store_capacity":2,"suspend_idle":true});
+        board["nodes"][0]["pipeline_config"] = json!({
+            "fetch_depth":depth, "lookup_cycles":latency, "lookup_interval":interval,
+            "feedback_cycles":feedback, "alu_cycles":alu, "btb_entries":8,
+            "direction_entries":8, "history_bits":2, "store_capacity":2, "suspend_idle":true
+        });
         let config = Configuration::build(&board.to_string()).unwrap();
         let expected = config.run(2000).unwrap();
         let result: Value = serde_json::from_str(&expected).unwrap();

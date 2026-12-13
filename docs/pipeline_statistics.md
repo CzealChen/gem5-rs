@@ -13,7 +13,7 @@
 | valid | 边沿推进前该级有指令或在途工作 |
 | idle | 推进前无工作，即使该边沿后来接入新工作仍记 idle |
 | advanced | 边沿开始时的工作成功交给下一级；WB 为成功提交 |
-| waiting | IF 队首尚未就绪且有取指请求在途，或 MEM 等待数据响应、地址翻译或 store 查询；仅当工作未推进/冲刷时计入 |
+| waiting | IF 等待取指响应或[队首预测结果](p4_plan.md#分支预测模块)，或 MEM 等待数据响应、地址翻译或 store 查询；仅当工作未推进/冲刷时计入 |
 | blocked | 有工作但既未推进/冲刷，也非本级响应等待；包括下游占用、服务序列化与预算边界阻塞 |
 | flushed | 缓冲中的指令被重定向丢弃，或终止边沿未推进的工作被结束 |
 
@@ -37,6 +37,8 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 | wb_alu / wb_load | 本边沿 WB 已更新寄存器文件、随后 EX 读到该结果；是同边沿寄存器文件路径，不代表额外实现的 mux |
 
 消费者区分 ALU rs1/rs2、load 地址、store 地址/数据、条件分支 rs1/rs2 和 JALR 目标。MEM 结果优先于 WB 的同名目的寄存器；x0 不产生前递，在 EX 判为故障的指令不记录成功的操作数消费；稍后收到访存故障的请求仍保留已经发生的消费计数。
+
+[前递配置](../python/gem5rs/_types.py)的 `mem_load_bypass` 控制 MEM 阶段的加载结果能否供同一边沿的 EX 使用。关闭时，直接消费者等到 WB；独立指令不增加等待，写入 x0 不产生依赖。该配置同样适用于从 store buffer 转发的加载结果、LR 和 AMO 返回值以及 [SC 成败码](../tests/e2e/privileged_core.py)。见[地址翻译与分支验收](../src/cpu/pipeline/translation.rs)和[稳态用例](../tests/e2e/pipeline_timing.py)。
 
 `load_dependency_wait` 是边沿开始时 load 数据响应或 store 查询未完成且 EX 依赖该 load 的样本数。`load_ready_blocked` 是 load 已在 MEM 就绪、相关 EX 仍未推进的非终止边沿数，用于识别数据就绪后的额外阻塞。它不涵盖将来所有可能的气泡原因，也不与旧的 `load_use_stall_ticks` 等同：后者累计边沿之间的时间，响应在下一边沿前到达时，两种口径不同。固定数据延迟 7 周期的探针可以有 7 周期旧等待时间、6 次未就绪样本、0 次就绪后阻塞。
 

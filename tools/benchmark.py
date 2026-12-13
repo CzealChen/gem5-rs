@@ -46,7 +46,17 @@ def main() -> None:
     parser.add_argument("--return-stack-entries", type=int)
     parser.add_argument("--direction-entries", type=int)
     parser.add_argument("--history-bits", type=int)
+    parser.add_argument(
+        "--mem-load-bypass",
+        action=argparse.BooleanOptionalAction,
+        default=defaults.mem_load_bypass,
+    )
+    parser.add_argument("--alu-cycles", type=int, default=defaults.alu_cycles)
+    parser.add_argument("--multiply-cycles", type=int, default=defaults.multiply_cycles)
+    parser.add_argument("--divide-cycles", type=int, default=defaults.divide_cycles)
     parser.add_argument("--lookup-cycles", type=int, default=defaults.lookup_cycles)
+    parser.add_argument("--lookup-interval", type=int, default=defaults.lookup_interval)
+    parser.add_argument("--feedback-cycles", type=int, default=defaults.feedback_cycles)
     parser.add_argument(
         "--suspend-idle", action="store_true", default=defaults.suspend_idle
     )
@@ -77,7 +87,13 @@ def main() -> None:
         store_capacity=args.store_capacity,
         store_lookup_cycles=args.store_lookup_cycles,
         btb_entries=args.btb_entries,
+        mem_load_bypass=args.mem_load_bypass,
+        alu_cycles=args.alu_cycles,
+        multiply_cycles=args.multiply_cycles,
+        divide_cycles=args.divide_cycles,
         lookup_cycles=args.lookup_cycles,
+        lookup_interval=args.lookup_interval,
+        feedback_cycles=args.feedback_cycles,
         suspend_idle=args.suspend_idle,
     )
     if args.fetch_buffer_entries is not None:

@@ -20,6 +20,7 @@ impl FiveStageCore {
         at: u64,
         pc: u64,
         prediction: Prediction,
+        ready_at: crate::clock::Tick,
         actions: &mut Vec<SourceAction>,
     ) {
         let Some(ready) = self
@@ -33,18 +34,23 @@ impl FiveStageCore {
         if at == ready {
             let result = self.arch.fetch_translation(pc, at);
             if let Translation::Fault(fault) = result {
-                self.frontend
-                    .push(token, pc, prediction, Some(isa_fault(fault, None)));
+                self.frontend.push(
+                    token,
+                    pc,
+                    prediction,
+                    ready_at,
+                    Some(isa_fault(fault, None)),
+                );
                 return;
             }
-            self.frontend.push(token, pc, prediction, None);
+            self.frontend.push(token, pc, prediction, ready_at, None);
             if !self.finish_fetch_lookup(at, token, result, actions) {
                 self.fetch_translations
                     .lookups
                     .push_back((token, pc, ready));
             }
         } else {
-            self.frontend.push(token, pc, prediction, None);
+            self.frontend.push(token, pc, prediction, ready_at, None);
             self.fetch_translations
                 .lookups
                 .push_back((token, pc, ready));
@@ -217,7 +223,7 @@ mod tests {
         );
         let prediction = cpu.predictor.lookup(0x4000);
         let mut actions = Vec::new();
-        cpu.start_fetch(0, 0x4000, prediction, &mut actions);
+        cpu.start_fetch(0, 0x4000, prediction, crate::clock::Tick(1), &mut actions);
         let [
             SourceAction::Send {
                 id,
@@ -250,7 +256,9 @@ mod tests {
     #[test]
     fn translated_store_forwarding_reaches_the_dependent_branch() {
         use crate::memory::{Route, RunLimits, System, Target, access::PortAccess, fabric};
-        for suspend_idle in [false, true] {
+        for (suspend_idle, mem_load_bypass) in
+            [(false, true), (true, true), (false, false), (true, false)]
+        {
             let mut arch = ArchState::new(0x4000, 0).with_boot_arguments(0, 0, 6);
             arch.machine = Some(supervisor(false));
             arch.registers[10] = 0x8000;
@@ -277,6 +285,7 @@ mod tests {
                     fetch_depth: 4.try_into().unwrap(),
                     store_capacity: 4,
                     suspend_idle,
+                    mem_load_bypass,
                     ..Default::default()
                 },
             )
@@ -325,7 +334,16 @@ mod tests {
                 "dependent branch used the old register"
             );
             assert_eq!(cpu.arch.registers[6], 42);
-            assert_eq!(cpu.cpu_counters(result.tick)["pipeline.store_forwarded"], 1);
+            let c = cpu.cpu_counters(result.tick);
+            assert_eq!(c["pipeline.store_forwarded"], 1);
+            assert_eq!(
+                c["pipeline.bypass.mem_load.branch_rs1"],
+                u64::from(mem_load_bypass)
+            );
+            assert_eq!(
+                c["pipeline.bypass.wb_load.branch_rs1"],
+                u64::from(!mem_load_bypass)
+            );
         }
     }
 

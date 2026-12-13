@@ -3,6 +3,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from gem5rs import (
+    Address,
+    AddressRange,
+    Cache,
     DramControllerConfig,
     P6Boot,
     P6FixedMemory,
@@ -58,6 +61,11 @@ def check_configuration_defaults() -> None:
             "ram_latency": memory.latency,
             "pio_latency": boot.pio_latency,
             "ticks_per_second": boot.ticks_per_second,
+        },
+        "cache": {
+            "next_line_prefetch": Cache(
+                AddressRange(Address(0), 4096)
+            ).next_line_prefetch
         },
         "pipeline": asdict(PipelineConfig()),
         "performance_pipeline": asdict(PipelineConfig.performance()),

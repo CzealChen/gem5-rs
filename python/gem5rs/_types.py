@@ -173,9 +173,19 @@ class PipelineConfig:
     return_stack_entries: int = _defaults.PIPELINE_RETURN_STACK_ENTRIES
     history_bits: int = _defaults.PIPELINE_HISTORY_BITS
     lookup_cycles: int = _defaults.PIPELINE_LOOKUP_CYCLES
+    lookup_interval: int = field(
+        default=_defaults.PIPELINE_LOOKUP_INTERVAL, kw_only=True
+    )
+    feedback_cycles: int = field(
+        default=_defaults.PIPELINE_FEEDBACK_CYCLES, kw_only=True
+    )
     store_capacity: int = _defaults.PIPELINE_STORE_CAPACITY
     store_lookup_cycles: int = _defaults.PIPELINE_STORE_LOOKUP_CYCLES
     suspend_idle: bool = _defaults.PIPELINE_SUSPEND_IDLE
+    mem_load_bypass: bool = field(
+        default=_defaults.PIPELINE_MEM_LOAD_BYPASS, kw_only=True
+    )
+    alu_cycles: int = field(default=_defaults.PIPELINE_ALU_CYCLES, kw_only=True)
     multiply_cycles: int = _defaults.PIPELINE_MULTIPLY_CYCLES
     divide_cycles: int = _defaults.PIPELINE_DIVIDE_CYCLES
 
@@ -189,6 +199,10 @@ class PipelineConfig:
             fetch_depth=_defaults.PERFORMANCE_PIPELINE_FETCH_DEPTH,
             history_bits=_defaults.PERFORMANCE_PIPELINE_HISTORY_BITS,
             lookup_cycles=_defaults.PERFORMANCE_PIPELINE_LOOKUP_CYCLES,
+            lookup_interval=_defaults.PERFORMANCE_PIPELINE_LOOKUP_INTERVAL,
+            feedback_cycles=_defaults.PERFORMANCE_PIPELINE_FEEDBACK_CYCLES,
+            mem_load_bypass=_defaults.PERFORMANCE_PIPELINE_MEM_LOAD_BYPASS,
+            alu_cycles=_defaults.PERFORMANCE_PIPELINE_ALU_CYCLES,
             multiply_cycles=_defaults.PERFORMANCE_PIPELINE_MULTIPLY_CYCLES,
             return_stack_entries=_defaults.PERFORMANCE_PIPELINE_RETURN_STACK_ENTRIES,
             store_capacity=_defaults.PERFORMANCE_PIPELINE_STORE_CAPACITY,

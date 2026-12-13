@@ -17,6 +17,7 @@ pub(crate) struct PipelineConfig {
     pub fetch_depth: std::num::NonZeroUsize,
     pub fetch_buffer_entries: Option<std::num::NonZeroUsize>,
     pub suspend_idle: bool,
+    pub mem_load_bypass: bool,
     pub store_capacity: usize,
     pub store_lookup_cycles: u32,
     pub btb_entries: usize,
@@ -24,6 +25,9 @@ pub(crate) struct PipelineConfig {
     pub return_stack_entries: usize,
     pub history_bits: u8,
     pub lookup_cycles: u32,
+    pub feedback_cycles: u32,
+    pub lookup_interval: std::num::NonZeroU32,
+    pub alu_cycles: std::num::NonZeroU32,
     pub multiply_cycles: std::num::NonZeroU32,
     pub divide_cycles: std::num::NonZeroU32,
 }
@@ -36,10 +40,14 @@ impl Default for PipelineConfig {
             direction_entries: 0,
             return_stack_entries: 0,
             history_bits: 0,
+            mem_load_bypass: true,
             store_capacity: 0,
             store_lookup_cycles: 0,
             suspend_idle: false,
             lookup_cycles: 0,
+            feedback_cycles: 0,
+            lookup_interval: std::num::NonZeroU32::MIN,
+            alu_cycles: std::num::NonZeroU32::MIN,
             multiply_cycles: std::num::NonZeroU32::new(3).unwrap(),
             divide_cycles: std::num::NonZeroU32::new(16).unwrap(),
         }
@@ -206,7 +214,6 @@ pub(crate) struct FiveStageCore {
     access: std::sync::Arc<crate::memory::access::PortAccess>,
     predictor: Predictor,
     config: PipelineConfig,
-    next_lookup: Option<u64>,
     execute_ready: Option<u64>,
     sleeping: Option<IdleSpan>,
     decode: Option<Fetch>,
@@ -250,7 +257,6 @@ impl FiveStageCore {
                 config.return_stack_entries,
             ),
             config,
-            next_lookup: Some(0),
             execute_ready: None,
             sleeping: None,
             decode: None,
@@ -286,17 +292,16 @@ impl FiveStageCore {
                         .is_some_and(|(pc, _, _)| pc.is_multiple_of(4)),
                 ),
         );
-        self.metrics.flushed[0] = self.frontend.ready();
-        self.metrics.flushed[1] = self.decode.is_some();
         self.recovering = true;
         self.timing.redirects += 1;
-        self.reset_fetch(at, pc);
+        self.reset_fetch(pc);
     }
 
-    fn reset_fetch(&mut self, at: u64, pc: u64) {
+    fn reset_fetch(&mut self, pc: u64) {
+        self.metrics.flushed[0] = self.frontend.buffered();
+        self.metrics.flushed[1] = self.decode.is_some();
         self.timing.discarded_fetches +=
             u64::from(self.decode.is_some()) + self.frontend.redirect() as u64;
-        self.next_lookup = Some(at);
         self.fetch_pc = pc;
         self.decode = None;
     }
@@ -340,7 +345,7 @@ impl FiveStageCore {
                 if refetch || commit.next_pc != commit.pc.wrapping_add(4) {
                     self.execute = None;
                     self.execute_ready = None;
-                    self.reset_fetch(at, commit.next_pc);
+                    self.reset_fetch(commit.next_pc);
                 }
                 (commit, None, None, None, ValueKind::Alu)
             }
@@ -348,7 +353,7 @@ impl FiveStageCore {
                 if self.arch.handle_fault(&fault)? {
                     self.execute = None;
                     self.execute_ready = None;
-                    self.reset_fetch(at, self.arch.pc);
+                    self.reset_fetch(self.arch.pc);
                     return Ok(None);
                 }
                 return Err(fault);
@@ -440,18 +445,13 @@ impl FiveStageCore {
         match result {
             Ok(Step::Commit(commit)) => {
                 if instruction.instruction_fence() {
-                    self.metrics.flushed[0] = self.frontend.ready();
-                    self.metrics.flushed[1] = self.decode.is_some();
-                    self.timing.discarded_fetches +=
-                        self.frontend.redirect() as u64 + u64::from(self.decode.take().is_some());
+                    self.reset_fetch(commit.next_pc);
                     self.predictor = Predictor::new(
                         self.config.btb_entries,
                         self.config.direction_entries,
                         self.config.history_bits,
                         self.config.return_stack_entries,
                     );
-                    self.fetch_pc = commit.next_pc;
-                    self.next_lookup = Some(at);
                     self.timing.instruction_syncs += 1;
                     let id = self.requests.next_id;
                     actions.push(self.requests.synchronize_instructions());
@@ -618,16 +618,16 @@ impl FiveStageCore {
             .is_some_and(|instruction| destination.is_some_and(|rd| instruction.reads(rd)))
     }
 
-    fn stage_state(&self) -> IdleSpan {
+    fn stage_state(&self, at: u64) -> IdleSpan {
         let valid = [
-            self.frontend.ready() || self.frontend.waiting(),
+            self.frontend.ready(at) || self.frontend.waiting(at),
             self.decode.is_some(),
             self.execute.is_some(),
             self.memory.is_some(),
             self.wb.is_some(),
         ];
         let waiting = [
-            self.frontend.waiting(),
+            self.frontend.waiting(at),
             false,
             false,
             matches!(
@@ -644,7 +644,7 @@ impl FiveStageCore {
             frontend: self
                 .frontend
                 .occupancy(self.config.fetch_depth.get(), self.config.fetch_slots()),
-            front_ready: self.frontend.ready(),
+            front_ready: self.frontend.ready(at),
             commit_slot: if matches!(self.wb, Some(ResultSlot::Store(..)))
                 && self.stores.len() >= self.config.store_capacity
             {
@@ -653,7 +653,7 @@ impl FiveStageCore {
                 metrics::CommitSlot::DataWait
             } else if matches!(self.memory, Some(Mem::Synchronizing(..))) {
                 metrics::CommitSlot::Synchronizing
-            } else if self.execute.is_none() && self.decode.is_none() && !self.frontend.ready() {
+            } else if self.execute.is_none() && self.decode.is_none() && !self.frontend.ready(at) {
                 metrics::CommitSlot::Frontend
             } else {
                 metrics::CommitSlot::Pipeline
@@ -698,7 +698,7 @@ impl FiveStageCore {
             if self.arch.waiting_since.is_some() {
                 self.execute = None;
                 self.execute_ready = None;
-                self.reset_fetch(at, self.arch.pc);
+                self.reset_fetch(self.arch.pc);
                 self.stall = Stall::None;
                 actions.push(SourceAction::WaitForInterrupt);
                 return Ok(());
@@ -747,6 +747,11 @@ impl FiveStageCore {
                 }
             }
         }
+        let load_interlock = !self.config.mem_load_bypass
+            && self.memory.is_none()
+            && forwarding.mem.is_some_and(|producer| {
+                producer.kind == ValueKind::Load && self.depends_on(Some(producer.rd))
+            });
         if self.memory.is_none() {
             let serialized = matches!(
                 self.wb,
@@ -776,7 +781,7 @@ impl FiveStageCore {
             if boundary && self.wb.is_none() && self.arch.sample_interrupt(level)? {
                 self.execute = None;
                 self.execute_ready = None;
-                self.reset_fetch(at, self.arch.pc);
+                self.reset_fetch(self.arch.pc);
             }
             let privilege_wait = self.wb.is_some()
                 && self.arch.machine.is_some()
@@ -784,7 +789,8 @@ impl FiveStageCore {
                     .execute
                     .as_ref()
                     .is_some_and(|(_, _, d)| d.as_ref().is_ok_and(|d| d.word & 0x7f == 0x73));
-            let issue = !(serialized
+            let issue = !(load_interlock
+                || serialized
                 || budget_boundary
                 || fence_wait
                 || privilege_wait
@@ -800,21 +806,23 @@ impl FiveStageCore {
                 boot.stalled_csr(self.cycle.period().0);
             }
             if issue
-                && let Some((_, _, Ok(d))) = &self.execute
-                && let Some(unit) = d.arithmetic_unit()
                 && self.execute_ready.is_none()
+                && let Some((pc, _, Ok(d))) = &self.execute
+                && let cycles = match d.class {
+                    Class::Alu => self.config.alu_cycles,
+                    Class::Multiply => self.config.multiply_cycles,
+                    Class::Divide => self.config.divide_cycles,
+                    _ => std::num::NonZeroU32::MIN,
+                }
+                && cycles.get() > 1
             {
-                let cycles = match unit {
-                    riscv::ArithmeticUnit::Multiply => self.config.multiply_cycles,
-                    riscv::ArithmeticUnit::Divide => self.config.divide_cycles,
-                };
                 self.execute_ready = Some(
                     self.cycle
                         .after_cycles(crate::clock::Tick(at), u64::from(cycles.get() - 1))
                         .map(|t| t.0)
                         .ok_or_else(|| Fault {
                             reason: "arithmetic completion tick overflow".into(),
-                            pc: self.arch.pc,
+                            pc: *pc,
                             addr: None,
                             architectural: None,
                         })?,
@@ -831,35 +839,33 @@ impl FiveStageCore {
             }
             if self.execute.is_none() {
                 self.metrics.advanced[1] = self.decode.is_some();
-                self.metrics.advanced[0] = self.frontend.ready();
+                self.metrics.advanced[0] = self.frontend.ready(at);
                 self.execute = self
                     .decode
                     .take()
                     .map(|(pc, prediction, word)| (pc, prediction, word.map(Decoded::new)));
-                self.decode = self.frontend.pop();
+                self.decode = self.frontend.pop(at);
             }
         }
         if !matches!(self.memory, Some(Mem::Synchronizing(..)))
             && !self.fetch_paused
-            && self.next_lookup.is_some_and(|ready| at >= ready)
+            && self.frontend.can_lookup(at)
             && self
                 .frontend
                 .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())
         {
             let pc = self.fetch_pc;
             let prediction = self.predictor.lookup(pc);
+            let ready =
+                self.frontend
+                    .reserve_lookup(at, self.cycle, self.config, pc, prediction)?;
             self.fetch_pc = prediction.next;
-            self.next_lookup = self
-                .cycle
-                .after_cycles(
-                    crate::clock::Tick(at),
-                    1 + u64::from(self.config.lookup_cycles),
-                )
-                .map(|t| t.0);
-            self.start_fetch(at, pc, prediction, actions);
+            self.start_fetch(at, pc, prediction, ready, actions);
         }
         self.advance_fetch_lookups(at, actions);
-        self.stall = if let Some(
+        self.stall = if load_interlock {
+            Stall::LoadUse
+        } else if let Some(
             Mem::Waiting(_, pending, ..) | Mem::StoreLookup(StoreLookup { pending, .. }),
         ) = &self.memory
         {
@@ -876,7 +882,7 @@ impl FiveStageCore {
             Stall::Arithmetic
         } else if self.recovering {
             Stall::Control
-        } else if self.decode.is_none() && self.frontend.waiting() {
+        } else if self.decode.is_none() && self.frontend.waiting(at) {
             Stall::Fetch
         } else {
             Stall::None
@@ -885,18 +891,19 @@ impl FiveStageCore {
             || (self.memory.is_none()
                 && self.execute.is_none()
                 && self.decode.is_none()
-                && !self.frontend.ready()
+                && !self.frontend.ready(at)
                 && !self.arch.has_interrupt_sources());
         if self.config.suspend_idle
             && self.wb.is_none()
             && self.stores.len() == 0
             && self.fetch_translations.lookups.is_empty()
+            && !self.frontend.predicting(at)
             && response_required_to_progress
             && !self
                 .frontend
                 .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())
         {
-            self.sleeping = Some(self.stage_state());
+            self.sleeping = Some(self.stage_state(at));
             return Ok(());
         }
         match self
@@ -1098,7 +1105,7 @@ impl Source for FiveStageCore {
                 let occupancy = self.stores.len();
                 self.metrics.advanced = [false; 5];
                 self.metrics.flushed = [false; 5];
-                let span = self.stage_state();
+                let span = self.stage_state(at);
                 let ready_dependency = match &self.memory {
                     Some(Mem::Ready(ResultSlot::Plain(commit, _, ValueKind::Load, _))) => {
                         self.depends_on(commit.register_write.map(|(rd, _)| rd))

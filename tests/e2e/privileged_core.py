@@ -1,4 +1,5 @@
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 from sys import argv
 
@@ -16,6 +17,8 @@ from gem5rs import (
     am_test_platform,
 )
 
+PIPELINE = PipelineConfig(fetch_depth=4, store_capacity=4)
+
 
 def configure(
     elf: bytes,
@@ -24,14 +27,14 @@ def configure(
     machine_mode: bool,
     reference: DifftestConfig | None,
     sv39: Sv39Config | None,
+    *,
+    pipeline: PipelineConfig = PIPELINE,
 ) -> tuple[Machine, RunLimit]:
     return prepare_guest(
         elf,
         am_test_platform(),
         five_stage=five_stage,
-        pipeline=PipelineConfig(fetch_depth=4, store_capacity=4)
-        if five_stage
-        else None,
+        pipeline=pipeline if five_stage else None,
         ram_latency=Tick(13_000),
         l1=cached,
         difftest=reference,
@@ -110,6 +113,34 @@ def check(elf_path: Path, probe: str) -> None:
                 assert counters["atomic_rmw"] == 20
                 stalls = result.layers.cpus["cpu"].arithmetic_stall_ticks
                 assert (stalls > 0) == five_stage
+                if five_stage and cached:
+                    alternate, limit = configure(
+                        elf,
+                        True,
+                        True,
+                        False,
+                        reference,
+                        None,
+                        pipeline=replace(PIPELINE, mem_load_bypass=False),
+                    )
+                    delayed = alternate.run(limit)
+                    assert delayed.exit_code == 0 and delayed.drain_complete
+                    assert delayed.difftest is not None and delayed.difftest.passed
+                    assert [(c.pc, c.writeback) for c in result.commits] == [
+                        (c.pc, c.writeback) for c in delayed.commits
+                    ]
+                    pipeline = delayed.layers.cpus["cpu"].pipeline
+                    assert pipeline is not None
+                    assert pipeline.bypass["mem_load"].branch_rs1 == 0
+                    assert pipeline.bypass["wb_load"].branch_rs1 > 0
+                    period = am_test_platform().cpu_period
+                    sc_branches = [
+                        b.at - a.at
+                        for a, b in pairwise(delayed.commits)
+                        if a.instruction & 0xF800007F == 0x1800002F
+                        and b.instruction & 0x7F == 0x63
+                    ]
+                    assert sc_branches and min(sc_branches) == 2 * period
             print(
                 f"{'five-stage' if five_stage else 'blocking'} "
                 f"{'L1' if cached else 'uncached'}: "
