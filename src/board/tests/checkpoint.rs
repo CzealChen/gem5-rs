@@ -297,6 +297,20 @@ fn resumes_timer_wait_across_refresh_without_repeating_uart_output() {
             assert!(result["console"][0]["at"].as_u64().unwrap() < 5_000_000);
             assert!(result["console"][1]["at"].as_u64().unwrap() >= 12_000_000);
             assert_eq!(result["layers"]["cpu/core"]["wfi_wakeups"], 1);
+            if pipeline {
+                let counters = &result["layers"]["cpu/core"];
+                let last_commit = result["commits"].as_array().unwrap().last().unwrap();
+                let edges = last_commit["at"].as_u64().unwrap() / 1000 + 1;
+                assert_eq!(counters["pipeline.edges"], edges);
+                for stage in ["if", "id", "ex", "mem", "wb"] {
+                    let samples = |field| {
+                        counters[format!("pipeline.stage.{stage}.{field}")]
+                            .as_u64()
+                            .unwrap()
+                    };
+                    assert_eq!(samples("valid") + samples("idle"), edges);
+                }
+            }
             let mut sim = config.start(true, 10000).unwrap();
             for at in [5_000_000, 10_000_000] {
                 assert!(

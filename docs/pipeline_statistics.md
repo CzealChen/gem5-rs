@@ -6,6 +6,8 @@
 
 每个尚未停止的 CPU 边沿采样一次，空闲挂起时按跨过的边沿数累计，包含启动与终止边沿；`edges` 是样本数，不等于 elapsed ticks / period，完整执行通常多出启动样本。非边沿响应和排空不补样本。利用率分母统一使用 `edges`。
 
+WFI 等待期间仍按 CPU 周期计入边沿、各级状态和占用直方图。唤醒边沿只采样一次。等待时间 `wfi_wait_ticks` 按 tick 计，观测截止在两个边沿之间时只统计已到达的边沿。跨刷新与恢复的统计对照见[板级测试](../src/board/tests/checkpoint.rs)。
+
 空闲挂起不得推迟中断采样。取指等待期间的定时器边界与无中断源时的跳周期计数见[流水线对照测试](../src/cpu/pipeline/performance_tests.rs)，WFI 唤醒另见[设备测试](../src/devices/tests.rs)。
 
 | 字段 | 含义 |

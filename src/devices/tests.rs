@@ -48,7 +48,13 @@ impl Source for Doorbell {
 #[test]
 fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked() {
     for five in [false, true] {
-        for (doorbell, budget) in [(None, None), (Some(200), None), (None, Some(3))] {
+        for (doorbell, budget, ticks, period) in [
+            (None, None, 20000, 1),
+            (Some(200), None, 20000, 1),
+            (None, Some(3), 20000, 1),
+            (None, None, 9998, 3),
+            (None, None, 20000, 3),
+        ] {
             let platform = Platform::new(
                 ClockConfig::Simulated {
                     tick_period: NonZeroU64::MIN,
@@ -68,16 +74,11 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
             }
             arch.machine = Some(Default::default());
             arch.timer = Some(platform.timer());
+            let cycle = crate::clock::CpuClock::new(Tick(period)).unwrap();
             let mut core: Box<dyn CoreModel> = if five {
-                Box::new(FiveStageCore::new(
-                    arch,
-                    crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
-                ))
+                Box::new(FiveStageCore::new(arch, cycle))
             } else {
-                Box::new(BlockingCore::from_arch(
-                    arch,
-                    crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
-                ))
+                Box::new(BlockingCore::from_arch(arch, cycle))
             };
             let console = RefCell::default();
             let mut bus = System::new(vec![0, 1]).unwrap();
@@ -130,12 +131,21 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
             .unwrap();
             bus.add_cpu_source(0, 0, core.as_mut()).unwrap();
             bus.add_source(1, 0, Doorbell(doorbell)).unwrap();
-            let result = bus
-                .run(RunLimits {
-                    events: 300,
-                    ticks: 20000,
-                })
-                .unwrap();
+            let result = bus.run(RunLimits { events: 300, ticks }).unwrap();
+            if ticks < 10000 {
+                assert_eq!(result.stop, StopReason::TickLimit);
+                assert_eq!(core.report().committed, 3);
+                let counts = &result.layers["cpu/cpu"];
+                assert_eq!(counts["wfi_wakeups"], 0);
+                assert_eq!(
+                    counts["wfi_wait_ticks"],
+                    ticks - core.report().commits[2].at
+                );
+                if five {
+                    assert_eq!(counts["pipeline.edges"], ticks / period + 1);
+                }
+                continue;
+            }
             if budget.is_some() {
                 assert!(core.report().instruction_limit, "five={five}");
                 assert_eq!(core.report().committed, 3);

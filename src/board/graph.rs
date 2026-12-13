@@ -581,10 +581,7 @@ impl Graph {
                     pipeline_config,
                     sv39,
                     ..
-                } if *five_stage => pipeline_config
-                    .request_window()
-                    .get()
-                    .saturating_add(sv39.map_or(0, |cfg| cfg.walkers.get())),
+                } if *five_stage => pipeline_config.request_window(*sv39)?.get(),
                 Model::Core { .. } => 1,
                 Model::Traffic { operations } => operations.len(),
                 Model::MemoryMover { window, .. } => window.get(),

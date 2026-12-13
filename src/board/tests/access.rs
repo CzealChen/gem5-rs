@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn five_stage_rejects_sv39_window_overflow_even_with_a_bounded_bus() {
+    let mut board = cpu_board(&[0x20000193, 0x0021b023]);
+    board["nodes"][0]["five_stage"] = json!(true);
+    board["nodes"][0]["machine_mode"] = json!(true);
+    board["nodes"][0]["pipeline_config"] = json!({"fetch_depth":4});
+    board["nodes"][1]["capacity"] = json!(2);
+    board["nodes"][0]["sv39"] = json!({"walkers":usize::MAX - 4});
+    let result = run_board(&board, 1000);
+    assert_eq!(result["exit_code"], 0x140);
+    assert_eq!(result["drain_complete"], true);
+    board["nodes"][0]["sv39"]["walkers"] = json!(usize::MAX - 3);
+    let error = validate(&board.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("CPU request window overflow"),
+        "{error}"
+    );
+}
+
+#[test]
 fn store_lookup_observes_real_ram_and_keeps_captured_data_after_drain() {
     for partial in [false, true] {
         let mut words = vec![0x30000093, 0x02a00193, 0x0030a023];
@@ -341,14 +360,50 @@ fn read_only_cache_and_split_targets_cannot_grant_early_write_retirement() {
 
 #[test]
 fn instruction_sync_preserves_timing_and_counters_when_idle_suspension_changes() {
-    let mut board = self_modifying_board(true, true, true);
-    let awake = run_board(&board, 10000);
-    board["nodes"][0]["pipeline_config"]["suspend_idle"] = json!(true);
-    let asleep = run_board(&board, 10000);
-    assert_eq!(awake["commits"], asleep["commits"]);
-    assert_eq!(awake["final_tick"], asleep["final_tick"]);
-    assert_eq!(awake["layers"], asleep["layers"]);
-    assert_eq!(awake["cache_transfers"], asleep["cache_transfers"]);
+    use crate::board::{Configuration, Outcome};
+    use crate::clock::Tick;
+
+    let mut scan_events = None;
+    for sets in [None, Some(16), Some(256)] {
+        let mut board = self_modifying_board(true, true, true);
+        if let Some(sets) = sets {
+            let l2 = &mut board["nodes"][6]["config"];
+            l2["sets"] = json!(sets);
+            l2["tag_ports"] = json!({"ports":1,"issue_interval":2});
+        }
+        let mut awake = run_board(&board, 10000);
+        board["nodes"][0]["pipeline_config"]["suspend_idle"] = json!(true);
+        let config = Configuration::build(&board.to_string()).unwrap();
+        let expected = config.run(10000).unwrap();
+        let asleep: Value = serde_json::from_str(&expected).unwrap();
+        assert_eq!(asleep["exit_code"], 42);
+        assert_eq!(asleep["drain_complete"], true);
+        let count = asleep["stats"]["events"].as_u64().unwrap();
+        assert!(count < awake["stats"]["events"].as_u64().unwrap());
+        awake["stats"]["events"] = json!(count);
+        assert_eq!(awake, asleep);
+        if sets.is_some() {
+            assert_eq!(*scan_events.get_or_insert(count), count);
+        }
+        if sets == Some(256) {
+            let mut sim = config.start(true, 10000).unwrap();
+            let cutoff = Tick(401);
+            let partial: Value =
+                serde_json::from_str(&config.run_with_options(10000, cutoff.0, true).unwrap())
+                    .unwrap();
+            let counters = &partial["layers"]["cpu/core"];
+            assert_eq!(counters["instruction_syncs"], 1);
+            assert_eq!(counters["instruction_sync_completed"], 0);
+            assert_eq!(counters["pipeline.edges"], 201);
+            assert!(
+                matches!(sim.advance(10000, cutoff).unwrap(), Outcome::Paused {tick,..} if tick == cutoff)
+            );
+            assert!(sim.checkpoint().is_err());
+            assert!(
+                matches!(sim.advance(10000, Tick(u64::MAX)).unwrap(), Outcome::Finished(report) if report == expected)
+            );
+        }
+    }
 }
 
 #[test]

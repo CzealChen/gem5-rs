@@ -61,9 +61,15 @@ impl PipelineConfig {
     pub fn fetch_slots(&self) -> usize {
         self.fetch_buffer_entries.unwrap_or(self.fetch_depth).get()
     }
-    pub fn request_window(&self) -> std::num::NonZeroUsize {
+    pub fn request_window(
+        &self,
+        sv39: Option<crate::machine::Sv39Config>,
+    ) -> Result<std::num::NonZeroUsize, &'static str> {
+        let data_slots = if self.store_capacity == 0 { 1 } else { 2 };
         self.fetch_depth
-            .max(std::num::NonZeroUsize::new(if self.store_capacity == 0 { 1 } else { 2 }).unwrap())
+            .max(std::num::NonZeroUsize::new(data_slots).unwrap())
+            .checked_add(sv39.map_or(0, |config| config.walkers.get()))
+            .ok_or("CPU request window overflow")
     }
 }
 
@@ -618,6 +624,14 @@ impl FiveStageCore {
             .is_some_and(|instruction| destination.is_some_and(|rd| instruction.reads(rd)))
     }
 
+    fn idle_span(&self) -> Option<IdleSpan> {
+        self.sleeping.or_else(|| {
+            self.arch
+                .waiting_since
+                .map(|_| self.stage_state(self.last_event))
+        })
+    }
+
     fn stage_state(&self, at: u64) -> IdleSpan {
         let valid = [
             self.frontend.ready(at) || self.frontend.waiting(at),
@@ -848,7 +862,8 @@ impl FiveStageCore {
             }
         }
         self.advance_fetch_lookups(at, actions);
-        if !matches!(self.memory, Some(Mem::Synchronizing(..)))
+        let synchronizing = matches!(self.memory, Some(Mem::Synchronizing(..)));
+        if !synchronizing
             && !self.fetch_paused
             && self
                 .frontend
@@ -887,7 +902,7 @@ impl FiveStageCore {
             }
         } else if matches!(self.memory, Some(Mem::Walk(..) | Mem::Lookup(..))) {
             Stall::Data
-        } else if matches!(self.memory, Some(Mem::Synchronizing(..))) {
+        } else if synchronizing {
             Stall::Synchronizing
         } else if self.execute_ready.is_some() {
             Stall::Arithmetic
@@ -909,10 +924,11 @@ impl FiveStageCore {
             && self.stores.len() == 0
             && self.fetch_translations.lookups.is_empty()
             && !self.frontend.predicting(at)
-            && response_required_to_progress
-            && !self
-                .frontend
-                .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())
+            && (synchronizing
+                || response_required_to_progress
+                    && !self
+                        .frontend
+                        .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots()))
         {
             self.sleeping = Some(self.stage_state(at));
             return Ok(());
@@ -1061,7 +1077,7 @@ impl crate::memory::CpuSource for FiveStageCore {
         if let Some(machine) = &self.arch.machine {
             counters.extend(machine.translation_counters());
         }
-        if let Some(span) = self.sleeping {
+        if let Some(span) = self.idle_span() {
             let mut metrics = self.metrics.clone();
             metrics.idle(span, (at - self.last_event) / self.cycle.period().0);
             counters.extend(metrics.counters());
@@ -1079,22 +1095,23 @@ impl crate::memory::CpuSource for FiveStageCore {
 
 impl Source for FiveStageCore {
     fn request_window(&self) -> std::num::NonZeroUsize {
-        let extra = self
-            .arch
-            .machine
-            .as_ref()
-            .and_then(|m| m.sv39_config())
-            .map_or(0, |config| config.walkers.get());
-        self.config.request_window().saturating_add(extra)
+        let sv39 = self.arch.machine.as_ref().and_then(|m| m.sv39_config());
+        self.config
+            .request_window(sv39)
+            .expect("validated CPU request window")
     }
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
         let mut actions = Vec::new();
-        if matches!(event, SourceEvent::Response(_))
-            && let Some(span) = self.sleeping.take()
-        {
-            let skipped = (at - self.last_event).saturating_sub(1) / self.cycle.period().0;
+        if let Some(span) = self.idle_span() {
+            let period = self.cycle.period().0;
+            let skipped = (at - self.last_event).saturating_sub(1) / period;
             self.metrics.idle(span, skipped);
-            actions.push(SourceAction::WakeAt(at));
+            if self.arch.waiting_since.is_some() {
+                self.last_event += skipped * period;
+            } else if matches!(event, SourceEvent::Response(_)) {
+                self.sleeping = None;
+                actions.push(SourceAction::WakeAt(at));
+            }
         }
         match event {
             SourceEvent::Response(response) if self.stores.inflight == Some(response.id) => {
