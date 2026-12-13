@@ -4,8 +4,11 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, replace
 from enum import IntEnum
+from functools import partial
+from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
 
@@ -29,6 +32,7 @@ from gem5rs import (
     RamulatorRam,
     RunLimit,
     RunResult,
+    SimulationError,
     StopReason,
     Tick,
     Traffic,
@@ -56,6 +60,7 @@ CPU_ITERATIONS = 20
 ROUTER_CAPACITY = 3
 MODE_ADDRESS = Address(SCRATCH + 8)
 TICKS_PER_SECOND = 10**12
+CPU_CYCLE = Tick(1000)
 
 
 class Mode(IntEnum):
@@ -79,9 +84,9 @@ def assemble(
     board = Board()
     stack = Address(RAM + 0x1000 - 16)
     core = board.add(
-        FiveStageCore(elf, stack, Tick(1000), machine_mode=True)
+        FiveStageCore(elf, stack, CPU_CYCLE, machine_mode=True)
         if pipeline
-        else BlockingCore(elf, stack, Tick(1000), machine_mode=True),
+        else BlockingCore(elf, stack, CPU_CYCLE, machine_mode=True),
         name="cpu",
     )
     mover = board.add(MemoryMover(MMIO, Tick(1000), shared, window), name="dma")
@@ -124,10 +129,16 @@ def assemble(
     return board.build()
 
 
-def require_shutdown(result: RunResult) -> None:
+def require_pause(outcome: Paused | RunResult) -> Paused:
+    if not isinstance(outcome, Paused):
+        raise TypeError(f"expected pause, got {outcome.stop_reason}")
+    return outcome
+
+
+def require_shutdown(result: RunResult, expected_exit: int = 0) -> None:
     if (
         result.stop_reason != StopReason.EXIT
-        or result.exit_code != 0
+        or result.exit_code != expected_exit
         or result.fault is not None
         or result.failure is not None
         or not result.drain_complete
@@ -135,7 +146,8 @@ def require_shutdown(result: RunResult) -> None:
     ):
         raise ValueError(
             f"guest shutdown failed: {result.stop_reason}, exit={result.exit_code}, "
-            f"fault={result.fault}, failure={result.failure}, outstanding={result.outstanding}"
+            f"expected={expected_exit}, fault={result.fault}, failure={result.failure}, "
+            f"drained={result.drain_complete}, outstanding={result.outstanding}"
         )
 
 
@@ -151,6 +163,114 @@ def delivered(tx: Transaction) -> tuple[int, int, int]:
     ):
         raise ValueError(f"invalid completion for {tx.source} request {tx.id}")
     return int(accepted), int(completed), int(received)
+
+
+def dma_requests(result: RunResult) -> list[Transaction]:
+    return [tx for tx in result.transactions if tx.source == "dma"]
+
+
+def wfi_index(result: RunResult) -> int:
+    (index,) = [
+        i for i, commit in enumerate(result.commits) if commit.instruction == 0x10500073
+    ]
+    return index
+
+
+def check_interrupt_wait(result: RunResult, transfers: list[Transaction]) -> int:
+    index = wfi_index(result)
+    start = result.commits[index].at
+    done = max(delivered(tx)[2] for tx in transfers)
+    wake = (done + CPU_CYCLE - 1) // CPU_CYCLE * CPU_CYCLE
+    cpu = result.layers.cpus["cpu"]
+    if (
+        cpu.wfi_wait_ticks != max(0, wake - start)
+        or cpu.wfi_wakeups != int(done > start)
+        or result.commits[index + 1].at < wake
+    ):
+        raise ValueError(
+            f"incorrect WFI timing: start={start}, DMA done={done}, "
+            f"wait={cpu.wfi_wait_ticks}, wakeups={cpu.wfi_wakeups}"
+        )
+    return done - start
+
+
+def restore_checkpoint(
+    build: Callable[[], Machine], saved: bytes, drained: Paused, events: int
+) -> RunResult:
+    with build().restore(saved) as restored:
+        if restored.advance(events=0) != drained:
+            raise ValueError("DMA checkpoint boundary changed")
+        result = restored.advance(events=events)
+        if not isinstance(result, RunResult):
+            raise TypeError("restored DMA run exhausted event budget")
+        return result
+
+
+def check_checkpoint(
+    build: Callable[[], Machine], limit: RunLimit, at: Tick
+) -> tuple[Paused, RunResult]:
+    machine = build()
+    with machine.start() as original:
+        before = require_pause(original.advance(events=limit.events, until=at))
+        if before.tick != at:
+            raise ValueError(f"missed DMA checkpoint request at {at}")
+        try:
+            original.checkpoint()
+        except SimulationError as error:
+            if "not at a drained CPU boundary" not in str(error):
+                raise
+        else:
+            raise ValueError("checkpoint accepted in-flight DMA")
+        drained = require_pause(original.drain(events=limit.events))
+        if drained.tick <= at:
+            raise ValueError("DMA drain did not advance time")
+        saved = original.checkpoint()
+        resumed = original.advance(events=limit.events)
+        if not isinstance(resumed, RunResult):
+            raise TypeError("resumed DMA run exhausted event budget")
+        require_shutdown(resumed)
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as worker:
+        restored = worker.submit(
+            restore_checkpoint, build, saved, drained, limit.events
+        ).result()
+        if restored != resumed:
+            raise ValueError("restored DMA run differs from resumed run")
+    with machine.start() as stepped:
+        if stepped.advance(events=limit.events, until=at) != before:
+            raise ValueError("DMA pause boundary changed")
+        for event in range(before.events + 1, drained.events + 1):
+            step = require_pause(stepped.drain(events=1))
+            if step.events != event:
+                raise ValueError("single-event DMA drain violated its budget")
+        if stepped.drain(events=0) != drained or stepped.checkpoint() != saved:
+            raise ValueError("segmented DMA drain changed the checkpoint")
+    return drained, resumed
+
+
+def check_wfi_checkpoint(
+    image: bytes, ram: FixedRam | NativeDram, pipeline: bool, limit: RunLimit
+) -> None:
+    if isinstance(ram, FixedRam):
+        ram = replace(ram, latency=Tick(10_000))
+    build = partial(assemble, image, ram, pipeline=pipeline, window=1)
+    continuous = build().run(limit)
+    require_shutdown(continuous)
+    start = continuous.commits[wfi_index(continuous)].at
+    drained, resumed = check_checkpoint(build, limit, start)
+    transfers = [
+        tx for tx in dma_requests(resumed) if tx.state != TransactionState.WITHDRAWN
+    ]
+    offset = check_interrupt_wait(resumed, transfers)
+    if offset <= 0 or resumed.commits[wfi_index(resumed)].at != start:
+        raise ValueError("checkpoint did not exercise WFI during DMA")
+    if drained.tick < start + offset:
+        raise ValueError("DMA drain completed before the last response")
+    if isinstance(ram, FixedRam) and (
+        drained.tick != start + offset
+        or drained.tick % CPU_CYCLE == 0
+        or resumed != continuous
+    ):
+        raise ValueError("expected a checkpoint between DMA completion and CPU wake")
 
 
 def validate_copy(transfers: list[Transaction]) -> None:
@@ -314,7 +434,8 @@ def main(output: Path) -> None:
     try:
         assemble(image, fixed, pipeline=False, shared=AddressRange(RAM, 32))
     except ConfigurationError as exc:
-        assert "overlaps cache coverage" in str(exc)
+        if "overlaps cache coverage" not in str(exc):
+            raise
     else:
         raise AssertionError("DMA bypassed a private data cache")
 
@@ -327,7 +448,8 @@ def main(output: Path) -> None:
         ).strip()
     )
     native = _native.__file__
-    assert native is not None
+    if native is None:
+        raise ValueError("missing native extension path")
     functional: dict[str, object] = {}
     samples: dict[str, object] = {}
     gates: dict[str, object] = {}
@@ -350,52 +472,47 @@ def main(output: Path) -> None:
                 cached = assemble(image, ram, pipeline=pipeline, shared_cache=True)
                 cached_run = cached.run(limit)
                 require_shutdown(cached_run)
-                assert cached_run.caches["shared"].writebacks > 0
-                assert cached_run.caches["shared"].hits > 0
-                machine = assemble(image, ram, pipeline=pipeline)
+                shared = cached_run.caches["shared"]
+                if shared.writebacks <= 0 or shared.hits <= 0:
+                    raise ValueError(
+                        f"{label}: missing shared cache writebacks or hits"
+                    )
+                build = partial(assemble, image, ram, pipeline=pipeline)
+                machine = build()
                 start = perf_counter()
                 result = machine.run(limit)
                 case = snapshot_record(machine, result, perf_counter() - start)
                 if isinstance(ram, NativeDram):
                     stats = result.layers.native_drams["memory.input"]
                     target = result.layers.targets["memory.input"]
-                    assert stats.reads + stats.writes == target.accepted
-                    assert stats.completed == target.completed
-                    assert (
-                        stats.read_rejections + stats.write_rejections
-                        == target.rejected
-                    )
-                    assert stats.read_bursts and stats.writes
+                    if (
+                        stats.reads + stats.writes != target.accepted
+                        or stats.completed != target.completed
+                        or stats.read_rejections + stats.write_rejections
+                        != target.rejected
+                        or not stats.read_bursts
+                        or not stats.writes
+                    ):
+                        raise ValueError(f"{label}: inconsistent native DRAM traffic")
                 with machine.start() as simulation:
-                    paused = simulation.advance(events=1, until=Tick(0))
-                    assert isinstance(paused, Paused)
+                    require_pause(simulation.advance(events=1, until=Tick(0)))
                     halfway = Tick(result.final_tick // 2)
-                    assert isinstance(
-                        simulation.advance(events=limit.events, until=halfway), Paused
+                    require_pause(
+                        simulation.advance(events=limit.events, until=halfway)
                     )
-                    assert (
+                    if (
                         simulation.advance(events=limit.events, until=limit.ticks)
-                        == result
-                    )
+                        != result
+                    ):
+                        raise ValueError(
+                            f"{label}: segmented run differs from continuous run"
+                        )
                 functional[label] = case
                 require_shutdown(result)
-                requests = [tx for tx in result.transactions if tx.source == "dma"]
+                requests = dma_requests(result)
                 if not isinstance(ram, RamulatorRam):
-                    first = delivered(requests[0])[0]
-                    with machine.start() as original:
-                        assert isinstance(
-                            original.advance(events=limit.events, until=Tick(first)),
-                            Paused,
-                        )
-                        drained = original.drain(events=limit.events)
-                        assert isinstance(drained, Paused) and drained.tick > first
-                        saved = original.checkpoint()
-                        resumed_result = original.advance(events=limit.events)
-                        assert isinstance(resumed_result, RunResult)
-                        require_shutdown(resumed_result)
-                    with machine.restore(saved) as restored:
-                        assert restored.advance(events=0) == drained
-                        assert restored.advance(events=limit.events) == resumed_result
+                    check_checkpoint(build, limit, Tick(delivered(requests[0])[0]))
+                    check_wfi_checkpoint(image, ram, pipeline, limit)
                 reset_reads = [
                     tx
                     for tx in requests
@@ -450,6 +567,12 @@ def main(output: Path) -> None:
                     f"{label}: {len(requests)} DMA requests, tick {result.final_tick}"
                 )
 
+            blocking = assemble(image, ram, pipeline=False, mode=Mode.DMA).run(limit)
+            require_shutdown(blocking)
+            if check_interrupt_wait(blocking, dma_requests(blocking)) <= 0:
+                raise ValueError(f"{backend}: blocking core never waited for DMA")
+
+            completion_offsets: list[int] = []
             for window in (1, 4):
                 for mode in (Mode.CPU, Mode.DMA, Mode.BOTH):
                     label = f"{backend}-window-{window}-{mode.name.lower()}"
@@ -461,7 +584,7 @@ def main(output: Path) -> None:
                     case = snapshot_record(machine, result, perf_counter() - start)
                     samples[label] = case
                     require_shutdown(result)
-                    dma = [tx for tx in result.transactions if tx.source == "dma"]
+                    dma = dma_requests(result)
                     cpu = [
                         tx
                         for tx in result.transactions
@@ -469,6 +592,7 @@ def main(output: Path) -> None:
                     ]
                     if mode != Mode.CPU:
                         validate_copy(dma)
+                        completion_offsets.append(check_interrupt_wait(result, dma))
                     elif dma:
                         raise ValueError("CPU-only sample sent DMA requests")
                     if (
@@ -493,7 +617,8 @@ def main(output: Path) -> None:
                     dma_measurement = measure(dma, COPY_BYTES)
                     case["dma"] = dma_measurement
                     if mode == Mode.DMA:
-                        assert dma_measurement is not None
+                        if dma_measurement is None:
+                            raise ValueError(f"{label}: missing DMA measurements")
                         if dma_measurement["peak_in_flight"] != min(
                             window, ROUTER_CAPACITY
                         ):
@@ -531,15 +656,17 @@ def main(output: Path) -> None:
                             "write before read delivery",
                         ]
 
+            if not min(completion_offsets) < 0 < max(completion_offsets):
+                raise ValueError(
+                    f"{backend}: expected DMA completion before and after WFI"
+                )
+
         for injection, expected, name in (
             (Mode.CORRUPT, 22, "guest_data"),
             (Mode.MISDIRECT, 9, "misdirected_interrupt_copy"),
         ):
             failed = assemble(image, fixed, pipeline=True, mode=injection).run(limit)
-            if failed.stop_reason != StopReason.EXIT or failed.exit_code != expected:
-                raise ValueError(
-                    f"guest did not detect {name}, exit={failed.exit_code}"
-                )
+            require_shutdown(failed, expected)
             rejects(require_shutdown, failed)
             gates[name] = {"exit_code": failed.exit_code}
         report["passed"] = True

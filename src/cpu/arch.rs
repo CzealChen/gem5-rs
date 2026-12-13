@@ -425,10 +425,11 @@ impl ArchState {
         }
         if commit.instruction == 0x1050_0073
             && !self.budget_reached(1)
+            && self.has_interrupt_sources()
             && self
                 .timer
                 .as_ref()
-                .is_some_and(|timer| timer.borrow().simulated())
+                .is_none_or(|timer| timer.borrow().simulated())
             && self
                 .machine
                 .as_ref()
