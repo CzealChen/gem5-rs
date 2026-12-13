@@ -313,6 +313,10 @@ impl<D: FixedDevice> FixedTarget<D> {
 }
 
 impl<D: FixedDevice> MemoryTarget for FixedTarget<D> {
+    fn supports_checkpoint(&self) -> bool {
+        true
+    }
+
     fn save_target(&self) -> Result<super::TargetState, String> {
         Ok(super::TargetState(super::TargetContents::Device(
             self.scheduler.save()?,

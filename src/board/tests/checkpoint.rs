@@ -168,3 +168,81 @@ fn restores_native_open_row_and_periodic_refresh() {
     assert!(dram["row_hits"].as_u64().unwrap() >= 1);
     assert!(compare_resumptions(&config, &expected) >= 4);
 }
+
+#[test]
+fn restores_five_stage_latches_predictor_and_counters() {
+    for depth in [1, 4] {
+        let mut board = cpu_board(&[
+            0x00600193, 0xfff18193, 0xfe019ee3, 0x13000193, 0x05a00213, 0x0041b023, 0x0001b283,
+            0x20000193, 0x0051b023,
+        ]);
+        board["nodes"][2]["latency"] = json!(1);
+        board["nodes"][0]["five_stage"] = json!(true);
+        board["nodes"][0]["machine_mode"] = json!(true);
+        board["nodes"][0]["pipeline_config"] = json!({"fetch_depth":depth,"btb_entries":8,"direction_entries":8,"history_bits":2,"store_capacity":2,"suspend_idle":true});
+        let config = Configuration::build(&board.to_string()).unwrap();
+        let expected = config.run(2000).unwrap();
+        let result: Value = serde_json::from_str(&expected).unwrap();
+        assert_eq!(result["exit_code"], 90);
+        assert_eq!(result["stats"]["committed"], 19);
+        assert!(
+            compare_resumptions(&config, &expected) >= 2,
+            "depth {depth}"
+        );
+    }
+}
+
+#[test]
+fn drains_saturated_fetches_before_resuming_the_same_pipeline() {
+    let mut board = cpu_board(&[
+        0x00600193, 0xfff18193, 0xfe019ee3, 0x13000193, 0x05a00213, 0x0041b023, 0x0001b283,
+        0x20000193, 0x0051b023,
+    ]);
+    board["nodes"][0]["five_stage"] = json!(true);
+    board["nodes"][0]["pipeline_config"] =
+        json!({"fetch_depth":4,"store_capacity":2,"suspend_idle":true});
+    for native in [false, true] {
+        if native {
+            board["nodes"][0]["cycle"] = json!(1000);
+            board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":64,"ticks_per_second":1_000_000_000_000u64});
+        }
+        let config = Configuration::build(&board.to_string()).unwrap();
+        let mut sim = config.start(true, 10000).unwrap();
+        let Outcome::Paused { events, tick } = sim.advance(24, Tick(u64::MAX)).unwrap() else {
+            panic!()
+        };
+        assert!(sim.checkpoint().is_err());
+        assert!(matches!(sim.drain(1).unwrap(),Outcome::Paused {events:n,..} if n==events+1));
+        let Outcome::Paused {
+            events: n,
+            tick: at,
+        } = sim.drain(10000).unwrap()
+        else {
+            panic!()
+        };
+        assert!(n > events && at > tick);
+        let mut restored = config.restore(&sim.checkpoint().unwrap()).unwrap();
+        let Outcome::Finished(report) = sim.advance(10000, Tick(u64::MAX)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&report).unwrap()["exit_code"],
+            90
+        );
+        assert!(
+            matches!(restored.advance(10000,Tick(u64::MAX)).unwrap(), Outcome::Finished(result) if result==report)
+        );
+    }
+}
+
+#[test]
+fn rejected_drain_keeps_traffic_session_runnable() {
+    let config = Configuration::build(&two_sources().to_string()).unwrap();
+    let mut sim = config.start(true, 100).unwrap();
+    sim.advance(1, Tick(u64::MAX)).unwrap();
+    assert!(sim.drain(100).is_err());
+    let expected = config.run(100).unwrap();
+    assert!(
+        matches!(sim.advance(100,Tick(u64::MAX)).unwrap(),Outcome::Finished(report) if report==expected)
+    );
+}

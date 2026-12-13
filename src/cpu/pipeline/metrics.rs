@@ -28,7 +28,7 @@ const ROLES: [&str; 8] = [
     "jalr_target",
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) enum CommitSlot {
     Retired,
     Terminal,
@@ -66,7 +66,7 @@ enum Histogram {
     Recovery,
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Metrics {
     scalars: Scalars,
     stages: [[u64; 6]; 5],
@@ -81,7 +81,7 @@ pub(super) struct Metrics {
     recoveries: VecDeque<(u64, u64)>,
 }
 
-#[derive(Default, Clone, serde::Serialize)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Scalars {
     wrong_path_fetches: u64,
     fetch_request_full_cycles: u64,

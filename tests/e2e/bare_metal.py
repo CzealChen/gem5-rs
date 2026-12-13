@@ -2,6 +2,8 @@
 
 import argparse
 import struct
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 from gem5rs import (
@@ -17,6 +19,7 @@ from gem5rs import (
     Interconnect,
     L1Cache,
     Machine,
+    NativeDram,
     Paused,
     PipelineConfig,
     RamulatorRam,
@@ -57,7 +60,7 @@ def build(
     network: bool = False,
     l1: bool = False,
     l2: bool = False,
-    ramulator: RamulatorRam | None = None,
+    dram: NativeDram | RamulatorRam | None = None,
 ) -> Machine:
     board = Board()
     stack = Address(RAM_BASE + RAM_SIZE - 16)
@@ -69,7 +72,7 @@ def build(
         name="core",
     )
     outputs = (core.ifetch, core.daccess)
-    ram = board.add(ramulator or FixedRam(RAM_SIZE, latency, capacity=1), name="ram")
+    ram = board.add(dram or FixedRam(RAM_SIZE, latency, capacity=1), name="ram")
     exit_port = board.add(Exit(Address(EXIT_ADDRESS), width_bytes=4), name="exit")
     ram_window = AddressRange(Address(RAM_BASE), RAM_SIZE)
     ranges = [ram_window, AddressRange(Address(EXIT_ADDRESS), 4)]
@@ -343,7 +346,47 @@ def check_cache_probes(directory: Path) -> None:
             ]
 
 
+def checkpoint_machine(elf: bytes, native: bool) -> Machine:
+    return build(
+        elf,
+        Tick(10),
+        Tick(1000) if native else CYCLE,
+        five_stage=True,
+        pipeline=PipelineConfig.performance(),
+        l1=True,
+        l2=True,
+        dram=NativeDram(RAM_SIZE, 10**12) if native else None,
+    )
+
+
+def resume_pipeline(
+    elf: bytes, native: bool, saved: bytes, drained: Paused
+) -> RunResult:
+    with checkpoint_machine(elf, native).restore(saved) as resumed:
+        assert resumed.advance(events=0) == drained
+        result = resumed.advance(events=100_000)
+        assert isinstance(result, RunResult)
+        return result
+
+
 def check_pipeline(directory: Path) -> None:
+    elf = (directory / "loop.elf").read_bytes()
+    reference = run_spike(directory / "loop.elf")
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as worker:
+        for native in (False, True):
+            with checkpoint_machine(elf, native).start() as session:
+                before = session.advance(events=300)
+                assert isinstance(before, Paused)
+                drained = session.drain(events=10_000)
+                assert isinstance(drained, Paused) and drained.events >= before.events
+                saved = session.checkpoint()
+                expected = session.advance(events=100_000)
+                assert isinstance(expected, RunResult) and expected.exit_code == 0
+                assert compare_trace(reference, architectural_trace(expected)) is None
+            assert (
+                worker.submit(resume_pipeline, elf, native, saved, drained).result()
+                == expected
+            )
     for name in (
         "alu_chain",
         "alu_independent",
@@ -439,7 +482,7 @@ def check_ramulator(path: Path) -> None:
                 five_stage=five_stage,
                 l1=cached,
                 l2=cached,
-                ramulator=RamulatorRam(RAM_SIZE, 1_000_000_000_000),
+                dram=RamulatorRam(RAM_SIZE, 1_000_000_000_000),
             )
             run = machine.run(RunLimit(events=100_000))
             assert (run.stop_reason, run.exit_code, run.drain_complete) == (

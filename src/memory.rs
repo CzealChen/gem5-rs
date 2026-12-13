@@ -170,6 +170,11 @@ pub trait Source {
 }
 
 pub trait CpuSource: Source {
+    fn checkpoint_ready(&self) -> bool {
+        false
+    }
+    fn pause_fetch(&mut self, _paused: bool) {}
+
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
         Err("CPU does not support checkpoints".into())
     }
@@ -237,6 +242,13 @@ impl<S: Source + ?Sized> Source for &mut S {
 }
 
 impl<S: CpuSource + ?Sized> CpuSource for &mut S {
+    fn checkpoint_ready(&self) -> bool {
+        (**self).checkpoint_ready()
+    }
+    fn pause_fetch(&mut self, paused: bool) {
+        (**self).pause_fetch(paused)
+    }
+
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
         (**self).save_cpu()
     }
@@ -376,6 +388,10 @@ pub enum DeviceState {
 }
 
 pub trait MemoryTarget {
+    fn supports_checkpoint(&self) -> bool {
+        false
+    }
+
     fn save_target(&self) -> Result<TargetState, String> {
         Err("target does not support checkpoints".into())
     }
@@ -423,6 +439,8 @@ pub trait MemoryTarget {
     fn start(&mut self, _ctx: &mut TargetContext) -> Result<(), String> {
         Ok(())
     }
+
+    fn end_drain(&mut self) {}
 
     fn begin_drain(&mut self, _ctx: &mut TargetContext) -> Result<(), String> {
         Ok(())

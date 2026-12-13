@@ -44,20 +44,19 @@ impl ArchState {
         Ok(())
     }
 
-    pub(super) fn restore(&mut self, mut state: Self) -> Result<(), String> {
+    pub(super) fn rebind(&mut self, previous: &mut Self) -> Result<(), String> {
+        previous.check_checkpoint()?;
         self.check_checkpoint()?;
-        state.check_checkpoint()?;
-        if self.retain_trace != state.retain_trace
-            || self.retirement_budget != state.retirement_budget
-            || self.machine.as_ref().map(|m| m.sv39_config())
-                != state.machine.as_ref().map(|m| m.sv39_config())
-            || self.experiment.is_some() != state.experiment.is_some()
+        if previous.retain_trace != self.retain_trace
+            || previous.retirement_budget != self.retirement_budget
+            || previous.machine.as_ref().map(|m| m.sv39_config())
+                != self.machine.as_ref().map(|m| m.sv39_config())
+            || previous.experiment.is_some() != self.experiment.is_some()
         {
             return Err("CPU configuration mismatch".into());
         }
-        state.timer = self.timer.take();
-        state.machine_external = self.machine_external.take();
-        *self = state;
+        self.timer = previous.timer.take();
+        self.machine_external = previous.machine_external.take();
         Ok(())
     }
 

@@ -353,12 +353,22 @@ class Simulation:
     def checkpoint(self) -> bytes:
         return self._instance.checkpoint()
 
+    def drain(self, *, events: int) -> Paused | RunResult:
+        if not 0 <= events < 1 << 64:
+            raise _native.ConfigurationError(
+                "drain budget must fit an unsigned 64-bit count"
+            )
+        return self._outcome(self._instance.drain(events))
+
     def advance(self, *, events: int, until: Tick = MAX_TICK) -> Paused | RunResult:
         if not 0 <= events < 1 << 64 or not 0 <= until < 1 << 64:
             raise _native.ConfigurationError(
                 "simulation bounds must fit unsigned 64-bit counts"
             )
-        state = self._instance.advance(events, until)
+        return self._outcome(self._instance.advance(events, until))
+
+    @staticmethod
+    def _outcome(state: tuple[int, int] | str) -> Paused | RunResult:
         if isinstance(state, str):
             return _result(state)
         return Paused(state[0], Tick(state[1]))

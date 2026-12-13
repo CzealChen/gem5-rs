@@ -11,8 +11,15 @@ pub enum Outcome {
     Finished(String),
 }
 
+enum Reply {
+    Paused(u64, Tick),
+    Rejected(String),
+    Finished(Result<String, RunError>),
+}
+
 enum Command {
-    Advance(RunLimits, SyncSender<Result<Outcome, RunError>>),
+    Advance(RunLimits, SyncSender<Reply>),
+    Drain(u64, SyncSender<Reply>),
     Checkpoint(SyncSender<Result<Vec<u8>, RunError>>),
 }
 
@@ -67,6 +74,7 @@ impl Configuration {
                 let Ok(Command::Advance(first, mut reply)) = requests.recv() else {
                     return;
                 };
+                let mut drain_end = None;
                 let result = run::execute(
                     &plan,
                     first,
@@ -75,14 +83,41 @@ impl Configuration {
                     None,
                     restored,
                     |events, tick, machine| {
+                        if let Some(end) = drain_end {
+                            if events < end && !machine.checkpoint_ready() {
+                                return Ok(Some(RunLimits {
+                                    events: 1,
+                                    ticks: u64::MAX,
+                                }));
+                            }
+                            machine.end_checkpoint_drain();
+                            drain_end = None;
+                        }
                         reply
-                            .send(Ok(Outcome::Paused { events, tick }))
+                            .send(Reply::Paused(events, tick))
                             .map_err(|_| "simulation cancelled")?;
                         loop {
                             match requests.recv().map_err(|_| "simulation cancelled")? {
                                 Command::Advance(limits, next) => {
                                     reply = next;
                                     return Ok(Some(limits));
+                                }
+                                Command::Drain(budget, next) => {
+                                    if budget == 0 || machine.checkpoint_ready() {
+                                        next.send(Reply::Paused(events, tick))
+                                            .map_err(|_| "simulation cancelled")?;
+                                    } else if let Err(error) = machine.begin_checkpoint_drain(tick)
+                                    {
+                                        next.send(Reply::Rejected(error))
+                                            .map_err(|_| "simulation cancelled")?;
+                                    } else {
+                                        drain_end = Some(events.saturating_add(budget));
+                                        reply = next;
+                                        return Ok(Some(RunLimits {
+                                            events: 1,
+                                            ticks: u64::MAX,
+                                        }));
+                                    }
                                 }
                                 Command::Checkpoint(answer) => {
                                     let state = machine
@@ -97,7 +132,7 @@ impl Configuration {
                         }
                     },
                 );
-                let _ = reply.send(result.map(Outcome::Finished));
+                let _ = reply.send(Reply::Finished(result));
             })
             .map_err(|e| RunError::from(e.to_string()))?;
         Ok(Simulation {
@@ -124,37 +159,61 @@ impl Simulation {
             .map_err(|_| "simulation worker stopped".to_string())?
     }
 
+    pub fn drain(&mut self, events: u64) -> Result<Outcome, RunError> {
+        if self.paused.is_none() {
+            return Err("drain requires a paused simulation".to_string().into());
+        }
+        self.request(|reply| Command::Drain(events, reply))
+    }
+
     pub fn advance(&mut self, events: u64, until: Tick) -> Result<Outcome, RunError> {
-        let commands = self
-            .commands
-            .as_ref()
-            .ok_or_else(|| "simulation already finished".to_string())?;
         if self.paused.is_some_and(|tick| until < tick) {
             return Err("cannot resume before pause tick".to_string().into());
         }
-        let (reply, answer) = mpsc::sync_channel(0);
-        let result = commands
-            .send(Command::Advance(
+        self.request(|reply| {
+            Command::Advance(
                 RunLimits {
                     events,
                     ticks: until.0,
                 },
                 reply,
-            ))
+            )
+        })
+    }
+
+    fn request(
+        &mut self,
+        command: impl FnOnce(SyncSender<Reply>) -> Command,
+    ) -> Result<Outcome, RunError> {
+        let commands = self
+            .commands
+            .as_ref()
+            .ok_or_else(|| "simulation already finished".to_string())?;
+        let (reply, answer) = mpsc::sync_channel(0);
+        let result = commands
+            .send(command(reply))
             .map_err(|_| "simulation worker stopped".to_string())
             .and_then(|()| {
                 answer
                     .recv()
                     .map_err(|_| "simulation worker stopped".to_string())
             })
-            .map_err(RunError::from)
-            .and_then(|r| r);
-        if let Ok(Outcome::Paused { tick, .. }) = result {
-            self.paused = Some(tick);
-        } else {
-            self.close();
+            .map_err(RunError::from);
+        match result {
+            Ok(Reply::Paused(events, tick)) => {
+                self.paused = Some(tick);
+                Ok(Outcome::Paused { events, tick })
+            }
+            Ok(Reply::Rejected(error)) => Err(error.into()),
+            Ok(Reply::Finished(report)) => {
+                self.close();
+                report.map(Outcome::Finished)
+            }
+            Err(error) => {
+                self.close();
+                Err(error)
+            }
         }
-        result
     }
 
     pub fn close(&mut self) {

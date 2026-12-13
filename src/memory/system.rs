@@ -775,7 +775,7 @@ impl<'a> System<'a> {
         mut self,
         mut limits: RunLimits,
         restored: Option<SystemState>,
-        mut pause: impl FnMut(u64, Tick, &Self) -> Result<Option<RunLimits>, String>,
+        mut pause: impl FnMut(u64, Tick, &mut Self) -> Result<Option<RunLimits>, String>,
     ) -> Result<RunResult, String> {
         let (mut events, mut tick) = if let Some(state) = restored {
             let position = (state.events, state.tick.0);
@@ -954,11 +954,10 @@ impl<'a> System<'a> {
             if self.queue.is_empty() {
                 break self.stopping.take().unwrap_or(StopReason::Idle);
             }
-            let next = self.queue.next_tick().unwrap();
-            while events == limits.events || next.0 > limits.ticks {
+            while events == limits.events || self.queue.next_tick().unwrap().0 > limits.ticks {
                 let event_limit = events == limits.events;
                 let boundary = if event_limit { tick } else { limits.ticks };
-                let Some(budget) = pause(events, Tick(boundary), &self)? else {
+                let Some(budget) = pause(events, Tick(boundary), &mut self)? else {
                     tick = boundary;
                     let reason = if event_limit {
                         StopReason::EventLimit
@@ -1016,7 +1015,7 @@ impl<'a> System<'a> {
                     if !matches!(drain, DrainState::NotificationQueued) {
                         return Err("drain notification without a queued lifecycle".into());
                     }
-                    self.begin_drain_targets()?;
+                    self.begin_drain_targets(self.queue.now())?;
                     drain = DrainState::Active;
                 }
                 Event::TargetComplete {

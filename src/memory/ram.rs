@@ -128,6 +128,10 @@ fn admission_failure(error: AdmissionError) -> Result<TargetSend, String> {
 }
 
 impl MemoryTarget for RamTarget {
+    fn supports_checkpoint(&self) -> bool {
+        true
+    }
+
     fn save_target(&self) -> Result<super::TargetState, String> {
         Ok(super::TargetState(match &self.timing {
             TimingBackend::Fixed { scheduler, .. } => {
@@ -277,6 +281,12 @@ impl MemoryTarget for RamTarget {
             ctx.wake_at(next);
         }
         Ok(())
+    }
+
+    fn end_drain(&mut self) {
+        if let TimingBackend::Native(controller) = &mut self.timing {
+            controller.end_drain();
+        }
     }
 
     fn begin_drain(&mut self, ctx: &mut TargetContext) -> Result<(), String> {

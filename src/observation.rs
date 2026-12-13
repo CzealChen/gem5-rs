@@ -1,5 +1,5 @@
 //! Read-only architectural observations. Consumers cannot mutate CPU state.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MemoryEffect {
     pub address: u64,
     pub physical_address: u64,

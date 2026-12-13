@@ -44,14 +44,52 @@ impl System<'_> {
         if self.boot.is_some() || !self.private.is_empty() || self.sources.len() != 1 {
             return Err("checkpoint requires a single CPU without private components".into());
         }
+        if let Some(route) = self
+            .routes
+            .values()
+            .find(|r| !r.target.supports_checkpoint())
+        {
+            return Err(format!("{} does not support checkpointing", route.name));
+        }
         self.sources
             .iter()
             .find_map(|(&id, source)| source.as_cpu().map(|_| id))
             .ok_or_else(|| "checkpoint requires a CPU".into())
     }
 
-    pub(crate) fn save(&self, events: u64, tick: Tick) -> Result<SystemState, String> {
+    pub(crate) fn begin_checkpoint_drain(&mut self, tick: Tick) -> Result<(), String> {
         let id = self.checkpoint_source()?;
+        if self.stopping.is_some() {
+            return Err("simulation already stopping".into());
+        }
+        let at = tick
+            .0
+            .checked_add(1)
+            .ok_or("checkpoint drain tick overflow")?;
+        self.begin_drain_targets(Tick(at))?;
+        self.sources
+            .get_mut(&id)
+            .unwrap()
+            .as_cpu_mut()
+            .unwrap()
+            .pause_fetch(true);
+        Ok(())
+    }
+
+    pub(crate) fn end_checkpoint_drain(&mut self) {
+        for source in self.sources.values_mut() {
+            if let Some(cpu) = source.as_cpu_mut() {
+                cpu.pause_fetch(false);
+            }
+        }
+        if self.stopping.is_none() {
+            for route in self.routes.values_mut() {
+                route.target.end_drain();
+            }
+        }
+    }
+
+    pub(crate) fn checkpoint_ready(&self) -> bool {
         if self.stopping.is_some()
             || self.failure.is_some()
             || self.exit_latched
@@ -68,6 +106,25 @@ impl System<'_> {
             || !self.finished_inputs.is_empty()
             || self.pending_input_wakes != 1
         {
+            return false;
+        }
+        self.sources
+            .values()
+            .all(|s| s.as_cpu().is_some_and(|cpu| cpu.checkpoint_ready()))
+            && self.routes.values().all(|r| {
+                r.pending.is_empty() && !r.arbitrate_scheduled && r.target.pending_work() == 0
+            })
+            && self.queue.len()
+                == 1 + self
+                    .routes
+                    .values()
+                    .map(|r| r.scheduled_wakes.len())
+                    .sum::<usize>()
+    }
+
+    pub(crate) fn save(&self, events: u64, tick: Tick) -> Result<SystemState, String> {
+        let id = self.checkpoint_source()?;
+        if !self.checkpoint_ready() {
             return Err("system is not at a drained CPU boundary".into());
         }
         let queue = self.queue.try_map(|at, event| match event {
@@ -82,12 +139,6 @@ impl System<'_> {
         let cpu = self.sources[&id].as_cpu().unwrap().save_cpu()?;
         let mut routes = BTreeMap::new();
         for (&base, route) in &self.routes {
-            if !route.pending.is_empty()
-                || route.arbitrate_scheduled
-                || route.target.pending_work() != 0
-            {
-                return Err(format!("{} is not drained", route.name));
-            }
             routes.insert(
                 base,
                 RouteState {

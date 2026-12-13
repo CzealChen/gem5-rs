@@ -45,6 +45,13 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
 }
 
 impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
+    fn checkpoint_ready(&self) -> bool {
+        self.source.checkpoint_ready()
+    }
+    fn pause_fetch(&mut self, paused: bool) {
+        self.source.pause_fetch(paused)
+    }
+
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
         self.source.save_cpu()
     }
@@ -212,7 +219,7 @@ pub(super) fn execute(
     pause: impl FnMut(
         u64,
         crate::clock::Tick,
-        &memory::System<'_>,
+        &mut memory::System<'_>,
     ) -> Result<Option<memory::RunLimits>, String>,
 ) -> Result<String, RunError> {
     let (boot, serial) = execution.map_or((None, None), |run| (Some(run.boot), run.serial));

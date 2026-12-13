@@ -1,11 +1,11 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AccessKind {
     Fetch,
     Read,
     Write,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FaultReason {
     IllegalInstruction(u32),
     EnvironmentCall,
@@ -16,14 +16,14 @@ pub enum FaultReason {
     ResponseMismatch(AccessKind),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fault {
     pub pc: u64,
     pub reason: FaultReason,
     pub address: Option<u64>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Access {
     Atomic {
         address: u64,
@@ -48,7 +48,7 @@ pub enum Response<'a> {
     Fault,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Commit {
     pub pc: u64,
     pub instruction: u32,
@@ -72,7 +72,7 @@ pub enum Step {
     Memory(Pending),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pending {
     access: Access,
     commit: Commit,

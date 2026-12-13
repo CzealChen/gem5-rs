@@ -1,10 +1,17 @@
 use super::*;
 use std::collections::{BTreeMap, VecDeque};
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct FetchTranslations {
     pub(super) lookups: VecDeque<(u64, u64, u64)>,
+    #[serde(skip)]
     walks: BTreeMap<u64, (u64, Walk)>,
+}
+
+impl FetchTranslations {
+    pub(super) fn walking(&self) -> bool {
+        !self.walks.is_empty()
+    }
 }
 
 impl FiveStageCore {

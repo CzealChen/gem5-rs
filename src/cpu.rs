@@ -17,7 +17,7 @@ pub struct Commit {
     pub writeback: Option<RegisterWrite>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fault {
     pub reason: String,
     pub pc: u64,
@@ -59,7 +59,7 @@ struct Timing {
     instruction_sync_ticks: u64,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Requests {
     next_id: u64,
 }
@@ -384,6 +384,10 @@ struct BlockingState<A> {
 }
 
 impl CpuSource for BlockingCore {
+    fn checkpoint_ready(&self) -> bool {
+        matches!(self.phase, Phase::Execute(Ok(_)))
+    }
+
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
         let Phase::Execute(Ok(instruction)) = self.phase else {
             return Err("CPU is not at an execution boundary".into());
@@ -400,9 +404,10 @@ impl CpuSource for BlockingCore {
     }
 
     fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
-        let state: BlockingState<ArchState> =
+        let mut state: BlockingState<ArchState> =
             serde_json::from_value(state).map_err(|e| e.to_string())?;
-        self.arch.restore(state.arch)?;
+        state.arch.rebind(&mut self.arch)?;
+        self.arch = state.arch;
         self.phase = Phase::Execute(Ok(state.instruction));
         self.timing = state.timing;
         self.last_event = state.last_event;

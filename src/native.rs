@@ -69,19 +69,30 @@ impl Simulation {
         events: u64,
         until: u64,
     ) -> PyResult<Bound<'py, PyAny>> {
-        match py
-            .detach(|| self.0.advance(events, crate::clock::Tick(until)))
-            .map_err(|e| chain(py, &e, SimulationError::new_err))?
-        {
-            board::Outcome::Paused { events, tick } => {
-                Ok((events, tick.0).into_pyobject(py)?.into_any())
-            }
-            board::Outcome::Finished(result) => Ok(result.into_pyobject(py)?.into_any()),
-        }
+        outcome(
+            py,
+            py.detach(|| self.0.advance(events, crate::clock::Tick(until))),
+        )
+    }
+
+    fn drain<'py>(&mut self, py: Python<'py>, events: u64) -> PyResult<Bound<'py, PyAny>> {
+        outcome(py, py.detach(|| self.0.drain(events)))
     }
 
     fn close(&mut self, py: Python<'_>) {
         py.detach(|| self.0.close());
+    }
+}
+
+fn outcome(
+    py: Python<'_>,
+    result: Result<board::Outcome, board::RunError>,
+) -> PyResult<Bound<'_, PyAny>> {
+    match result.map_err(|e| chain(py, &e, SimulationError::new_err))? {
+        board::Outcome::Paused { events, tick } => {
+            Ok((events, tick.0).into_pyobject(py)?.into_any())
+        }
+        board::Outcome::Finished(result) => Ok(result.into_pyobject(py)?.into_any()),
     }
 }
 

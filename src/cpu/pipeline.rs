@@ -59,6 +59,7 @@ impl PipelineConfig {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Training {
     return_action: riscv::ReturnStackAction,
     prediction: Prediction,
@@ -66,7 +67,7 @@ struct Training {
     conditional: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum ValueKind {
     Alu,
     Load,
@@ -115,6 +116,7 @@ impl Forwarding {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum ResultSlot {
     Privileged(crate::machine::PrivilegedCommit),
     Store(Pending, PhysicalAddress),
@@ -129,6 +131,7 @@ enum ResultSlot {
     Fault(Fault),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct StoreLookup {
     pending: Pending,
     physical: PhysicalAddress,
@@ -136,17 +139,21 @@ struct StoreLookup {
     result: stores::Load,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Mem {
+    #[serde(skip)]
     Synchronizing(u64, riscv::Commit),
     Deferred(Pending, PhysicalAddress),
     Lookup(Pending, u64),
     StoreLookup(StoreLookup),
+    #[serde(skip)]
     Walk(u64, Walk, Pending),
     Ready(ResultSlot),
+    #[serde(skip)]
     Waiting(u64, Pending, PhysicalAddress, u64),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct IdleSpan {
     valid: [bool; 5],
     waiting: [bool; 5],
@@ -156,6 +163,7 @@ struct IdleSpan {
     commit_slot: metrics::CommitSlot,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Stall {
     Synchronizing,
     Arithmetic,
@@ -180,16 +188,21 @@ impl Stall {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct FiveStageCore {
     arch: ArchState,
     cycle: crate::clock::CpuClock,
     requests: Requests,
     timing: Timing,
     last_event: u64,
+    #[serde(skip)]
+    fetch_paused: bool,
     fetch_pc: u64,
     frontend: Frontend,
     fetch_translations: translation::FetchTranslations,
+    #[serde(skip)]
     stores: stores::Stores,
+    #[serde(skip)]
     access: std::sync::Arc<crate::memory::access::PortAccess>,
     predictor: Predictor,
     config: PipelineConfig,
@@ -219,6 +232,7 @@ impl FiveStageCore {
         config: PipelineConfig,
     ) -> Self {
         Self {
+            fetch_paused: false,
             fetch_pc: arch.pc,
             arch,
             cycle,
@@ -826,6 +840,7 @@ impl FiveStageCore {
             }
         }
         if !matches!(self.memory, Some(Mem::Synchronizing(..)))
+            && !self.fetch_paused
             && self.next_lookup.is_some_and(|ready| at >= ready)
             && self
                 .frontend
@@ -949,7 +964,51 @@ impl CoreModel for FiveStageCore {
         self.arch.report()
     }
 }
+impl FiveStageCore {
+    fn check_checkpoint(&self) -> Result<(), String> {
+        self.arch.check_checkpoint()?;
+        if self.stopped
+            || self.exit.is_some()
+            || self.stores.len() != 0
+            || self.stores.inflight.is_some()
+            || self.fetch_translations.walking()
+            || matches!(
+                self.memory,
+                Some(Mem::Waiting(..) | Mem::Walk(..) | Mem::Synchronizing(..))
+            )
+        {
+            return Err("pipeline has outstanding memory work".into());
+        }
+        Ok(())
+    }
+}
+
 impl crate::memory::CpuSource for FiveStageCore {
+    fn checkpoint_ready(&self) -> bool {
+        self.check_checkpoint().is_ok()
+    }
+
+    fn pause_fetch(&mut self, paused: bool) {
+        self.fetch_paused = paused;
+    }
+
+    fn save_cpu(&self) -> Result<serde_json::Value, String> {
+        self.check_checkpoint()?;
+        serde_json::to_value(self).map_err(|e| e.to_string())
+    }
+
+    fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
+        let mut saved: Self = serde_json::from_value(state).map_err(|e| e.to_string())?;
+        if self.config != saved.config || self.cycle != saved.cycle {
+            return Err("pipeline configuration mismatch".into());
+        }
+        saved.check_checkpoint()?;
+        saved.arch.rebind(&mut self.arch)?;
+        saved.access = self.access.clone();
+        *self = saved;
+        Ok(())
+    }
+
     fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
         self.arch.next_interrupt_wake(at, self.cycle)
     }

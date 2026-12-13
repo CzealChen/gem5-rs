@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 pub(super) type Fetch = (u64, Prediction, Result<u32, Fault>);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Occupancy {
     pub requests: usize,
     pub slots: usize,
@@ -12,6 +12,7 @@ pub(super) struct Occupancy {
     pub buffer_full: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Slot {
     request: Option<u64>,
     pc: u64,
@@ -19,7 +20,7 @@ struct Slot {
     word: Option<Result<u32, Fault>>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Frontend {
     slots: VecDeque<Slot>,
     pending: BTreeMap<u64, (u64, u64)>,

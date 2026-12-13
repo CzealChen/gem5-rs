@@ -11,7 +11,7 @@ pub(crate) enum Class {
     Jalr,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ReturnStackAction {
     None,
     Push,
@@ -35,6 +35,18 @@ pub(crate) struct Decoded {
     pub(super) operation: Instruction,
     pub(crate) class: Class,
     pub(crate) sources: [Option<usize>; 2],
+}
+
+impl serde::Serialize for Decoded {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.word)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Decoded {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        u32::deserialize(deserializer).map(Self::new)
+    }
 }
 
 impl Decoded {

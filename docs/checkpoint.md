@@ -4,11 +4,13 @@
 
 ## 已验证范围
 
-[Python 安装包验收](../tests/e2e/bare_metal.py)覆盖 `Simulation.checkpoint() -> bytes` 与 `Machine.restore(data) -> Simulation`。
+[Python 安装包验收](../tests/e2e/bare_metal.py)覆盖 `Simulation.checkpoint() -> bytes` 与 `Machine.restore(data) -> Simulation`，在独立进程对照五级流水线和两级缓存搭配固定 RAM 或原生 DRAM 的结果，并核对 Spike 提交轨迹。
+
+暂停后可用 `simulation.drain(events=...)` 推进到可保存边界。排空消耗模拟时间和事件，可能改变后续时序。返回 `RunResult` 表示已结束，返回 `Paused` 也可能是预算耗尽，此时用 `checkpoint()` 确认能否保存。[排空对照](../src/board/tests/checkpoint.rs)从同一排空点分别原地继续和恢复。需要维持原始时序时，只在自然排空点保存。
 
 [Rust 会话](../src/board/session.rs)通过 `Simulation::checkpoint` 导出已暂停实例，通过 `Configuration::restore` 恢复为暂停实例。使用同一构建、相同节点顺序、有效配置和 ELF。只加载可信来源的存档，[校验和](../src/board/checkpoint.rs)用于检测损坏。
 
-[板级对照](../src/board/tests/checkpoint.rs)覆盖单个阻塞 CPU、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存点限定在取指完成、等待执行且系统已排空时。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
+[板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空且有后续 CPU 唤醒。阻塞 CPU 还需已完成取指并等待执行。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
 
 [事件队列](../src/sim.rs)支持可序列化的事件载荷。[跨进程对照](../tests/queue_ordering.rs)覆盖同 tick 阶段、FIFO、恢复后新增事件、时间倒退和序号耗尽。
 

@@ -298,8 +298,7 @@ impl System<'_> {
         Ok(())
     }
 
-    pub(super) fn begin_drain_targets(&mut self) -> Result<(), String> {
-        let at = self.queue.now();
+    pub(super) fn begin_drain_targets(&mut self, at: Tick) -> Result<(), String> {
         let bases: Vec<u64> = self.routes.keys().copied().collect();
         for base in bases {
             let mut ctx = TargetContext::new(at);

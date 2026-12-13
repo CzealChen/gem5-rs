@@ -139,7 +139,7 @@ impl TrapBank {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum Change {
     None,
     WriteCsr { address: u32, value: u64 },
@@ -147,7 +147,7 @@ enum Change {
     Fence(Option<VirtualAddress>, Option<u16>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct PrivilegedEffect(Change);
 
 impl PrivilegedEffect {
@@ -164,7 +164,7 @@ impl PrivilegedEffect {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct PrivilegedCommit {
     pub commit: Commit,
     pub effect: PrivilegedEffect,

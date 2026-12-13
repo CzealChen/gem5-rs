@@ -1,6 +1,6 @@
 use crate::riscv::ReturnStackAction;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Prediction {
     pub next: u64,
     pub taken: bool,
@@ -9,7 +9,7 @@ pub(super) struct Prediction {
     pub direction_index: Option<usize>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Entry {
     pc: u64,
     target: u64,
@@ -18,6 +18,7 @@ struct Entry {
     returning: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Predictor {
     capacity: usize,
     direction_entries: usize,

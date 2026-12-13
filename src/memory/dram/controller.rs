@@ -513,6 +513,10 @@ impl<Payload> Controller<Payload> {
         }))
     }
 
+    pub(crate) fn end_drain(&mut self) {
+        self.state.draining = false;
+    }
+
     pub(crate) fn begin_drain(&mut self, now: Tick) -> Result<(), String> {
         self.state.draining = true;
         if self.state.request_event.is_none() && self.arbitration_pending() {

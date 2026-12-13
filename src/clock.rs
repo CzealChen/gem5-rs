@@ -13,7 +13,7 @@ impl std::fmt::Display for Tick {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CpuClock {
     period: NonZeroU64,
 }

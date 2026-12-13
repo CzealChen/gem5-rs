@@ -9,7 +9,7 @@ pub const ARG0: usize = 10;
 pub const ARG1: usize = 11;
 pub const RESULT: usize = 10;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Operation {
     Rpns = 0x07,
