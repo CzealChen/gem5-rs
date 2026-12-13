@@ -57,7 +57,7 @@ def check_trace(line: int) -> None:
         100016,
         200001,
         300016,
-        400031,
+        400016,
         500016,
     ]
     assert result.transactions[-1].data == b"A"
@@ -187,20 +187,43 @@ def check_roi() -> None:
         )
         reports.append(report)
     base, slower, capacity_run, repeat = reports
-    assert base["roi"] == capacity_run["roi"]
     for key in ("roi", "statistics", "measurement", "drain", "configuration"):
         assert base[key] == repeat[key], key
-    first, second = base["roi"], slower["roi"]
-    assert isinstance(first, list) and isinstance(second, list) and len(first) == 10
-    for index, (left, right) in enumerate(zip(first, second, strict=True), 1):
-        a, b = record(left), record(right)
-        assert a["id"] == b["id"] == index and a["committed"] == b["committed"]
+    first, second, wider = base["roi"], slower["roi"], capacity_run["roi"]
+    assert (
+        isinstance(first, list) and isinstance(second, list) and isinstance(wider, list)
+    )
+    assert len(first) == 10
+    for index, rows in enumerate(zip(first, second, wider, strict=True), 1):
+        a, b, c = map(record, rows)
+        assert a["id"] == b["id"] == c["id"] == index
+        assert a["committed"] == b["committed"] == c["committed"]
+        assert a["cycles"] == c["cycles"]
         counts = []
-        for region in (a, b):
-            ram = record(record(record(region["layers"])["targets"])["ram.input"])
-            counts.append(integer(ram["completed"]))
-        assert counts[0] == counts[1] > 0
-        assert integer(b["cycles"]) - integer(a["cycles"]) == 2 * counts[0]
+        demand_wait = []
+        for region, latency, capacity in ((a, 1000, 1), (b, 3000, 1), (c, 1000, 4)):
+            layers = record(region["layers"])
+            ram = record(record(layers["targets"])["ram.input"])
+            caches = record(layers["caches"])
+            misses = sum(integer(record(cache)["misses"]) for cache in caches.values())
+            writes = integer(record(caches["dcache"])["writebacks"])
+            assert integer(ram["completed"]) == misses + writes
+            service = integer(ram["service_ticks"])
+            assert service == latency * (misses + writes)
+            wait = integer(ram["completion_latency_ticks"]) - service
+            if capacity == 1:
+                assert wait >= latency * writes
+                demand_wait.append(wait - latency * writes)
+            else:
+                assert wait == 0
+            counts.append((misses, writes))
+        assert counts[0] == counts[1] == counts[2]
+        misses, writes = counts[0]
+        assert misses > 0
+        assert demand_wait[0] == 0
+        assert (
+            integer(b["ticks"]) - integer(a["ticks"]) == 2000 * misses + demand_wait[1]
+        )
 
 
 if __name__ == "__main__":

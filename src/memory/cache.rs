@@ -39,6 +39,13 @@ pub struct Config {
 }
 
 impl Config {
+    pub(crate) fn background_window(&self) -> Result<std::num::NonZeroUsize, String> {
+        self.writeback_slots
+            .checked_add(usize::from(self.next_line_prefetch))
+            .and_then(std::num::NonZeroUsize::new)
+            .ok_or_else(|| "invalid cache request window".into())
+    }
+
     pub(crate) fn capacity_bytes(&self) -> Result<usize, String> {
         self.line_bytes
             .checked_mul(self.sets)
@@ -105,6 +112,11 @@ pub enum Action {
     Blocked,
     Merged(usize),
     Send(u64, Operation),
+    Replace {
+        fill: u64,
+        victim: u64,
+        data: Vec<u8>,
+    },
     Respond(ResponseResult),
 }
 
@@ -163,7 +175,7 @@ pub struct Cache {
     writeback_limit: usize,
     accesses: HashMap<usize, (usize, Demand)>,
     misses: BTreeMap<usize, Miss>,
-    writebacks: BTreeMap<usize, Line>,
+    writebacks: BTreeMap<u64, Line>,
     pub(super) bypass: Option<usize>,
     sequence: u64,
     pub stats: CacheStats,
@@ -327,7 +339,7 @@ impl Cache {
             || self.misses.len() + 1 >= self.mshr_limit
             || self.resident_way(base).is_some()
             || self.misses.values().any(|m| m.base == base)
-            || self.writebacks.values().any(|line| line.address == base)
+            || self.writebacks.contains_key(&base)
         {
             return false;
         }
@@ -438,7 +450,7 @@ impl Cache {
             return Action::Blocked;
         }
         if !cacheable {
-            if !self.misses.is_empty() || !self.accesses.is_empty() {
+            if !self.misses.is_empty() || !self.accesses.is_empty() || !self.writebacks.is_empty() {
                 return Action::Blocked;
             }
             self.stats.bypasses += 1;
@@ -470,7 +482,7 @@ impl Cache {
             ));
             return Action::Merged(leader);
         }
-        if self.writebacks.values().any(|line| line.address == base) {
+        if self.writebacks.contains_key(&base) {
             self.stats.writeback_conflicts += 1;
             return Action::Blocked;
         }
@@ -525,14 +537,13 @@ impl Cache {
         );
         if dirty {
             let victim = self.lines[way].take().unwrap();
-            let write = Action::Send(
-                victim.address,
-                Operation::Write {
-                    data: victim.data.clone(),
-                },
-            );
-            self.writebacks.insert(tx, victim);
-            write
+            let action = Action::Replace {
+                fill: base,
+                victim: victim.address,
+                data: victim.data.clone(),
+            };
+            self.writebacks.insert(victim.address, victim);
+            action
         } else {
             Action::Send(base, Operation::Read { size: self.bytes })
         }
@@ -552,12 +563,29 @@ impl Cache {
         Action::Respond(result)
     }
 
-    pub(super) fn writing_back(&self, tx: usize) -> bool {
-        self.writebacks.contains_key(&tx)
+    pub fn complete_writeback(
+        &mut self,
+        address: u64,
+        response: &ResponseResult,
+    ) -> Result<(), TransferError> {
+        let std::collections::btree_map::Entry::Occupied(entry) = self.writebacks.entry(address)
+        else {
+            return Err("unexpected writeback response".into());
+        };
+        if !matches!(response, ResponseResult::WriteAck) {
+            return Err(TransferError {
+                writeback_address: Some(address),
+                message: format!("writeback at {address:#x} failed: {response:?}"),
+            });
+        }
+        entry.remove();
+        self.stats.writebacks += 1;
+        self.stats.writeback_bytes += self.bytes as u64;
+        Ok(())
     }
 
     pub(super) fn waiting_for_fill(&self, tx: usize) -> bool {
-        self.misses.contains_key(&tx) && !self.writebacks.contains_key(&tx)
+        self.misses.contains_key(&tx)
     }
 
     pub fn complete(&mut self, response: ResponseResult) -> Result<Action, TransferError> {
@@ -580,31 +608,6 @@ impl Cache {
         if self.bypass == Some(tx) {
             self.bypass = None;
             return Ok(vec![(tx, Action::Respond(response))]);
-        }
-        if let Some(mut victim) = self.writebacks.remove(&tx) {
-            let miss = &self.misses[&tx];
-            let base = miss.base;
-            let way = miss.way;
-            let address = victim.address;
-            if response != ResponseResult::WriteAck {
-                self.lines[way] = Some(victim);
-                let miss = self.misses.remove(&tx).unwrap();
-                return Err(TransferError {
-                    writeback_address: Some(address),
-                    message: format!(
-                        "writeback for demand at {:#x} failed: {response:?}",
-                        miss.demands[0].1.address
-                    ),
-                });
-            }
-            self.stats.writebacks += 1;
-            self.stats.writeback_bytes += self.bytes as u64;
-            victim.dirty = false;
-            self.lines[way] = Some(victim);
-            return Ok(vec![(
-                tx,
-                Action::Send(base, Operation::Read { size: self.bytes }),
-            )]);
         }
         let miss = self
             .misses
@@ -684,43 +687,30 @@ mod tests {
             Action::Respond(ResponseResult::WriteAck)
         );
         assert_eq!(cache.observe(1), Some(7));
-        for fail in [true, false] {
-            assert_eq!(
-                cache.lookup(4, read.clone(), true).unwrap(),
-                Action::Send(
-                    0,
-                    Operation::Write {
-                        data: vec![0, 7, 0, 0]
-                    }
-                )
-            );
-            if fail {
-                assert!(
-                    cache
-                        .complete(ResponseResult::Fault(Fault::Unmapped))
-                        .unwrap_err()
-                        .writeback_address
-                        == Some(0)
-                );
-            } else {
-                assert_eq!(
-                    cache.complete(ResponseResult::WriteAck).unwrap(),
-                    Action::Send(4, Operation::Read { size: 4 })
-                );
-                assert_eq!(
-                    cache
-                        .complete(ResponseResult::Fault(Fault::Unmapped))
-                        .unwrap(),
-                    Action::Respond(ResponseResult::Fault(Fault::Unmapped))
-                );
-            }
-        }
-        assert_eq!(cache.observe(4), None);
         assert_eq!(
-            cache.lookup(1, read, true).unwrap(),
-            Action::Respond(ResponseResult::ReadData(vec![7].into()))
+            cache.lookup(4, read.clone(), true).unwrap(),
+            Action::Replace {
+                fill: 4,
+                victim: 0,
+                data: vec![0, 7, 0, 0],
+            }
         );
-        assert_eq!(cache.stats.writebacks, 1);
+        assert_eq!(
+            cache
+                .complete(ResponseResult::Fault(Fault::Unmapped))
+                .unwrap(),
+            Action::Respond(ResponseResult::Fault(Fault::Unmapped))
+        );
+        assert_eq!(cache.observe(4), None);
+        assert_eq!(cache.observe(1), Some(7));
+        assert_eq!(cache.lookup(1, read, true).unwrap(), Action::Blocked);
+        let error = cache
+            .complete_writeback(0, &ResponseResult::Fault(Fault::Unmapped))
+            .unwrap_err();
+        assert_eq!(error.writeback_address, Some(0));
+        assert_eq!(cache.observe(1), Some(7));
+        assert_eq!(cache.stats.writebacks, 0);
+        assert!(cache.save().is_err());
     }
 }
 
@@ -1393,12 +1383,14 @@ mod transport_tests {
             Burst(vec![
                 (0, Operation::Write { data: vec![1] }),
                 (4, Operation::Read { size: 1 }),
+                (0, Operation::Read { size: 1 }),
+                (4, Operation::Read { size: 1 }),
             ]),
             FaultRam {
                 fail_fill: false,
                 fail_write: true,
             },
-            8,
+            19,
             Stop,
         )
         .run(RunLimits {
@@ -1411,7 +1403,7 @@ mod transport_tests {
         let failure = run.failure.unwrap();
         assert_eq!(failure.component, "L2");
         assert_eq!(failure.writeback_address, Some(0));
-        assert_eq!(run.measurement_end, 8);
+        assert_eq!(run.measurement_end, 19);
     }
     #[test]
     fn merged_fill_fault_is_delivered_to_every_target_during_drain() {

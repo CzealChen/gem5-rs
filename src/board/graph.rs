@@ -593,7 +593,7 @@ impl Graph {
                     config
                         .demand_slots
                         .min(sender_limits[incoming[&(id, 0)].0])
-                        .checked_add(usize::from(config.next_line_prefetch))
+                        .checked_add(config.background_window()?.get())
                         .ok_or("cache request window overflow")?
                 }
                 Model::Interconnect {

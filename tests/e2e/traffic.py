@@ -395,7 +395,7 @@ def dirty_evict() -> None:
         stats.writeback_bytes,
         stats.write_allocations,
     ) == (2, 1, 32, 2)
-    assert run.final_tick == 27
+    assert run.final_tick == 23
     assert [(b.address, b.backing, b.coherent) for b in run.observations["data"]] == [
         (0, 65, 65),
         (32, 0, 66),
@@ -540,7 +540,7 @@ def check_store_hit_and_observation() -> None:
         (0, 7),
         (7, 9),
         (9, 11),
-        (11, 23),
+        (11, 18),
     ]
     assert observed.transactions[2].data == b"B"
     assert [(v.backing, v.coherent) for v in observed.observations["data"]] == [

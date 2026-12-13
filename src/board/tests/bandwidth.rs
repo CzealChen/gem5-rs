@@ -174,7 +174,7 @@ fn drain_finishes_in_flight_writeback_and_fill_with_bandwidth() {
     ]);
     let result = run_board(&board, 300);
     assert_eq!(result["measurement_end"], 26);
-    assert_eq!(result["final_tick"], 45);
+    assert_eq!(result["final_tick"], 32);
     assert_eq!(result["drain_complete"], true);
     assert_eq!(result["observations"]["cache"], json!([[0, 77, 77]]));
 }

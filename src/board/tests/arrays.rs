@@ -138,7 +138,7 @@ fn array_accesses_drain_after_exit_without_losing_dirty_writeback() {
     ]);
     let result = run_board(&board, 300);
     assert_eq!(result["measurement_end"], 26);
-    assert_eq!(result["final_tick"], 48);
+    assert_eq!(result["final_tick"], 36);
     assert_eq!(result["drain_complete"], true);
     assert_eq!(result["observations"]["cache"], json!([[0, 77, 77]]));
 }
@@ -187,4 +187,32 @@ fn tag_fault_releases_ordering_for_mmio_without_using_array_ports() {
     assert_eq!(result["transactions"][2]["fault"], "InvalidMmioAccess");
     assert_eq!(result["caches"]["cache"]["tag_accesses"], 2);
     assert_eq!(result["caches"]["cache"]["data_accesses"], 0);
+}
+
+#[test]
+fn dirty_fill_and_writeback_share_downstream_capacity_without_delaying_the_hit() {
+    for capacity in [1, 2] {
+        let mut board = cache_traffic(
+            vec![write(0, 0, 77), read(20, 8), read(32, 8), read(34, 0)],
+            json!({"observe":[0],"demand_slots":2}),
+        );
+        board["nodes"][2]["capacity"] = json!(capacity);
+        let run = run_board(&board, 300);
+        let transfers = run["cache_transfers"].as_array().unwrap();
+        let tx = run["transactions"].as_array().unwrap();
+        assert_eq!(tx[1]["delivered_at"], 31);
+        assert_eq!(tx[2]["delivered_at"], 33);
+        assert_eq!(tx[3]["data"], json!([77]));
+        assert_eq!(transfers[1]["accepted_at"], 21);
+        assert_eq!(
+            transfers[2]["accepted_at"],
+            if capacity == 1 { 31 } else { 21 }
+        );
+        assert_eq!(transfers[1]["parent_id"], 1);
+        assert_eq!(transfers[2]["parent_id"], 1);
+        assert_eq!(run["caches"]["cache"]["writebacks"], 1);
+        assert_eq!(run["observations"]["cache"], json!([[0, 77, 77]]));
+        assert_eq!(run["outstanding"], 0);
+        assert_eq!(run["drain_complete"], true);
+    }
 }

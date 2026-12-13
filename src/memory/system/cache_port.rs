@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum Transfer {
+    Demand(usize),
+    Prefetch,
+    Writeback { demand_address: u64 },
+}
+
 pub(super) struct PortCache {
     pub(super) model: cache::Cache,
     pub(super) config: cache::Config,
@@ -8,7 +15,7 @@ pub(super) struct PortCache {
     tags: cache::arrays::Array,
     data: cache::arrays::Array,
     active: usize,
-    transfers: BTreeMap<usize, Option<usize>>,
+    transfers: BTreeMap<usize, Transfer>,
     stalled: VecDeque<usize>,
     lookup_order: VecDeque<usize>,
     offer_limit: usize,
@@ -80,11 +87,7 @@ pub(super) enum CacheEvent {
     Prefetch(usize),
     Access(usize),
     Issue(usize),
-    Install {
-        child: usize,
-        parent: Option<usize>,
-        exit: Option<u64>,
-    },
+    Install { child: usize, exit: Option<u64> },
     Response(usize, Option<u64>),
 }
 
@@ -102,22 +105,18 @@ impl CacheEvent {
                 let port = req.source;
                 let cache = system.caches.get_mut(&port).unwrap();
                 if system.stopping.is_none() && cache.model.reserve_prefetch(tx, req.address.0) {
-                    cache.transfers.insert(tx, None);
                     system
                         .queue
                         .schedule(system.queue.now(), SOURCE, Self::Issue(tx).into())
                 } else {
+                    cache.transfers.remove(&tx);
                     let request = system.transactions.remove(&tx).unwrap().record.request;
                     system.finish_live(port, request.id);
                     Ok(())
                 }
             }
             Self::Access(tx) => system.cache_access(tx),
-            Self::Install {
-                child,
-                parent,
-                exit,
-            } => system.finish_transfer(child, parent, exit),
+            Self::Install { child, exit } => system.finish_transfer(child, exit),
             Self::Issue(tx) => system.issue(tx),
             Self::Response(tx, exit) => system.cache_response(tx, exit),
         }
@@ -133,6 +132,7 @@ impl System<'_> {
         offer_limit: usize,
     ) -> Result<(), String> {
         let model = cache::Cache::configured(&config, self.storage.clone())?;
+        self.set_request_window(port, config.background_window()?)?;
         self.caches.insert(
             port,
             PortCache {
@@ -233,45 +233,44 @@ impl System<'_> {
         }
         let candidate = if cfg.next_line_prefetch
             && cached
-            && matches!(action, cache::Action::Send(..))
+            && matches!(
+                action,
+                cache::Action::Send(..) | cache::Action::Replace { .. }
+            )
             && matches!(
                 req.operation,
                 Operation::Read { .. } | Operation::Fetch { .. }
             )
             && self.stopping.is_none()
             && self.instruction_sync.is_none()
-            && self.live.get(&port).is_none_or(BTreeMap::is_empty)
+            && !cache
+                .transfers
+                .values()
+                .any(|transfer| matches!(transfer, Transfer::Prefetch))
         {
             let bytes = cfg.line_bytes as u64;
             let base = req.address.0 & !(bytes - 1);
             base.checked_add(bytes)
                 .filter(|next| coverage.contains(next) && next >> 12 == base >> 12)
-                .map(|next| (next, cfg.line_bytes, req.source, req.id))
+                .map(|next| (next, cfg.line_bytes))
         } else {
             None
         };
         self.cache_action(port, tx, action, delay, None)?;
-        if let Some((address, size, source, id)) = candidate
+        if let Some((address, size)) = candidate
             && self
                 .route(address, size)
                 .is_ok_and(|base| self.routes[&base].kind == MemoryKind::Ram)
         {
             let now = self.queue.now().0;
             let at = self.caches.get_mut(&port).unwrap().tag_ready(now, false)?;
-            let tx = self.reserve(
-                Request {
-                    source: port,
-                    initiator: None,
-                    id: self.next_tx as u64,
-                    address: crate::address::PhysicalAddress(address),
-                    operation: Operation::Read { size },
-                },
-                now,
+            let tx = self.reserve_background(
+                port,
+                tx,
+                address,
+                Operation::Read { size },
+                Transfer::Prefetch,
             )?;
-            let record = &mut self.transactions.get_mut(&tx).unwrap().record;
-            record.parent_source = Some(source);
-            record.parent_id = Some(id);
-            self.in_flight += 1;
             self.queue
                 .schedule(Tick(at), COMPLETE, CacheEvent::Prefetch(tx).into())?;
         }
@@ -280,6 +279,38 @@ impl System<'_> {
         } else {
             Ok(())
         }
+    }
+
+    fn reserve_background(
+        &mut self,
+        port: SourceId,
+        parent: usize,
+        address: u64,
+        operation: Operation,
+        transfer: Transfer,
+    ) -> Result<usize, String> {
+        let request = &self.transactions[&parent].record.request;
+        let (source, id) = (request.source, request.id);
+        let child = self.reserve(
+            Request {
+                source: port,
+                initiator: None,
+                id: self.next_tx as u64,
+                address: crate::address::PhysicalAddress(address),
+                operation,
+            },
+            self.queue.now().0,
+        )?;
+        let record = &mut self.transactions.get_mut(&child).unwrap().record;
+        record.parent_source = Some(source);
+        record.parent_id = Some(id);
+        self.caches
+            .get_mut(&port)
+            .unwrap()
+            .transfers
+            .insert(child, transfer);
+        self.in_flight += 1;
+        Ok(child)
     }
 
     fn cache_action(
@@ -312,13 +343,34 @@ impl System<'_> {
                 self.caches.get_mut(&port).unwrap().stalled.push_back(tx);
                 Ok(())
             }
+            cache::Action::Replace { fill, victim, data } => {
+                self.cache_action(
+                    port,
+                    tx,
+                    cache::Action::Send(fill, Operation::Read { size: data.len() }),
+                    0,
+                    None,
+                )?;
+                let now = self.queue.now().0;
+                let ready = self.caches.get_mut(&port).unwrap().data_ready(now)?;
+                let demand_address = self.transactions[&tx].record.request.address.0;
+                let child = self.reserve_background(
+                    port,
+                    tx,
+                    victim,
+                    Operation::Write { data },
+                    Transfer::Writeback { demand_address },
+                )?;
+                self.queue
+                    .schedule(Tick(ready), SOURCE, CacheEvent::Issue(child).into())
+            }
             cache::Action::Send(address, operation) => {
                 let child = self.next_tx;
                 self.next_tx = child
                     .checked_add(1)
                     .ok_or("transaction sequence exhausted")?;
                 let cache = self.caches.get_mut(&port).unwrap();
-                cache.transfers.insert(child, Some(tx));
+                cache.transfers.insert(child, Transfer::Demand(tx));
                 let parent = &self.transactions[&tx].record.request;
                 let initiator = if cache.model.bypass == Some(tx) {
                     parent.initiator
@@ -326,14 +378,7 @@ impl System<'_> {
                     None
                 };
                 let now = self.queue.now().0;
-                let ready = if cache.model.writing_back(tx) {
-                    cache.data_ready(now)?
-                } else {
-                    now
-                };
-                let issue_at = ready
-                    .checked_add(delay)
-                    .ok_or("cache issue tick overflow")?;
+                let issue_at = now.checked_add(delay).ok_or("cache issue tick overflow")?;
                 self.transactions.insert(
                     child,
                     TrackedTransaction::new(
@@ -402,31 +447,41 @@ impl System<'_> {
         Ok(())
     }
 
-    fn finish_transfer(
-        &mut self,
-        child: usize,
-        parent: Option<usize>,
-        exit: Option<u64>,
-    ) -> Result<(), String> {
-        let child_id = child;
-        let mut child = self.transactions.remove(&child_id).unwrap().record;
-        let port = child.request.source;
-        if parent.is_none() {
-            self.finish_live(port, child.request.id);
-        }
+    fn finish_transfer(&mut self, child: usize, exit: Option<u64>) -> Result<(), String> {
+        let record = &mut self.transactions.get_mut(&child).unwrap().record;
+        let port = record.request.source;
         let cache = self.caches.get_mut(&port).unwrap();
-        cache.transfers.remove(&child_id);
-        let demand = parent.map_or(&child.request, |id| &self.transactions[&id].record.request);
-        let (source, id, address) = (demand.source, demand.id, demand.address.0);
-        let result = child.result.take().unwrap();
+        let transfer = cache
+            .transfers
+            .remove(&child)
+            .expect("accepted cache transfer");
+        let result = record.result.take().expect("completed cache transfer");
         if self.trace {
-            child.result = Some(result.clone());
-            self.completed_transfers.push(child);
+            record.result = Some(result.clone());
         }
-        let outcome = cache.model.complete_for(parent.unwrap_or(child_id), result);
+        let outcome = match transfer {
+            Transfer::Demand(parent) => cache.model.complete_for(parent, result),
+            Transfer::Prefetch => cache.model.complete_for(child, result),
+            Transfer::Writeback { .. } => cache
+                .model
+                .complete_writeback(record.request.address.0, &result)
+                .map(|()| Vec::new()),
+        };
         let action = match outcome {
             Ok(action) => action,
             Err(error) => {
+                let (source, id, address) = match transfer {
+                    Transfer::Writeback { demand_address } => (
+                        record.parent_source.unwrap(),
+                        record.parent_id.unwrap(),
+                        demand_address,
+                    ),
+                    Transfer::Prefetch => (port, record.request.id, record.request.address.0),
+                    Transfer::Demand(parent) => {
+                        let req = &self.transactions[&parent].record.request;
+                        (req.source, req.id, req.address.0)
+                    }
+                };
                 self.failure = Some(RunFailure {
                     component: cache.name.clone(),
                     source,
@@ -435,12 +490,17 @@ impl System<'_> {
                     writeback_address: error.writeback_address,
                     message: error.message,
                 });
-                if self.stopping.is_none() {
-                    self.stopping = Some(StopReason::SimulationError);
-                }
+                self.stopping.get_or_insert(StopReason::SimulationError);
                 return Ok(());
             }
         };
+        let completed = self.transactions.remove(&child).unwrap().record;
+        if !matches!(transfer, Transfer::Demand(_)) {
+            self.finish_live(port, completed.request.id);
+        }
+        if self.trace {
+            self.completed_transfers.push(completed);
+        }
         for (tx, action) in action {
             self.cache_action(port, tx, action, 0, exit)?;
         }
@@ -491,15 +551,18 @@ impl System<'_> {
         let Some(cache) = self.caches.get_mut(&port) else {
             return Ok(false);
         };
-        let parent = *cache
+        let transfer = *cache
             .transfers
             .get(&tx)
             .ok_or_else(|| format!("{} received an unexpected response for {tx}", cache.name))?;
-        let install = cache.model.waiting_for_fill(parent.unwrap_or(tx))
-            && matches!(
-                self.transactions[&tx].record.result,
-                Some(ResponseResult::ReadData(_))
-            );
+        let install = match transfer {
+            Transfer::Demand(parent) => cache.model.waiting_for_fill(parent),
+            Transfer::Prefetch => true,
+            Transfer::Writeback { .. } => false,
+        } && matches!(
+            self.transactions[&tx].record.result,
+            Some(ResponseResult::ReadData(_))
+        );
         let ready = if install {
             cache
                 .data_ready(self.queue.now().0)?
@@ -517,16 +580,11 @@ impl System<'_> {
             self.queue.schedule(
                 Tick(ready),
                 COMPLETE,
-                CacheEvent::Install {
-                    child: tx,
-                    parent,
-                    exit,
-                }
-                .into(),
+                CacheEvent::Install { child: tx, exit }.into(),
             )?;
             return Ok(true);
         }
-        self.finish_transfer(tx, parent, exit)?;
+        self.finish_transfer(tx, exit)?;
         Ok(true)
     }
 }

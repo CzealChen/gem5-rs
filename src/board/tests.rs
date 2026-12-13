@@ -556,6 +556,12 @@ fn lower_eviction_preserves_dirty_upper_data_and_observation() {
     board["nodes"][0]["operations"] = json!([write(0, 0, 77), read(40, 32)]);
     let run = run_board(&board, 200);
     assert_eq!(run["caches"]["first"]["writebacks"], 1);
+    assert_eq!(run["observations"]["shared"], json!([[0, 0, 77]]));
+    assert_eq!(run["caches"]["shared"]["writebacks"], 0);
+    board["nodes"][0]["operations"] =
+        json!([write(0, 0, 77), read(40, 32), read(80, 0), read(120, 32)]);
+    let run = run_board(&board, 300);
+    assert_eq!(run["transactions"][3]["data"], json!([77]));
     assert_eq!(run["observations"]["shared"], json!([[0, 77, 77]]));
     let transfers = run["cache_transfers"].as_array().unwrap();
     assert!(
@@ -740,7 +746,7 @@ fn writeback_capacity_and_reserved_addresses_control_retries() {
             .as_u64()
             .unwrap()
     };
-    assert_eq!((completion(&one, 3), completion(&two, 3)), (43, 33));
+    assert_eq!((completion(&one, 3), completion(&two, 3)), (33, 23));
     for run in [one, two] {
         let stats = &run["caches"]["cache"];
         assert_eq!(stats["writebacks"], 2);
@@ -933,6 +939,37 @@ fn next_line_prefetch_uses_real_fills_and_yields_to_demands() {
         200,
     );
     assert_eq!(limited["caches"]["cache"]["prefetches"], 0);
+}
+
+#[test]
+fn pending_writeback_leaves_the_prefetch_slot_available() {
+    let mut board = cache_traffic(
+        vec![write(0, 0, 77), write(20, 32, 88), read(32, 8)],
+        json!({"sets":4,"mshrs":3,"next_line_prefetch":true}),
+    );
+    board["nodes"][2]["capacity"] = json!(1);
+    let run = run_board(&board, 200);
+    assert_eq!(run["caches"]["cache"]["prefetches"], 1);
+    assert_eq!(run["caches"]["cache"]["writebacks"], 1);
+    assert_eq!(run["final_tick"], 61);
+    assert_eq!(run["drain_complete"], true);
+}
+
+#[test]
+fn one_ram_slot_drains_a_dirty_replacement_and_its_prefetch() {
+    let mut board = cache_traffic(
+        vec![write(0, 0, 77), read(20, 16)],
+        json!({"sets":2,"mshrs":3,"next_line_prefetch":true,"observe":[0]}),
+    );
+    board["nodes"][2]["capacity"] = json!(1);
+    let run = run_board(&board, 200);
+    assert_eq!(run["transactions"][1]["completed_at"], 31);
+    assert_eq!(run["caches"]["cache"]["prefetches"], 1);
+    assert_eq!(run["caches"]["cache"]["writebacks"], 1);
+    assert_eq!(run["observations"]["cache"], json!([[0, 77, 77]]));
+    assert_eq!(run["final_tick"], 51);
+    assert_eq!(run["outstanding"], 0);
+    assert_eq!(run["drain_complete"], true);
 }
 
 #[test]

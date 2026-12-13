@@ -65,7 +65,7 @@ P3 须先固定请求生命周期、顺序与副作用、故障分类以及观�
 
 `demand_slots` 限制接收后尚未交付的需求数；`mshrs` 限制在途缺失行数；`targets_per_mshr` 包含该行的首个请求。填充按接收顺序处理各目标的读写。`merged_into` 记录首个请求的来源和 ID。命中率按实际处理时的 hits 和 misses 计算，合并的需求计入 misses；fill_bytes 只计实际安装的数据。资源满和替换路冲突的计数单位是查找或重试次数，occupied_ticks 统计至少一个需求槽被占用的时间。
 
-`writeback_slots` 限制待确认的脏行写回数。同一替换先等写确认，再发送 fill；独立缺失可同时服务。写回地址与替换路在相应事务完成前受保护。普通 fill 故障逐请求返回，写回失败保留脏数据并报告系统错误。
+`writeback_slots` 限制待确认的脏行写回数。[回填和写回](../src/board/tests/arrays.rs)独立完成，共享下游容量。新行安装后即可命中，旧地址须等待写回确认，退出须排空两笔事务。普通 fill 故障逐请求返回，写回失败保留脏数据并报告系统错误。
 
 FixedRam 的 `latency` 和 `issue_interval` 均以 tick 计。前者从接收计至完成，后者约束连续两次接收。间隔未到的请求留在发送方等待仲裁。间隔为 0 时仅由 `capacity` 限制并发。手算时序见 [构图与缓存探针](../src/board/tests.rs) 和 [依赖读实验](../tests/memory_transactions.rs)。[AM 冻结装配](../tools/am_benchmark.py) 显式固定单路、单需求槽和零 RAM 发起间隔。
 
@@ -73,9 +73,9 @@ FixedRam 的 `latency` 和 `issue_interval` 均以 tick 计。前者从接收计
 
 在仓库根目录运行 `devenv --profile gem5 shell -- bash tools/check-memory-resources.sh`。参考模拟器版本由 [gem5 派生](../tools/gem5.nix) 固定。逐次 MicroBench 报告、gem5 配置、内存事务轨迹和原始统计位于 `target/am-results/p3-memory/`。
 
-[验收入口](../tests/e2e/memory_resources.py) 将同一串读写送入两种冷启动、两路 LRU 缓存。按读写方向分别核对下游地址顺序、事务大小和字节总数，并比较需求命中、缺失和脏写回。两端均有一次脏替换。gem5 在这次替换中先发起填充读，写回随后到达内存；gem5-rs 等待写回确认后才发起填充读。gem5 的 clean eviction 通知不传输脏数据。参考端的交叉开关按宽度传输，gem5-rs 的当前互连在请求往返期间占槽，延迟按跳固定。32 B 与 64 B 行的探针用于区分流量和占槽时间。两端的统一比较限于事务和计数，绝对 tick 的手算断言针对 gem5-rs。[gem5 装配](../tools/gem5-memory.py)
+[验收入口](../tests/e2e/memory_resources.py) 将同一串读写送入两种冷启动、两路 LRU 缓存。按读写方向分别核对下游地址顺序、事务大小和字节总数，并比较需求命中、缺失和脏写回。两端均有一次脏替换。两端在此探针中均先发起填充读，[仲裁策略](p3_gem5_alignment.md)仍有差异。gem5 的 clean eviction 通知不传输脏数据。参考端的交叉开关按宽度传输，gem5-rs 的当前互连在请求往返期间占槽，延迟按跳固定。32 B 与 64 B 行的探针用于区分流量和占槽时间。两端的统一比较限于事务和计数，绝对 tick 的手算断言针对 gem5-rs。[gem5 装配](../tools/gem5-memory.py)
 
-固定 ROI 使用串行 BlockingCore。逐 ROI 核对 RAM 延迟增量、完成的 RAM 事务数与额外周期之间的关系，并以增大 RAM 容量验证串行请求的并发上限。报告保留每项 ROI 的提交数，覆盖读时钟与输出的全程序统计单列。并发缺失、同一行合并与依赖读的验收分别见[缓存探针](../src/board/tests.rs)和[内存事务测试](../tests/memory_transactions.rs)。
+固定 ROI 使用串行 BlockingCore。逐 ROI 核对缺失和写回的服务时间，分别计算写回与后续需求的排队时间，并用多槽 RAM 验证竞争消失时的周期数。报告保留每项 ROI 的提交数，覆盖读时钟与输出的全程序统计单列。并发缺失、同一行合并与依赖读的验收分别见[缓存探针](../src/board/tests.rs)和[内存事务测试](../tests/memory_transactions.rs)。
 
 ## 5. 经验配置实验
 

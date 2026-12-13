@@ -152,6 +152,7 @@
             "line_bytes": 32,
             "lookup_latency": 500,
             "mshrs": 2,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": false,
             "response_latency": 0,
@@ -183,6 +184,7 @@
             "line_bytes": 32,
             "lookup_latency": 500,
             "mshrs": 2,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": true,
             "response_latency": 0,
@@ -214,6 +216,7 @@
             "line_bytes": 32,
             "lookup_latency": 4000,
             "mshrs": 4,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": false,
             "response_latency": 0,
@@ -275,7 +278,7 @@
     },
     "drain": {
       "complete": true,
-      "end_tick": 5008142000,
+      "end_tick": 4972982000,
       "error": null,
       "outstanding": 0
     },
@@ -283,12 +286,12 @@
     "exit_code": 0,
     "initial_state": "cold at ELF entry; suite runs in guest order",
     "metrics": {
-      "committed": 1131299,
-      "cycles": 2504071,
-      "elapsed_fs": 5008142000000,
-      "elapsed_ns": 5008142.0,
+      "committed": 1131296,
+      "cycles": 2486491,
+      "elapsed_fs": 4972982000000,
+      "elapsed_ns": 4972982.0,
       "frequency_hz": 500000000.0,
-      "ipc": 0.4517839150726956,
+      "ipc": 0.4549769132484292,
       "layers": {
         "caches": {
           "dcache": {
@@ -301,7 +304,8 @@
             "merged": 0,
             "misses": 3538,
             "mshr_full": 0,
-            "occupied_ticks": 438646000,
+            "occupied_ticks": 403498000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
             "responses": 108719,
@@ -316,21 +320,22 @@
             "writebacks": 2929
           },
           "icache": {
-            "accepted": 1131299,
+            "accepted": 1131296,
             "bypasses": 0,
-            "data_accesses": 1131939,
+            "data_accesses": 1131936,
             "data_wait_ticks": 320000,
             "fill_bytes": 20480,
-            "hits": 1130659,
+            "hits": 1130656,
             "merged": 0,
             "misses": 640,
             "mshr_full": 0,
-            "occupied_ticks": 2306898000,
+            "occupied_ticks": 2306892000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
-            "responses": 1131299,
+            "responses": 1131296,
             "retries": 0,
-            "tag_accesses": 1131299,
+            "tag_accesses": 1131296,
             "tag_wait_ticks": 0,
             "target_list_full": 0,
             "write_allocations": 0,
@@ -349,7 +354,8 @@
             "merged": 0,
             "misses": 2840,
             "mshr_full": 0,
-            "occupied_ticks": 249826000,
+            "occupied_ticks": 221745000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
             "responses": 7107,
@@ -369,15 +375,15 @@
             "arithmetic_stall_ticks": 0,
             "branches": 191824,
             "control_stall_ticks": 0,
-            "data_stall_ticks": 438646000,
+            "data_stall_ticks": 403498000,
             "discarded_fetches": 0,
-            "fetch_stall_ticks": 2306898000,
+            "fetch_stall_ticks": 2306892000,
             "instruction_sync_completed": 0,
             "instruction_sync_ticks": 0,
             "instruction_syncs": 0,
             "load_use_stall_ticks": 0,
             "pipeline": null,
-            "redirects": 164271,
+            "redirects": 164273,
             "translation": null,
             "wfi_wait_ticks": 0,
             "wfi_wakeups": 0
@@ -390,10 +396,12 @@
             "forwarded": 7841,
             "rejected": 0,
             "request_bytes": 94462,
+            "request_wait_ticks": 5385000,
             "response_bytes": 133696,
+            "response_wait_ticks": 0,
             "responses": 7841,
             "retries": 0,
-            "round_trip_ticks": 249787500
+            "round_trip_ticks": 254181000
           },
           "memory_bus": {
             "accepted": 2840,
@@ -401,12 +409,15 @@
             "forwarded": 2840,
             "rejected": 0,
             "request_bytes": 0,
+            "request_wait_ticks": 0,
             "response_bytes": 90880,
+            "response_wait_ticks": 0,
             "responses": 2840,
             "retries": 0,
             "round_trip_ticks": 142000000
           }
         },
+        "native_drams": {},
         "targets": {
           "console.input": {
             "accepted": 734,
@@ -426,9 +437,9 @@
           }
         },
         "transactions": {
-          "accepted": 1240018,
+          "accepted": 1240015,
           "atomic_rmw": 0,
-          "fetches": 1131299,
+          "fetches": 1131296,
           "load_reserved": 0,
           "reads": 62166,
           "rejected": 0,
@@ -460,6 +471,7 @@
                 "misses": 5,
                 "mshr_full": 0,
                 "occupied_ticks": 5712000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 2671,
@@ -484,6 +496,7 @@
                 "misses": 10,
                 "mshr_full": 0,
                 "occupied_ticks": 16002000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 7631,
@@ -508,6 +521,7 @@
                 "misses": 15,
                 "mshr_full": 0,
                 "occupied_ticks": 1080000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 15,
@@ -548,7 +562,9 @@
                 "forwarded": 15,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 7500,
                 "response_bytes": 480,
+                "response_wait_ticks": 0,
                 "responses": 15,
                 "retries": 0,
                 "round_trip_ticks": 1057500
@@ -559,12 +575,15 @@
                 "forwarded": 15,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 480,
+                "response_wait_ticks": 0,
                 "responses": 15,
                 "retries": 0,
                 "round_trip_ticks": 750000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -619,6 +638,7 @@
                 "misses": 3,
                 "mshr_full": 0,
                 "occupied_ticks": 60454000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 30116,
@@ -643,6 +663,7 @@
                 "misses": 8,
                 "mshr_full": 0,
                 "occupied_ticks": 178400000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 88904,
@@ -667,6 +688,7 @@
                 "misses": 11,
                 "mshr_full": 0,
                 "occupied_ticks": 792000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 11,
@@ -707,7 +729,9 @@
                 "forwarded": 11,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 5500,
                 "response_bytes": 352,
+                "response_wait_ticks": 0,
                 "responses": 11,
                 "retries": 0,
                 "round_trip_ticks": 775500
@@ -718,12 +742,15 @@
                 "forwarded": 11,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 352,
+                "response_wait_ticks": 0,
                 "responses": 11,
                 "retries": 0,
                 "round_trip_ticks": 550000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -760,11 +787,11 @@
         },
         {
           "committed": 122514,
-          "cycles": 270462,
-          "elapsed_fs": 540924000000,
-          "elapsed_ns": 540924.0,
+          "cycles": 270234,
+          "elapsed_fs": 540468000000,
+          "elapsed_ns": 540468.0,
           "id": 3,
-          "ipc": 0.4529804556647514,
+          "ipc": 0.453362641266458,
           "layers": {
             "caches": {
               "dcache": {
@@ -777,7 +804,8 @@
                 "merged": 0,
                 "misses": 38,
                 "mshr_full": 0,
-                "occupied_ticks": 48348000,
+                "occupied_ticks": 47892000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 23320,
@@ -802,6 +830,7 @@
                 "misses": 34,
                 "mshr_full": 0,
                 "occupied_ticks": 247546000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 122515,
@@ -825,7 +854,8 @@
                 "merged": 0,
                 "misses": 46,
                 "mshr_full": 0,
-                "occupied_ticks": 4004000,
+                "occupied_ticks": 3650000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 110,
@@ -845,7 +875,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 31820,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 48348000,
+                "data_stall_ticks": 47892000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 247546000,
                 "instruction_sync_completed": 0,
@@ -866,10 +896,12 @@
                 "forwarded": 110,
                 "rejected": 0,
                 "request_bytes": 1216,
+                "request_wait_ticks": 74000,
                 "response_bytes": 2304,
+                "response_wait_ticks": 0,
                 "responses": 110,
                 "retries": 0,
-                "round_trip_ticks": 3953000
+                "round_trip_ticks": 4010000
               },
               "memory_bus": {
                 "accepted": 46,
@@ -877,12 +909,15 @@
                 "forwarded": 46,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1472,
+                "response_wait_ticks": 0,
                 "responses": 46,
                 "retries": 0,
                 "round_trip_ticks": 2300000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -937,6 +972,7 @@
                 "misses": 0,
                 "mshr_full": 0,
                 "occupied_ticks": 8952000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4476,
@@ -961,6 +997,7 @@
                 "misses": 23,
                 "mshr_full": 0,
                 "occupied_ticks": 297392000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 147845,
@@ -985,6 +1022,7 @@
                 "misses": 23,
                 "mshr_full": 0,
                 "occupied_ticks": 1656000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 23,
@@ -1025,7 +1063,9 @@
                 "forwarded": 23,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 11500,
                 "response_bytes": 736,
+                "response_wait_ticks": 0,
                 "responses": 23,
                 "retries": 0,
                 "round_trip_ticks": 1621500
@@ -1036,12 +1076,15 @@
                 "forwarded": 23,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 736,
+                "response_wait_ticks": 0,
                 "responses": 23,
                 "retries": 0,
                 "round_trip_ticks": 1150000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -1096,6 +1139,7 @@
                 "misses": 0,
                 "mshr_full": 0,
                 "occupied_ticks": 980000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 490,
@@ -1120,6 +1164,7 @@
                 "misses": 12,
                 "mshr_full": 0,
                 "occupied_ticks": 8058000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 3585,
@@ -1144,6 +1189,7 @@
                 "misses": 12,
                 "mshr_full": 0,
                 "occupied_ticks": 864000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 12,
@@ -1184,7 +1230,9 @@
                 "forwarded": 12,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 6000,
                 "response_bytes": 384,
+                "response_wait_ticks": 0,
                 "responses": 12,
                 "retries": 0,
                 "round_trip_ticks": 846000
@@ -1195,12 +1243,15 @@
                 "forwarded": 12,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 384,
+                "response_wait_ticks": 0,
                 "responses": 12,
                 "retries": 0,
                 "round_trip_ticks": 600000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -1237,11 +1288,11 @@
         },
         {
           "committed": 24221,
-          "cycles": 56238,
-          "elapsed_fs": 112476000000,
-          "elapsed_ns": 112476.0,
+          "cycles": 56190,
+          "elapsed_fs": 112380000000,
+          "elapsed_ns": 112380.0,
           "id": 6,
-          "ipc": 0.4306874355418045,
+          "ipc": 0.4310553479266773,
           "layers": {
             "caches": {
               "dcache": {
@@ -1254,7 +1305,8 @@
                 "merged": 0,
                 "misses": 8,
                 "mshr_full": 0,
-                "occupied_ticks": 5630000,
+                "occupied_ticks": 5534000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 2651,
@@ -1279,6 +1331,7 @@
                 "misses": 137,
                 "mshr_full": 0,
                 "occupied_ticks": 58402000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 24222,
@@ -1302,7 +1355,8 @@
                 "merged": 0,
                 "misses": 136,
                 "mshr_full": 0,
-                "occupied_ticks": 9980000,
+                "occupied_ticks": 9906000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 153,
@@ -1322,7 +1376,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 3989,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 5630000,
+                "data_stall_ticks": 5534000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 58402000,
                 "instruction_sync_completed": 0,
@@ -1343,10 +1397,12 @@
                 "forwarded": 153,
                 "rejected": 0,
                 "request_bytes": 256,
+                "request_wait_ticks": 80500,
                 "response_bytes": 4640,
+                "response_wait_ticks": 0,
                 "responses": 153,
                 "retries": 0,
-                "round_trip_ticks": 9774500
+                "round_trip_ticks": 9786500
               },
               "memory_bus": {
                 "accepted": 136,
@@ -1354,12 +1410,15 @@
                 "forwarded": 136,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 4352,
+                "response_wait_ticks": 0,
                 "responses": 136,
                 "retries": 0,
                 "round_trip_ticks": 6800000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -1396,11 +1455,11 @@
         },
         {
           "committed": 13486,
-          "cycles": 33367,
-          "elapsed_fs": 66734000000,
-          "elapsed_ns": 66734.0,
+          "cycles": 33199,
+          "elapsed_fs": 66398000000,
+          "elapsed_ns": 66398.0,
           "id": 7,
-          "ipc": 0.4041717864956394,
+          "ipc": 0.4062170547305642,
           "layers": {
             "caches": {
               "dcache": {
@@ -1413,7 +1472,8 @@
                 "merged": 0,
                 "misses": 35,
                 "mshr_full": 0,
-                "occupied_ticks": 9900000,
+                "occupied_ticks": 9564000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4537,
@@ -1438,6 +1498,7 @@
                 "misses": 39,
                 "mshr_full": 0,
                 "occupied_ticks": 29860000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 13487,
@@ -1461,7 +1522,8 @@
                 "merged": 0,
                 "misses": 39,
                 "mshr_full": 0,
-                "occupied_ticks": 3508000,
+                "occupied_ticks": 3256000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 102,
@@ -1481,7 +1543,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 2327,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 9900000,
+                "data_stall_ticks": 9564000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 29860000,
                 "instruction_sync_completed": 0,
@@ -1502,10 +1564,12 @@
                 "forwarded": 102,
                 "rejected": 0,
                 "request_bytes": 896,
+                "request_wait_ticks": 65000,
                 "response_bytes": 2368,
+                "response_wait_ticks": 0,
                 "responses": 102,
                 "retries": 0,
-                "round_trip_ticks": 3439000
+                "round_trip_ticks": 3481000
               },
               "memory_bus": {
                 "accepted": 39,
@@ -1513,12 +1577,15 @@
                 "forwarded": 39,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1248,
+                "response_wait_ticks": 0,
                 "responses": 39,
                 "retries": 0,
                 "round_trip_ticks": 1950000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -1555,11 +1622,11 @@
         },
         {
           "committed": 6551,
-          "cycles": 17520,
-          "elapsed_fs": 35040000000,
-          "elapsed_ns": 35040.0,
+          "cycles": 16812,
+          "elapsed_fs": 33624000000,
+          "elapsed_ns": 33624.0,
           "id": 8,
-          "ipc": 0.37391552511415527,
+          "ipc": 0.389662146086129,
           "layers": {
             "caches": {
               "dcache": {
@@ -1572,7 +1639,8 @@
                 "merged": 0,
                 "misses": 133,
                 "mshr_full": 0,
-                "occupied_ticks": 6686000,
+                "occupied_ticks": 5270000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 1704,
@@ -1597,6 +1665,7 @@
                 "misses": 29,
                 "mshr_full": 0,
                 "occupied_ticks": 15250000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 6552,
@@ -1620,7 +1689,8 @@
                 "merged": 0,
                 "misses": 29,
                 "mshr_full": 0,
-                "occupied_ticks": 4864000,
+                "occupied_ticks": 3802000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 280,
@@ -1640,7 +1710,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 972,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 6686000,
+                "data_stall_ticks": 5270000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 15250000,
                 "instruction_sync_completed": 0,
@@ -1661,10 +1731,12 @@
                 "forwarded": 280,
                 "rejected": 0,
                 "request_bytes": 3776,
+                "request_wait_ticks": 199000,
                 "response_bytes": 5184,
+                "response_wait_ticks": 0,
                 "responses": 280,
                 "retries": 0,
-                "round_trip_ticks": 4798000
+                "round_trip_ticks": 4975000
               },
               "memory_bus": {
                 "accepted": 29,
@@ -1672,12 +1744,15 @@
                 "forwarded": 29,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 928,
+                "response_wait_ticks": 0,
                 "responses": 29,
                 "retries": 0,
                 "round_trip_ticks": 1450000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -1714,11 +1789,11 @@
         },
         {
           "committed": 292237,
-          "cycles": 594419,
-          "elapsed_fs": 1188838000000,
-          "elapsed_ns": 1188838.0,
+          "cycles": 594095,
+          "elapsed_fs": 1188190000000,
+          "elapsed_ns": 1188190.0,
           "id": 9,
-          "ipc": 0.49163468866237453,
+          "ipc": 0.4919028101566248,
           "layers": {
             "caches": {
               "dcache": {
@@ -1731,7 +1806,8 @@
                 "merged": 0,
                 "misses": 57,
                 "mshr_full": 0,
-                "occupied_ticks": 15136000,
+                "occupied_ticks": 14488000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 6845,
@@ -1756,6 +1832,7 @@
                 "misses": 65,
                 "mshr_full": 0,
                 "occupied_ticks": 589226000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 292238,
@@ -1779,7 +1856,8 @@
                 "merged": 0,
                 "misses": 64,
                 "mshr_full": 0,
-                "occupied_ticks": 5844000,
+                "occupied_ticks": 5358000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 176,
@@ -1799,7 +1877,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 45897,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 15136000,
+                "data_stall_ticks": 14488000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 589226000,
                 "instruction_sync_completed": 0,
@@ -1820,10 +1898,12 @@
                 "forwarded": 176,
                 "rejected": 0,
                 "request_bytes": 1728,
+                "request_wait_ticks": 115000,
                 "response_bytes": 3904,
+                "response_wait_ticks": 0,
                 "responses": 176,
                 "retries": 0,
-                "round_trip_ticks": 5742000
+                "round_trip_ticks": 5823000
               },
               "memory_bus": {
                 "accepted": 64,
@@ -1831,12 +1911,15 @@
                 "forwarded": 64,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 2048,
+                "response_wait_ticks": 0,
                 "responses": 64,
                 "retries": 0,
                 "round_trip_ticks": 3200000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -1873,11 +1956,11 @@
         },
         {
           "committed": 4935,
-          "cycles": 12044,
-          "elapsed_fs": 24088000000,
-          "elapsed_ns": 24088.0,
+          "cycles": 11948,
+          "elapsed_fs": 23896000000,
+          "elapsed_ns": 23896.0,
           "id": 10,
-          "ipc": 0.4097475921620724,
+          "ipc": 0.4130398393036491,
           "layers": {
             "caches": {
               "dcache": {
@@ -1890,7 +1973,8 @@
                 "merged": 0,
                 "misses": 16,
                 "mshr_full": 0,
-                "occupied_ticks": 2554000,
+                "occupied_ticks": 2362000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 619,
@@ -1915,6 +1999,7 @@
                 "misses": 25,
                 "mshr_full": 0,
                 "occupied_ticks": 11662000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4936,
@@ -1938,7 +2023,8 @@
                 "merged": 0,
                 "misses": 39,
                 "mshr_full": 0,
-                "occupied_ticks": 2992000,
+                "occupied_ticks": 2833000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 57,
@@ -1958,7 +2044,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 558,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 2554000,
+                "data_stall_ticks": 2362000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 11662000,
                 "instruction_sync_completed": 0,
@@ -1979,10 +2065,12 @@
                 "forwarded": 57,
                 "rejected": 0,
                 "request_bytes": 512,
+                "request_wait_ticks": 36500,
                 "response_bytes": 1312,
+                "response_wait_ticks": 0,
                 "responses": 57,
                 "retries": 0,
-                "round_trip_ticks": 2954500
+                "round_trip_ticks": 2978500
               },
               "memory_bus": {
                 "accepted": 39,
@@ -1990,12 +2078,15 @@
                 "forwarded": 39,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1248,
+                "response_wait_ticks": 0,
                 "responses": 39,
                 "retries": 0,
                 "round_trip_ticks": 1950000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -2193,6 +2284,7 @@
             "line_bytes": 32,
             "lookup_latency": 500,
             "mshrs": 2,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": false,
             "response_latency": 0,
@@ -2224,6 +2316,7 @@
             "line_bytes": 32,
             "lookup_latency": 500,
             "mshrs": 2,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": true,
             "response_latency": 0,
@@ -2255,6 +2348,7 @@
             "line_bytes": 32,
             "lookup_latency": 4000,
             "mshrs": 4,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": false,
             "response_latency": 0,
@@ -2316,7 +2410,7 @@
     },
     "drain": {
       "complete": true,
-      "end_tick": 2636745000,
+      "end_tick": 2601655000,
       "error": null,
       "outstanding": 0
     },
@@ -2324,12 +2418,12 @@
     "exit_code": 0,
     "initial_state": "cold at ELF entry; suite runs in guest order",
     "metrics": {
-      "committed": 1131259,
-      "cycles": 2636745,
-      "elapsed_fs": 2636745000000,
-      "elapsed_ns": 2636745.0,
+      "committed": 1131288,
+      "cycles": 2601655,
+      "elapsed_fs": 2601655000000,
+      "elapsed_ns": 2601655.0,
       "frequency_hz": 1000000000.0,
-      "ipc": 0.4290361790768542,
+      "ipc": 0.43483398067768403,
       "layers": {
         "caches": {
           "dcache": {
@@ -2342,7 +2436,8 @@
             "merged": 0,
             "misses": 3538,
             "mshr_full": 0,
-            "occupied_ticks": 329927000,
+            "occupied_ticks": 294779000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
             "responses": 108719,
@@ -2357,21 +2452,22 @@
             "writebacks": 2929
           },
           "icache": {
-            "accepted": 1131259,
+            "accepted": 1131288,
             "bypasses": 0,
-            "data_accesses": 1131899,
+            "data_accesses": 1131928,
             "data_wait_ticks": 320000,
             "fill_bytes": 20480,
-            "hits": 1130619,
+            "hits": 1130648,
             "merged": 0,
             "misses": 640,
             "mshr_full": 0,
-            "occupied_ticks": 1175559000,
+            "occupied_ticks": 1175588000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
-            "responses": 1131259,
+            "responses": 1131288,
             "retries": 0,
-            "tag_accesses": 1131259,
+            "tag_accesses": 1131288,
             "tag_wait_ticks": 0,
             "target_list_full": 0,
             "write_allocations": 0,
@@ -2390,7 +2486,8 @@
             "merged": 0,
             "misses": 2840,
             "mshr_full": 0,
-            "occupied_ticks": 249826000,
+            "occupied_ticks": 221745000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
             "responses": 7107,
@@ -2410,15 +2507,15 @@
             "arithmetic_stall_ticks": 0,
             "branches": 191824,
             "control_stall_ticks": 0,
-            "data_stall_ticks": 329927000,
+            "data_stall_ticks": 294779000,
             "discarded_fetches": 0,
-            "fetch_stall_ticks": 1175559000,
+            "fetch_stall_ticks": 1175588000,
             "instruction_sync_completed": 0,
             "instruction_sync_ticks": 0,
             "instruction_syncs": 0,
             "load_use_stall_ticks": 0,
             "pipeline": null,
-            "redirects": 164293,
+            "redirects": 164276,
             "translation": null,
             "wfi_wait_ticks": 0,
             "wfi_wakeups": 0
@@ -2431,10 +2528,12 @@
             "forwarded": 7841,
             "rejected": 0,
             "request_bytes": 94462,
+            "request_wait_ticks": 5385000,
             "response_bytes": 133696,
+            "response_wait_ticks": 0,
             "responses": 7841,
             "retries": 0,
-            "round_trip_ticks": 249787500
+            "round_trip_ticks": 254181000
           },
           "memory_bus": {
             "accepted": 2840,
@@ -2442,12 +2541,15 @@
             "forwarded": 2840,
             "rejected": 0,
             "request_bytes": 0,
+            "request_wait_ticks": 0,
             "response_bytes": 90880,
+            "response_wait_ticks": 0,
             "responses": 2840,
             "retries": 0,
             "round_trip_ticks": 142000000
           }
         },
+        "native_drams": {},
         "targets": {
           "console.input": {
             "accepted": 734,
@@ -2467,9 +2569,9 @@
           }
         },
         "transactions": {
-          "accepted": 1239978,
+          "accepted": 1240007,
           "atomic_rmw": 0,
-          "fetches": 1131259,
+          "fetches": 1131288,
           "load_reserved": 0,
           "reads": 62166,
           "rejected": 0,
@@ -2501,6 +2603,7 @@
                 "misses": 5,
                 "mshr_full": 0,
                 "occupied_ticks": 3041000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 2671,
@@ -2525,6 +2628,7 @@
                 "misses": 10,
                 "mshr_full": 0,
                 "occupied_ticks": 8371000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 7631,
@@ -2549,6 +2653,7 @@
                 "misses": 15,
                 "mshr_full": 0,
                 "occupied_ticks": 1080000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 15,
@@ -2589,7 +2694,9 @@
                 "forwarded": 15,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 7500,
                 "response_bytes": 480,
+                "response_wait_ticks": 0,
                 "responses": 15,
                 "retries": 0,
                 "round_trip_ticks": 1057500
@@ -2600,12 +2707,15 @@
                 "forwarded": 15,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 480,
+                "response_wait_ticks": 0,
                 "responses": 15,
                 "retries": 0,
                 "round_trip_ticks": 750000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -2660,6 +2770,7 @@
                 "misses": 3,
                 "mshr_full": 0,
                 "occupied_ticks": 30338000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 30116,
@@ -2684,6 +2795,7 @@
                 "misses": 8,
                 "mshr_full": 0,
                 "occupied_ticks": 89496000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 88904,
@@ -2708,6 +2820,7 @@
                 "misses": 11,
                 "mshr_full": 0,
                 "occupied_ticks": 792000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 11,
@@ -2748,7 +2861,9 @@
                 "forwarded": 11,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 5500,
                 "response_bytes": 352,
+                "response_wait_ticks": 0,
                 "responses": 11,
                 "retries": 0,
                 "round_trip_ticks": 775500
@@ -2759,12 +2874,15 @@
                 "forwarded": 11,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 352,
+                "response_wait_ticks": 0,
                 "responses": 11,
                 "retries": 0,
                 "round_trip_ticks": 550000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -2801,11 +2919,11 @@
         },
         {
           "committed": 122514,
-          "cycles": 272574,
-          "elapsed_fs": 272574000000,
-          "elapsed_ns": 272574.0,
+          "cycles": 272118,
+          "elapsed_fs": 272118000000,
+          "elapsed_ns": 272118.0,
           "id": 3,
-          "ipc": 0.449470602478593,
+          "ipc": 0.45022379996913103,
           "layers": {
             "caches": {
               "dcache": {
@@ -2818,7 +2936,8 @@
                 "merged": 0,
                 "misses": 38,
                 "mshr_full": 0,
-                "occupied_ticks": 25028000,
+                "occupied_ticks": 24572000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 23320,
@@ -2843,6 +2962,7 @@
                 "misses": 34,
                 "mshr_full": 0,
                 "occupied_ticks": 125031000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 122515,
@@ -2866,7 +2986,8 @@
                 "merged": 0,
                 "misses": 46,
                 "mshr_full": 0,
-                "occupied_ticks": 4004000,
+                "occupied_ticks": 3650000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 110,
@@ -2886,7 +3007,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 31820,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 25028000,
+                "data_stall_ticks": 24572000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 125031000,
                 "instruction_sync_completed": 0,
@@ -2907,10 +3028,12 @@
                 "forwarded": 110,
                 "rejected": 0,
                 "request_bytes": 1216,
+                "request_wait_ticks": 74000,
                 "response_bytes": 2304,
+                "response_wait_ticks": 0,
                 "responses": 110,
                 "retries": 0,
-                "round_trip_ticks": 3953000
+                "round_trip_ticks": 4010000
               },
               "memory_bus": {
                 "accepted": 46,
@@ -2918,12 +3041,15 @@
                 "forwarded": 46,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1472,
+                "response_wait_ticks": 0,
                 "responses": 46,
                 "retries": 0,
                 "round_trip_ticks": 2300000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -2978,6 +3104,7 @@
                 "misses": 0,
                 "mshr_full": 0,
                 "occupied_ticks": 4476000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4476,
@@ -3002,6 +3129,7 @@
                 "misses": 23,
                 "mshr_full": 0,
                 "occupied_ticks": 149547000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 147845,
@@ -3026,6 +3154,7 @@
                 "misses": 23,
                 "mshr_full": 0,
                 "occupied_ticks": 1656000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 23,
@@ -3066,7 +3195,9 @@
                 "forwarded": 23,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 11500,
                 "response_bytes": 736,
+                "response_wait_ticks": 0,
                 "responses": 23,
                 "retries": 0,
                 "round_trip_ticks": 1621500
@@ -3077,12 +3208,15 @@
                 "forwarded": 23,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 736,
+                "response_wait_ticks": 0,
                 "responses": 23,
                 "retries": 0,
                 "round_trip_ticks": 1150000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -3137,6 +3271,7 @@
                 "misses": 0,
                 "mshr_full": 0,
                 "occupied_ticks": 490000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 490,
@@ -3161,6 +3296,7 @@
                 "misses": 12,
                 "mshr_full": 0,
                 "occupied_ticks": 4473000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 3585,
@@ -3185,6 +3321,7 @@
                 "misses": 12,
                 "mshr_full": 0,
                 "occupied_ticks": 864000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 12,
@@ -3225,7 +3362,9 @@
                 "forwarded": 12,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 6000,
                 "response_bytes": 384,
+                "response_wait_ticks": 0,
                 "responses": 12,
                 "retries": 0,
                 "round_trip_ticks": 846000
@@ -3236,12 +3375,15 @@
                 "forwarded": 12,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 384,
+                "response_wait_ticks": 0,
                 "responses": 12,
                 "retries": 0,
                 "round_trip_ticks": 600000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -3278,11 +3420,11 @@
         },
         {
           "committed": 24221,
-          "cycles": 61381,
-          "elapsed_fs": 61381000000,
-          "elapsed_ns": 61381.0,
+          "cycles": 61285,
+          "elapsed_fs": 61285000000,
+          "elapsed_ns": 61285.0,
           "id": 6,
-          "ipc": 0.39460093514279665,
+          "ipc": 0.3952190584971853,
           "layers": {
             "caches": {
               "dcache": {
@@ -3295,7 +3437,8 @@
                 "merged": 0,
                 "misses": 8,
                 "mshr_full": 0,
-                "occupied_ticks": 2979000,
+                "occupied_ticks": 2883000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 2651,
@@ -3320,6 +3463,7 @@
                 "misses": 137,
                 "mshr_full": 0,
                 "occupied_ticks": 34180000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 24222,
@@ -3343,7 +3487,8 @@
                 "merged": 0,
                 "misses": 136,
                 "mshr_full": 0,
-                "occupied_ticks": 9980000,
+                "occupied_ticks": 9906000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 153,
@@ -3363,7 +3508,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 3989,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 2979000,
+                "data_stall_ticks": 2883000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 34180000,
                 "instruction_sync_completed": 0,
@@ -3384,10 +3529,12 @@
                 "forwarded": 153,
                 "rejected": 0,
                 "request_bytes": 256,
+                "request_wait_ticks": 80500,
                 "response_bytes": 4640,
+                "response_wait_ticks": 0,
                 "responses": 153,
                 "retries": 0,
-                "round_trip_ticks": 9774500
+                "round_trip_ticks": 9786500
               },
               "memory_bus": {
                 "accepted": 136,
@@ -3395,12 +3542,15 @@
                 "forwarded": 136,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 4352,
+                "response_wait_ticks": 0,
                 "responses": 136,
                 "retries": 0,
                 "round_trip_ticks": 6800000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -3437,11 +3587,11 @@
         },
         {
           "committed": 13486,
-          "cycles": 35223,
-          "elapsed_fs": 35223000000,
-          "elapsed_ns": 35223.0,
+          "cycles": 34887,
+          "elapsed_fs": 34887000000,
+          "elapsed_ns": 34887.0,
           "id": 7,
-          "ipc": 0.3828748261079408,
+          "ipc": 0.38656232980766475,
           "layers": {
             "caches": {
               "dcache": {
@@ -3454,7 +3604,8 @@
                 "merged": 0,
                 "misses": 35,
                 "mshr_full": 0,
-                "occupied_ticks": 5363000,
+                "occupied_ticks": 5027000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4537,
@@ -3479,6 +3630,7 @@
                 "misses": 39,
                 "mshr_full": 0,
                 "occupied_ticks": 16373000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 13487,
@@ -3502,7 +3654,8 @@
                 "merged": 0,
                 "misses": 39,
                 "mshr_full": 0,
-                "occupied_ticks": 3508000,
+                "occupied_ticks": 3256000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 102,
@@ -3522,7 +3675,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 2327,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 5363000,
+                "data_stall_ticks": 5027000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 16373000,
                 "instruction_sync_completed": 0,
@@ -3543,10 +3696,12 @@
                 "forwarded": 102,
                 "rejected": 0,
                 "request_bytes": 896,
+                "request_wait_ticks": 65000,
                 "response_bytes": 2368,
+                "response_wait_ticks": 0,
                 "responses": 102,
                 "retries": 0,
-                "round_trip_ticks": 3439000
+                "round_trip_ticks": 3481000
               },
               "memory_bus": {
                 "accepted": 39,
@@ -3554,12 +3709,15 @@
                 "forwarded": 39,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1248,
+                "response_wait_ticks": 0,
                 "responses": 39,
                 "retries": 0,
                 "round_trip_ticks": 1950000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -3596,11 +3754,11 @@
         },
         {
           "committed": 6551,
-          "cycles": 20232,
-          "elapsed_fs": 20232000000,
-          "elapsed_ns": 20232.0,
+          "cycles": 18816,
+          "elapsed_fs": 18816000000,
+          "elapsed_ns": 18816.0,
           "id": 8,
-          "ipc": 0.3237939897192566,
+          "ipc": 0.3481611394557823,
           "layers": {
             "caches": {
               "dcache": {
@@ -3613,7 +3771,8 @@
                 "merged": 0,
                 "misses": 133,
                 "mshr_full": 0,
-                "occupied_ticks": 4982000,
+                "occupied_ticks": 3566000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 1704,
@@ -3638,6 +3797,7 @@
                 "misses": 29,
                 "mshr_full": 0,
                 "occupied_ticks": 8698000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 6552,
@@ -3661,7 +3821,8 @@
                 "merged": 0,
                 "misses": 29,
                 "mshr_full": 0,
-                "occupied_ticks": 4864000,
+                "occupied_ticks": 3802000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 280,
@@ -3681,7 +3842,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 972,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 4982000,
+                "data_stall_ticks": 3566000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 8698000,
                 "instruction_sync_completed": 0,
@@ -3702,10 +3863,12 @@
                 "forwarded": 280,
                 "rejected": 0,
                 "request_bytes": 3776,
+                "request_wait_ticks": 199000,
                 "response_bytes": 5184,
+                "response_wait_ticks": 0,
                 "responses": 280,
                 "retries": 0,
-                "round_trip_ticks": 4798000
+                "round_trip_ticks": 4975000
               },
               "memory_bus": {
                 "accepted": 29,
@@ -3713,12 +3876,15 @@
                 "forwarded": 29,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 928,
+                "response_wait_ticks": 0,
                 "responses": 29,
                 "retries": 0,
                 "round_trip_ticks": 1450000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -3755,11 +3921,11 @@
         },
         {
           "committed": 292237,
-          "cycles": 597517,
-          "elapsed_fs": 597517000000,
-          "elapsed_ns": 597517.0,
+          "cycles": 596869,
+          "elapsed_fs": 596869000000,
+          "elapsed_ns": 596869.0,
           "id": 9,
-          "ipc": 0.4890856661818827,
+          "ipc": 0.48961664954956613,
           "layers": {
             "caches": {
               "dcache": {
@@ -3772,7 +3938,8 @@
                 "merged": 0,
                 "misses": 57,
                 "mshr_full": 0,
-                "occupied_ticks": 8291000,
+                "occupied_ticks": 7643000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 6845,
@@ -3797,6 +3964,7 @@
                 "misses": 65,
                 "mshr_full": 0,
                 "occupied_ticks": 296988000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 292238,
@@ -3820,7 +3988,8 @@
                 "merged": 0,
                 "misses": 64,
                 "mshr_full": 0,
-                "occupied_ticks": 5844000,
+                "occupied_ticks": 5358000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 176,
@@ -3840,7 +4009,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 45897,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 8291000,
+                "data_stall_ticks": 7643000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 296988000,
                 "instruction_sync_completed": 0,
@@ -3861,10 +4030,12 @@
                 "forwarded": 176,
                 "rejected": 0,
                 "request_bytes": 1728,
+                "request_wait_ticks": 115000,
                 "response_bytes": 3904,
+                "response_wait_ticks": 0,
                 "responses": 176,
                 "retries": 0,
-                "round_trip_ticks": 5742000
+                "round_trip_ticks": 5823000
               },
               "memory_bus": {
                 "accepted": 64,
@@ -3872,12 +4043,15 @@
                 "forwarded": 64,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 2048,
+                "response_wait_ticks": 0,
                 "responses": 64,
                 "retries": 0,
                 "round_trip_ticks": 3200000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -3914,11 +4088,11 @@
         },
         {
           "committed": 4935,
-          "cycles": 13597,
-          "elapsed_fs": 13597000000,
-          "elapsed_ns": 13597.0,
+          "cycles": 13405,
+          "elapsed_fs": 13405000000,
+          "elapsed_ns": 13405.0,
           "id": 10,
-          "ipc": 0.3629477090534677,
+          "ipc": 0.3681462140992167,
           "layers": {
             "caches": {
               "dcache": {
@@ -3931,7 +4105,8 @@
                 "merged": 0,
                 "misses": 16,
                 "mshr_full": 0,
-                "occupied_ticks": 1935000,
+                "occupied_ticks": 1743000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 619,
@@ -3956,6 +4131,7 @@
                 "misses": 25,
                 "mshr_full": 0,
                 "occupied_ticks": 6726000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4936,
@@ -3979,7 +4155,8 @@
                 "merged": 0,
                 "misses": 39,
                 "mshr_full": 0,
-                "occupied_ticks": 2992000,
+                "occupied_ticks": 2833000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 57,
@@ -3999,7 +4176,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 558,
                 "control_stall_ticks": 0,
-                "data_stall_ticks": 1935000,
+                "data_stall_ticks": 1743000,
                 "discarded_fetches": 0,
                 "fetch_stall_ticks": 6726000,
                 "instruction_sync_completed": 0,
@@ -4020,10 +4197,12 @@
                 "forwarded": 57,
                 "rejected": 0,
                 "request_bytes": 512,
+                "request_wait_ticks": 36500,
                 "response_bytes": 1312,
+                "response_wait_ticks": 0,
                 "responses": 57,
                 "retries": 0,
-                "round_trip_ticks": 2954500
+                "round_trip_ticks": 2978500
               },
               "memory_bus": {
                 "accepted": 39,
@@ -4031,12 +4210,15 @@
                 "forwarded": 39,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1248,
+                "response_wait_ticks": 0,
                 "responses": 39,
                 "retries": 0,
                 "round_trip_ticks": 1950000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -4234,6 +4416,7 @@
             "line_bytes": 32,
             "lookup_latency": 500,
             "mshrs": 2,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": false,
             "response_latency": 0,
@@ -4265,6 +4448,7 @@
             "line_bytes": 32,
             "lookup_latency": 500,
             "mshrs": 2,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": true,
             "response_latency": 0,
@@ -4296,6 +4480,7 @@
             "line_bytes": 32,
             "lookup_latency": 4000,
             "mshrs": 4,
+            "next_line_prefetch": false,
             "observe": [],
             "read_only": false,
             "response_latency": 0,
@@ -4357,7 +4542,7 @@
     },
     "drain": {
       "complete": true,
-      "end_tick": 1724992000,
+      "end_tick": 1690026000,
       "error": null,
       "outstanding": 0
     },
@@ -4365,12 +4550,12 @@
     "exit_code": 0,
     "initial_state": "cold at ELF entry; suite runs in guest order",
     "metrics": {
-      "committed": 1131224,
-      "cycles": 1724992,
-      "elapsed_fs": 1724992000000,
-      "elapsed_ns": 1724992.0,
+      "committed": 1131232,
+      "cycles": 1690026,
+      "elapsed_fs": 1690026000000,
+      "elapsed_ns": 1690026.0,
       "frequency_hz": 1000000000.0,
-      "ipc": 0.6557850703075725,
+      "ipc": 0.6693577495257469,
       "layers": {
         "caches": {
           "dcache": {
@@ -4383,7 +4568,8 @@
             "merged": 0,
             "misses": 3538,
             "mshr_full": 0,
-            "occupied_ticks": 329962000,
+            "occupied_ticks": 294818000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
             "responses": 108719,
@@ -4407,7 +4593,8 @@
             "merged": 0,
             "misses": 654,
             "mshr_full": 0,
-            "occupied_ticks": 1504975000,
+            "occupied_ticks": 1504980000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
             "responses": 1459809,
@@ -4431,7 +4618,8 @@
             "merged": 0,
             "misses": 2851,
             "mshr_full": 0,
-            "occupied_ticks": 249526000,
+            "occupied_ticks": 221579000,
+            "prefetches": 0,
             "rejected": 0,
             "reserved_way_stalls": 0,
             "responses": 7121,
@@ -4450,14 +4638,14 @@
           "cpu": {
             "arithmetic_stall_ticks": 0,
             "branches": 191824,
-            "control_stall_ticks": 506653000,
-            "data_stall_ticks": 302945000,
-            "discarded_fetches": 328582,
-            "fetch_stall_ticks": 29866000,
+            "control_stall_ticks": 506655000,
+            "data_stall_ticks": 268390000,
+            "discarded_fetches": 328574,
+            "fetch_stall_ticks": 30030000,
             "instruction_sync_completed": 0,
             "instruction_sync_ticks": 0,
             "instruction_syncs": 0,
-            "load_use_stall_ticks": 27017000,
+            "load_use_stall_ticks": 26428000,
             "pipeline": {
               "btb_hits": 0,
               "bypass": {
@@ -4504,79 +4692,79 @@
               },
               "commit_gap": {
                 "buckets": {
-                  "1": 965254,
-                  "17_32": 1262,
+                  "1": 965266,
+                  "17_32": 946,
                   "2": 23,
-                  "3": 161767,
-                  "33_64": 12,
+                  "3": 161763,
+                  "33_64": 13,
                   "4": 0,
                   "5_8": 1,
                   "65_plus": 2802,
-                  "9_16": 62
+                  "9_16": 377
                 },
-                "total_cycles": 1724625
+                "total_cycles": 1689659
               },
               "commit_slots": {
-                "data_wait": 220072,
-                "frontend": 41752,
-                "pipeline": 331945,
-                "retired": 1131224,
+                "data_wait": 184928,
+                "frontend": 41930,
+                "pipeline": 331937,
+                "retired": 1131232,
                 "store_full": 0,
                 "synchronizing": 0,
                 "terminal": 0
               },
               "conditional_branches": 170071,
-              "conditional_redirects": 142559,
-              "direction_errors": 164312,
-              "edges": 1724993,
+              "conditional_redirects": 142555,
+              "direction_errors": 164308,
+              "edges": 1690027,
               "execution_serialized_cycles": 41,
-              "fetch_buffer_full_cycles": 1718751,
-              "fetch_empty_cycles": 45258,
-              "fetch_request_full_cycles": 45166,
+              "fetch_buffer_full_cycles": 1683771,
+              "fetch_empty_cycles": 45263,
+              "fetch_request_full_cycles": 45171,
               "fetch_requests": {
-                "0": 1679827,
-                "1": 45166,
+                "0": 1644856,
+                "1": 45171,
                 "2": 0,
                 "3": 0,
                 "4": 0,
                 "5_plus": 0
               },
               "fetch_slots": {
-                "0": 6242,
-                "1": 1718751,
+                "0": 6256,
+                "1": 1683771,
                 "2": 0,
                 "3": 0,
                 "4": 0,
                 "5_plus": 0
               },
               "fetch_stale": {
-                "0": 1718843,
-                "1": 6150,
+                "0": 1683863,
+                "1": 6164,
                 "2": 0,
                 "3": 0,
                 "4": 0,
                 "5_plus": 0
               },
-              "fetch_stale_cycles": 6150,
+              "fetch_stale_cycles": 6164,
               "jal": 4320,
               "jalr": 17433,
               "load_completed": 62166,
               "load_completion": {
                 "buckets": {
                   "1": 61895,
-                  "17_32": 179,
+                  "17_32": 0,
                   "2": 0,
                   "3": 0,
                   "33_64": 0,
                   "4": 0,
                   "5_8": 0,
                   "65_plus": 85,
-                  "9_16": 7
+                  "9_16": 186
                 },
-                "total_cycles": 73995
+                "total_cycles": 71068
               },
-              "load_completion_ticks": 73995000,
-              "load_dependency_wait": 3608,
+              "load_completion_ticks": 71068000,
+              "load_dependency_wait": 3019,
               "load_ready_blocked": 0,
               "predictions": 191824,
               "ras_errors": 0,
@@ -4587,55 +4775,55 @@
                   "17_32": 950,
                   "2": 0,
                   "3": 0,
-                  "33_64": 1,
+                  "33_64": 0,
                   "4": 0,
-                  "5_8": 161042,
-                  "65_plus": 2318,
+                  "5_8": 161038,
+                  "65_plus": 2319,
                   "9_16": 1
                 },
-                "total_cycles": 1038273
+                "total_cycles": 1007595
               },
-              "recovery_completed": 164312,
-              "recovery_started": 164312,
+              "recovery_completed": 164308,
+              "recovery_started": 164308,
               "stages": {
                 "ex": {
-                  "advanced": 1131224,
-                  "blocked": 220643,
+                  "advanced": 1131232,
+                  "blocked": 185562,
                   "flushed": 1,
-                  "idle": 373125,
-                  "valid": 1351868,
+                  "idle": 373232,
+                  "valid": 1316795,
                   "waiting": 0
                 },
                 "id": {
-                  "advanced": 1131225,
-                  "blocked": 220395,
-                  "flushed": 164271,
-                  "idle": 209102,
-                  "valid": 1515891,
+                  "advanced": 1131233,
+                  "blocked": 185350,
+                  "flushed": 164267,
+                  "idle": 209177,
+                  "valid": 1480850,
                   "waiting": 0
                 },
                 "if": {
-                  "advanced": 1295496,
-                  "blocked": 220017,
-                  "flushed": 164222,
+                  "advanced": 1295500,
+                  "blocked": 185046,
+                  "flushed": 164218,
                   "idle": 92,
-                  "valid": 1724901,
-                  "waiting": 45166
+                  "valid": 1689935,
+                  "waiting": 45171
                 },
                 "mem": {
-                  "advanced": 1131224,
+                  "advanced": 1131232,
                   "blocked": 0,
                   "flushed": 0,
-                  "idle": 372526,
-                  "valid": 1352467,
-                  "waiting": 221243
+                  "idle": 372696,
+                  "valid": 1317331,
+                  "waiting": 186099
                 },
                 "wb": {
-                  "advanced": 1131224,
+                  "advanced": 1131232,
                   "blocked": 0,
                   "flushed": 0,
-                  "idle": 593769,
-                  "valid": 1131224,
+                  "idle": 558795,
+                  "valid": 1131232,
                   "waiting": 0
                 }
               },
@@ -4660,7 +4848,7 @@
               "store_lookup_started": 0,
               "store_lookup_wait_cycles": 0,
               "store_occupancy": {
-                "0": 1724993,
+                "0": 1690027,
                 "1": 0,
                 "2": 0,
                 "3": 0,
@@ -4672,9 +4860,9 @@
               "store_pending_forwarded": 0,
               "store_retired": 0,
               "target_errors": 0,
-              "wrong_path_fetches": 328582
+              "wrong_path_fetches": 328574
             },
-            "redirects": 164312,
+            "redirects": 164308,
             "translation": null,
             "wfi_wait_ticks": 0,
             "wfi_wakeups": 0
@@ -4687,10 +4875,12 @@
             "forwarded": 7855,
             "rejected": 0,
             "request_bytes": 94462,
+            "request_wait_ticks": 5412000,
             "response_bytes": 134144,
+            "response_wait_ticks": 0,
             "responses": 7855,
             "retries": 0,
-            "round_trip_ticks": 250639500
+            "round_trip_ticks": 255050000
           },
           "memory_bus": {
             "accepted": 2851,
@@ -4698,12 +4888,15 @@
             "forwarded": 2851,
             "rejected": 0,
             "request_bytes": 0,
+            "request_wait_ticks": 0,
             "response_bytes": 91232,
+            "response_wait_ticks": 12000,
             "responses": 2851,
             "retries": 0,
-            "round_trip_ticks": 142583000
+            "round_trip_ticks": 142592000
           }
         },
+        "native_drams": {},
         "targets": {
           "console.input": {
             "accepted": 734,
@@ -4716,7 +4909,7 @@
           "ram.input": {
             "accepted": 2851,
             "completed": 2851,
-            "completion_latency_ticks": 142574000,
+            "completion_latency_ticks": 142580000,
             "rejected": 0,
             "retries": 0,
             "service_ticks": 142550000
@@ -4757,6 +4950,7 @@
                 "misses": 5,
                 "mshr_full": 0,
                 "occupied_ticks": 3041000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 2671,
@@ -4781,6 +4975,7 @@
                 "misses": 11,
                 "mshr_full": 0,
                 "occupied_ticks": 11274000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 10460,
@@ -4805,6 +5000,7 @@
                 "misses": 16,
                 "mshr_full": 0,
                 "occupied_ticks": 1152000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 16,
@@ -5060,7 +5256,9 @@
                 "forwarded": 16,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 8000,
                 "response_bytes": 512,
+                "response_wait_ticks": 0,
                 "responses": 16,
                 "retries": 0,
                 "round_trip_ticks": 1128000
@@ -5071,12 +5269,15 @@
                 "forwarded": 16,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 512,
+                "response_wait_ticks": 0,
                 "responses": 16,
                 "retries": 0,
                 "round_trip_ticks": 800000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -5131,6 +5332,7 @@
                 "misses": 3,
                 "mshr_full": 0,
                 "occupied_ticks": 30338000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 30116,
@@ -5155,6 +5357,7 @@
                 "misses": 9,
                 "mshr_full": 0,
                 "occupied_ticks": 100744000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 100078,
@@ -5179,6 +5382,7 @@
                 "misses": 12,
                 "mshr_full": 0,
                 "occupied_ticks": 864000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 12,
@@ -5434,7 +5638,9 @@
                 "forwarded": 12,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 6000,
                 "response_bytes": 384,
+                "response_wait_ticks": 0,
                 "responses": 12,
                 "retries": 0,
                 "round_trip_ticks": 846000
@@ -5445,12 +5651,15 @@
                 "forwarded": 12,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 384,
+                "response_wait_ticks": 0,
                 "responses": 12,
                 "retries": 0,
                 "round_trip_ticks": 600000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -5487,11 +5696,11 @@
         },
         {
           "committed": 122514,
-          "cycles": 165627,
-          "elapsed_fs": 165627000000,
-          "elapsed_ns": 165627.0,
+          "cycles": 165171,
+          "elapsed_fs": 165171000000,
+          "elapsed_ns": 165171.0,
           "id": 3,
-          "ipc": 0.7396982376061874,
+          "ipc": 0.74174037815355,
           "layers": {
             "caches": {
               "dcache": {
@@ -5504,7 +5713,8 @@
                 "merged": 0,
                 "misses": 38,
                 "mshr_full": 0,
-                "occupied_ticks": 25028000,
+                "occupied_ticks": 24572000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 23320,
@@ -5529,6 +5739,7 @@
                 "misses": 33,
                 "mshr_full": 0,
                 "occupied_ticks": 163918000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 161476,
@@ -5552,7 +5763,8 @@
                 "merged": 0,
                 "misses": 45,
                 "mshr_full": 0,
-                "occupied_ticks": 3932000,
+                "occupied_ticks": 3578000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 109,
@@ -5572,13 +5784,13 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 31820,
                 "control_stall_ticks": 59774000,
-                "data_stall_ticks": 6206000,
+                "data_stall_ticks": 5858000,
                 "discarded_fetches": 38961,
                 "fetch_stall_ticks": 1103000,
                 "instruction_sync_completed": 0,
                 "instruction_sync_ticks": 0,
                 "instruction_syncs": 0,
-                "load_use_stall_ticks": 18822000,
+                "load_use_stall_ticks": 18714000,
                 "pipeline": {
                   "btb_hits": 0,
                   "bypass": {
@@ -5626,19 +5838,19 @@
                   "commit_gap": {
                     "buckets": {
                       "1": 102986,
-                      "17_32": 25,
+                      "17_32": 0,
                       "2": 0,
                       "3": 19458,
                       "33_64": 0,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 44,
-                      "9_16": 0
+                      "9_16": 25
                     },
-                    "total_cycles": 165622
+                    "total_cycles": 165166
                   },
                   "commit_slots": {
-                    "data_wait": 1676,
+                    "data_wait": 1220,
                     "frontend": 2348,
                     "pipeline": 39088,
                     "retired": 122515,
@@ -5649,13 +5861,13 @@
                   "conditional_branches": 20596,
                   "conditional_redirects": 8257,
                   "direction_errors": 19481,
-                  "edges": 165627,
+                  "edges": 165171,
                   "execution_serialized_cycles": 1,
-                  "fetch_buffer_full_cycles": 165554,
+                  "fetch_buffer_full_cycles": 165098,
                   "fetch_empty_cycles": 2443,
                   "fetch_request_full_cycles": 2442,
                   "fetch_requests": {
-                    "0": 163185,
+                    "0": 162729,
                     "1": 2442,
                     "2": 0,
                     "3": 0,
@@ -5664,14 +5876,14 @@
                   },
                   "fetch_slots": {
                     "0": 73,
-                    "1": 165554,
+                    "1": 165098,
                     "2": 0,
                     "3": 0,
                     "4": 0,
                     "5_plus": 0
                   },
                   "fetch_stale": {
-                    "0": 165555,
+                    "0": 165099,
                     "1": 72,
                     "2": 0,
                     "3": 0,
@@ -5685,19 +5897,19 @@
                   "load_completion": {
                     "buckets": {
                       "1": 21636,
-                      "17_32": 2,
+                      "17_32": 0,
                       "2": 0,
                       "3": 0,
                       "33_64": 0,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 12,
-                      "9_16": 0
+                      "9_16": 2
                     },
-                    "total_cycles": 22734
+                    "total_cycles": 22566
                   },
-                  "load_completion_ticks": 22734000,
-                  "load_dependency_wait": 654,
+                  "load_completion_ticks": 22566000,
+                  "load_dependency_wait": 546,
                   "load_ready_blocked": 0,
                   "predictions": 31820,
                   "ras_errors": 0,
@@ -5714,33 +5926,33 @@
                       "65_plus": 22,
                       "9_16": 0
                     },
-                    "total_cycles": 99192
+                    "total_cycles": 99120
                   },
                   "recovery_completed": 19481,
                   "recovery_started": 19481,
                   "stages": {
                     "ex": {
                       "advanced": 122515,
-                      "blocked": 1709,
+                      "blocked": 1253,
                       "flushed": 0,
                       "idle": 41403,
-                      "valid": 124224,
+                      "valid": 123768,
                       "waiting": 0
                     },
                     "id": {
                       "advanced": 122515,
-                      "blocked": 1709,
+                      "blocked": 1253,
                       "flushed": 19480,
                       "idle": 21923,
-                      "valid": 143704,
+                      "valid": 143248,
                       "waiting": 0
                     },
                     "if": {
                       "advanced": 141995,
-                      "blocked": 1709,
+                      "blocked": 1253,
                       "flushed": 19480,
                       "idle": 1,
-                      "valid": 165626,
+                      "valid": 165170,
                       "waiting": 2442
                     },
                     "mem": {
@@ -5748,14 +5960,14 @@
                       "blocked": 0,
                       "flushed": 0,
                       "idle": 41404,
-                      "valid": 124223,
-                      "waiting": 1708
+                      "valid": 123767,
+                      "waiting": 1252
                     },
                     "wb": {
                       "advanced": 122515,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 43112,
+                      "idle": 42656,
                       "valid": 122515,
                       "waiting": 0
                     }
@@ -5781,7 +5993,7 @@
                   "store_lookup_started": 0,
                   "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
-                    "0": 165627,
+                    "0": 165171,
                     "1": 0,
                     "2": 0,
                     "3": 0,
@@ -5808,10 +6020,12 @@
                 "forwarded": 109,
                 "rejected": 0,
                 "request_bytes": 1216,
+                "request_wait_ticks": 73500,
                 "response_bytes": 2272,
+                "response_wait_ticks": 0,
                 "responses": 109,
                 "retries": 0,
-                "round_trip_ticks": 3882500
+                "round_trip_ticks": 3939500
               },
               "memory_bus": {
                 "accepted": 45,
@@ -5819,12 +6033,15 @@
                 "forwarded": 45,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1440,
+                "response_wait_ticks": 0,
                 "responses": 45,
                 "retries": 0,
                 "round_trip_ticks": 2250000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -5879,6 +6096,7 @@
                 "misses": 0,
                 "mshr_full": 0,
                 "occupied_ticks": 4476000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4476,
@@ -5903,6 +6121,7 @@
                 "misses": 24,
                 "mshr_full": 0,
                 "occupied_ticks": 189139000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 187363,
@@ -5927,6 +6146,7 @@
                 "misses": 24,
                 "mshr_full": 0,
                 "occupied_ticks": 1728000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 24,
@@ -6182,7 +6402,9 @@
                 "forwarded": 24,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 12000,
                 "response_bytes": 768,
+                "response_wait_ticks": 0,
                 "responses": 24,
                 "retries": 0,
                 "round_trip_ticks": 1692000
@@ -6193,12 +6415,15 @@
                 "forwarded": 24,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 768,
+                "response_wait_ticks": 0,
                 "responses": 24,
                 "retries": 0,
                 "round_trip_ticks": 1200000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -6253,6 +6478,7 @@
                 "misses": 0,
                 "mshr_full": 0,
                 "occupied_ticks": 490000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 490,
@@ -6277,6 +6503,7 @@
                 "misses": 13,
                 "mshr_full": 0,
                 "occupied_ticks": 5418000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4456,
@@ -6301,6 +6528,7 @@
                 "misses": 13,
                 "mshr_full": 0,
                 "occupied_ticks": 936000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 13,
@@ -6556,7 +6784,9 @@
                 "forwarded": 13,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 6500,
                 "response_bytes": 416,
+                "response_wait_ticks": 0,
                 "responses": 13,
                 "retries": 0,
                 "round_trip_ticks": 916500
@@ -6567,12 +6797,15 @@
                 "forwarded": 13,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 416,
+                "response_wait_ticks": 0,
                 "responses": 13,
                 "retries": 0,
                 "round_trip_ticks": 650000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -6609,11 +6842,11 @@
         },
         {
           "committed": 24221,
-          "cycles": 41056,
-          "elapsed_fs": 41056000000,
-          "elapsed_ns": 41056.0,
+          "cycles": 40972,
+          "elapsed_fs": 40972000000,
+          "elapsed_ns": 40972.0,
           "id": 6,
-          "ipc": 0.5899503117692907,
+          "ipc": 0.5911598164600215,
           "layers": {
             "caches": {
               "dcache": {
@@ -6626,7 +6859,8 @@
                 "merged": 0,
                 "misses": 8,
                 "mshr_full": 0,
-                "occupied_ticks": 2980000,
+                "occupied_ticks": 2884000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 2651,
@@ -6651,6 +6885,7 @@
                 "misses": 142,
                 "mshr_full": 0,
                 "occupied_ticks": 40754000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 30496,
@@ -6674,7 +6909,8 @@
                 "merged": 0,
                 "misses": 140,
                 "mshr_full": 0,
-                "occupied_ticks": 10249000,
+                "occupied_ticks": 10184000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 157,
@@ -6694,13 +6930,13 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 3989,
                 "control_stall_ticks": 12037000,
-                "data_stall_ticks": 2358000,
+                "data_stall_ticks": 2286000,
                 "discarded_fetches": 6277,
-                "fetch_stall_ticks": 7557000,
+                "fetch_stall_ticks": 7569000,
                 "instruction_sync_completed": 0,
                 "instruction_sync_ticks": 0,
                 "instruction_syncs": 0,
-                "load_use_stall_ticks": 622000,
+                "load_use_stall_ticks": 598000,
                 "pipeline": {
                   "btb_hits": 0,
                   "bypass": {
@@ -6748,20 +6984,20 @@
                   "commit_gap": {
                     "buckets": {
                       "1": 20969,
-                      "17_32": 5,
+                      "17_32": 1,
                       "2": 0,
                       "3": 3109,
                       "33_64": 1,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 134,
-                      "9_16": 2
+                      "9_16": 6
                     },
-                    "total_cycles": 41037
+                    "total_cycles": 40953
                   },
                   "commit_slots": {
-                    "data_wait": 323,
-                    "frontend": 9749,
+                    "data_wait": 227,
+                    "frontend": 9761,
                     "pipeline": 6762,
                     "retired": 24222,
                     "store_full": 0,
@@ -6771,13 +7007,13 @@
                   "conditional_branches": 3780,
                   "conditional_redirects": 2933,
                   "direction_errors": 3142,
-                  "edges": 41056,
+                  "edges": 40972,
                   "execution_serialized_cycles": 0,
-                  "fetch_buffer_full_cycles": 39939,
+                  "fetch_buffer_full_cycles": 39855,
                   "fetch_empty_cycles": 10273,
                   "fetch_request_full_cycles": 10257,
                   "fetch_requests": {
-                    "0": 30799,
+                    "0": 30715,
                     "1": 10257,
                     "2": 0,
                     "3": 0,
@@ -6786,14 +7022,14 @@
                   },
                   "fetch_slots": {
                     "0": 1117,
-                    "1": 39939,
+                    "1": 39855,
                     "2": 0,
                     "3": 0,
                     "4": 0,
                     "5_plus": 0
                   },
                   "fetch_stale": {
-                    "0": 39955,
+                    "0": 39871,
                     "1": 1101,
                     "2": 0,
                     "3": 0,
@@ -6816,10 +7052,10 @@
                       "65_plus": 2,
                       "9_16": 0
                     },
-                    "total_cycles": 1873
+                    "total_cycles": 1849
                   },
-                  "load_completion_ticks": 1873000,
-                  "load_dependency_wait": 172,
+                  "load_completion_ticks": 1849000,
+                  "load_dependency_wait": 148,
                   "load_ready_blocked": 0,
                   "predictions": 3989,
                   "ras_errors": 0,
@@ -6836,48 +7072,48 @@
                       "65_plus": 30,
                       "9_16": 0
                     },
-                    "total_cycles": 18347
+                    "total_cycles": 18335
                   },
                   "recovery_completed": 3142,
                   "recovery_started": 3142,
                   "stages": {
                     "ex": {
                       "advanced": 24222,
-                      "blocked": 329,
+                      "blocked": 233,
                       "flushed": 0,
-                      "idle": 16505,
-                      "valid": 24551,
+                      "idle": 16517,
+                      "valid": 24455,
                       "waiting": 0
                     },
                     "id": {
                       "advanced": 24221,
-                      "blocked": 329,
+                      "blocked": 233,
                       "flushed": 3135,
-                      "idle": 13371,
-                      "valid": 27685,
+                      "idle": 13383,
+                      "valid": 27589,
                       "waiting": 0
                     },
                     "if": {
                       "advanced": 27355,
-                      "blocked": 302,
+                      "blocked": 218,
                       "flushed": 3126,
                       "idle": 16,
-                      "valid": 41040,
+                      "valid": 40956,
                       "waiting": 10257
                     },
                     "mem": {
                       "advanced": 24222,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 16505,
-                      "valid": 24551,
-                      "waiting": 329
+                      "idle": 16517,
+                      "valid": 24455,
+                      "waiting": 233
                     },
                     "wb": {
                       "advanced": 24222,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 16834,
+                      "idle": 16750,
                       "valid": 24222,
                       "waiting": 0
                     }
@@ -6903,7 +7139,7 @@
                   "store_lookup_started": 0,
                   "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
-                    "0": 41056,
+                    "0": 40972,
                     "1": 0,
                     "2": 0,
                     "3": 0,
@@ -6930,10 +7166,12 @@
                 "forwarded": 158,
                 "rejected": 0,
                 "request_bytes": 256,
+                "request_wait_ticks": 85000,
                 "response_bytes": 4768,
+                "response_wait_ticks": 0,
                 "responses": 157,
                 "retries": 0,
-                "round_trip_ticks": 10057500
+                "round_trip_ticks": 10070500
               },
               "memory_bus": {
                 "accepted": 140,
@@ -6941,12 +7179,15 @@
                 "forwarded": 140,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 4480,
+                "response_wait_ticks": 0,
                 "responses": 140,
                 "retries": 0,
                 "round_trip_ticks": 7000000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -6983,11 +7224,11 @@
         },
         {
           "committed": 13486,
-          "cycles": 19551,
-          "elapsed_fs": 19551000000,
-          "elapsed_ns": 19551.0,
+          "cycles": 19251,
+          "elapsed_fs": 19251000000,
+          "elapsed_ns": 19251.0,
           "id": 7,
-          "ipc": 0.6897856887115749,
+          "ipc": 0.7005350371409278,
           "layers": {
             "caches": {
               "dcache": {
@@ -7000,7 +7241,8 @@
                 "merged": 0,
                 "misses": 35,
                 "mshr_full": 0,
-                "occupied_ticks": 5363000,
+                "occupied_ticks": 5027000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 4537,
@@ -7025,6 +7267,7 @@
                 "misses": 40,
                 "mshr_full": 0,
                 "occupied_ticks": 18802000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 15842,
@@ -7048,7 +7291,8 @@
                 "merged": 0,
                 "misses": 40,
                 "mshr_full": 0,
-                "occupied_ticks": 3514000,
+                "occupied_ticks": 3289000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 103,
@@ -7068,9 +7312,9 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 2327,
                 "control_stall_ticks": 4125000,
-                "data_stall_ticks": 3975000,
+                "data_stall_ticks": 3639000,
                 "discarded_fetches": 2355,
-                "fetch_stall_ticks": 2262000,
+                "fetch_stall_ticks": 2298000,
                 "instruction_sync_completed": 0,
                 "instruction_sync_ticks": 0,
                 "instruction_syncs": 0,
@@ -7122,20 +7366,20 @@
                   "commit_gap": {
                     "buckets": {
                       "1": 12244,
-                      "17_32": 27,
+                      "17_32": 1,
                       "2": 0,
                       "3": 1169,
                       "33_64": 3,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 36,
-                      "9_16": 6
+                      "9_16": 32
                     },
-                    "total_cycles": 19546
+                    "total_cycles": 19246
                   },
                   "commit_slots": {
-                    "data_wait": 794,
-                    "frontend": 2741,
+                    "data_wait": 458,
+                    "frontend": 2777,
                     "pipeline": 2529,
                     "retired": 13487,
                     "store_full": 0,
@@ -7145,13 +7389,13 @@
                   "conditional_branches": 2137,
                   "conditional_redirects": 988,
                   "direction_errors": 1178,
-                  "edges": 19551,
+                  "edges": 19251,
                   "execution_serialized_cycles": 1,
-                  "fetch_buffer_full_cycles": 19256,
+                  "fetch_buffer_full_cycles": 18956,
                   "fetch_empty_cycles": 2964,
                   "fetch_request_full_cycles": 2960,
                   "fetch_requests": {
-                    "0": 16591,
+                    "0": 16291,
                     "1": 2960,
                     "2": 0,
                     "3": 0,
@@ -7160,14 +7404,14 @@
                   },
                   "fetch_slots": {
                     "0": 295,
-                    "1": 19256,
+                    "1": 18956,
                     "2": 0,
                     "3": 0,
                     "4": 0,
                     "5_plus": 0
                   },
                   "fetch_stale": {
-                    "0": 19260,
+                    "0": 18960,
                     "1": 291,
                     "2": 0,
                     "3": 0,
@@ -7181,18 +7425,18 @@
                   "load_completion": {
                     "buckets": {
                       "1": 3478,
-                      "17_32": 22,
+                      "17_32": 0,
                       "2": 0,
                       "3": 0,
                       "33_64": 0,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 0,
-                      "9_16": 2
+                      "9_16": 24
                     },
-                    "total_cycles": 4102
+                    "total_cycles": 3838
                   },
-                  "load_completion_ticks": 4102000,
+                  "load_completion_ticks": 3838000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 2327,
@@ -7210,48 +7454,48 @@
                       "65_plus": 7,
                       "9_16": 0
                     },
-                    "total_cycles": 6507
+                    "total_cycles": 6495
                   },
                   "recovery_completed": 1178,
                   "recovery_started": 1178,
                   "stages": {
                     "ex": {
                       "advanced": 13487,
-                      "blocked": 801,
+                      "blocked": 477,
                       "flushed": 0,
-                      "idle": 5263,
-                      "valid": 14288,
+                      "idle": 5287,
+                      "valid": 13964,
                       "waiting": 0
                     },
                     "id": {
                       "advanced": 13487,
-                      "blocked": 749,
+                      "blocked": 449,
                       "flushed": 1177,
                       "idle": 4138,
-                      "valid": 15413,
+                      "valid": 15113,
                       "waiting": 0
                     },
                     "if": {
                       "advanced": 14664,
-                      "blocked": 749,
+                      "blocked": 449,
                       "flushed": 1174,
                       "idle": 4,
-                      "valid": 19547,
+                      "valid": 19247,
                       "waiting": 2960
                     },
                     "mem": {
                       "advanced": 13487,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 5238,
-                      "valid": 14313,
-                      "waiting": 826
+                      "idle": 5274,
+                      "valid": 13977,
+                      "waiting": 490
                     },
                     "wb": {
                       "advanced": 13487,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 6064,
+                      "idle": 5764,
                       "valid": 13487,
                       "waiting": 0
                     }
@@ -7277,7 +7521,7 @@
                   "store_lookup_started": 0,
                   "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
-                    "0": 19551,
+                    "0": 19251,
                     "1": 0,
                     "2": 0,
                     "3": 0,
@@ -7304,10 +7548,12 @@
                 "forwarded": 103,
                 "rejected": 0,
                 "request_bytes": 896,
+                "request_wait_ticks": 65500,
                 "response_bytes": 2400,
+                "response_wait_ticks": 0,
                 "responses": 103,
                 "retries": 0,
-                "round_trip_ticks": 3509500
+                "round_trip_ticks": 3551500
               },
               "memory_bus": {
                 "accepted": 40,
@@ -7315,12 +7561,15 @@
                 "forwarded": 40,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1280,
+                "response_wait_ticks": 0,
                 "responses": 40,
                 "retries": 0,
                 "round_trip_ticks": 2000000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -7357,11 +7606,11 @@
         },
         {
           "committed": 6551,
-          "cycles": 13617,
-          "elapsed_fs": 13617000000,
-          "elapsed_ns": 13617.0,
+          "cycles": 12226,
+          "elapsed_fs": 12226000000,
+          "elapsed_ns": 12226.0,
           "id": 8,
-          "ipc": 0.4810898142028347,
+          "ipc": 0.5358252903647963,
           "layers": {
             "caches": {
               "dcache": {
@@ -7374,7 +7623,8 @@
                 "merged": 0,
                 "misses": 133,
                 "mshr_full": 0,
-                "occupied_ticks": 4984000,
+                "occupied_ticks": 3567000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 1704,
@@ -7398,7 +7648,8 @@
                 "merged": 0,
                 "misses": 31,
                 "mshr_full": 0,
-                "occupied_ticks": 10404000,
+                "occupied_ticks": 10405000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 8110,
@@ -7422,7 +7673,8 @@
                 "merged": 0,
                 "misses": 31,
                 "mshr_full": 0,
-                "occupied_ticks": 4952000,
+                "occupied_ticks": 3909000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 282,
@@ -7442,13 +7694,13 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 972,
                 "control_stall_ticks": 3375000,
-                "data_stall_ticks": 4953000,
+                "data_stall_ticks": 3548000,
                 "discarded_fetches": 1558,
-                "fetch_stall_ticks": 1184000,
+                "fetch_stall_ticks": 1210000,
                 "instruction_sync_completed": 0,
                 "instruction_sync_ticks": 0,
                 "instruction_syncs": 0,
-                "load_use_stall_ticks": 31000,
+                "load_use_stall_ticks": 19000,
                 "pipeline": {
                   "btb_hits": 0,
                   "bypass": {
@@ -7496,20 +7748,20 @@
                   "commit_gap": {
                     "buckets": {
                       "1": 5631,
-                      "17_32": 114,
+                      "17_32": 7,
                       "2": 0,
                       "3": 762,
                       "33_64": 3,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 25,
-                      "9_16": 15
+                      "9_16": 122
                     },
-                    "total_cycles": 13612
+                    "total_cycles": 12221
                   },
                   "commit_slots": {
-                    "data_wait": 3158,
-                    "frontend": 2132,
+                    "data_wait": 1741,
+                    "frontend": 2158,
                     "pipeline": 1775,
                     "retired": 6552,
                     "store_full": 0,
@@ -7519,14 +7771,14 @@
                   "conditional_branches": 962,
                   "conditional_redirects": 771,
                   "direction_errors": 781,
-                  "edges": 13617,
+                  "edges": 12226,
                   "execution_serialized_cycles": 1,
-                  "fetch_buffer_full_cycles": 13325,
-                  "fetch_empty_cycles": 2298,
-                  "fetch_request_full_cycles": 2294,
+                  "fetch_buffer_full_cycles": 11934,
+                  "fetch_empty_cycles": 2299,
+                  "fetch_request_full_cycles": 2295,
                   "fetch_requests": {
-                    "0": 11323,
-                    "1": 2294,
+                    "0": 9931,
+                    "1": 2295,
                     "2": 0,
                     "3": 0,
                     "4": 0,
@@ -7534,14 +7786,14 @@
                   },
                   "fetch_slots": {
                     "0": 292,
-                    "1": 13325,
+                    "1": 11934,
                     "2": 0,
                     "3": 0,
                     "4": 0,
                     "5_plus": 0
                   },
                   "fetch_stale": {
-                    "0": 13329,
+                    "0": 11938,
                     "1": 288,
                     "2": 0,
                     "3": 0,
@@ -7555,19 +7807,19 @@
                   "load_completion": {
                     "buckets": {
                       "1": 620,
-                      "17_32": 103,
+                      "17_32": 0,
                       "2": 0,
                       "3": 0,
                       "33_64": 0,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 0,
-                      "9_16": 4
+                      "9_16": 107
                     },
-                    "total_cycles": 3461
+                    "total_cycles": 2225
                   },
-                  "load_completion_ticks": 3461000,
-                  "load_dependency_wait": 26,
+                  "load_completion_ticks": 2225000,
+                  "load_dependency_wait": 14,
                   "load_ready_blocked": 0,
                   "predictions": 972,
                   "ras_errors": 0,
@@ -7584,48 +7836,48 @@
                       "65_plus": 11,
                       "9_16": 0
                     },
-                    "total_cycles": 5171
+                    "total_cycles": 5063
                   },
                   "recovery_completed": 781,
                   "recovery_started": 781,
                   "stages": {
                     "ex": {
                       "advanced": 6552,
-                      "blocked": 3281,
+                      "blocked": 1864,
                       "flushed": 0,
-                      "idle": 3784,
-                      "valid": 9833,
+                      "idle": 3810,
+                      "valid": 8416,
                       "waiting": 0
                     },
                     "id": {
                       "advanced": 6552,
-                      "blocked": 3267,
+                      "blocked": 1850,
                       "flushed": 777,
-                      "idle": 3021,
-                      "valid": 10596,
+                      "idle": 3047,
+                      "valid": 9179,
                       "waiting": 0
                     },
                     "if": {
                       "advanced": 7329,
-                      "blocked": 3213,
+                      "blocked": 1821,
                       "flushed": 777,
                       "idle": 4,
-                      "valid": 13613,
-                      "waiting": 2294
+                      "valid": 12222,
+                      "waiting": 2295
                     },
                     "mem": {
                       "advanced": 6552,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 3785,
-                      "valid": 9832,
-                      "waiting": 3280
+                      "idle": 3811,
+                      "valid": 8415,
+                      "waiting": 1863
                     },
                     "wb": {
                       "advanced": 6552,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 7065,
+                      "idle": 5674,
                       "valid": 6552,
                       "waiting": 0
                     }
@@ -7651,7 +7903,7 @@
                   "store_lookup_started": 0,
                   "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
-                    "0": 13617,
+                    "0": 12226,
                     "1": 0,
                     "2": 0,
                     "3": 0,
@@ -7678,10 +7930,12 @@
                 "forwarded": 282,
                 "rejected": 0,
                 "request_bytes": 3776,
+                "request_wait_ticks": 204000,
                 "response_bytes": 5248,
+                "response_wait_ticks": 0,
                 "responses": 282,
                 "retries": 0,
-                "round_trip_ticks": 4941000
+                "round_trip_ticks": 5120000
               },
               "memory_bus": {
                 "accepted": 31,
@@ -7689,12 +7943,15 @@
                 "forwarded": 31,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 992,
+                "response_wait_ticks": 0,
                 "responses": 31,
                 "retries": 0,
                 "round_trip_ticks": 1550000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -7731,11 +7988,11 @@
         },
         {
           "committed": 292237,
-          "cycles": 386222,
-          "elapsed_fs": 386222000000,
-          "elapsed_ns": 386222.0,
+          "cycles": 385586,
+          "elapsed_fs": 385586000000,
+          "elapsed_ns": 385586.0,
           "id": 9,
-          "ipc": 0.7566554986510349,
+          "ipc": 0.7579035545896375,
           "layers": {
             "caches": {
               "dcache": {
@@ -7748,7 +8005,8 @@
                 "merged": 0,
                 "misses": 57,
                 "mshr_full": 0,
-                "occupied_ticks": 8291000,
+                "occupied_ticks": 7643000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 6845,
@@ -7773,6 +8031,7 @@
                 "misses": 65,
                 "mshr_full": 0,
                 "occupied_ticks": 384801000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 380111,
@@ -7796,7 +8055,8 @@
                 "merged": 0,
                 "misses": 63,
                 "mshr_full": 0,
-                "occupied_ticks": 5762000,
+                "occupied_ticks": 5285000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 176,
@@ -7816,13 +8076,13 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 45897,
                 "control_stall_ticks": 133084000,
-                "data_stall_ticks": 7185000,
+                "data_stall_ticks": 6549000,
                 "discarded_fetches": 87873,
-                "fetch_stall_ticks": 3367000,
+                "fetch_stall_ticks": 3379000,
                 "instruction_sync_completed": 0,
                 "instruction_sync_ticks": 0,
                 "instruction_syncs": 0,
-                "load_use_stall_ticks": 1106000,
+                "load_use_stall_ticks": 1094000,
                 "pipeline": {
                   "btb_hits": 0,
                   "bypass": {
@@ -7870,20 +8130,20 @@
                   "commit_gap": {
                     "buckets": {
                       "1": 248233,
-                      "17_32": 54,
+                      "17_32": 39,
                       "2": 0,
                       "3": 43882,
                       "33_64": 1,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 62,
-                      "9_16": 4
+                      "9_16": 19
                     },
-                    "total_cycles": 386217
+                    "total_cycles": 385581
                   },
                   "commit_slots": {
-                    "data_wait": 1428,
-                    "frontend": 4441,
+                    "data_wait": 780,
+                    "frontend": 4453,
                     "pipeline": 88115,
                     "retired": 292238,
                     "store_full": 0,
@@ -7893,13 +8153,13 @@
                   "conditional_branches": 45188,
                   "conditional_redirects": 43230,
                   "direction_errors": 43939,
-                  "edges": 386222,
+                  "edges": 385586,
                   "execution_serialized_cycles": 1,
-                  "fetch_buffer_full_cycles": 385413,
+                  "fetch_buffer_full_cycles": 384777,
                   "fetch_empty_cycles": 4701,
                   "fetch_request_full_cycles": 4690,
                   "fetch_requests": {
-                    "0": 381532,
+                    "0": 380896,
                     "1": 4690,
                     "2": 0,
                     "3": 0,
@@ -7908,14 +8168,14 @@
                   },
                   "fetch_slots": {
                     "0": 809,
-                    "1": 385413,
+                    "1": 384777,
                     "2": 0,
                     "3": 0,
                     "4": 0,
                     "5_plus": 0
                   },
                   "fetch_stale": {
-                    "0": 385424,
+                    "0": 384788,
                     "1": 798,
                     "2": 0,
                     "3": 0,
@@ -7929,19 +8189,19 @@
                   "load_completion": {
                     "buckets": {
                       "1": 4062,
-                      "17_32": 8,
+                      "17_32": 0,
                       "2": 0,
                       "3": 0,
                       "33_64": 0,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 0,
-                      "9_16": 0
+                      "9_16": 8
                     },
-                    "total_cycles": 4278
+                    "total_cycles": 4182
                   },
-                  "load_completion_ticks": 4278000,
-                  "load_dependency_wait": 26,
+                  "load_completion_ticks": 4182000,
+                  "load_dependency_wait": 14,
                   "load_ready_blocked": 0,
                   "predictions": 45897,
                   "ras_errors": 0,
@@ -7958,48 +8218,48 @@
                       "65_plus": 17,
                       "9_16": 0
                     },
-                    "total_cycles": 221976
+                    "total_cycles": 221508
                   },
                   "recovery_completed": 43939,
                   "recovery_started": 43939,
                   "stages": {
                     "ex": {
                       "advanced": 292238,
-                      "blocked": 1421,
+                      "blocked": 785,
                       "flushed": 0,
                       "idle": 92563,
-                      "valid": 293659,
+                      "valid": 293023,
                       "waiting": 0
                     },
                     "id": {
                       "advanced": 292238,
-                      "blocked": 1421,
+                      "blocked": 785,
                       "flushed": 43934,
                       "idle": 48629,
-                      "valid": 337593,
+                      "valid": 336957,
                       "waiting": 0
                     },
                     "if": {
                       "advanced": 336172,
-                      "blocked": 1421,
+                      "blocked": 785,
                       "flushed": 43928,
                       "idle": 11,
-                      "valid": 386211,
+                      "valid": 385575,
                       "waiting": 4690
                     },
                     "mem": {
                       "advanced": 292238,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 92538,
-                      "valid": 293684,
-                      "waiting": 1446
+                      "idle": 92550,
+                      "valid": 293036,
+                      "waiting": 798
                     },
                     "wb": {
                       "advanced": 292238,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 93984,
+                      "idle": 93348,
                       "valid": 292238,
                       "waiting": 0
                     }
@@ -8025,7 +8285,7 @@
                   "store_lookup_started": 0,
                   "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
-                    "0": 386222,
+                    "0": 385586,
                     "1": 0,
                     "2": 0,
                     "3": 0,
@@ -8052,10 +8312,12 @@
                 "forwarded": 176,
                 "rejected": 0,
                 "request_bytes": 1728,
+                "request_wait_ticks": 115000,
                 "response_bytes": 3904,
+                "response_wait_ticks": 0,
                 "responses": 176,
                 "retries": 0,
-                "round_trip_ticks": 5682000
+                "round_trip_ticks": 5763000
               },
               "memory_bus": {
                 "accepted": 63,
@@ -8063,12 +8325,15 @@
                 "forwarded": 63,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 2016,
+                "response_wait_ticks": 0,
                 "responses": 63,
                 "retries": 0,
                 "round_trip_ticks": 3150000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
@@ -8105,11 +8370,11 @@
         },
         {
           "committed": 4935,
-          "cycles": 8654,
-          "elapsed_fs": 8654000000,
-          "elapsed_ns": 8654.0,
+          "cycles": 8462,
+          "elapsed_fs": 8462000000,
+          "elapsed_ns": 8462.0,
           "id": 10,
-          "ipc": 0.5702565287728218,
+          "ipc": 0.5831954620657055,
           "layers": {
             "caches": {
               "dcache": {
@@ -8122,7 +8387,8 @@
                 "merged": 0,
                 "misses": 16,
                 "mshr_full": 0,
-                "occupied_ticks": 1935000,
+                "occupied_ticks": 1743000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 619,
@@ -8147,6 +8413,7 @@
                 "misses": 26,
                 "mshr_full": 0,
                 "occupied_ticks": 7337000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 5533,
@@ -8170,7 +8437,8 @@
                 "merged": 0,
                 "misses": 39,
                 "mshr_full": 0,
-                "occupied_ticks": 3004000,
+                "occupied_ticks": 2845000,
+                "prefetches": 0,
                 "rejected": 0,
                 "reserved_way_stalls": 0,
                 "responses": 58,
@@ -8190,7 +8458,7 @@
                 "arithmetic_stall_ticks": 0,
                 "branches": 558,
                 "control_stall_ticks": 1220000,
-                "data_stall_ticks": 1933000,
+                "data_stall_ticks": 1741000,
                 "discarded_fetches": 597,
                 "fetch_stall_ticks": 1467000,
                 "instruction_sync_completed": 0,
@@ -8244,19 +8512,19 @@
                   "commit_gap": {
                     "buckets": {
                       "1": 4606,
-                      "17_32": 1,
+                      "17_32": 0,
                       "2": 0,
                       "3": 289,
                       "33_64": 0,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 38,
-                      "9_16": 0
+                      "9_16": 1
                     },
-                    "total_cycles": 8635
+                    "total_cycles": 8443
                   },
                   "commit_slots": {
-                    "data_wait": 1306,
+                    "data_wait": 1114,
                     "frontend": 1713,
                     "pipeline": 699,
                     "retired": 4936,
@@ -8267,13 +8535,13 @@
                   "conditional_branches": 490,
                   "conditional_redirects": 231,
                   "direction_errors": 299,
-                  "edges": 8654,
+                  "edges": 8462,
                   "execution_serialized_cycles": 1,
-                  "fetch_buffer_full_cycles": 8493,
+                  "fetch_buffer_full_cycles": 8301,
                   "fetch_empty_cycles": 1807,
                   "fetch_request_full_cycles": 1804,
                   "fetch_requests": {
-                    "0": 6850,
+                    "0": 6658,
                     "1": 1804,
                     "2": 0,
                     "3": 0,
@@ -8282,14 +8550,14 @@
                   },
                   "fetch_slots": {
                     "0": 161,
-                    "1": 8493,
+                    "1": 8301,
                     "2": 0,
                     "3": 0,
                     "4": 0,
                     "5_plus": 0
                   },
                   "fetch_stale": {
-                    "0": 8496,
+                    "0": 8304,
                     "1": 158,
                     "2": 0,
                     "3": 0,
@@ -8303,18 +8571,18 @@
                   "load_completion": {
                     "buckets": {
                       "1": 514,
-                      "17_32": 1,
+                      "17_32": 0,
                       "2": 0,
                       "3": 0,
                       "33_64": 0,
                       "4": 0,
                       "5_8": 0,
                       "65_plus": 15,
-                      "9_16": 0
+                      "9_16": 1
                     },
-                    "total_cycles": 1846
+                    "total_cycles": 1654
                   },
-                  "load_completion_ticks": 1846000,
+                  "load_completion_ticks": 1654000,
                   "load_dependency_wait": 0,
                   "load_ready_blocked": 0,
                   "predictions": 558,
@@ -8332,33 +8600,33 @@
                       "65_plus": 9,
                       "9_16": 0
                     },
-                    "total_cycles": 2334
+                    "total_cycles": 2262
                   },
                   "recovery_completed": 299,
                   "recovery_started": 299,
                   "stages": {
                     "ex": {
                       "advanced": 4936,
-                      "blocked": 1317,
+                      "blocked": 1125,
                       "flushed": 0,
                       "idle": 2401,
-                      "valid": 6253,
+                      "valid": 6061,
                       "waiting": 0
                     },
                     "id": {
                       "advanced": 4936,
-                      "blocked": 1317,
+                      "blocked": 1125,
                       "flushed": 298,
                       "idle": 2103,
-                      "valid": 6551,
+                      "valid": 6359,
                       "waiting": 0
                     },
                     "if": {
                       "advanced": 5234,
-                      "blocked": 1317,
+                      "blocked": 1125,
                       "flushed": 296,
                       "idle": 3,
-                      "valid": 8651,
+                      "valid": 8459,
                       "waiting": 1804
                     },
                     "mem": {
@@ -8366,14 +8634,14 @@
                       "blocked": 0,
                       "flushed": 0,
                       "idle": 2402,
-                      "valid": 6252,
-                      "waiting": 1316
+                      "valid": 6060,
+                      "waiting": 1124
                     },
                     "wb": {
                       "advanced": 4936,
                       "blocked": 0,
                       "flushed": 0,
-                      "idle": 3718,
+                      "idle": 3526,
                       "valid": 4936,
                       "waiting": 0
                     }
@@ -8399,7 +8667,7 @@
                   "store_lookup_started": 0,
                   "store_lookup_wait_cycles": 0,
                   "store_occupancy": {
-                    "0": 8654,
+                    "0": 8462,
                     "1": 0,
                     "2": 0,
                     "3": 0,
@@ -8426,10 +8694,12 @@
                 "forwarded": 58,
                 "rejected": 0,
                 "request_bytes": 512,
+                "request_wait_ticks": 37000,
                 "response_bytes": 1344,
+                "response_wait_ticks": 0,
                 "responses": 58,
                 "retries": 0,
-                "round_trip_ticks": 2965000
+                "round_trip_ticks": 2989000
               },
               "memory_bus": {
                 "accepted": 39,
@@ -8437,12 +8707,15 @@
                 "forwarded": 39,
                 "rejected": 0,
                 "request_bytes": 0,
+                "request_wait_ticks": 0,
                 "response_bytes": 1248,
+                "response_wait_ticks": 0,
                 "responses": 39,
                 "retries": 0,
                 "round_trip_ticks": 1950000
               }
             },
+            "native_drams": {},
             "targets": {
               "console.input": {
                 "accepted": 0,
