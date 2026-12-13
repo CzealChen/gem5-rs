@@ -771,6 +771,10 @@ mod tests {
             let c = cpu.cpu_counters(result.tick);
             assert_eq!(c["pipeline.store_forwarded"], 1);
             assert_eq!(
+                c["pipeline.load_ready_blocked"],
+                u64::from(!mem_load_bypass)
+            );
+            assert_eq!(
                 c["pipeline.bypass.mem_load.branch_rs1"],
                 u64::from(mem_load_bypass)
             );

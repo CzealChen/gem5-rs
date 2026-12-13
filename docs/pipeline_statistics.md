@@ -46,15 +46,19 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 
 [前递配置](../python/gem5rs/_types.py)的 `mem_load_bypass` 控制 MEM 阶段的加载结果能否供同一边沿的 EX 使用。关闭时，直接消费者等到 WB；独立指令不增加等待，写入 x0 不产生依赖。该配置同样适用于从 store buffer 转发的加载结果、LR 和 AMO 返回值以及 [SC 成败码](../tests/e2e/privileged_core.py)。见[地址翻译与分支验收](../src/cpu/pipeline/translation.rs)和[稳态用例](../tests/e2e/pipeline_timing.py)。
 
-`load_dependency_wait` 是边沿开始时 load 数据响应或 store 查询未完成且 EX 依赖该 load 的样本数。`load_ready_blocked` 是 load 已在 MEM 就绪、相关 EX 仍未推进的非终止边沿数，用于识别数据就绪后的额外阻塞。它不涵盖将来所有可能的气泡原因，也不与旧的 `load_use_stall_ticks` 等同：后者累计边沿之间的时间，响应在下一边沿前到达时，两种口径不同。固定数据延迟 7 周期的探针可以有 7 周期旧等待时间、6 次未就绪样本、0 次就绪后阻塞。
+`load_dependency_wait` 是边沿开始时 load 数据响应或 store 查询未完成且 EX 依赖该 load 的样本数。`load_ready_blocked` 是 load 已在 MEM 就绪、相关 EX 仍未推进的非终止边沿数，以当边沿 MEM 提供给 EX 的结果为准。地址翻译完成后同一边沿从写缓冲取得的数据也计入就绪判定。它不涵盖将来所有可能的气泡原因，也不与旧的 `load_use_stall_ticks` 等同：后者累计边沿之间的时间，响应在下一边沿前到达时，两种口径不同。固定数据延迟 7 周期的探针可以有 7 周期旧等待时间、6 次未就绪样本、0 次就绪后阻塞。
 
 ## 控制流与恢复
 
 `conditional_branches`、`jal`、`jalr` 在 EX 成功执行时分开计数。`conditional_redirects` 计条件分支实际 next PC 与预测 next PC 不同的次数。现有 `branches` 是上述三种指令的总和。
 
-每次重定向创建一个恢复样本，起点为 EX 解决时刻，终点为第一条正确路径指令的成功提交。按退休序号关联，支持嵌套的连续跳转和重复 PC；正确路径首条指令故障时保留 started、不增加 completed 或直方图。正常测量区间结束前仍未完成的恢复同样不补零。
+五级核的 `redirects` 记录 EX 发现预测后继与实际后继不符时的重定向。代码页改映射后，旧 BTB 表项可能把普通指令预测为跳转。纠正该预测也计入重定向，普通指令不计入 `branches` 或 `predictions`。见[代码页改映射验收](p6_plan.md#翻译原子访问与内存时序)。
 
-直方图按完成时刻归属 ROI，起点可能在 ROI 之外；因此 ROI 内 started 与 completed 的差不是该区间末的在途数量。全程序可用两者之差表示尚未完成的恢复。恢复时间包含正确路径直到 WB 的流水深度与访存等待，可能互相重叠，不能把累计恢复周期当作独占停顿时间或预期优化收益。
+每次预测纠正创建一个恢复样本，起点为 EX 解决时刻，终点为第一条正确路径指令的成功提交。按退休序号关联，支持嵌套的连续跳转和重复 PC。若首条指令发生同步异常，或提交前因中断进入处理程序，保留 `recovery_started`，取消待匹配的样本。陷入后停止累计原分支的 `control_stall_ticks`，处理程序的提交不会补记原分支的完成次数或恢复直方图。见[陷入与恢复验收](../src/cpu/pipeline/performance_tests.rs)。
+
+直方图按完成时刻归属 ROI，起点可能在 ROI 之外。全程序的 `recovery_started - recovery_completed` 包含被陷入取消和测量结束时仍在途的样本，ROI 内还需考虑跨区间完成。未完成的样本不补零。恢复时间包含正确路径直到 WB 的流水深度与访存等待，可能互相重叠，不能把累计恢复周期当作独占停顿时间或预期优化收益。
+
+[特权探针](../workloads/p6_privilege.S)跳转到 `user_path` 后，首条指令在用户态读取 `mstatus`，触发非法指令异常。[安装包验收](../tests/e2e/privileged_core.py)核对无缓存和 L1 配置下五级核各有一次未完成的恢复，并用 Spike 对照架构状态。
 
 ## 验证入口
 

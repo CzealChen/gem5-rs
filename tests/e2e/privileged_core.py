@@ -44,6 +44,19 @@ def configure(
     )
 
 
+def check_variant(baseline: RunResult, variant: RunResult) -> None:
+    assert variant.stop_reason == StopReason.EXIT and variant.exit_code == 0
+    assert variant.drain_complete
+    assert variant.difftest is not None and variant.difftest.passed, variant.failure
+    assert variant.difftest.compared == len(variant.commits) - 1
+    for expected, actual in zip(baseline.commits, variant.commits, strict=True):
+        assert (actual.pc, actual.instruction, actual.writeback) == (
+            expected.pc,
+            expected.instruction,
+            expected.writeback,
+        )
+
+
 def check_walk_budget_and_latency(
     elf: bytes, full: RunResult, five_stage: bool, reference: DifftestConfig
 ) -> None:
@@ -67,17 +80,13 @@ def check_walk_budget_and_latency(
     ):
         machine, limits = configure(elf, five_stage, False, True, reference, config)
         variant = machine.run(limits)
-        assert variant.exit_code == 0 and variant.drain_complete
-        assert variant.difftest is not None and variant.difftest.passed
+        check_variant(full, variant)
         if not five_stage and expect_slower:
             assert variant.final_tick > full.final_tick, (
                 config,
                 variant.final_tick,
                 full.final_tick,
             )
-        assert [(c.pc, c.writeback) for c in variant.commits] == [
-            (c.pc, c.writeback) for c in full.commits
-        ]
 
 
 def check(elf_path: Path, probe: str) -> None:
@@ -102,6 +111,14 @@ def check(elf_path: Path, probe: str) -> None:
             if machine_mode:
                 assert result.difftest.traps > 0
                 assert result.difftest.csr_compared >= len(result.commits)
+                if probe == "privilege" and five_stage:
+                    recovery = result.layers.cpus["cpu"].pipeline
+                    assert recovery is not None
+                    assert recovery.recovery_started - recovery.recovery_completed == 1
+                    assert (
+                        sum(recovery.recovery.buckets.values())
+                        == recovery.recovery_completed
+                    )
                 if probe == "sv39":
                     mmu = result.layers.cpus["cpu"].translation
                     assert mmu is not None
@@ -111,6 +128,17 @@ def check(elf_path: Path, probe: str) -> None:
                     assert mmu.itlb_invalidations == 3
                     assert mmu.dtlb_invalidations == 2
                     assert result.difftest.traps == 10
+                    if five_stage:
+                        predicted, budget = configure(
+                            elf,
+                            True,
+                            cached,
+                            True,
+                            reference,
+                            Sv39Config(),
+                            pipeline=replace(PIPELINE, btb_entries=4096),
+                        )
+                        check_variant(result, predicted.run(budget))
                     if not cached:
                         check_walk_budget_and_latency(
                             elf, result, five_stage, reference
@@ -135,11 +163,7 @@ def check(elf_path: Path, probe: str) -> None:
                         pipeline=replace(PIPELINE, mem_load_bypass=False),
                     )
                     delayed = alternate.run(limit)
-                    assert delayed.exit_code == 0 and delayed.drain_complete
-                    assert delayed.difftest is not None and delayed.difftest.passed
-                    assert [(c.pc, c.writeback) for c in result.commits] == [
-                        (c.pc, c.writeback) for c in delayed.commits
-                    ]
+                    check_variant(result, delayed)
                     pipeline = delayed.layers.cpus["cpu"].pipeline
                     assert pipeline is not None
                     assert pipeline.bypass["mem_load"].branch_rs1 == 0

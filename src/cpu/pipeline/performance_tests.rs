@@ -299,6 +299,61 @@ fn late_fetch_recovery_latency_and_unfinished_recovery() {
 }
 
 #[test]
+fn trap_handler_retirement_cannot_complete_an_interrupted_branch_recovery() {
+    use crate::clock::{CpuClock, Tick};
+    use std::{cell::RefCell, num::NonZeroU64, rc::Rc};
+
+    for interrupt in [true, false] {
+        let mut words = [0x13; 20];
+        words[..6].copy_from_slice(&[
+            0x04000093, 0x30509073, 0x08000093, 0x3040a073, 0x30046073, 0x00000463,
+        ]);
+        if !interrupt {
+            words[7] = 0x00000073;
+        }
+        words[16] = 0x341022f3;
+        words[17] = 0x00000463;
+        words[19] = 0x342023f3;
+        let mut arch = ArchState::new(0, 256).with_boot_arguments(0, 0, 9);
+        arch.machine = Some(Default::default());
+        let timer = Rc::new(RefCell::new(crate::timer::Timer::new(NonZeroU64::MIN)));
+        arch.timer = Some(timer.clone());
+        let cpu = FiveStageCore::new(arch, CpuClock::new(Tick(1)).unwrap());
+        let mut interrupted_stalls = Vec::new();
+        let (cpu, _) = super::tests::drive_core(
+            cpu,
+            &words,
+            ResponseResult::WriteAck,
+            |pc| if interrupt && pc == 28 { 12 } else { 1 },
+            |cpu| {
+                if interrupt && cpu.report().commits.last().is_some_and(|c| c.pc == 20) {
+                    if cpu.report().timer_interrupts == 0 {
+                        timer.borrow_mut().compare = cpu.last_event;
+                    } else {
+                        interrupted_stalls
+                            .push(cpu.cpu_counters(cpu.last_event)["control_stall_ticks"]);
+                    }
+                }
+            },
+        );
+        if interrupt {
+            assert!(interrupted_stalls.len() >= 2);
+            assert_eq!(interrupted_stalls.first(), interrupted_stalls.last());
+        }
+        assert_eq!(cpu.arch.registers[5], 28);
+        assert_eq!(
+            cpu.arch.registers[7],
+            if interrupt { (1 << 63) | 7 } else { 11 }
+        );
+        let counts = cpu.cpu_counters(cpu.last_event);
+        assert_eq!(counts["pipeline.recovery_started"], 2);
+        assert_eq!(counts["pipeline.recovery_completed"], 1);
+        assert_eq!(counts["pipeline.recovery.5_8"], 1);
+        assert_eq!(counts["pipeline.recovery_cycles"], 5);
+    }
+}
+
+#[test]
 fn roi_markers_snapshot_before_younger_execute_activity() {
     let mut boundaries = Vec::new();
     super::tests::drive_observed(
@@ -789,6 +844,52 @@ fn store_capacity_and_fence_order_retirement_after_full_fifo() {
     assert!(commits[1].at >= writes[0].0 + 7);
     assert!(commits[2].at >= writes[1].0 + 7);
     assert_eq!(cpu.arch.registers[3], 256);
+}
+
+#[test]
+fn stale_taken_prediction_cannot_skip_the_successor_of_a_non_branch() {
+    for word in [
+        0x00013183,
+        0x00213023,
+        0x340021f3,
+        crate::m5::Operation::Rpns.instruction(),
+        0x13,
+    ] {
+        let experiment = crate::experiment::Experiment::new(crate::experiment::Config {
+            tick_femtoseconds: 1000,
+            instruction_budget: 2,
+        })
+        .unwrap();
+        let mut arch = ArchState::new(0, 256).with_experiment(experiment);
+        arch.machine = Some(Default::default());
+        let mut cpu = FiveStageCore::configured(
+            arch,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            PipelineConfig {
+                btb_entries: 4,
+                ..Default::default()
+            },
+        );
+        cpu.predictor.train(
+            0,
+            true,
+            8,
+            false,
+            cpu.predictor.lookup(0),
+            riscv::ReturnStackAction::None,
+        );
+        let (cpu, _) = super::tests::drive_core(
+            cpu,
+            &[word, 0x00100213, 0x00200213],
+            ResponseResult::ReadData(42u64.to_le_bytes().to_vec().into()),
+            |_| 1,
+            |_| {},
+        );
+        assert_eq!(cpu.arch.registers[4], 1, "{word:#x}");
+        let counters = cpu.cpu_counters(cpu.last_event);
+        assert_eq!(counters["pipeline.predictions"], 0);
+        assert_eq!(counters["pipeline.recovery_completed"], 1);
+    }
 }
 
 #[test]

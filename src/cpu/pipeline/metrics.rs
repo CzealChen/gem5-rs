@@ -328,6 +328,10 @@ impl Metrics {
         self.recoveries.push_back((target_retirement, at));
     }
 
+    pub fn cancel_recoveries(&mut self) {
+        self.recoveries.clear();
+    }
+
     pub fn retire(&mut self, at: u64, retired: u64, period: u64, marker: bool) {
         if marker {
             self.last_commit = None;

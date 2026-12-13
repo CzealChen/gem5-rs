@@ -286,7 +286,10 @@ impl FiveStageCore {
         self
     }
 
-    fn redirect(&mut self, at: u64, pc: u64) {
+    fn resolve_prediction(&mut self, at: u64, predicted: u64, pc: u64) {
+        if predicted == pc {
+            return;
+        }
         self.metrics
             .redirect(at, self.arch.committed + u64::from(self.wb.is_some()) + 2);
         self.metrics.add(
@@ -301,6 +304,12 @@ impl FiveStageCore {
         self.recovering = true;
         self.timing.redirects += 1;
         self.flush_to(pc);
+    }
+
+    fn flush_for_trap(&mut self) {
+        self.recovering = false;
+        self.metrics.cancel_recoveries();
+        self.flush_to(self.arch.pc);
     }
 
     fn flush_to(&mut self, pc: u64) {
@@ -359,7 +368,7 @@ impl FiveStageCore {
             ResultSlot::Fault(fault) => {
                 if self.arch.handle_fault(&fault)? {
                     self.metrics.flushed[4] = true;
-                    self.flush_to(self.arch.pc);
+                    self.flush_for_trap();
                     return Ok(None);
                 }
                 return Err(fault);
@@ -419,6 +428,7 @@ impl FiveStageCore {
         if self.arch.experiment.is_some()
             && let Some(service) = crate::m5::Operation::decode(instruction.word)
         {
+            self.resolve_prediction(at, prediction.next, pc.wrapping_add(4));
             return Mem::Ready(ResultSlot::Service(pc, service));
         }
         if instruction.word & 0x7f == 0x73
@@ -431,7 +441,12 @@ impl FiveStageCore {
             )
         {
             return Mem::Ready(match result {
-                Ok(prepared) => ResultSlot::Privileged(prepared),
+                Ok(prepared) => {
+                    if !prepared.effect.refetch() {
+                        self.resolve_prediction(at, prediction.next, prepared.commit.next_pc);
+                    }
+                    ResultSlot::Privileged(prepared)
+                }
                 Err(fault) => ResultSlot::Fault(isa_fault(fault, None)),
             });
         }
@@ -479,12 +494,11 @@ impl FiveStageCore {
                         return_action: instruction.return_stack_action(),
                     }
                 });
-                if commit.next_pc != prediction.next {
-                    self.redirect(at, commit.next_pc);
-                }
+                self.resolve_prediction(at, prediction.next, commit.next_pc);
                 Mem::Ready(ResultSlot::Plain(commit, None, ValueKind::Alu, training))
             }
             Ok(Step::Memory(pending)) => {
+                self.resolve_prediction(at, prediction.next, pc.wrapping_add(4));
                 let Some(ready) = self.arch.lookup_tick(at, self.cycle, pending.location().2)
                 else {
                     return Mem::Ready(ResultSlot::Fault(Fault {
@@ -745,11 +759,11 @@ impl FiveStageCore {
                 }
             }
         }
-        let load_interlock = !self.config.mem_load_bypass
-            && self.memory.is_none()
-            && forwarding.mem.is_some_and(|producer| {
-                producer.kind == ValueKind::Load && self.depends_on(Some(producer.rd))
-            });
+        let ready_dependency = forwarding.mem.is_some_and(|producer| {
+            producer.kind == ValueKind::Load && self.depends_on(Some(producer.rd))
+        });
+        let load_interlock =
+            !self.config.mem_load_bypass && self.memory.is_none() && ready_dependency;
         if self.memory.is_none() {
             let serialized = matches!(
                 self.wb,
@@ -777,7 +791,7 @@ impl FiveStageCore {
             let level = self.arch.interrupt_lines(at);
             let boundary = self.arch.needs_interrupt_boundary(level);
             if boundary && self.wb.is_none() && self.arch.sample_interrupt(level)? {
-                self.flush_to(self.arch.pc);
+                self.flush_for_trap();
             }
             let privilege_wait = self.wb.is_some()
                 && self.arch.machine.is_some()
@@ -870,6 +884,9 @@ impl FiveStageCore {
                     self.start_fetch(at, pc, prediction, ready, actions);
                 }
             }
+        }
+        if ready_dependency && !self.metrics.advanced[2] {
+            self.metrics.add(metrics::Counter::LoadReadyBlocked, 1);
         }
         self.stall = if load_interlock {
             Stall::LoadUse
@@ -1134,21 +1151,12 @@ impl Source for FiveStageCore {
                 self.metrics.advanced = [false; 5];
                 self.metrics.flushed = [false; 5];
                 let span = self.stage_state(at);
-                let ready_dependency = match &self.memory {
-                    Some(Mem::Ready(ResultSlot::Plain(commit, _, ValueKind::Load, _))) => {
-                        self.depends_on(commit.register_write.map(|(rd, _)| rd))
-                    }
-                    _ => false,
-                };
                 if span.dependency {
                     self.metrics.add(metrics::Counter::LoadDependencyWait, 1);
                 }
                 if let Err(fault) = self.edge(at, &mut actions) {
                     actions.push(self.arch.stop_on_fault(fault));
                     self.stopped = true;
-                }
-                if ready_dependency && !self.metrics.advanced[2] && !self.stopped {
-                    self.metrics.add(metrics::Counter::LoadReadyBlocked, 1);
                 }
                 self.metrics.sample(span, self.stopped, occupancy);
             }

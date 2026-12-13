@@ -142,11 +142,11 @@ supervisor:
     li t0, 1
     sfence.vma s9, t0
     jalr ra, (s9)
-    li t1, 22
+    li t1, 0x457
     bne t0, t1, fail
     pte code_a, 0x4b
     li t0, 1
-    jalr ra, 8(s9)
+    jalr ra, 16(s9)
     li t1, 33
     bne t0, t1, fail
     entry leaf_a+48, code_a, 0x43
@@ -206,18 +206,25 @@ user:
     ld t0, (s0)
     ecall
     j .
-.macro mapped_code name, initial, remapped
-.balign 4096
-\name:
-    li t0, \initial
-    ret
+.macro remap_code remapped
+.balign 16
     sd t1, 48(s2)
     sfence.vma s9, t0
     li t0, \remapped
     ret
 .endm
-mapped_code code_a, 11, 33
-mapped_code code_b, 22, -1
+.balign 4096
+code_a:
+    li t0, 11
+    ret
+    remap_code 33
+.balign 4096
+code_b:
+    li t0, 1
+    ld t1, (s0)
+    add t0, t0, t1
+    ret
+    remap_code -1
 .section .data
 .balign 4096
 data_a: .dword 0x123

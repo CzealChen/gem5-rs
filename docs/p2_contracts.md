@@ -201,7 +201,7 @@ ROI 从 work_begin 提交后持续到 work_end 提交前；同 tick 按事件相
 
 缓存发往下游的请求从实际发送 tick 开始计时。旁路延迟、预取标签查找和脏行写回前的数据读取属于缓存内部耗时。发出后等待目标重试的时间仍计入目标完成延迟和直连互连的往返时间，见[分层计时验收](../src/board/tests/bandwidth.rs)。
 
-五级核每个时钟区间只计一个等待原因。MEM 等待期间，EX 消费未返回 load 的寄存器时计 load-use，其余计 data；随后按分支重定向等待、前端缺指令的顺序计 control、fetch。阻塞核按实际等待 IF/D 应答的时间累计。branches 包含条件分支和直接、间接跳转，redirects 记录实际后继偏离顺序地址的次数。IPC/CPI 以区间内 CPU 边沿数计算，零分母输出 null。每个 ROI 保留之前的打印、准备和前序子项留下的状态。
+五级核每个时钟区间只计一个等待原因。MEM 等待期间，EX 消费未返回 load 的寄存器时计 load-use，其余计 data；随后按分支重定向等待、前端缺指令的顺序计 control、fetch。阻塞核按实际等待 IF/D 应答的时间累计。branches 包含条件分支和直接、间接跳转，阻塞核的 redirects 记录实际后继偏离顺序地址的次数，五级核按[预测纠正](pipeline_statistics.md#控制流与恢复)计数。IPC/CPI 以区间内 CPU 边沿数计算，零分母输出 null。每个 ROI 保留之前的打印、准备和前序子项留下的状态。
 
 ### M5 本地验收记录
 
