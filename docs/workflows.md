@@ -84,4 +84,6 @@ devenv shell -- bash -ec '
 '
 ```
 
+仅对照 FiveStage 和 Minor 的分支预测时，将上面循环的模型列表换成 `minor-0 minor minor-2`，并将脚本调用改为 `python tools/am_comparison.py --frontend target/am-reference target/am-frontend.json.gz`，保留示例中的 `PYTHONPATH`。三组 Minor 分别采用 0、1、2 周期的预测反馈延迟。报告保留每个 ROI 两端的累计计数，条件分支采用 `committed_0::DirectCond` 和 `mispredicted_0::DirectCond` 的区间差。
+
 参考脚本的端口与 [gem5 类型声明](../tools/reference/stubs/m5/objects.pyi)在 `tools/reference` 下用 `MYPYPATH=stubs mypy --strict am_core.py workload.py` 核验。[同向连接反例](../tools/reference/am_ports.py.case)单独检查，应有七条赋值错误。

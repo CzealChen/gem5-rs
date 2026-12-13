@@ -112,6 +112,7 @@ class RiscvMinorCPU(BaseCPU):
     def __init__(
         self,
         *,
+        fetch1ToFetch2BackwardDelay: int,
         executeIssueLimit: int,
         executeCommitLimit: int,
         decodeInputWidth: int,

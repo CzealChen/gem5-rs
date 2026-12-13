@@ -90,3 +90,23 @@ Rust `481fbe8` 使用上节的 ELF 和装配重新运行十组配置，另四组
 写回可以跨越 ROI 边界。单槽 Blocking 在 50 ns 下，bf 和 dinic 各比接收数多完成一笔 RAM 事务，ssort 少完成一笔。十项合计观察到 263 次写回确认，双槽为 262 次。比较分段计数时应同时核对接收和完成。
 
 50 ns 下 lzip 的单槽 FiveStage 从 20,767 降至 16,643 周期，双槽为 14,711 周期，Minor 为 17,119 周期。这个结果对下游容量敏感，不能据此推断其他算法或宿主机的执行速度。
+
+## FiveStage 与 Minor 的预测反馈时序
+
+[十组运行归档](../observations/frontend_2026-12-13.json.gz) · [复现入口](../workflows.md#am-单核对照) · [FiveStage 取指](../../src/cpu/pipeline.rs#L842-L862) · [Minor 阶段求值顺序](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/minor/pipeline.cc#L126-L136)
+
+使用 `100926f` 和 gem5 26.0 重跑冻结 ELF。每组十项 ROI 共提交 711,905 条指令，逐项一致。FiveStage 使用单槽 RAM。每档 RAM 延迟下，三份 Minor 配置仅 `fetch1ToFetch2BackwardDelay` 不同。该参数控制 Fetch2 的预测何时送到 Fetch1，0 允许同周期生效，默认值为 1。执行阶段纠错延迟保持不变。
+
+| 模型 | 10 ns 周期 | 50 ns 周期 | 50 ns 条件分支事件数 |
+|---|---:|---:|---:|
+| FiveStage，64 项 BTB | 755,280 | 788,085 | 6,446 |
+| FiveStage，关闭 BTB | 1,002,186 | 1,034,479 | 78,348 |
+| Minor，反馈 0 周期 | 905,139 | 931,765 | 4,386 |
+| Minor，反馈 1 周期 | 1,051,472 | 1,078,147 | 4,390 |
+| Minor，反馈 2 周期 | 1,079,293 | 1,106,033 | 4,390 |
+
+各组条件分支计数均为 101,856。末列在 FiveStage 统计 [EX 阶段的条件分支重定向](../pipeline_statistics.md)，在 Minor 统计已提交的直接条件分支误预测。两种计数所处阶段不同，适合在各自模型内比较。
+
+50 ns 时，Minor 默认配置与开启 BTB 的 FiveStage 相差 290,062 周期。同周期反馈将差距缩小至 143,680 周期，缩小 50.5%。Minor 只少了 4 次条件分支误预测。周期变化主要集中在 ssort、fib、bf，分别减少 64,611、38,280、33,807 周期。
+
+反馈从 1 增至 2 周期只增加 27,886 周期。反馈时序可能影响错误路径流量，同周期反馈下 I/D 缺失从 413/317 变为 406/323。不能按每次跳转固定加减一个周期来复现这些结果。FiveStage 在取指查表时选定下一 PC，`lookup_cycles` 还影响连续查表间隔，与 Minor 的反馈延迟不等价。

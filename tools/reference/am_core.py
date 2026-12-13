@@ -32,8 +32,11 @@ from m5.objects import (
 
 def main() -> None:
     _, cpu, latency = sys.argv
-    if cpu not in ("simple", "minor") or latency not in ("10", "50"):
-        raise ValueError("expected simple|minor and RAM latency 10|50 ns")
+    feedback = {"minor-0": 0, "minor": 1, "minor-2": 2}
+    if (cpu != "simple" and cpu not in feedback) or latency not in ("10", "50"):
+        raise ValueError(
+            "expected simple|minor|minor-0|minor-2 and RAM latency 10|50 ns"
+        )
     elf = Path(__file__).resolve().parents[2] / "tests/baselines/p2/microbench-test.elf"
     manifest: object = json.loads(elf.with_suffix(".json").read_text())
     digest = hashlib.sha256(elf.read_bytes()).hexdigest()
@@ -60,6 +63,7 @@ def main() -> None:
         RiscvTimingSimpleCPU()
         if cpu == "simple"
         else RiscvMinorCPU(
+            fetch1ToFetch2BackwardDelay=feedback[cpu],
             executeIssueLimit=1,
             executeCommitLimit=1,
             decodeInputWidth=1,

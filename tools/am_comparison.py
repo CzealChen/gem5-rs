@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import re
-import sys
 from configparser import ConfigParser
 from dataclasses import asdict, replace
 from hashlib import sha256
@@ -32,7 +32,7 @@ COUNTERS = {
 
 
 def reference(
-    directory: Path, cpu: str, latency: int, digest: str
+    directory: Path, feedback: int | None, latency: int, digest: str
 ) -> tuple[list[Region], dict[str, object]]:
     config = ConfigParser(interpolation=None)
     config.read(directory / "config.ini")
@@ -58,7 +58,9 @@ def reference(
     }
     expected: dict[str, dict[str, int | str]] = {
         "system": {"cache_line_size": 32, "type": "RiscvSystem"},
-        "system.cpu": {"type": cpu},
+        "system.cpu": {
+            "type": "BaseTimingSimpleCPU" if feedback is None else "BaseMinorCPU"
+        },
         "system.mem": {
             "latency": latency,
             "type": "SimpleMemory",
@@ -75,8 +77,9 @@ def reference(
         "system.i": {**cache, "is_read_only": "true"},
         "system.d": {**cache, "is_read_only": "false"},
     }
-    if cpu == "BaseMinorCPU":
+    if feedback is not None:
         expected["system.cpu"].update(
+            fetch1ToFetch2BackwardDelay=feedback,
             executeIssueLimit=1,
             executeCommitLimit=1,
             decodeInputWidth=1,
@@ -99,8 +102,12 @@ def reference(
     if len(sections) not in (len(marks) - 1, len(marks)):
         raise ValueError(f"unexpected statistics dump count in {directory}")
     required = COUNTERS
-    if cpu == "BaseMinorCPU":
+    if feedback is not None:
         required = required | {
+            "system.cpu.branchPred.committed_0::DirectCond",
+            "system.cpu.branchPred.mispredicted_0::DirectCond",
+            "system.cpu.branchPred.committed_0::total",
+            "system.cpu.branchPred.mispredicted_0::total",
             "system.cpu.branchPred.condIncorrect",
             "system.cpu.branchPred.condPredicted",
         }
@@ -142,28 +149,42 @@ def reference(
 
 
 def main() -> None:
-    _, source, destination = sys.argv
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument(
+        "--frontend",
+        action="store_true",
+        help="compare FiveStage with Minor prediction feedback delays of 0, 1 and 2 cycles",
+    )
+    args = parser.parse_args()
     elf = (ROOT / "tests/baselines/p2/microbench-test.elf").read_bytes()
     digest = sha256(elf).hexdigest()
     platform = replace(am_test_platform(), tick_budget=None, event_budget=None)
     runs: dict[str, object] = {}
     counts: tuple[int, ...] | None = None
     predictor = PipelineConfig(fetch_depth=2, btb_entries=64)
-    models = {
-        "blocking": (None, 1),
+    models: dict[str, tuple[PipelineConfig | None, int]] = {
         "five": (predictor, 1),
         "no-btb": (replace(predictor, btb_entries=0), 1),
-        "blocking2": (None, 2),
-        "five2": (predictor, 2),
     }
+    references: dict[str, int | None] = {"minor": 1}
+    if args.frontend:
+        references.update({"minor-0": 0, "minor-2": 2})
+    else:
+        references["simple"] = None
+        models.update(
+            {"blocking": (None, 1), "blocking2": (None, 2), "five2": (predictor, 2)}
+        )
     compiled: object = None
     for ns in (10, 50):
         latency = Tick(ns * 1000)
-        for label in ("simple", "minor", *models):
+        for label in (*references, *models):
             key = f"{label}-{ns}"
-            if label in ("simple", "minor"):
-                cpu = "BaseMinorCPU" if label == "minor" else "BaseTimingSimpleCPU"
-                regions, data = reference(Path(source) / key, cpu, latency, digest)
+            if label in references:
+                regions, data = reference(
+                    args.source / key, references[label], latency, digest
+                )
                 if compiled is not None and data["compiled"] != compiled:
                     raise ValueError("mixed gem5 builds")
                 compiled = data["compiled"]
@@ -217,7 +238,7 @@ def main() -> None:
         "items": EXPECTED,
         "runs": runs,
     }
-    Path(destination).write_bytes(
+    args.destination.write_bytes(
         gzip.compress(json.dumps(report, sort_keys=True).encode(), mtime=0)
     )
 
