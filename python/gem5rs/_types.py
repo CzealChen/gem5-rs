@@ -235,6 +235,9 @@ class Cache:
     mshrs: int = field(default=1, kw_only=True)
     targets_per_mshr: int = field(default=1, kw_only=True)
     writeback_slots: int = field(default=1, kw_only=True)
+    next_line_prefetch: bool = field(
+        default=_defaults.CACHE_NEXT_LINE_PREFETCH, kw_only=True
+    )
     tag_ports: ArrayPorts | None = field(default=None, kw_only=True)
     data_ports: ArrayPorts | None = field(default=None, kw_only=True)
     data_latency: Tick = field(default=Tick(0), kw_only=True)
@@ -269,6 +272,7 @@ class CacheStatistics:
     reserved_way_stalls: int = 0
     writeback_full: int = 0
     writeback_conflicts: int = 0
+    prefetches: int = 0
     tag_accesses: int = 0
     data_accesses: int = 0
     tag_wait_ticks: int = 0
@@ -455,6 +459,8 @@ class InterconnectCounters:
     responses: int
     request_bytes: int
     response_bytes: int
+    request_wait_ticks: int = field(default=0, kw_only=True)
+    response_wait_ticks: int = field(default=0, kw_only=True)
     forward_ticks: int = field(default=0, kw_only=True)
     round_trip_ticks: int = field(default=0, kw_only=True)
 

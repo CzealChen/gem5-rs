@@ -6,6 +6,7 @@ from gem5rs import (
     AccessKind,
     Address,
     AddressRange,
+    Bandwidth,
     BlockingCore,
     Board,
     Cache,
@@ -635,6 +636,51 @@ def check_traffic() -> None:
     )
 
 
+def check_prefetch_bandwidth() -> None:
+    for capacity in (1, 2):
+        board = Board()
+        span = AddressRange(Address(0), 128)
+        probe = board.add(
+            Traffic([Read(Tick(0), Address(0), 1), Read(Tick(4), Address(8), 1)])
+        )
+        cache = board.add(
+            Cache(
+                span,
+                sets=4,
+                line_bytes=8,
+                demand_slots=2,
+                mshrs=3,
+                next_line_prefetch=True,
+            ),
+            name="data",
+        )
+        bus = board.add(
+            Interconnect(1, [span], capacity=capacity, bandwidth=Bandwidth(4, Tick(2))),
+            name="bus",
+        )
+        ram = board.add(FixedRam(128, Tick(10), 2))
+        board.connect(probe.requests, cache.input)
+        board.connect(cache.requests, bus.inputs[0])
+        board.connect(bus.outputs[0], ram.input)
+        machine = board.build()
+        run = machine.run(LIMIT)
+        assert run.drain_complete and run.outstanding == 0
+        assert [tx.data for tx in run.transactions] == [b"\0", b"\0"]
+        stats = run.caches["data"]
+        assert (stats.prefetches, stats.merged, stats.fill_bytes) == (1, 1, 16)
+        link = run.interconnects["bus"]
+        if capacity == 2:
+            assert (link.request_wait_ticks, link.response_wait_ticks) == (3, 4)
+        assert link.rejected == link.retries == 2 - capacity
+        assert link.accepted == link.responses == 2 and link.response_bytes == 16
+        assert [tx.delivered_at for tx in run.transactions] == [
+            16,
+            26 if capacity == 1 else 22,
+        ]
+        summary = machine.run(RunLimit(100, trace=False))
+        assert (summary.caches, summary.final_tick) == (run.caches, run.final_tick)
+
+
 def check_nonblocking_cache() -> None:
     board = Board()
     source = board.add(
@@ -723,6 +769,7 @@ def check_ramulator() -> None:
 
 if __name__ == "__main__":
     check_nonblocking_cache()
+    check_prefetch_bandwidth()
     check_ramulator()
     check_two_return_links()
     check_store_hit_and_observation()

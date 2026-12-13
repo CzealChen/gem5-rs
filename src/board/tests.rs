@@ -890,3 +890,76 @@ mod checkpoint;
 mod native_dram;
 
 mod access;
+
+#[test]
+fn next_line_prefetch_uses_real_fills_and_yields_to_demands() {
+    let config = json!({"sets":4,"mshrs":3,"next_line_prefetch":true});
+    let run = run_board(
+        &cache_traffic(vec![read(0, 0), read(20, 8)], config.clone()),
+        200,
+    );
+    let stats = &run["caches"]["cache"];
+    assert_eq!(stats["prefetches"], 1);
+    assert_eq!(stats["hits"], 1);
+    assert_eq!(stats["misses"], 1);
+    assert_eq!(stats["fill_bytes"], 16);
+    assert_eq!(run["transactions"][1]["completed_at"], 21);
+    assert_eq!(run["cache_transfers"].as_array().unwrap().len(), 2);
+    assert_eq!(run["outstanding"], 0);
+    let merged = run_board(
+        &cache_traffic(
+            vec![read(0, 0), read(4, 8)],
+            json!({"sets":4,"demand_slots":2,"mshrs":3,"next_line_prefetch":true}),
+        ),
+        200,
+    );
+    let fill = &merged["cache_transfers"][1];
+    assert_eq!(fill["parent_source"], "source");
+    assert_eq!(fill["parent_id"], 0);
+    assert_eq!(
+        merged["transactions"][1]["merged_into"],
+        json!(["cache", fill["id"]])
+    );
+    let last = run_board(&cache_traffic(vec![read(0, 120)], config.clone()), 200);
+    assert_eq!(last["caches"]["cache"]["prefetches"], 0);
+    let pending = run_board(&cache_traffic(vec![read(0, 0)], config), 200);
+    assert_eq!(pending["final_tick"], 12);
+    assert_eq!(pending["drain_complete"], true);
+    let limited = run_board(
+        &cache_traffic(
+            vec![read(0, 0)],
+            json!({"sets":4,"mshrs":2,"next_line_prefetch":true}),
+        ),
+        200,
+    );
+    assert_eq!(limited["caches"]["cache"]["prefetches"], 0);
+}
+
+#[test]
+fn exit_drains_a_speculative_fill_without_retiring_a_demand() {
+    let mut board = cache_traffic(
+        vec![read(0, 0)],
+        json!({"sets":4,"mshrs":3,"next_line_prefetch":true}),
+    );
+    board["nodes"].as_array_mut().unwrap().extend([
+        json!({"kind":"interconnect","name":"bus","inputs":2,"priority":[0,1],"ranges":[{"start":0,"size_bytes":128},{"start":128,"size_bytes":1}],"capacity":4}),
+        traffic("stop",vec![write(4,128,0)]),
+        json!({"kind":"exit","name":"exit","addr":128,"width_bytes":1}),
+    ]);
+    board["connections"] = json!([
+        edge(0, 0, 1, 0),
+        edge(1, 0, 3, 0),
+        edge(3, 0, 2, 0),
+        edge(4, 0, 3, 1),
+        edge(3, 1, 5, 0)
+    ]);
+    let run = run_board(&board, 200);
+    assert_eq!(run["stats"]["accepted"], 2);
+    assert_eq!(run["caches"]["cache"]["prefetches"], 1);
+    assert_eq!(run["final_tick"], 12);
+    assert_eq!(run["drain_complete"], true);
+    board["nodes"][1]["config"]["lookup_latency"] = json!(8);
+    let stopped = run_board(&board, 200);
+    assert_eq!(stopped["caches"]["cache"]["prefetches"], 0);
+    assert_eq!(stopped["final_tick"], 18);
+}

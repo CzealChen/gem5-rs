@@ -590,7 +590,11 @@ impl Graph {
                 Model::MemoryMover { window, .. } => window.get(),
                 Model::Cache { config } => {
                     cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
-                    config.demand_slots.min(sender_limits[incoming[&(id, 0)].0])
+                    config
+                        .demand_slots
+                        .min(sender_limits[incoming[&(id, 0)].0])
+                        .checked_add(usize::from(config.next_line_prefetch))
+                        .ok_or("cache request window overflow")?
                 }
                 Model::Interconnect {
                     capacity: Some(capacity),

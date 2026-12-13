@@ -207,3 +207,19 @@ fn extra_mshrs_cannot_exceed_response_link_throughput() {
         );
     }
 }
+
+#[test]
+fn xbar_separates_busy_layer_wait_from_capacity_retries() {
+    let mut board = network(true, false, 1, false);
+    let run = run_board(&board, 200);
+    let bus = &run["interconnects"]["bus0"];
+    assert_eq!(bus["request_wait_ticks"], 3);
+    assert_eq!(bus["response_wait_ticks"], 0);
+    assert_eq!(bus["rejected"], 0);
+    board["nodes"][2]["capacity"] = json!(1);
+    let run = run_board(&board, 200);
+    let bus = &run["interconnects"]["bus0"];
+    assert_eq!(bus["request_wait_ticks"], 0);
+    assert_eq!(bus["rejected"], 1);
+    assert_eq!(bus["retries"], 1);
+}

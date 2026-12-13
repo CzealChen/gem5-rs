@@ -59,6 +59,8 @@ P3 须先固定请求生命周期、顺序与副作用、故障分类以及观�
 
 ### P3.3 参数与时序
 
+[下一行预取](../src/memory/system/cache_port.rs)默认关闭。启用 `Cache(next_line_prefetch=True)` 时参考 gem5 `fed0e07` 的 `src/mem/cache/prefetch/tagged.cc`，限制为同一 4 KiB 页内的一个候选，给需求保留一个 MSHR，跳过脏牺牲行。通常需至少三个 MSHR 才能与触发缺失并行。[预取与反压验收](../tests/e2e/traffic.py)覆盖合并、实际传输及发送层等待。[缓存定向测试](../src/board/tests.rs)覆盖边界与排空。
+
 缓存容量为 `sets × ways × line_bytes` 字节。每组先用空路，再取未预留路中最近最少使用的一路。命中和安装更新 LRU，观察不更新。整行写缺失也走 write-allocate。实例字段与计数定义见 [Python 接口](../python/gem5rs/_types.py)，替换和填充见 [缓存模型](../src/memory/cache.rs)。
 
 `demand_slots` 限制接收后尚未交付的需求数；`mshrs` 限制在途缺失行数；`targets_per_mshr` 包含该行的首个请求。填充按接收顺序处理各目标的读写。`merged_into` 记录首个请求的来源和 ID。命中率按实际处理时的 hits 和 misses 计算，合并的需求计入 misses；fill_bytes 只计实际安装的数据。资源满和替换路冲突的计数单位是查找或重试次数，occupied_ticks 统计至少一个需求槽被占用的时间。

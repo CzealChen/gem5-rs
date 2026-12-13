@@ -66,6 +66,7 @@ def _cache(value: object) -> CacheStatistics:
         reserved_way_stalls=_uint(r["reserved_way_stalls"]),
         writeback_full=_uint(r["writeback_full"]),
         writeback_conflicts=_uint(r["writeback_conflicts"]),
+        prefetches=_uint(r["prefetches"]),
         tag_accesses=_uint(r["tag_accesses"]),
         data_accesses=_uint(r["data_accesses"]),
         tag_wait_ticks=_uint(r["tag_wait_ticks"]),
@@ -221,6 +222,8 @@ def _interconnect(value: object) -> InterconnectStatistics:
         request_bytes=_uint(stats["request_bytes"]),
         response_bytes=_uint(stats["response_bytes"]),
         peak_occupied=_uint(stats["peak_occupied"]),
+        request_wait_ticks=_uint(stats["request_wait_ticks"]),
+        response_wait_ticks=_uint(stats["response_wait_ticks"]),
         forward_ticks=_uint(stats["forward_ticks"]),
         round_trip_ticks=_uint(stats["round_trip_ticks"]),
     )

@@ -22,6 +22,8 @@ pub struct Config {
     pub targets_per_mshr: usize,
     #[serde(default = "one")]
     pub writeback_slots: usize,
+    #[serde(default = "next_line_prefetch")]
+    pub next_line_prefetch: bool,
 
     #[serde(default)]
     pub tag_ports: Option<arrays::ArrayPorts>,
@@ -69,6 +71,10 @@ impl Config {
     }
 }
 
+pub(crate) const fn next_line_prefetch() -> bool {
+    false
+}
+
 fn one() -> usize {
     1
 }
@@ -113,6 +119,7 @@ pub struct CacheStats {
     pub accepted: u64,
     pub rejected: u64,
     pub occupied_ticks: u64,
+    pub prefetches: u64,
     pub hits: u64,
     pub misses: u64,
     pub merged: u64,
@@ -306,6 +313,42 @@ impl Cache {
         set * self.ways..(set + 1) * self.ways
     }
 
+    fn victim(&self, address: u64) -> Option<usize> {
+        self.set(address)
+            .filter(|&w| {
+                !self.misses.values().any(|m| m.way == w)
+                    && !self.accesses.values().any(|(way, _)| *way == w)
+            })
+            .min_by_key(|&w| self.lines[w].as_ref().map(|l| l.last_used))
+    }
+
+    pub(super) fn reserve_prefetch(&mut self, tx: usize, base: u64) -> bool {
+        if self.bypass.is_some()
+            || self.misses.len() + 1 >= self.mshr_limit
+            || self.resident_way(base).is_some()
+            || self.misses.values().any(|m| m.base == base)
+            || self.writebacks.values().any(|line| line.address == base)
+        {
+            return false;
+        }
+        let Some(way) = self.victim(base) else {
+            return false;
+        };
+        if self.lines[way].as_ref().is_some_and(|line| line.dirty) {
+            return false;
+        }
+        self.misses.insert(
+            tx,
+            Miss {
+                base,
+                way,
+                demands: Vec::new(),
+            },
+        );
+        self.stats.prefetches += 1;
+        true
+    }
+
     fn resident_way(&self, base: u64) -> Option<usize> {
         self.set(base).find(|&way| {
             self.lines[way]
@@ -431,7 +474,6 @@ impl Cache {
             self.stats.writeback_conflicts += 1;
             return Action::Blocked;
         }
-        let set = self.set(address);
         if let Some(way) = self.resident_way(base) {
             if self.misses.values().any(|m| m.way == way) {
                 self.stats.reserved_way_stalls += 1;
@@ -455,13 +497,7 @@ impl Cache {
             self.stats.mshr_full += 1;
             return Action::Blocked;
         }
-        let Some(way) = set
-            .filter(|&w| {
-                !self.misses.values().any(|m| m.way == w)
-                    && !self.accesses.values().any(|(way, _)| *way == w)
-            })
-            .min_by_key(|&w| self.lines[w].as_ref().map(|l| l.last_used))
-        else {
+        let Some(way) = self.victim(address) else {
             self.stats.reserved_way_stalls += 1;
             return Action::Blocked;
         };
@@ -842,6 +878,7 @@ mod transport_tests {
                         mshrs: slots,
                         targets_per_mshr: slots,
                         writeback_slots: 1,
+                        next_line_prefetch: false,
 
                         tag_ports: None,
                         data_ports: None,
@@ -1092,6 +1129,7 @@ mod transport_tests {
                     mshrs: 1,
                     targets_per_mshr: 1,
                     writeback_slots: 1,
+                    next_line_prefetch: false,
                     tag_ports: None,
                     data_ports: None,
                     observe: vec![],

@@ -387,6 +387,10 @@ impl<'a> System<'a> {
                     .entry(output)
                     .or_default()
                     .reserve(rate, at, bytes, *payload)?;
+                stats.request_wait_ticks = stats
+                    .request_wait_ticks
+                    .checked_add(start - at)
+                    .ok_or("request layer wait counter overflow")?;
             }
             let send_at = start
                 .checked_add(stage.forward)
@@ -452,6 +456,11 @@ impl<'a> System<'a> {
                     .entry(rank)
                     .or_default()
                     .reserve(rate, start, bytes, *payload)?;
+                let stats = &mut self.arbiters[hop].stats;
+                stats.response_wait_ticks = stats
+                    .response_wait_ticks
+                    .checked_add(start - self.queue.now().0)
+                    .ok_or("response layer wait counter overflow")?;
             }
             let at = start
                 .checked_add(stage.response)
@@ -827,6 +836,7 @@ impl<'a> System<'a> {
                     })
                     .filter(|((port, id), tx)| {
                         self.transactions[tx].record.accepted_at.is_none()
+                            && self.transactions[tx].record.parent_id.is_none()
                             && !self.buffered_request(*port, *id)
                     })
                     .map(|(key, _)| key)
@@ -1666,6 +1676,11 @@ impl<'a> System<'a> {
             .schedule(Tick(delivery), RESPOND, Event::Respond { owner, tx, exit })
     }
 
+    fn finish_live(&mut self, port: SourceId, id: u64) {
+        self.live.get_mut(&port).unwrap().remove(&id);
+        self.in_flight -= 1;
+    }
+
     fn respond(&mut self, owner: SourceId, tx: usize, exit: Option<u64>) -> Result<(), String> {
         let tracked = self.transactions.get_mut(&tx).unwrap();
         let receiver = tracked.cache_receiver.take();
@@ -1683,11 +1698,7 @@ impl<'a> System<'a> {
             }
             .expect("completed transaction has a response"),
         };
-        self.live
-            .get_mut(&response.source)
-            .unwrap()
-            .remove(&response.id);
-        self.in_flight -= 1;
+        self.finish_live(response.source, response.id);
         if !self.trace {
             self.transactions.remove(&tx);
         }

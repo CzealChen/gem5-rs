@@ -104,6 +104,7 @@ def _node(model: _Model) -> dict[str, object]:
                     "mshrs": model.mshrs,
                     "targets_per_mshr": model.targets_per_mshr,
                     "writeback_slots": model.writeback_slots,
+                    "next_line_prefetch": model.next_line_prefetch,
                     "tag_ports": asdict(model.tag_ports)
                     if model.tag_ports is not None
                     else None,

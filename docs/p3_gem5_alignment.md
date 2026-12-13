@@ -26,6 +26,8 @@ P3 借鉴非一致性传输路径与 Classic cache 的资源划分，不引入 s
 - 请求无数据时仍占头部发送时间。读取请求的访问长度不等于请求携带的数据量；读响应和写请求携带数据，普通写确认不携带数据。
 - 通路释放时间与请求最终响应时间分离。下游拒收走 retry；响应方向也进行仲裁，不能只限制请求方向。响应缓存与排队策略需显式界定，不能照搬隐含无界队列。
 
+[发送层等待计数](../src/memory/fabric.rs)按请求与响应方向分开，累计获得事务槽后等待发送时钟边沿和端口空闲的 tick。容量拒绝发生在预留前，验收见[反压与带宽](../src/board/tests/bandwidth.rs)。对照 gem5 `fed0e07` 的 `BaseXBar::calcPacketTiming` 和 `NoncoherentXBar`。
+
 实现索引：[公共参数](../python/gem5rs/_types.py)、[发送占用与取整](../src/memory/bandwidth.rs)、[仲裁和有限容量](../src/memory/fabric.rs)、[传输调度与数据就绪](../src/memory/system.rs)。
 
 与 gem5 的边界：本模型实际调度每跳头部事件，按到达时刻预留后续发送层；gem5 的同步转发与累计 Packet headerDelay 在异频、拥塞时不保证同一仲裁顺序。本模型保留在途事务容量，且不模拟 gem5 的逐包端口拒收/重试握手。复用其发送层划分、头部占用和 payload 最大值规则，不宣称协议或所有时序动态等价。

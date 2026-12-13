@@ -137,8 +137,7 @@ impl System<'_> {
         record.delivered_at = Some(self.queue.now().0);
         record.delivery_order = Some(self.deliveries);
         self.deliveries += 1;
-        self.live.get_mut(&port).unwrap().remove(&record.request.id);
-        self.in_flight -= 1;
+        self.finish_live(port, record.request.id);
         if record.result == Some(ResponseResult::WriteAck) {
             self.caches
                 .get_mut(&port)

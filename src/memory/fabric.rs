@@ -106,6 +106,8 @@ impl Network {
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InterconnectStats {
+    pub request_wait_ticks: u64,
+    pub response_wait_ticks: u64,
     pub forward_ticks: u64,
     pub round_trip_ticks: u64,
     pub accepted: u64,

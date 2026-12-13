@@ -8,7 +8,7 @@ pub(super) struct PortCache {
     tags: cache::arrays::Array,
     data: cache::arrays::Array,
     active: usize,
-    transfers: BTreeMap<usize, usize>,
+    transfers: BTreeMap<usize, Option<usize>>,
     stalled: VecDeque<usize>,
     lookup_order: VecDeque<usize>,
     offer_limit: usize,
@@ -77,11 +77,12 @@ impl PortCache {
 
 pub(super) enum CacheEvent {
     Lookup(usize),
+    Prefetch(usize),
     Access(usize),
     Issue(usize),
     Install {
         child: usize,
-        parent: usize,
+        parent: Option<usize>,
         exit: Option<u64>,
     },
     Response(usize, Option<u64>),
@@ -96,6 +97,21 @@ impl CacheEvent {
     pub(super) fn deliver(self, system: &mut System<'_>) -> Result<(), String> {
         match self {
             Self::Lookup(tx) => system.cache_lookup(tx),
+            Self::Prefetch(tx) => {
+                let req = &system.transactions[&tx].record.request;
+                let port = req.source;
+                let cache = system.caches.get_mut(&port).unwrap();
+                if system.stopping.is_none() && cache.model.reserve_prefetch(tx, req.address.0) {
+                    cache.transfers.insert(tx, None);
+                    system
+                        .queue
+                        .schedule(system.queue.now(), SOURCE, Self::Issue(tx).into())
+                } else {
+                    let request = system.transactions.remove(&tx).unwrap().record.request;
+                    system.finish_live(port, request.id);
+                    Ok(())
+                }
+            }
             Self::Access(tx) => system.cache_access(tx),
             Self::Install {
                 child,
@@ -215,7 +231,50 @@ impl System<'_> {
         if progress {
             cache.lookup_order.retain(|pending| *pending != tx);
         }
+        let candidate = if cfg.next_line_prefetch
+            && cached
+            && matches!(action, cache::Action::Send(..))
+            && matches!(
+                req.operation,
+                Operation::Read { .. } | Operation::Fetch { .. }
+            )
+            && self.stopping.is_none()
+            && self.instruction_sync.is_none()
+            && self.live.get(&port).is_none_or(BTreeMap::is_empty)
+        {
+            let bytes = cfg.line_bytes as u64;
+            let base = req.address.0 & !(bytes - 1);
+            base.checked_add(bytes)
+                .filter(|next| coverage.contains(next) && next >> 12 == base >> 12)
+                .map(|next| (next, cfg.line_bytes, req.source, req.id))
+        } else {
+            None
+        };
         self.cache_action(port, tx, action, delay, None)?;
+        if let Some((address, size, source, id)) = candidate
+            && self
+                .route(address, size)
+                .is_ok_and(|base| self.routes[&base].kind == MemoryKind::Ram)
+        {
+            let now = self.queue.now().0;
+            let at = self.caches.get_mut(&port).unwrap().tag_ready(now, false)?;
+            let tx = self.reserve(
+                Request {
+                    source: port,
+                    initiator: None,
+                    id: self.next_tx as u64,
+                    address: crate::address::PhysicalAddress(address),
+                    operation: Operation::Read { size },
+                },
+                now,
+            )?;
+            let record = &mut self.transactions.get_mut(&tx).unwrap().record;
+            record.parent_source = Some(source);
+            record.parent_id = Some(id);
+            self.in_flight += 1;
+            self.queue
+                .schedule(Tick(at), COMPLETE, CacheEvent::Prefetch(tx).into())?;
+        }
         if progress {
             self.retry_cache(port)
         } else {
@@ -259,7 +318,7 @@ impl System<'_> {
                     .checked_add(1)
                     .ok_or("transaction sequence exhausted")?;
                 let cache = self.caches.get_mut(&port).unwrap();
-                cache.transfers.insert(child, tx);
+                cache.transfers.insert(child, Some(tx));
                 let parent = &self.transactions[&tx].record.request;
                 let initiator = if cache.model.bypass == Some(tx) {
                     parent.initiator
@@ -346,29 +405,33 @@ impl System<'_> {
     fn finish_transfer(
         &mut self,
         child: usize,
-        parent: usize,
+        parent: Option<usize>,
         exit: Option<u64>,
     ) -> Result<(), String> {
         let child_id = child;
         let mut child = self.transactions.remove(&child_id).unwrap().record;
         let port = child.request.source;
+        if parent.is_none() {
+            self.finish_live(port, child.request.id);
+        }
         let cache = self.caches.get_mut(&port).unwrap();
         cache.transfers.remove(&child_id);
-        let demand = &self.transactions[&parent].record.request;
+        let demand = parent.map_or(&child.request, |id| &self.transactions[&id].record.request);
+        let (source, id, address) = (demand.source, demand.id, demand.address.0);
         let result = child.result.take().unwrap();
         if self.trace {
             child.result = Some(result.clone());
             self.completed_transfers.push(child);
         }
-        let outcome = cache.model.complete_for(parent, result);
+        let outcome = cache.model.complete_for(parent.unwrap_or(child_id), result);
         let action = match outcome {
             Ok(action) => action,
             Err(error) => {
                 self.failure = Some(RunFailure {
                     component: cache.name.clone(),
-                    source: demand.source,
-                    id: demand.id,
-                    address: demand.address.0,
+                    source,
+                    id,
+                    address,
                     writeback_address: error.writeback_address,
                     message: error.message,
                 });
@@ -432,7 +495,7 @@ impl System<'_> {
             .transfers
             .get(&tx)
             .ok_or_else(|| format!("{} received an unexpected response for {tx}", cache.name))?;
-        let install = cache.model.waiting_for_fill(parent)
+        let install = cache.model.waiting_for_fill(parent.unwrap_or(tx))
             && matches!(
                 self.transactions[&tx].record.result,
                 Some(ResponseResult::ReadData(_))

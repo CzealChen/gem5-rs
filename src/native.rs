@@ -125,6 +125,7 @@ fn performance_profile() -> String {
 fn configuration_defaults() -> String {
     serde_json::json!({
         "boot": board::p6::configuration_defaults(),
+        "cache": {"next_line_prefetch": crate::memory::cache::next_line_prefetch()},
         "performance_pipeline": board::performance::MEMORY.pipeline,
         "pipeline": crate::cpu::PipelineConfig::default(),
         "sv39": crate::machine::Sv39Config::default(),
