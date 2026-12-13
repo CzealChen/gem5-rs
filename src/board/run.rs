@@ -45,6 +45,13 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
 }
 
 impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
+    fn save_cpu(&self) -> Result<serde_json::Value, String> {
+        self.source.save_cpu()
+    }
+    fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
+        self.source.restore_cpu(state)
+    }
+
     fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
         self.source.next_interrupt_wake(at)
     }
@@ -190,7 +197,8 @@ pub(super) fn run(
         trace,
         drain_events,
         execution,
-        |_, _| Ok(None),
+        None,
+        |_, _, _| Ok(None),
     )
 }
 
@@ -200,7 +208,12 @@ pub(super) fn execute(
     trace: bool,
     drain_events: u64,
     execution: Option<super::p6::Execution<'_>>,
-    pause: impl FnMut(u64, crate::clock::Tick) -> Result<Option<memory::RunLimits>, String>,
+    restored: Option<memory::SystemState>,
+    pause: impl FnMut(
+        u64,
+        crate::clock::Tick,
+        &memory::System<'_>,
+    ) -> Result<Option<memory::RunLimits>, String>,
 ) -> Result<String, RunError> {
     let (boot, serial) = execution.map_or((None, None), |run| (Some(run.boot), run.serial));
     let driver = start_reference(plan)?;
@@ -413,7 +426,7 @@ pub(super) fn execute(
         timer.borrow_mut().reset_wall_clock();
     }
     let result = machine
-        .run_with_pauses(limits, pause)
+        .run_controlled(limits, restored, pause)
         .map_err(Into::into)
         .context(EngineSnafu {
             location: "event queue",

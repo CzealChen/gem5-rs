@@ -8,6 +8,14 @@ use std::collections::BinaryHeap;
 use std::num::NonZeroU64;
 
 pub trait FixedDevice {
+    fn save_device(&self) -> Result<super::DeviceState, String> {
+        Err("device does not support checkpoints".into())
+    }
+
+    fn restore_device(&mut self, _state: super::DeviceState) -> Result<(), String> {
+        Err("device does not support checkpoints".into())
+    }
+
     fn observe(&self, _offset: usize) -> Option<u8> {
         None
     }
@@ -86,6 +94,13 @@ pub(crate) struct Admission {
     next_issue: u64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ScheduleState {
+    next_seq: u64,
+    next_issue: Vec<u64>,
+}
+
 pub(crate) struct FixedScheduler<Payload> {
     lanes: Vec<FixedLane>,
     scheduled: BinaryHeap<Reverse<ScheduledCompletion<Payload>>>,
@@ -93,6 +108,37 @@ pub(crate) struct FixedScheduler<Payload> {
 }
 
 impl<Payload> FixedScheduler<Payload> {
+    pub(super) fn save(&self) -> Result<ScheduleState, String> {
+        if !self.scheduled.is_empty()
+            || self
+                .lanes
+                .iter()
+                .any(|lane| lane.occupied != 0 || lane.retry_armed)
+        {
+            return Err("fixed target is not drained".into());
+        }
+        Ok(ScheduleState {
+            next_seq: self.next_seq,
+            next_issue: self.lanes.iter().map(|lane| lane.next_issue).collect(),
+        })
+    }
+
+    pub(super) fn restore(
+        &mut self,
+        state: ScheduleState,
+        restore_contents: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.next_seq != 0 || state.next_issue.len() != self.lanes.len() {
+            return Err("checkpoint requires a fresh scheduler with matching lanes".into());
+        }
+        restore_contents()?;
+        self.next_seq = state.next_seq;
+        for (lane, next) in self.lanes.iter_mut().zip(state.next_issue) {
+            lane.next_issue = next;
+        }
+        Ok(())
+    }
+
     pub(crate) fn new(lane_capacities: &[usize]) -> Result<Self, String> {
         if lane_capacities.is_empty() || lane_capacities.contains(&0) {
             return Err("fixed target needs lanes with positive capacities".into());
@@ -267,6 +313,21 @@ impl<D: FixedDevice> FixedTarget<D> {
 }
 
 impl<D: FixedDevice> MemoryTarget for FixedTarget<D> {
+    fn save_target(&self) -> Result<super::TargetState, String> {
+        Ok(super::TargetState(super::TargetContents::Device(
+            self.scheduler.save()?,
+            self.device.save_device()?,
+        )))
+    }
+
+    fn restore_target(&mut self, state: super::TargetState) -> Result<(), String> {
+        let super::TargetContents::Device(timing, device) = state.0 else {
+            return Err("expected fixed device checkpoint".into());
+        };
+        self.scheduler
+            .restore(timing, || self.device.restore_device(device))
+    }
+
     fn observe(&self, offset: usize) -> Option<u8> {
         self.device.observe(offset)
     }

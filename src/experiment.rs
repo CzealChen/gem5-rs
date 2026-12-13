@@ -18,7 +18,7 @@ impl Config {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Region {
     pub id: u64,
     pub begin_tick: u64,
@@ -26,12 +26,13 @@ pub struct Region {
     pub committed: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Exit {
     pub code: u64,
     pub failed: bool,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Experiment {
     config: Config,
     active: Option<(u64, u64, u64)>,

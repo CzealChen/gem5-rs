@@ -8,6 +8,7 @@ pub struct ArrayPorts {
     pub issue_interval: NonZeroU64,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Array {
     available: Vec<Option<u64>>,
     interval: u64,
@@ -16,6 +17,14 @@ pub(crate) struct Array {
 }
 
 impl Array {
+    pub(crate) fn restore(&mut self, saved: Self) -> Result<(), String> {
+        if self.available.len() != saved.available.len() || self.interval != saved.interval {
+            return Err("cache array ports differ from checkpoint".into());
+        }
+        *self = saved;
+        Ok(())
+    }
+
     pub fn new(config: Option<ArrayPorts>) -> Result<Self, String> {
         let mut available = Vec::new();
         if let Some(config) = config {

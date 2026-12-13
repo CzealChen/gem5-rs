@@ -6,7 +6,7 @@ use crate::sim::Queue;
 use foldhash::HashMap;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct TargetStats {
     accepted: u64,
     rejected: u64,
@@ -103,7 +103,7 @@ const RESPOND: u8 = 1;
 const SOURCE: u8 = 2;
 const ARBITRATE: u8 = 3;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum TargetPhase {
     Timed,
     Admission,
@@ -121,6 +121,8 @@ pub trait PrivateComponent {
 }
 
 mod cache_port;
+mod checkpoint;
+pub(crate) use checkpoint::SystemState;
 mod instructions;
 mod targets;
 use cache_port::PortCache;
@@ -762,10 +764,27 @@ impl<'a> System<'a> {
     }
 
     pub fn run_with_pauses(
-        mut self,
-        mut limits: RunLimits,
+        self,
+        limits: RunLimits,
         mut pause: impl FnMut(u64, Tick) -> Result<Option<RunLimits>, String>,
     ) -> Result<RunResult, String> {
+        self.run_controlled(limits, None, |events, tick, _| pause(events, tick))
+    }
+
+    pub(crate) fn run_controlled(
+        mut self,
+        mut limits: RunLimits,
+        restored: Option<SystemState>,
+        mut pause: impl FnMut(u64, Tick, &Self) -> Result<Option<RunLimits>, String>,
+    ) -> Result<RunResult, String> {
+        let (mut events, mut tick) = if let Some(state) = restored {
+            let position = (state.events, state.tick.0);
+            limits.events = limits.events.saturating_add(state.events);
+            self.restore(state)?;
+            position
+        } else {
+            (0, self.queue.now().0)
+        };
         if let Some(id) = self.ranks.keys().find(|id| {
             !self.sources.contains_key(id)
                 && !self.owners.contains_key(id)
@@ -779,8 +798,7 @@ impl<'a> System<'a> {
         for (_, (first, id)) in std::mem::take(&mut self.starts) {
             self.schedule_wake(Tick(first), Event::Private(id))?;
         }
-        let mut events = 0;
-        let mut tick = self.queue.now().0;
+
         let mut measurement_end = None;
         let mut drain_start = 0;
         let mut drain = DrainState::Running;
@@ -940,7 +958,7 @@ impl<'a> System<'a> {
             while events == limits.events || next.0 > limits.ticks {
                 let event_limit = events == limits.events;
                 let boundary = if event_limit { tick } else { limits.ticks };
-                let Some(budget) = pause(events, Tick(boundary))? else {
+                let Some(budget) = pause(events, Tick(boundary), &self)? else {
                     tick = boundary;
                     let reason = if event_limit {
                         StopReason::EventLimit

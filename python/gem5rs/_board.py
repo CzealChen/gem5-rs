@@ -350,6 +350,9 @@ class Paused:
 class Simulation:
     _instance: _native.Simulation
 
+    def checkpoint(self) -> bytes:
+        return self._instance.checkpoint()
+
     def advance(self, *, events: int, until: Tick = MAX_TICK) -> Paused | RunResult:
         if not 0 <= events < 1 << 64 or not 0 <= until < 1 << 64:
             raise _native.ConfigurationError(
@@ -380,6 +383,8 @@ class Machine(Protocol):
 
     def snapshot(self) -> dict[str, object]: ...
 
+    def restore(self, data: bytes) -> Simulation: ...
+
     def start(
         self, *, trace: bool = True, drain_events: int = DEFAULT_DRAIN_EVENTS
     ) -> Simulation: ...
@@ -392,6 +397,9 @@ class Machine(Protocol):
 @dataclass(frozen=True, slots=True)
 class _Machine:
     _configuration: _native.Configuration
+
+    def restore(self, data: bytes) -> Simulation:
+        return Simulation(self._configuration.restore(data))
 
     def start(
         self, *, trace: bool = True, drain_events: int = DEFAULT_DRAIN_EVENTS

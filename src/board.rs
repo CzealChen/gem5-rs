@@ -1,5 +1,6 @@
 //! Assemble immutable board configurations and run fresh simulator instances.
 
+mod checkpoint;
 mod graph;
 pub(crate) mod performance;
 
@@ -65,6 +66,7 @@ impl From<String> for RunError {
 pub struct Configuration {
     plan: std::sync::Arc<Plan>,
     snapshot: String,
+    identity: [u8; 32],
 }
 
 impl Configuration {
@@ -74,6 +76,7 @@ impl Configuration {
         let snapshot = graph.snapshot(&plan)?;
         Ok(Self {
             plan: plan.into(),
+            identity: graph.identity(&snapshot),
             snapshot,
         })
     }

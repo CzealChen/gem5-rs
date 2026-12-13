@@ -29,7 +29,7 @@ pub(crate) struct ReturnPath {
     pub input_rank: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TransferLayers {
     pub requests: BTreeMap<usize, super::bandwidth::TransferLayer>,
     pub responses: BTreeMap<usize, super::bandwidth::TransferLayer>,
@@ -103,7 +103,7 @@ impl Network {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InterconnectStats {
     pub forward_ticks: u64,
     pub round_trip_ticks: u64,
@@ -134,6 +134,28 @@ pub(crate) struct Arbiter {
 }
 
 impl Arbiter {
+    pub fn save(&self) -> Result<(usize, InterconnectStats), String> {
+        if self.scheduled
+            || self.occupied != 0
+            || self
+                .senders
+                .iter()
+                .any(|s| s.rejected || !s.offers.is_empty())
+        {
+            return Err("interconnect is not drained".into());
+        }
+        Ok((self.next, self.stats))
+    }
+
+    pub fn restore(&mut self, (next, stats): (usize, InterconnectStats)) -> Result<(), String> {
+        if next >= self.senders.len() {
+            return Err("invalid arbiter cursor".into());
+        }
+        self.next = next;
+        self.stats = stats;
+        Ok(())
+    }
+
     pub fn new(offer_limits: &[usize], capacity: usize) -> Self {
         Self {
             senders: offer_limits

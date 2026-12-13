@@ -1,0 +1,170 @@
+use super::*;
+use crate::board::{Configuration, Outcome};
+use crate::clock::Tick;
+use std::io::{Read, Write};
+
+#[test]
+fn restore_blocking_board_after_a_store_in_another_process() {
+    let words = [
+        0x13000193, 0x05a00213, 0x00418023, 0x0001c283, 0x20000193, 0x0051b023,
+    ];
+    let mut board = cpu_board(&words);
+    board["nodes"][0]["machine_mode"] = json!(true);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let input = "GEM5RS_BOARD_CHECKPOINT";
+    if let Ok(continuous) = std::env::var(input) {
+        let mut data = Vec::new();
+        std::io::stdin().read_to_end(&mut data).unwrap();
+        let mut restored = config.restore(&data).unwrap();
+        assert!(
+            matches!(restored.advance(1000, Tick(u64::MAX)).unwrap(), Outcome::Finished(report) if report == continuous)
+        );
+        return;
+    }
+    let continuous = config.run(1000).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&continuous).unwrap()["exit_code"],
+        90
+    );
+    let mut instance = config.start(true, 1000).unwrap();
+    assert!(instance.checkpoint().is_err());
+    instance.advance(2, Tick(u64::MAX)).unwrap();
+    assert!(instance.checkpoint().is_err());
+    let mut boundaries = 0;
+    let data = loop {
+        let Outcome::Paused { events, tick } = instance.advance(1, Tick(u64::MAX)).unwrap() else {
+            panic!("no checkpoint after store")
+        };
+        if let Ok(data) = instance.checkpoint() {
+            boundaries += 1;
+            if boundaries == 4 {
+                assert!(events > 0 && tick.0 > 0);
+                let mut restored = config.restore(&data).unwrap();
+                assert!(
+                    matches!(restored.advance(0, tick).unwrap(), Outcome::Paused { events: count, tick: at } if count == events && at == tick)
+                );
+                assert_eq!(data, restored.checkpoint().unwrap());
+                break data;
+            }
+        }
+    };
+    assert!(
+        matches!(instance.advance(1000, Tick(u64::MAX)).unwrap(), Outcome::Finished(report) if report == continuous)
+    );
+    assert!(instance.checkpoint().is_err());
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(input, &continuous)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&data).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(config.restore(&data[..data.len() - 1]).is_err());
+    let mut corrupt = data.clone();
+    let middle = corrupt.len() / 2;
+    corrupt[middle] ^= 1;
+    assert!(config.restore(&corrupt).is_err());
+    board["nodes"][0]["elf"] = json!(rv64_elf(&[0x13]));
+    let different = Configuration::build(&board.to_string()).unwrap();
+    assert_eq!(config.snapshot(), different.snapshot());
+    assert!(different.restore(&data).is_err());
+}
+
+#[test]
+fn restores_untraced_reservation_between_lr_and_sc() {
+    let board = cpu_board(&[
+        0x13000193, 0x05a00213, 0x1001b2af, 0x1841b2af, 0x0001b283, 0x20000193, 0x0051b023,
+    ]);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run_with_options(1000, u64::MAX, false).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&expected).unwrap()["exit_code"],
+        90
+    );
+    let mut sim = config.start(false, 1000).unwrap();
+    let mut boundaries = 0;
+    loop {
+        let Outcome::Paused { tick, .. } = sim.advance(1, Tick(u64::MAX)).unwrap() else {
+            panic!("missing LR boundary")
+        };
+        if sim.checkpoint().is_err() {
+            continue;
+        }
+        boundaries += 1;
+        if boundaries == 4 {
+            let between = Tick(tick.0 + 1);
+            assert!(
+                matches!(sim.advance(100,between).unwrap(),Outcome::Paused {tick:at,..} if at==between)
+            );
+            let mut restored = config.restore(&sim.checkpoint().unwrap()).unwrap();
+            assert!(restored.advance(1, tick).is_err());
+            assert!(
+                matches!(restored.advance(1000,Tick(u64::MAX)).unwrap(),Outcome::Finished(report) if report==expected)
+            );
+            break;
+        }
+    }
+}
+
+#[test]
+fn restores_dirty_cache_hierarchy_and_replacement_order() {
+    let mut board = cpu_board(&[
+        0x13000193, 0x05a00213, 0x0041b023, 0x0041b423, 0x0001b283, 0xff81b303, 0x0001b283,
+        0x20000193, 0x0051b023,
+    ]);
+    for (name, sets) in [("data", 1), ("shared", 4)] {
+        board["nodes"].as_array_mut().unwrap().push(json!({"kind":"cache","name":name,"config":{
+            "read_only":false,"start":0x100,"size_bytes":64,"line_bytes":8,"sets":sets,"ways":2,
+            "tag_ports":{"ports":1,"issue_interval":30},"data_ports":{"ports":1,"issue_interval":25},
+            "lookup_latency":1,"response_latency":1,"bypass_latency":1,"install_latency":1,"observe":[0x130,0x138]}}));
+    }
+    board["connections"] = json!([
+        edge(0, 0, 1, 0),
+        edge(0, 1, 4, 0),
+        edge(4, 0, 1, 1),
+        edge(1, 0, 5, 0),
+        edge(5, 0, 2, 0),
+        edge(1, 1, 3, 0)
+    ]);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run(2000).unwrap();
+    let result: Value = serde_json::from_str(&expected).unwrap();
+    assert_eq!(result["exit_code"], 90);
+    assert_eq!(result["caches"]["data"]["writebacks"], 1);
+    assert_eq!(result["caches"]["data"]["hits"], 2);
+    assert_eq!(compare_resumptions(&config, &expected), 9);
+}
+
+fn compare_resumptions(config: &Configuration, expected: &str) -> usize {
+    let mut sim = config.start(true, 1000).unwrap();
+    let mut boundaries = 0;
+    while let Outcome::Paused { .. } = sim.advance(1, Tick(u64::MAX)).unwrap() {
+        if let Ok(bytes) = sim.checkpoint() {
+            let mut restored = config.restore(&bytes).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            let Outcome::Finished(report) = restored.advance(2000, Tick(u64::MAX)).unwrap() else {
+                panic!()
+            };
+            assert_eq!(report, expected);
+            boundaries += 1;
+        }
+    }
+    boundaries
+}
+
+#[test]
+fn restores_native_open_row_and_periodic_refresh() {
+    let mut board = cpu_board(&[0x13000193, 0x0001b283, 0x20000193, 0x0051b023]);
+    board["nodes"][0]["cycle"] = json!(4_000_000);
+    board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":64,"ticks_per_second":1_000_000_000_000u64});
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run(2000).unwrap();
+    let report: Value = serde_json::from_str(&expected).unwrap();
+    assert_eq!(report["exit_code"], 0);
+    assert!(report["final_tick"].as_u64().unwrap() > 15_600_000);
+    let dram = &report["layers"]["native_dram/memory.input"];
+    assert!(dram["refreshes"].as_u64().unwrap() >= 2);
+    assert!(dram["row_hits"].as_u64().unwrap() >= 1);
+    assert!(compare_resumptions(&config, &expected) >= 4);
+}

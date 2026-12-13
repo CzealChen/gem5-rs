@@ -15,7 +15,40 @@ pub(super) struct PortCache {
     waiting: VecDeque<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct PortState {
+    model: cache::CacheState,
+    tags: cache::arrays::Array,
+    data: cache::arrays::Array,
+}
+
 impl PortCache {
+    pub(super) fn save(&self) -> Result<PortState, String> {
+        if self.active != 0
+            || self.busy_since.is_some()
+            || !self.transfers.is_empty()
+            || !self.stalled.is_empty()
+            || !self.lookup_order.is_empty()
+            || !self.waiting.is_empty()
+        {
+            return Err(format!("cache {} is not drained", self.name));
+        }
+        Ok(PortState {
+            model: self.model.save()?,
+            tags: self.tags.clone(),
+            data: self.data.clone(),
+        })
+    }
+
+    pub(super) fn restore(&mut self, state: PortState) -> Result<(), String> {
+        self.tags.restore(state.tags)?;
+        self.data.restore(state.data)?;
+        self.model.restore(
+            state.model,
+            self.config.start..self.config.start + self.config.size_bytes,
+        )
+    }
+
     pub(super) fn tag_ready(&mut self, now: u64, retry: bool) -> Result<u64, String> {
         let at = self.tags.reserve(
             now,

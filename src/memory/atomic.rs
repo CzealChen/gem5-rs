@@ -1,7 +1,7 @@
 use super::{Operation, ResponseResult, SourceId};
 use std::{cell::RefCell, collections::BTreeMap, ops::RangeInclusive, rc::Rc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AtomicWidth {
     Word,
     Double,
@@ -30,7 +30,7 @@ impl AtomicWidth {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AtomicKind {
     LoadReserved,
     StoreConditional,
@@ -66,7 +66,7 @@ impl AtomicKind {
     }
 }
 
-#[derive(Clone, Copy, Default, serde::Serialize)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct AtomicCounters {
     load_reserved: u64,
     store_conditional_success: u64,
@@ -75,8 +75,8 @@ pub(super) struct AtomicCounters {
     reservation_write_invalidations: u64,
 }
 
-#[derive(Default)]
-struct Reservations {
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct Reservations {
     by_source: BTreeMap<SourceId, RangeInclusive<u64>>,
     counters: AtomicCounters,
 }
@@ -95,6 +95,13 @@ impl Reservations {
 pub(super) struct StorageDomain(Rc<RefCell<Reservations>>);
 
 impl StorageDomain {
+    pub fn save(&self) -> Reservations {
+        self.0.borrow().clone()
+    }
+    pub fn restore(&self, state: Reservations) {
+        self.0.replace(state);
+    }
+
     pub fn counters(&self) -> AtomicCounters {
         self.0.borrow().counters
     }

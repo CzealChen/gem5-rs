@@ -22,7 +22,7 @@ pub(crate) enum CommandOutcome {
     RefreshedUntil(Tick),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Direction {
     Read,
     Write,
@@ -106,7 +106,7 @@ fn checked_add(base: Tick, interval: Tick) -> Result<Tick, TimingError> {
         .ok_or(TimingError::TickOverflow)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 struct BankState {
     open_row: Option<Row>,
     act_allowed_at: Tick,
@@ -125,7 +125,7 @@ impl BankState {
     };
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Device {
     timing: Timing,
     bank_groups_per_rank: u32,
@@ -140,6 +140,28 @@ pub(crate) struct Device {
 }
 
 impl Device {
+    pub(super) fn restore(&mut self, state: Self) -> Result<(), String> {
+        if self.timing != state.timing
+            || self.bank_groups_per_rank != state.bank_groups_per_rank
+            || self.rows_per_bank != state.rows_per_bank
+            || self.commands_per_window != state.commands_per_window
+            || self.banks.len() != state.banks.len()
+            || state
+                .banks
+                .iter()
+                .any(|b| b.open_row.is_some_and(|row| row.0 >= self.rows_per_bank))
+            || state.act_window.len() > self.timing.activation_limit as usize
+            || state
+                .command_windows
+                .values()
+                .any(|&count| count > self.commands_per_window)
+        {
+            return Err("invalid DRAM device checkpoint".into());
+        }
+        *self = state;
+        Ok(())
+    }
+
     pub(crate) fn new(config: &Config) -> Self {
         let snapshot = config.snapshot();
         let commands_per_window = snapshot.timing.commands_per_window() as usize;

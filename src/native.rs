@@ -21,6 +21,12 @@ struct Configuration(board::Configuration);
 
 #[pymethods]
 impl Configuration {
+    fn restore(&self, py: Python<'_>, data: &[u8]) -> PyResult<Simulation> {
+        py.detach(|| self.0.restore(data))
+            .map(Simulation)
+            .map_err(|e| chain(py, &e, SimulationError::new_err))
+    }
+
     fn start(&self, py: Python<'_>, trace: bool, drain_events: u64) -> PyResult<Simulation> {
         self.0
             .start(trace, drain_events)
@@ -52,6 +58,11 @@ struct Simulation(board::Simulation);
 
 #[pymethods]
 impl Simulation {
+    fn checkpoint(&self, py: Python<'_>) -> PyResult<Vec<u8>> {
+        py.detach(|| self.0.checkpoint())
+            .map_err(|e| chain(py, &e, SimulationError::new_err))
+    }
+
     fn advance<'py>(
         &mut self,
         py: Python<'py>,

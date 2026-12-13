@@ -34,7 +34,7 @@ with machine.start() as simulation:
         result = simulation.advance(events=100_000)
 ```
 
-[逐事件与排空边界](../src/board/tests/native_dram.rs) · [安装包验收](../tests/e2e/native_dram.py) · [两种 CPU 与三种内存后端的续跑对照](../tests/e2e/dma.py)
+[跨进程 checkpoint](checkpoint.md) · [逐事件与排空边界](../src/board/tests/native_dram.rs) · [安装包验收](../tests/e2e/native_dram.py) · [两种 CPU 与三种内存后端的续跑对照](../tests/e2e/dma.py)
 
 ## 定向验证
 

@@ -3,7 +3,7 @@ use super::{AccessKind, Privilege};
 const ADDRESS_MASK: u64 = (1 << 54) - 1;
 const LOCK: u8 = 0x80;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Pmp {
     addresses: [u64; 16],
     config: [u8; 16],

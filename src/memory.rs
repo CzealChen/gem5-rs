@@ -26,7 +26,7 @@ pub type SourceId = usize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TargetRequestId(pub u64);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Operation {
     PageTableRead,
     Fetch {
@@ -76,7 +76,7 @@ impl Operation {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Request {
     pub source: SourceId,
     pub initiator: Option<SourceId>,
@@ -85,7 +85,7 @@ pub struct Request {
     pub operation: Operation,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Fault {
     ZeroSize,
     AddressOverflow,
@@ -97,7 +97,7 @@ pub enum Fault {
     ExitAlreadyRequested,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ResponseResult {
     ReadData(ReadData),
     WriteAck,
@@ -170,6 +170,13 @@ pub trait Source {
 }
 
 pub trait CpuSource: Source {
+    fn save_cpu(&self) -> Result<serde_json::Value, String> {
+        Err("CPU does not support checkpoints".into())
+    }
+    fn restore_cpu(&mut self, _state: serde_json::Value) -> Result<(), String> {
+        Err("CPU does not support checkpoints".into())
+    }
+
     fn next_interrupt_wake(&self, _at: u64) -> Option<u64> {
         None
     }
@@ -230,6 +237,13 @@ impl<S: Source + ?Sized> Source for &mut S {
 }
 
 impl<S: CpuSource + ?Sized> CpuSource for &mut S {
+    fn save_cpu(&self) -> Result<serde_json::Value, String> {
+        (**self).save_cpu()
+    }
+    fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
+        (**self).restore_cpu(state)
+    }
+
     fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
         (**self).next_interrupt_wake(at)
     }
@@ -343,7 +357,33 @@ impl TargetContext {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetState(TargetContents);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum TargetContents {
+    Ram(fixed::ScheduleState, store::RamImage),
+    Native(Box<dram::ControllerCheckpoint>, store::RamImage),
+    Device(fixed::ScheduleState, DeviceState),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum DeviceState {
+    Timer { compare: u64, offset: u64 },
+    Console(Vec<crate::console::Byte>),
+    Exit,
+}
+
 pub trait MemoryTarget {
+    fn save_target(&self) -> Result<TargetState, String> {
+        Err("target does not support checkpoints".into())
+    }
+
+    fn restore_target(&mut self, _state: TargetState) -> Result<(), String> {
+        Err("target does not support checkpoints".into())
+    }
+
     fn observe(&self, _offset: usize) -> Option<u8> {
         None
     }
@@ -410,7 +450,7 @@ pub enum StopReason {
     SimulationError,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Transaction {
     pub parent_id: Option<u64>,
     pub merged_into: Option<(SourceId, u64)>,
@@ -453,7 +493,7 @@ impl Transaction {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TransactionStats {
     pub accepted: u64,
     pub rejected: u64,
@@ -526,6 +566,17 @@ struct ExitRegister {
 }
 
 impl FixedDevice for ExitRegister {
+    fn save_device(&self) -> Result<DeviceState, String> {
+        Ok(DeviceState::Exit)
+    }
+
+    fn restore_device(&mut self, state: DeviceState) -> Result<(), String> {
+        match state {
+            DeviceState::Exit => Ok(()),
+            _ => Err("expected exit register checkpoint".into()),
+        }
+    }
+
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         match &request.operation {
             Operation::Write { data } if offset == 0 && data.len() == self.width => Ok(0),
@@ -552,4 +603,5 @@ impl FixedDevice for ExitRegister {
 }
 
 mod system;
+pub(crate) use system::SystemState;
 pub use system::{PrivateComponent, System};

@@ -1,9 +1,13 @@
 use super::*;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ArchState {
+    #[serde(skip)]
     pub(crate) boot: Option<crate::boot_stats::BootStats>,
     pub(crate) machine: Option<crate::machine::Machine>,
+    #[serde(skip)]
     pub(crate) timer: Option<crate::timer::Line>,
+    #[serde(skip)]
     pub(crate) machine_external: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     pub(super) timer_interrupts: u64,
     device_pending: u64,
@@ -16,15 +20,47 @@ pub(crate) struct ArchState {
     pub(super) commits: Vec<Commit>,
     pub(super) committed: u64,
     retain_trace: bool,
+    #[serde(skip)]
     pub(super) fault: Option<Fault>,
     pub(super) experiment: Option<crate::experiment::Experiment>,
     retirement_budget: Option<u64>,
     pub(super) instruction_limit: bool,
+    #[serde(skip)]
     pub(super) observer: Option<Box<dyn crate::observation::Observer>>,
     pub(super) observation_error: Option<String>,
 }
 
 impl ArchState {
+    pub(super) fn check_checkpoint(&self) -> Result<(), String> {
+        if self.boot.is_some()
+            || self.observer.is_some()
+            || self.fault.is_some()
+            || self.observation_error.is_some()
+            || self.registers[0] != 0
+            || self.machine.as_ref().is_some_and(|m| !m.checkpoint_ready())
+        {
+            return Err("CPU state cannot be checkpointed".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn restore(&mut self, mut state: Self) -> Result<(), String> {
+        self.check_checkpoint()?;
+        state.check_checkpoint()?;
+        if self.retain_trace != state.retain_trace
+            || self.retirement_budget != state.retirement_budget
+            || self.machine.as_ref().map(|m| m.sv39_config())
+                != state.machine.as_ref().map(|m| m.sv39_config())
+            || self.experiment.is_some() != state.experiment.is_some()
+        {
+            return Err("CPU configuration mismatch".into());
+        }
+        state.timer = self.timer.take();
+        state.machine_external = self.machine_external.take();
+        *self = state;
+        Ok(())
+    }
+
     pub(crate) fn new(entry: u64, stack_pointer: u64) -> Self {
         let mut registers = [0; 32];
         registers[2] = stack_pointer;

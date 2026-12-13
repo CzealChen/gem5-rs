@@ -1,0 +1,28 @@
+# 单核 checkpoint 验收契约
+
+目标是从同一个已排空边界分别原地继续和在新进程恢复，对照后续提交、控制台、设备副作用、最终 tick、事件数与分层统计。恢复必须读取保存的状态，禁止从程序开头重放。配置快照和[进程内暂停](workflows.md#暂停与继续)不能证明整机恢复。
+
+## 已验证范围
+
+[Python 安装包验收](../tests/e2e/bare_metal.py)覆盖 `Simulation.checkpoint() -> bytes` 与 `Machine.restore(data) -> Simulation`。
+
+[Rust 会话](../src/board/session.rs)通过 `Simulation::checkpoint` 导出已暂停实例，通过 `Configuration::restore` 恢复为暂停实例。使用同一构建、相同节点顺序、有效配置和 ELF。只加载可信来源的存档，[校验和](../src/board/checkpoint.rs)用于检测损坏。
+
+[板级对照](../src/board/tests/checkpoint.rs)覆盖单个阻塞 CPU、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存点限定在取指完成、等待执行且系统已排空时。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
+
+[事件队列](../src/sim.rs)支持可序列化的事件载荷。[跨进程对照](../tests/queue_ordering.rs)覆盖同 tick 阶段、FIFO、恢复后新增事件、时间倒退和序号耗尽。
+
+## 整机边界
+
+[固定延迟内存测试](../src/memory/ram.rs)覆盖排空、稀疏页、末页与下一次发请求的时间限制。[定时器测试](../src/timer.rs)覆盖共享中断线的时基与比较值。
+
+| 状态归属 | 验收条件 |
+| --- | --- |
+| [装配](../src/board/run.rs)与[会话](../src/board/session.rs) | 先核验格式版本、有效配置、镜像内容和组件身份，再装入状态。损坏、来源不符或无法恢复的外部输入必须明确拒绝。 |
+| [事件循环](../src/memory/system.rs) | 停止新输入，允许已发事务、重试和写回前进，反复确认各组件排空。恢复不得重复启动源或丢失后续唤醒。保留累计预算、ROI 和统计边界。 |
+| [CPU](../src/cpu/arch.rs)与[特权态](../src/machine.rs) | 在精确提交边界比较 PC、寄存器、CSR、异常、LR/SC 保留状态和中断。流水线与翻译状态若规范化，两条对照路径执行同样的规范化。 |
+| [缓存](../src/memory/cache.rs)与[RAM](../src/memory/store.rs) | 脏数据必须保存或完成写回。核对层级间脏行、替换次序、地址映射及内存内容。 |
+| [控制器](../src/memory/dram/controller.rs)与[外部后端](../src/memory/ramulator.rs) | 比较 bank、开放行、刷新、总线方向及下一条命令的时序。外部库状态若不能导出，需定义双方共同的重建边界，未验收前拒绝恢复。 |
+| [设备](../src/devices.rs)与[DMA](../src/devices/dma.rs) | 核对时基、串口队列、PLIC、DMA 进度、中断和写入次数，覆盖边界两侧的 MMIO 与定时事件。 |
+
+参考 gem5 `9d368896ce` 的[排空与写回](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/python/m5/simulate.py#L433-L491)、[事件恢复](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/sim/eventq.cc#L263-L300)和[脏缓存校验](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/mem/cache/base.cc#L2057-L2086)。

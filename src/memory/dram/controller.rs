@@ -203,7 +203,7 @@ impl<T> PartialOrd for Scheduled<T> {
     }
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Statistics {
     pub reads: u64,
     pub writes: u64,
@@ -324,7 +324,68 @@ pub(crate) struct Controller<Payload> {
     writes_this_time: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ControllerCheckpoint {
+    device: Device,
+    stats: Statistics,
+    last_direction: Option<Direction>,
+    next_seq: u64,
+    request_event: Option<Tick>,
+    next_refresh: Tick,
+    next_burst_at: Tick,
+    bus_state: Direction,
+    bus_next: Direction,
+    reads_this_time: usize,
+    writes_this_time: usize,
+}
+
 impl<Payload> Controller<Payload> {
+    pub(crate) fn save(&self) -> Result<ControllerCheckpoint, String> {
+        let state = &self.state;
+        if self.pending() != 0
+            || state.draining
+            || !state.read_queue.is_empty()
+            || state.read_bursts != 0
+            || !state.device_ready.is_empty()
+            || !state.host_due.is_empty()
+            || state.read_retry.is_some()
+            || state.write_retry.is_some()
+        {
+            return Err("DRAM controller is not drained".into());
+        }
+        Ok(ControllerCheckpoint {
+            device: self.device.clone(),
+            stats: state.stats.clone(),
+            last_direction: state.last_direction,
+            next_seq: state.next_seq,
+            request_event: state.request_event,
+            next_refresh: self.refresh.event_at().ok_or("DRAM refresh in progress")?,
+            next_burst_at: self.next_burst_at,
+            bus_state: self.bus_state,
+            bus_next: self.bus_next,
+            reads_this_time: self.reads_this_time,
+            writes_this_time: self.writes_this_time,
+        })
+    }
+
+    pub(crate) fn restore(&mut self, saved: ControllerCheckpoint) -> Result<(), String> {
+        self.device.restore(saved.device)?;
+        self.state = ControllerState {
+            stats: saved.stats,
+            last_direction: saved.last_direction,
+            next_seq: saved.next_seq,
+            request_event: saved.request_event,
+            ..ControllerState::default()
+        };
+        self.refresh.restore_idle(saved.next_refresh);
+        self.next_burst_at = saved.next_burst_at;
+        self.bus_state = saved.bus_state;
+        self.bus_next = saved.bus_next;
+        self.reads_this_time = saved.reads_this_time;
+        self.writes_this_time = saved.writes_this_time;
+        Ok(())
+    }
+
     pub(crate) fn new(
         config: Config,
         settings: ControllerSettings,

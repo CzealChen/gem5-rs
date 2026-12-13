@@ -65,6 +65,13 @@ impl Timer {
             devices: None,
         }
     }
+    fn validate_checkpoint(&self) -> Result<(), String> {
+        if !self.simulated() || self.devices.is_some() {
+            return Err("checkpoint requires a standalone simulated timer".into());
+        }
+        Ok(())
+    }
+
     pub fn reset_wall_clock(&mut self) {
         if let Clock::Wall { start, .. } = &mut self.clock {
             *start = Instant::now();
@@ -116,6 +123,26 @@ pub struct Mmio {
 }
 
 impl FixedDevice for Mmio {
+    fn save_device(&self) -> Result<crate::memory::DeviceState, String> {
+        let timer = self.timer.borrow();
+        timer.validate_checkpoint()?;
+        Ok(crate::memory::DeviceState::Timer {
+            compare: timer.compare,
+            offset: timer.offset,
+        })
+    }
+
+    fn restore_device(&mut self, state: crate::memory::DeviceState) -> Result<(), String> {
+        let crate::memory::DeviceState::Timer { compare, offset } = state else {
+            return Err("expected timer checkpoint".into());
+        };
+        let mut timer = self.timer.borrow_mut();
+        timer.validate_checkpoint()?;
+        timer.compare = compare;
+        timer.offset = offset;
+        Ok(())
+    }
+
     fn select_lane(&self, offset: usize, request: &Request) -> Result<usize, Fault> {
         match &request.operation {
             Operation::Read { size: 8 } if matches!(offset, 0 | 8) => Ok(0),
@@ -205,6 +232,28 @@ mod tests {
             );
         }
         assert_eq!(mmio.select_lane(1, &read), Err(Fault::InvalidMmioAccess));
+    }
+
+    #[test]
+    fn timer_checkpoint_restores_compare_and_offset_on_the_shared_line() {
+        let line = Rc::new(RefCell::new(Timer::new(NonZeroU64::MIN)));
+        let mut mmio = Mmio {
+            timer: line.clone(),
+            latency: NonZeroU64::MIN,
+        };
+        line.borrow_mut().set_time(10, 100);
+        line.borrow_mut().compare = 120;
+        let saved = mmio.save_device().unwrap();
+        line.borrow_mut().set_time(10, 0);
+        line.borrow_mut().compare = 0;
+        mmio.restore_device(saved).unwrap();
+        assert!(!line.borrow().pending(29));
+        assert!(line.borrow().pending(30));
+        *line.borrow_mut() = ClockConfig::Wall {
+            frequency_hz: NonZeroU64::MIN,
+        }
+        .build();
+        assert!(mmio.save_device().is_err());
     }
 
     #[test]

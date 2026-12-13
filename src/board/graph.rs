@@ -335,6 +335,20 @@ impl Graph {
         Ok((id, endpoint.port))
     }
 
+    pub fn identity(&self, snapshot: &str) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(Sha256::digest(snapshot));
+        for node in &self.nodes {
+            digest.update((node.name.len() as u64).to_le_bytes());
+            digest.update(&node.name);
+            if let Model::Core { elf, .. } = &node.model {
+                digest.update(Sha256::digest(elf));
+            }
+        }
+        digest.finalize().into()
+    }
+
     pub fn snapshot(&self, plan: &Plan) -> Result<String, ConfigError> {
         let mut instances = BTreeMap::new();
         for node in &self.nodes {

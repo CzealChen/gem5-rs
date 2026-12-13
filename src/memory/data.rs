@@ -1,7 +1,7 @@
 use smallvec::SmallVec;
 use std::ops::Deref;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReadData(SmallVec<[u8; 16]>);
 
 impl ReadData {

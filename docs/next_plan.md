@@ -10,7 +10,7 @@
 
 进程内继续执行见[暂停与继续](workflows.md#暂停与继续)。
 
-checkpoint 在详细内存和 DMA 状态所有权明确后单独设计，首先考虑排空边界，不承诺任意在途序列化。恢复须核对配置及镜像，覆盖 CPU/CSR、RAM、缓存策略、设备、外部库与统计；必须明确 DRAM bank/row/refresh 状态如何保存或规范化，并比较同一边界继续执行的结果与 tick。配置 snapshot 和引导后 checkpoint 不能替代该验收。
+整机恢复的状态归属、参考实现与验收范围见 [checkpoint 契约](checkpoint.md)。
 
 ## 基础验证契约
 

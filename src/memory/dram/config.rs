@@ -3,7 +3,7 @@ use crate::clock::{PicosecondTickError, Tick, ticks_from_picoseconds};
 use crate::memory::Fault;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Timing {
     pub tck: Tick,
     pub t_burst: Tick,
@@ -52,7 +52,7 @@ pub struct Bank(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BankGroup(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Row(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

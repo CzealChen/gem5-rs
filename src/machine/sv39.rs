@@ -84,7 +84,7 @@ struct Context {
     update_ad: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 struct Entry {
     va_base: u64,
     ppn: u64,
@@ -125,7 +125,7 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Default, serde::Serialize)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TranslationStats {
     itlb_hits: u64,
     itlb_misses: u64,
@@ -163,7 +163,7 @@ impl Walk {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Sv39 {
     pub config: Sv39Config,
     pub satp: u64,
@@ -177,6 +177,17 @@ pub(crate) struct Sv39 {
 }
 
 impl Sv39 {
+    pub(super) fn checkpoint_ready(&self) -> bool {
+        self.active == 0
+            && self.instruction.len() <= self.config.instruction_entries.get()
+            && self.data.len() <= self.config.data_entries.get()
+            && self
+                .instruction
+                .iter()
+                .chain(&self.data)
+                .all(|e| e.level <= 2 && e.ppn <= PPN && e.va_base & Entry::mask(e.level) == 0)
+    }
+
     pub fn new(config: Sv39Config) -> Self {
         Self {
             config,

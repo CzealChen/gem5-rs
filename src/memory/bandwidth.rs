@@ -17,7 +17,7 @@ impl Bandwidth {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TransferLayer {
     next_free: u64,
 }

@@ -3,13 +3,13 @@ use crate::machine::{Translation, TranslationRequest, Walk};
 use crate::memory::{CpuSource, Operation, ResponseResult, Source, SourceAction, SourceEvent};
 use crate::riscv::{self, Access, Pending, Step};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RegisterWrite {
     pub register: u64,
     pub value: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Commit {
     pub at: u64,
     pub pc: u64,
@@ -44,7 +44,7 @@ enum Phase {
     Stopped,
 }
 
-#[derive(Default, Clone, Copy, serde::Serialize)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Timing {
     arithmetic_stall_ticks: u64,
     fetch_stall_ticks: u64,
@@ -374,7 +374,42 @@ impl BlockingCore {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BlockingState<A> {
+    arch: A,
+    instruction: u32,
+    timing: Timing,
+    last_event: u64,
+    next_id: u64,
+}
+
 impl CpuSource for BlockingCore {
+    fn save_cpu(&self) -> Result<serde_json::Value, String> {
+        let Phase::Execute(Ok(instruction)) = self.phase else {
+            return Err("CPU is not at an execution boundary".into());
+        };
+        self.arch.check_checkpoint()?;
+        serde_json::to_value(BlockingState {
+            arch: &self.arch,
+            instruction,
+            timing: self.timing,
+            last_event: self.last_event,
+            next_id: self.requests.next_id,
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
+        let state: BlockingState<ArchState> =
+            serde_json::from_value(state).map_err(|e| e.to_string())?;
+        self.arch.restore(state.arch)?;
+        self.phase = Phase::Execute(Ok(state.instruction));
+        self.timing = state.timing;
+        self.last_event = state.last_event;
+        self.requests.next_id = state.next_id;
+        Ok(())
+    }
+
     fn next_interrupt_wake(&self, at: u64) -> Option<u64> {
         self.arch.next_interrupt_wake(at, self.cycle)
     }

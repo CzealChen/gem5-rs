@@ -16,6 +16,10 @@ pub(crate) struct Refresh {
 }
 
 impl Refresh {
+    pub(super) fn restore_idle(&mut self, next_prepare: Tick) {
+        self.phase = Phase::Idle { next_prepare };
+    }
+
     pub(crate) fn new(start: Tick, timing: &Timing) -> Result<Self, String> {
         let next_prepare = start
             .0

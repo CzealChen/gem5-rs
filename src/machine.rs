@@ -31,7 +31,9 @@ const MSTATUS: u64 = SSTATUS | MIE | MPIE | MPP | MPRV | TW | TSR;
 const S_INTERRUPTS: u64 = (1 << 1) | (1 << 5) | (1 << 9);
 const M_INTERRUPTS: u64 = (1 << 3) | (1 << 7) | (1 << 11);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Privilege {
@@ -87,7 +89,7 @@ pub struct ClockSample {
     pub commit_cycle: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum Counter {
     Running(u64),
     Inhibited(u64),
@@ -114,7 +116,7 @@ impl Counter {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct TrapBank {
     vector: u64,
     scratch: u64,
@@ -185,7 +187,7 @@ impl PrivilegedCommit {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Machine {
     mode: Privilege,
     status: u64,
@@ -232,6 +234,10 @@ impl Machine {
             mmu: Some(sv39::Sv39::new(config)),
             ..Self::default()
         }
+    }
+
+    pub(crate) fn checkpoint_ready(&self) -> bool {
+        self.mmu.as_ref().is_none_or(sv39::Sv39::checkpoint_ready)
     }
 
     pub(crate) fn sv39_config(&self) -> Option<Sv39Config> {

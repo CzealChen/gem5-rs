@@ -1,4 +1,5 @@
 use crate::clock::Tick;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -21,6 +22,59 @@ pub enum StopReason {
 struct Entry<E> {
     key: (Tick, usize, u64),
     event: E,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueState<E> {
+    now: Tick,
+    phase: usize,
+    next_sequence: u64,
+    pending: Vec<(Tick, usize, E)>,
+}
+
+impl<E: Serialize> Serialize for Queue<E> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut entries: Vec<_> = self.front.iter().chain(&self.pending).collect();
+        entries.sort_unstable_by_key(|entry| entry.key.2);
+        QueueState {
+            now: self.now,
+            phase: self.phase,
+            next_sequence: self.next_sequence,
+            pending: entries
+                .into_iter()
+                .map(|entry| (entry.key.0, entry.key.1, &entry.event))
+                .collect(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de, E: Deserialize<'de>> Deserialize<'de> for Queue<E> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let state = QueueState::<E>::deserialize(deserializer)?;
+        let dispatched = state
+            .next_sequence
+            .checked_sub(state.pending.len() as u64)
+            .ok_or_else(|| D::Error::custom("more pending events than scheduled events"))?;
+        if dispatched == 0 && (state.now != Tick(0) || state.phase != 0) {
+            return Err(D::Error::custom(
+                "queue advanced without dispatching an event",
+            ));
+        }
+        let mut queue = Self {
+            now: state.now,
+            phase: state.phase,
+            next_sequence: dispatched,
+            ..Self::new()
+        };
+        for (tick, phase, event) in state.pending {
+            queue
+                .schedule_phase(tick, phase, event)
+                .map_err(D::Error::custom)?;
+        }
+        Ok(queue)
+    }
 }
 
 impl<E> Ord for Entry<E> {
@@ -50,6 +104,25 @@ impl<E> Default for Queue<E> {
 }
 
 impl<E> Queue<E> {
+    pub(crate) fn try_map<T>(
+        &self,
+        mut map: impl FnMut(Tick, &E) -> Result<T, String>,
+    ) -> Result<Queue<T>, String> {
+        let mut convert = |entry: &Entry<E>| -> Result<Entry<T>, String> {
+            Ok(Entry {
+                key: entry.key,
+                event: map(entry.key.0, &entry.event)?,
+            })
+        };
+        Ok(Queue {
+            now: self.now,
+            phase: self.phase,
+            next_sequence: self.next_sequence,
+            front: self.front.as_ref().map(&mut convert).transpose()?,
+            pending: self.pending.iter().map(convert).collect::<Result<_, _>>()?,
+        })
+    }
+
     pub fn new() -> Self {
         Self {
             now: Tick(0),

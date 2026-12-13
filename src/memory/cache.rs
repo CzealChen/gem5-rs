@@ -73,6 +73,7 @@ fn one() -> usize {
     1
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Line {
     address: u64,
     data: Vec<u8>,
@@ -101,7 +102,7 @@ pub enum Action {
     Respond(ResponseResult),
 }
 
-#[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CacheStats {
     pub tag_accesses: u64,
     pub data_accesses: u64,
@@ -163,7 +164,57 @@ pub struct Cache {
 
 pub type L1 = Cache;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct CacheState {
+    lines: Vec<Option<Line>>,
+    sequence: u64,
+    stats: CacheStats,
+}
+
 impl Cache {
+    pub(super) fn save(&self) -> Result<CacheState, String> {
+        if !self.accesses.is_empty()
+            || !self.misses.is_empty()
+            || !self.writebacks.is_empty()
+            || self.bypass.is_some()
+        {
+            return Err("outstanding cache access prevents checkpoint".into());
+        }
+        Ok(CacheState {
+            lines: self.lines.clone(),
+            sequence: self.sequence,
+            stats: self.stats.clone(),
+        })
+    }
+
+    pub(super) fn restore(
+        &mut self,
+        state: CacheState,
+        range: std::ops::Range<u64>,
+    ) -> Result<(), String> {
+        if state.lines.len() != self.lines.len() {
+            return Err("checkpoint cache geometry mismatch".into());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, slot) in state.lines.iter().enumerate() {
+            let Some(line) = slot else { continue };
+            if !range.contains(&line.address)
+                || !line.address.is_multiple_of(self.bytes as u64)
+                || line.data.len() != self.bytes
+                || !self.set(line.address).contains(&index)
+                || (self.read_only && line.dirty)
+                || line.last_used > state.sequence
+                || !seen.insert(line.address)
+            {
+                return Err("invalid cache line in checkpoint".into());
+            }
+        }
+        self.lines = state.lines;
+        self.sequence = state.sequence;
+        self.stats = state.stats;
+        Ok(())
+    }
+
     pub(crate) fn dirty_line(&self) -> Option<(u64, Vec<u8>)> {
         self.lines
             .iter()

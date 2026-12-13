@@ -17,6 +17,7 @@ from gem5rs import (
     Interconnect,
     L1Cache,
     Machine,
+    Paused,
     PipelineConfig,
     RamulatorRam,
     Read,
@@ -269,6 +270,24 @@ def check_elf(path: Path, expected_ticks: tuple[int, int]) -> None:
         machine = build(elf, latency)
         run = machine.run(LIMIT)
         runs.append(run)
+        fetches = [tx for tx in run.transactions if tx.kind == AccessKind.FETCH]
+        boundary = fetches[len(fetches) // 2].delivered_at
+        assert boundary is not None
+        with machine.start() as original:
+            pause = original.advance(events=LIMIT.events, until=boundary)
+            assert isinstance(pause, Paused) and pause.tick == boundary
+            saved = original.checkpoint()
+            assert isinstance(saved, bytes)
+            assert original.advance(events=LIMIT.events) == run
+        with machine.restore(saved) as restored:
+            assert restored.advance(events=0) == pause
+            assert restored.advance(events=LIMIT.events) == run
+        try:
+            machine.restore(saved[:-1])
+        except SimulationError:
+            pass
+        else:
+            raise AssertionError("truncated checkpoint accepted")
         diff = compare_trace(reference, architectural_trace(run))
         stats = run.stats
         print(

@@ -5,5 +5,5 @@ mod scheduler;
 mod timing;
 
 pub use config::*;
-pub(crate) use controller::{AdmissionError, Controller};
+pub(crate) use controller::{AdmissionError, Controller, ControllerCheckpoint};
 pub use controller::{ControllerSettings, Statistics};

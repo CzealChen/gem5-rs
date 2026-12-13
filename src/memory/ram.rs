@@ -128,6 +128,30 @@ fn admission_failure(error: AdmissionError) -> Result<TargetSend, String> {
 }
 
 impl MemoryTarget for RamTarget {
+    fn save_target(&self) -> Result<super::TargetState, String> {
+        Ok(super::TargetState(match &self.timing {
+            TimingBackend::Fixed { scheduler, .. } => {
+                super::TargetContents::Ram(scheduler.save()?, self.store.save())
+            }
+            TimingBackend::Native(controller) => {
+                super::TargetContents::Native(Box::new(controller.save()?), self.store.save())
+            }
+        }))
+    }
+
+    fn restore_target(&mut self, state: super::TargetState) -> Result<(), String> {
+        match (&mut self.timing, state.0) {
+            (TimingBackend::Fixed { scheduler, .. }, super::TargetContents::Ram(timing, image)) => {
+                scheduler.restore(timing, || self.store.restore(image))
+            }
+            (TimingBackend::Native(controller), super::TargetContents::Native(saved, image)) => {
+                controller.restore(*saved)?;
+                self.store.restore(image)
+            }
+            _ => Err("RAM checkpoint backend mismatch".into()),
+        }
+    }
+
     fn observe(&self, offset: usize) -> Option<u8> {
         self.store.observe(offset)
     }
@@ -1073,6 +1097,34 @@ mod tests {
         target
             .try_send(TargetRequestId(id), offset, request, &mut ctx)
             .unwrap()
+    }
+
+    #[test]
+    fn drained_checkpoint_restores_sparse_memory_and_next_issue() {
+        let make = || target(8195, 1, 3).with_pacing(Tick(20), None).unwrap();
+        let mut original = make();
+        original.initialize(8194, &[99]).unwrap();
+        assert_eq!(
+            send(&mut original, 1, 0, &write_request(1, &[42]), 5),
+            TargetSend::Accepted
+        );
+        assert!(original.save_target().is_err());
+        original.advance(&mut TargetContext::new(Tick(8))).unwrap();
+        let encoded = serde_json::to_vec(&original.save_target().unwrap()).unwrap();
+        let mut restored = make();
+        restored.initialize(4096, &[11]).unwrap();
+        restored
+            .restore_target(serde_json::from_slice(&encoded).unwrap())
+            .unwrap();
+        assert_eq!(restored.earliest_send(Tick(8)).unwrap(), Tick(25));
+        assert_eq!(restored.observe(0), Some(42));
+        assert_eq!(restored.observe(4096), Some(0));
+        assert_eq!(restored.observe(8194), Some(99));
+        assert!(
+            target(8192, 1, 3)
+                .restore_target(original.save_target().unwrap())
+                .is_err()
+        );
     }
 
     #[test]
