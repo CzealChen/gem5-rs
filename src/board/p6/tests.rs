@@ -2,8 +2,10 @@ use super::*;
 
 fn fixture(memory: Memory) -> (Boot, elf::Image) {
     let boot = Boot {
+        disk: None,
         platform: Platform {
             dma: None,
+            block: None,
             ram: 0x8000_0000..0x8000_4000,
             devices: [
                 (Kind::Uart, 0x1000..0x1100),
@@ -82,13 +84,13 @@ fn linux_layout_includes_bss_and_embedded_archive() {
     image[48..56].copy_from_slice(b"RISCV\0\0\0");
     image[56..60].copy_from_slice(b"RSC\x05");
     image[72..80].copy_from_slice(b"070701!!");
-    let (segment, cpio) = linux(image.into(), b"070701!!", 0x8000_0000).unwrap();
+    let (segment, cpio) = linux(image.into(), Some(b"070701!!"), 0x8000_0000).unwrap();
     assert_eq!(segment.address, 0x8020_0000);
     assert_eq!(segment.zero_fill, 0x40_0000 - 128);
-    assert_eq!(cpio, 0x8020_0048..0x8020_0050);
-    assert!(linux(image.into(), b"070701??", 0x8000_0000).is_err());
+    assert_eq!(cpio, Some(0x8020_0048..0x8020_0050));
+    assert!(linux(image.into(), Some(b"070701??"), 0x8000_0000).is_err());
     image[56] = 0;
-    assert!(linux(image.into(), b"070701!!", 0x8000_0000).is_err());
+    assert!(linux(image.into(), Some(b"070701!!"), 0x8000_0000).is_err());
 }
 
 #[test]
@@ -285,13 +287,18 @@ fn checkpoint_preserves_boot_milestones_traps_and_the_instruction_budget() {
         },
         Memory::NativeDram { controller: None },
     ] {
-        let make = |byte| {
+        let make = |byte, sector| {
             let (mut boot, image) = fixture(memory);
             boot.rx.push(byte);
+            boot.platform.block = Some(BlockDevice {
+                registers: 0x8000..0x9000,
+                interrupt: 1,
+            });
+            boot.disk = Some(vec![sector; 512].into());
             boot.instructions = NonZeroU64::new(150).unwrap();
             assemble(boot, image, pipeline(), Sv39Config::default()).unwrap()
         };
-        let machine = make(65);
+        let machine = make(65, 0);
         let mut original = machine.start(false, 10000).unwrap();
         assert!(matches!(
             original.advance(400, Tick(u64::MAX)).unwrap(),
@@ -301,8 +308,9 @@ fn checkpoint_preserves_boot_milestones_traps_and_the_instruction_budget() {
             panic!()
         };
         let saved = original.checkpoint().unwrap();
-        assert!(make(66).restore(&saved).is_err());
-        let mut restored = make(65).restore(&saved).unwrap();
+        assert!(make(66, 0).restore(&saved).is_err());
+        assert!(make(65, 1).restore(&saved).is_err());
+        let mut restored = make(65, 0).restore(&saved).unwrap();
         assert!(
             matches!(restored.advance(0,tick).unwrap(),Outcome::Paused{events:n,tick:t} if n==events && tick==t)
         );
@@ -318,4 +326,79 @@ fn checkpoint_preserves_boot_milestones_traps_and_the_instruction_budget() {
         };
         assert_eq!(actual, expected);
     }
+}
+
+#[test]
+fn disk_boot_requires_a_matching_virtio_node_and_image() {
+    let (mut boot, image) = fixture(Memory::default());
+    boot.platform.block = Some(BlockDevice {
+        registers: 0x8000..0x9000,
+        interrupt: 1,
+    });
+    assert!(
+        assemble(
+            boot,
+            image,
+            PipelineConfig::default(),
+            Sv39Config::default()
+        )
+        .is_err()
+    );
+    let (mut boot, image) = fixture(Memory::default());
+    boot.disk = Some(vec![0; 512].into());
+    assert!(
+        assemble(
+            boot,
+            image,
+            PipelineConfig::default(),
+            Sv39Config::default()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn disk_boot_exposes_virtio_identity_through_cpu_loads() {
+    let (mut boot, mut image) = fixture(Memory::default());
+    boot.platform.block = Some(BlockDevice {
+        registers: 0x8000..0x9000,
+        interrupt: 1,
+    });
+    boot.disk = Some(vec![0; 512].into());
+    image.segments[0].data = [
+        0x000082b7u32,
+        0x0082a303,
+        0x00200393,
+        0x00731a63,
+        0x000062b7,
+        0x00005337,
+        0x55530313,
+        0x0062a023,
+        0x0000006f,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    let machine = assemble(
+        boot,
+        image,
+        PipelineConfig::default(),
+        Sv39Config::default(),
+    )
+    .unwrap();
+    let result = super::super::run::run(
+        &machine.plan,
+        10000,
+        1000000,
+        false,
+        10000,
+        Some(Execution {
+            boot: machine.boot.as_deref().unwrap(),
+            serial: None,
+        }),
+    )
+    .unwrap();
+    let report: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(report["stop_reason"], "exit");
+    assert_eq!(report["exit_code"], 0);
 }

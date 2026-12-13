@@ -164,14 +164,33 @@ impl Platform {
                 }
             }
         }
-        let dma = if let Some(mover) = optional_device("gem5rs,memory-mover")? {
-            let interrupt = word(mover, "interrupts")?;
-            if word(mover, "interrupt-parent")? != word(plic, "phandle")?
+        let mut assigned = BTreeSet::from([uart_source]);
+        let mut irq = |device: &Node, name: &str| {
+            let interrupt = word(device, "interrupts")?;
+            if word(device, "interrupt-parent")? != word(plic, "phandle")?
                 || !(1..=plic_sources).contains(&interrupt)
-                || interrupt == uart_source
+                || !assigned.insert(interrupt)
             {
-                return Err("DMA requires a dedicated PLIC source".into());
+                return Err(format!("{name} requires a dedicated PLIC source"));
             }
+            Ok(interrupt)
+        };
+        let block = if let Some(node) = optional_device("virtio,mmio")? {
+            let registers = span(node)?;
+            if !registers.start.is_multiple_of(4)
+                || registers.end - registers.start < crate::devices::virtio::REGISTER_BYTES
+            {
+                return Err("invalid VirtIO register range".into());
+            }
+            Some(super::BlockDevice {
+                registers,
+                interrupt: irq(node, "VirtIO")?,
+            })
+        } else {
+            None
+        };
+        let dma = if let Some(mover) = optional_device("gem5rs,memory-mover")? {
+            let interrupt = irq(mover, "DMA")?;
             let handle = word(mover, "memory-region")?;
             let mut pools = reservations
                 .into_iter()
@@ -217,6 +236,7 @@ impl Platform {
         Ok(Self {
             ram,
             reserved,
+            block,
             dma,
             hart: u64::from(hart),
             timer_period,

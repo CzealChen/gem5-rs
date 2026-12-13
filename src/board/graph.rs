@@ -62,6 +62,8 @@ enum Model {
         sv39: Option<crate::machine::Sv39Config>,
     },
     #[serde(skip_deserializing)]
+    VirtioBlock,
+    #[serde(skip_deserializing)]
     PlatformDevice {
         device: crate::devices::Kind,
     },
@@ -222,6 +224,9 @@ pub(super) struct Mount {
 }
 
 pub(super) enum MountTarget {
+    VirtioBlock {
+        source: usize,
+    },
     PlatformDevice {
         device: crate::devices::Kind,
     },
@@ -247,6 +252,7 @@ impl MountTarget {
         match self {
             Self::Memory(config) => config.kind(),
             Self::Dma { .. }
+            | Self::VirtioBlock { .. }
             | Self::PlatformDevice { .. }
             | Self::Timer { .. }
             | Self::Console { .. } => memory::MemoryKind::Device,
@@ -1107,7 +1113,10 @@ impl Graph {
             ) {
                 let port = u32::try_from(edge.target.port).map_err(|_| "invalid PLIC source")?;
                 if edge.source.port != 0
-                    || !matches!(self.nodes[id].model, Model::MemoryMover { .. })
+                    || !matches!(
+                        self.nodes[id].model,
+                        Model::MemoryMover { .. } | Model::VirtioBlock
+                    )
                     || interrupts.plic.values().any(|&v| v == port)
                     || interrupts.plic.insert(id, port).is_some()
                 {
@@ -1328,10 +1337,16 @@ impl Node {
                 label,
             });
         }
-        if let Model::PlatformDevice { device } = self.model {
+        if matches!(
+            self.model,
+            Model::PlatformDevice { .. } | Model::VirtioBlock
+        ) {
             let (address, _) = window.ok_or("platform device requires an address window")?;
             return Ok(Mount {
-                target: MountTarget::PlatformDevice { device },
+                target: match self.model {
+                    Model::PlatformDevice { device } => MountTarget::PlatformDevice { device },
+                    _ => MountTarget::VirtioBlock { source: node_id },
+                },
                 range: address_range(address.start, address.size_bytes)?,
                 label,
             });

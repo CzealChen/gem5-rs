@@ -26,6 +26,7 @@ impl Graph {
         let dma = boot.platform.dma.as_ref();
         let ranges: Vec<_> = std::iter::once(&boot.platform.ram)
             .chain(boot.platform.devices.iter().map(|(_, span)| span))
+            .chain(boot.platform.block.as_ref().map(|b| &b.registers))
             .chain(dma.map(|d| &d.registers))
             .map(|span| Window {
                 start: span.start,
@@ -78,6 +79,31 @@ impl Graph {
                 model: Model::PlatformDevice { device: *device },
             });
         }
+        let edge = |source, output, target, input| Connection {
+            source: Endpoint {
+                graph_id: 1,
+                node: source,
+                port: output,
+            },
+            target: Endpoint {
+                graph_id: 1,
+                node: target,
+                port: input,
+            },
+        };
+        let mut interrupt_connections = Vec::new();
+        if let Some(block) = &boot.platform.block {
+            interrupt_connections.push(edge(
+                nodes.len() as u64,
+                0,
+                plic.expect("P6 requires PLIC"),
+                block.interrupt.into(),
+            ));
+            nodes.push(Node {
+                name: "virtio_block".into(),
+                model: Model::VirtioBlock,
+            });
+        }
         let device_end = nodes.len() as u64;
         for (name, mut config, read_only) in [
             ("icache", memory.l1.clone(), true),
@@ -108,18 +134,6 @@ impl Graph {
                 forward_latency: 0,
             },
         });
-        let edge = |source, output, target, input| Connection {
-            source: Endpoint {
-                graph_id: 1,
-                node: source,
-                port: output,
-            },
-            target: Endpoint {
-                graph_id: 1,
-                node: target,
-                port: input,
-            },
-        };
         let icache = device_end;
         let dcache = icache + 1;
         let l2 = dcache + 1;
@@ -134,7 +148,7 @@ impl Graph {
             edge(memory_bus, 0, 2, 0),
         ];
         connections.extend((3..device_end).map(|id| edge(1, id - 2, id, 0)));
-        let mut interrupt_connections = Vec::new();
+
         if let Some(dma) = dma {
             let id = nodes.len() as u64;
             nodes.push(Node {

@@ -273,12 +273,6 @@ pub(super) fn execute(
             _ => None,
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    for (&id, &source) in &plan.interrupts.plic {
-        let platform = platform
-            .as_ref()
-            .expect("PLIC connection requires a platform");
-        dmas[&id].connect_plic(platform.plic_input(source));
-    }
     let mut cpu = plan.sources.iter().find_map(|request| {
         instantiate_core(
             &request.source,
@@ -307,6 +301,26 @@ pub(super) fn execute(
     }
     for mount in &plan.routes {
         let mounted = match &mount.target {
+            MountTarget::VirtioBlock { source } => {
+                let boot = boot.expect("P6 boot");
+                let irq = platform
+                    .as_ref()
+                    .unwrap()
+                    .plic_input(plan.interrupts.plic[source]);
+                let device = crate::devices::virtio::Mmio::new(
+                    boot.disk.as_ref().unwrap().clone(),
+                    irq,
+                    boot.pio_latency,
+                    boot.platform.ram.clone(),
+                )?;
+                memory::FixedTarget::new(&[1], device).and_then(|target| {
+                    machine.mount(memory::MemoryMount::device(
+                        PhysicalAddress(mount.range.start),
+                        (mount.range.end - mount.range.start) as usize,
+                        target,
+                    ))
+                })
+            }
             MountTarget::PlatformDevice { device } => memory::FixedTarget::new(
                 &[1],
                 platform.as_ref().expect("platform device plan").target(
@@ -338,6 +352,9 @@ pub(super) fn execute(
             }),
             MountTarget::Memory(config) => machine.mount(config.clone()),
             MountTarget::Dma { source, latency } => {
+                if let Some(&irq) = plan.interrupts.plic.get(source) {
+                    dmas[source].connect_plic(platform.as_ref().expect("P6 PLIC").plic_input(irq));
+                }
                 memory::FixedTarget::new(&[1], dmas[source].mmio(*source, *latency)).and_then(
                     |target| {
                         machine.mount(memory::MemoryMount::device(
@@ -692,7 +709,9 @@ fn start_reference(
     };
     for mount in &plan.routes {
         match &mount.target {
-            MountTarget::PlatformDevice { .. } | MountTarget::Dma { .. } => {
+            MountTarget::PlatformDevice { .. }
+            | MountTarget::VirtioBlock { .. }
+            | MountTarget::Dma { .. } => {
                 return Err("Spike adapter does not expose the configured MMIO platform"
                     .to_string()
                     .into());

@@ -1974,3 +1974,60 @@ fn pending_input_wakes_do_not_poll_all_sources_for_drain() {
     assert_eq!((run.tick, run.events), (200, 201));
     assert!(polls.get() < run.events);
 }
+
+#[test]
+fn functional_notification_observes_an_earlier_in_flight_ram_write() {
+    use gem5rs::memory::{Route, Target};
+    struct Doorbell;
+    impl MemoryTarget for Doorbell {
+        fn try_send(
+            &mut self,
+            id: TargetRequestId,
+            _: usize,
+            _: &Request,
+            ctx: &mut TargetContext,
+        ) -> Result<TargetSend, String> {
+            ctx.complete(
+                id,
+                TargetCompletion::Functional(Box::new(|memory| {
+                    let mut byte = [0];
+                    memory.read(PhysicalAddress(0), &mut byte).unwrap();
+                    ResponseResult::ReadData(byte.into())
+                })),
+            );
+            Ok(TargetSend::Accepted)
+        }
+        fn advance(&mut self, _: &mut TargetContext) -> Result<(), String> {
+            Ok(())
+        }
+        fn pending_work(&self) -> usize {
+            0
+        }
+    }
+    let mut source = ScriptSource {
+        actions: vec![write(0, 1, 0, &[42]), read(1, 2, 64, 1)],
+        ..Default::default()
+    };
+    let mut system = System::new(vec![0]).unwrap();
+    system
+        .mount(Route {
+            base: 0,
+            target: Target::FixedRam {
+                size_bytes: 64,
+                latency: 10,
+                capacity: 1,
+                bandwidth: None,
+                issue_interval: Tick(0),
+            },
+        })
+        .unwrap();
+    system
+        .mount(MemoryMount::device(PhysicalAddress(64), 4, Doorbell))
+        .unwrap();
+    system.add_source(0, 0, &mut source).unwrap();
+    let run = system.run(LIMITS).unwrap();
+    assert_eq!(run.stop, StopReason::Idle);
+    assert!(run.drain_complete);
+    assert_eq!(source.received.len(), 2);
+    assert_eq!(source.received[1].2, ResponseResult::ReadData([42].into()));
+}

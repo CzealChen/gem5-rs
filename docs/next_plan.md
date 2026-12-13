@@ -27,11 +27,24 @@
 
 ## virtio 块设备
 
-[设备接口](../src/devices/virtio.rs)采用现代 MMIO v2，不保留[参考实现的 v1 寄存器布局](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/riscv/vio_mmio.hh#L66-L101)。[设备验收](../tests/virtio_block.rs)通过 MMIO 操作[分离式队列](../src/devices/virtio/queue.rs)与[块镜像](../src/devices/virtio/block.rs)。[写时复制镜像](../src/devices/virtio/image.rs)以机器实例为写入边界。镜像验收以宿主可读回为界，不保证断电持久性。板级接线、PLIC 与 Linux 驱动需另行验收。
+[设备接口](../src/devices/virtio.rs)采用现代 MMIO v2，不保留[参考实现的 v1 寄存器布局](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/riscv/vio_mmio.hh#L66-L101)。[设备验收](../tests/virtio_block.rs)通过 MMIO 操作[分离式队列](../src/devices/virtio/queue.rs)与[块镜像](../src/devices/virtio/block.rs)。[写时复制镜像](../src/devices/virtio/image.rs)以机器实例为写入边界。镜像验收以宿主可读回为界，不保证断电持久性。[板级接线](../src/board/graph/p6.rs)通过 PLIC 通知 Linux，见[磁盘启动验收](p6_reference.md#virtio-磁盘启动输入)。
 
-[Linux 队列分配与映射](https://github.com/torvalds/linux/blob/v6.12/drivers/virtio/virtio_ring.c#L280-L349)可能使用普通缓存页。[共享缓存验收](p7_plan.md#共享缓存与-dma)覆盖数据可见性。[功能访存](../src/memory/system/functional.rs)限于访存排空且可写缓存路径唯一的边界。接入 P6 时需单独验证实际队列与数据缓冲区的访问路径。
+[Linux 队列分配与映射](https://github.com/torvalds/linux/blob/v6.12/drivers/virtio/virtio_ring.c#L280-L349)可能使用普通缓存页。[共享缓存验收](p7_plan.md#共享缓存与-dma)覆盖数据可见性。[功能访存](../src/memory/system/functional.rs)要求唯一可写缓存路径。设备通过[完成事件](../src/memory/system/targets.rs)等待在途 RAM 请求结束，见[并发验收](../tests/async_target_protocol.rs)。
 
 参考 gem5 的 [RISC-V MMIO](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/riscv/RiscvVirtIOMMIO.py)、[描述符](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/virtio/base.cc#L80-L169)和[块请求完成](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/virtio/block.cc#L100-L170)，先验证队列、返回状态与中断顺序，再由 Linux 原生驱动读写并核对块镜像。该版本 gem5 通过内存代理访问描述符与数据，[寄存器读写](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/riscv/vio_mmio.cc#L65-L181)不附加设备延迟。此模型不用于预测磁盘吞吐或介质延迟。
+
+## 单核模型对照
+
+以 VirtIO 磁盘启动和[整机恢复](checkpoint.md)为第一阶段。第二阶段沿用上文固定的 gem5 提交，在相同工作负载和参数下核对源码语义，通过定向微基准验证可观察结果。
+
+| 顺序 | 模型与验收 |
+| --- | --- |
+| 1 | [RISC-V](p4_plan.md) 指令、CSR 权限与异常现场 |
+| 2 | [地址翻译](p4_access_plan.md) TLB 命中、失效与页表遍历时序 |
+| 3 | [Classic Cache](p3_plan.md) MSHR 合并与饱和、替换和预取 |
+| 4 | [互连](p3_gem5_alignment.md) 带宽占用、反压与重试 |
+| 5 | [顺序流水线](pipeline_statistics.md) 预测恢复与数据相关停顿 |
+| 6 | [原生 DRAM](native_dram_plan.md) 命令约束、队列与排空 |
 
 ## 独立远期路线：双核与缓存一致性
 

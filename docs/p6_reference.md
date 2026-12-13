@@ -32,4 +32,4 @@ devenv --profile linux shell -- bash tools/check-linux-reference.sh
 
 ## VirtIO 磁盘启动输入
 
-在上述 Linux 构建环境运行 `devenv --profile linux shell -- bash tools/check-linux-block.sh`。输出目录默认为 `target/linux/block`。使用[独立设备树](../workloads/linux/block.dts)与[内核选项](../workloads/linux/block.config)，根文件系统来自 ext4 镜像。该[检查](../tools/check-linux-block.sh)仅验证启动输入，整机运行边界见[后续路线](next_plan.md#virtio-块设备)。
+在上述 Linux 构建环境运行 `devenv --profile linux shell -- bash tools/check-linux-block.sh`。输出目录默认为 `target/linux/block`。使用[独立设备树](../workloads/linux/block.dts)与[内核选项](../workloads/linux/block.config)，根文件系统来自 ext4 镜像。[输入检查](../tools/check-linux-block.sh)完成后可对已安装的包运行 [P6 验收](../tests/e2e/p6_block.py)。[用户态探针](../workloads/linux/user/block.c)通过直接 I/O 在根目录写入、同步并读回数据。验收要求基础镜像摘要不变，设备时序范围见[模型边界](next_plan.md#virtio-块设备)。

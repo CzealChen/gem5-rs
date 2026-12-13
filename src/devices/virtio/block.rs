@@ -21,7 +21,7 @@ fn chunks(spans: &[std::ops::Range<u64>]) -> impl Iterator<Item = (PhysicalAddre
 }
 
 impl Chain {
-    fn header(&mut self, memory: &impl GuestMemory) -> io::Result<[u8; 16]> {
+    fn header(&mut self, memory: &dyn GuestMemory) -> io::Result<[u8; 16]> {
         let mut header = [0; 16];
         let mut remaining = &mut header[..];
         for span in &mut self.readable {
@@ -42,7 +42,7 @@ impl Chain {
 }
 
 impl<D: Read + Write + Seek> Disk<D> {
-    pub fn execute(&mut self, chain: &mut Chain, memory: &mut impl GuestMemory) -> io::Result<u32> {
+    pub fn execute(&mut self, chain: &mut Chain, memory: &mut dyn GuestMemory) -> io::Result<u32> {
         let last = chain.writable.last_mut().ok_or(InvalidData)?;
         last.end -= 1;
         let status_addr = PhysicalAddress(last.end);
@@ -86,7 +86,7 @@ impl<D: Read + Write + Seek> Disk<D> {
         &mut self,
         sector: u64,
         spans: &[std::ops::Range<u64>],
-        memory: &mut impl GuestMemory,
+        memory: &mut dyn GuestMemory,
         read: bool,
     ) -> io::Result<u32> {
         let len = spans.iter().map(|span| span.end - span.start).sum::<u64>();

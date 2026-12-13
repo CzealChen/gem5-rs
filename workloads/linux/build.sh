@@ -149,6 +149,7 @@ if [[ $variant == -block ]]; then
     (cd "$root" && cpio -id --no-absolute-filenames --no-preserve-owner -f dev/console dev/null < "$build/linux/initramfs.cpio")
     mv "$root/sbin/check-linux" "$root/sbin/check-user"
     install -m 755 "$here/check-block" "$root/sbin/check-linux"
+    "$ZIG" cc -target riscv64-linux-musl "-mcpu=$zig_cpu" -mabi=lp64 -std=c11 -Wall -Wextra -Werror -Os -static -s "$here/user/block.c" -o "$root/bin/block-proof"
     payload=root.ext4
     mke2fs -q -t ext4 -F -b 4096 -O ^has_journal -E root_owner=0:0 -d "$root" "$root.ext4" 4096
     find "$root" -mindepth 1 -printf 'set_inode_field /%P uid 0\nset_inode_field /%P gid 0\n' |

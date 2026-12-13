@@ -22,7 +22,7 @@ from ._wire import decode_result
 @dataclass(frozen=True, slots=True)
 class LinuxPayload:
     image: Path
-    initramfs: Path
+    initramfs: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +49,7 @@ class P6Boot:
     events: int
     ticks: Tick
     instructions: int
+    disk: Path | None = None
     cpu_period: Tick = field(default_factory=lambda: Tick(_defaults.BOOT_CPU_PERIOD))
     memory: P6FixedMemory | P6NativeMemory | RamulatorPreset = field(
         default_factory=P6FixedMemory
@@ -65,7 +66,9 @@ class P6Boot:
             payload = {
                 "linux": {
                     "image": str(self.payload.image),
-                    "initramfs": str(self.payload.initramfs),
+                    "initramfs": str(self.payload.initramfs)
+                    if self.payload.initramfs is not None
+                    else None,
                 }
             }
         else:
@@ -86,6 +89,7 @@ class P6Boot:
             {
                 "firmware": str(self.firmware),
                 "dtb": str(self.dtb),
+                "disk": str(self.disk) if self.disk is not None else None,
                 "payload": payload,
                 "cpu_period": self.cpu_period,
                 "memory": memory,

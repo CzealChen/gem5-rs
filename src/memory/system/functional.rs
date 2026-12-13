@@ -7,8 +7,25 @@ struct Functional<'s, 'a> {
 
 impl System<'_> {
     pub fn guest_memory(&mut self) -> Result<impl GuestMemory + '_, String> {
-        if self.live.values().any(|requests| !requests.is_empty())
-            || self.instruction_sync.is_some()
+        if self.live.values().any(|requests| !requests.is_empty()) {
+            return Err("functional memory requires completed memory requests".into());
+        }
+        self.device_memory()
+    }
+
+    pub(super) fn ram_busy(&self) -> bool {
+        self.live
+            .values()
+            .flat_map(|requests| requests.values())
+            .any(|tx| {
+                let req = &self.transactions[tx].record.request;
+                self.route(req.address.0, req.operation.size())
+                    .is_ok_and(|base| self.routes[&base].kind == MemoryKind::Ram)
+            })
+    }
+
+    pub(super) fn device_memory(&mut self) -> Result<impl GuestMemory + '_, String> {
+        if self.instruction_sync.is_some()
             || self
                 .sources
                 .values()
@@ -199,5 +216,6 @@ mod tests {
             )
             .unwrap();
         assert!(system.guest_memory().is_err());
+        assert!(system.ram_busy());
     }
 }

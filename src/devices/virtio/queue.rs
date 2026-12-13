@@ -7,7 +7,7 @@ use virtio_bindings::{virtio_mmio::VIRTIO_MMIO_INT_VRING, virtio_ring::*};
 
 pub(super) const MAX: u32 = 128;
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Queue {
     pub size: u32,
     pub desc: u64,
@@ -23,14 +23,14 @@ pub(super) struct Chain {
     pub writable: Vec<Range<u64>>,
 }
 
-fn read<const N: usize>(memory: &impl GuestMemory, addr: u64) -> io::Result<[u8; N]> {
+fn read<const N: usize>(memory: &dyn GuestMemory, addr: u64) -> io::Result<[u8; N]> {
     let mut bytes = [0; N];
     memory.read(PhysicalAddress(addr), &mut bytes)?;
     Ok(bytes)
 }
 
 impl Queue {
-    pub fn valid(&self, memory: &impl GuestMemory) -> bool {
+    pub fn valid(&self, contains: impl Fn(u64, u64) -> bool) -> bool {
         let n = u64::from(self.size);
         let mut regions = [
             (self.desc, 16, n * 16),
@@ -45,15 +45,14 @@ impl Queue {
                 let Some(end) = base.checked_add(len) else {
                     return false;
                 };
-                let valid = base >= previous_end
-                    && base.is_multiple_of(align)
-                    && memory.contains(PhysicalAddress(base), len);
+                let valid =
+                    base >= previous_end && base.is_multiple_of(align) && contains(base, len);
                 previous_end = end;
                 valid
             })
     }
 
-    fn chain(&self, memory: &impl GuestMemory, mut index: u16) -> io::Result<Chain> {
+    fn chain(&self, memory: &dyn GuestMemory, mut index: u16) -> io::Result<Chain> {
         let mut chain = Chain::default();
         for _ in 0..self.size {
             if u32::from(index) >= self.size {
@@ -85,11 +84,11 @@ impl Queue {
         Err(InvalidData.into())
     }
 
-    pub fn process<M: GuestMemory>(
+    pub fn process(
         &mut self,
-        memory: &mut M,
+        memory: &mut dyn GuestMemory,
         interrupt: &mut u32,
-        mut execute: impl FnMut(&mut Chain, &mut M) -> io::Result<u32>,
+        mut execute: impl FnMut(&mut Chain, &mut dyn GuestMemory) -> io::Result<u32>,
     ) -> io::Result<()> {
         let end = u16::from_le_bytes(read(memory, self.avail + 2)?);
         if u32::from(end.wrapping_sub(self.next)) > self.size {

@@ -22,6 +22,8 @@ devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-check
 
 [P6 设备对照](../src/devices/tests.rs)覆盖 UART 在途字符和队列、PLIC 仲裁、CLINT 时基及中断线。实时串口不支持存档。
 
+[VirtIO 块设备](../src/devices/virtio/mmio.rs)保存队列、中断状态和已写扇区，基础镜像摘要参与机器身份。[磁盘镜像构建](p6_reference.md#virtio-磁盘启动输入)后运行 `python -m tests.e2e.p6_block target/linux/block --checkpoint`。验收点位于[直接写入同步和回读之间](../workloads/linux/user/block.c)，[独立进程](../tests/e2e/linux_loader.py)与原地继续须得到相同结果。
+
 [DMA 裸机验收](../tests/e2e/dma.py)在复制中请求排空，待设备结束这次命令后保存，对照两种 CPU 搭配固定 RAM 和原生 DRAM 的完整结果。[中断线验收](../tests/dma.rs)覆盖恢复后确认中断。Ramulator 暂不支持存档。
 
 [事件队列](../src/sim.rs)支持可序列化的事件载荷。[跨进程对照](../tests/queue_ordering.rs)覆盖同 tick 阶段、FIFO、恢复后新增事件、时间倒退和序号耗尽。

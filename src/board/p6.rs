@@ -64,6 +64,7 @@ impl Default for Memory {
 struct Config {
     firmware: PathBuf,
     dtb: PathBuf,
+    disk: Option<PathBuf>,
     payload: Payload,
     #[serde(default = "cpu_period")]
     cpu_period: NonZeroU64,
@@ -87,7 +88,10 @@ struct Config {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Payload {
-    Linux { image: PathBuf, initramfs: PathBuf },
+    Linux {
+        image: PathBuf,
+        initramfs: Option<PathBuf>,
+    },
     SupervisorElf(PathBuf),
 }
 
@@ -97,7 +101,13 @@ pub(super) struct Dma {
     pub interrupt: u32,
 }
 
+pub(super) struct BlockDevice {
+    pub registers: Range<u64>,
+    pub interrupt: u32,
+}
+
 pub(super) struct Platform {
+    pub block: Option<BlockDevice>,
     pub dma: Option<Dma>,
     pub ram: Range<u64>,
     pub reserved: Vec<Range<u64>>,
@@ -111,6 +121,7 @@ pub(super) struct Platform {
 
 pub(super) struct Boot {
     pub platform: Platform,
+    pub disk: Option<std::sync::Arc<[u8]>>,
     pub dtb: u64,
     pub payload_entry: u64,
     pub rx: Vec<u8>,
@@ -122,7 +133,11 @@ pub(super) struct Boot {
     pub archive: Option<Range<u64>>,
 }
 
-fn linux(image: Vec<u8>, archive: &[u8], ram: u64) -> Result<(elf::Segment, Range<u64>), String> {
+fn linux(
+    image: Vec<u8>,
+    archive: Option<&[u8]>,
+    ram: u64,
+) -> Result<(elf::Segment, Option<Range<u64>>), String> {
     if image.len() < 64 || &image[48..56] != b"RISCV\0\0\0" || &image[56..60] != b"RSC\x05" {
         return Err("invalid RV64 Linux Image header".into());
     }
@@ -134,24 +149,29 @@ fn linux(image: Vec<u8>, archive: &[u8], ram: u64) -> Result<(elf::Segment, Rang
     }
     let address = ram.checked_add(offset).ok_or("Linux placement overflow")?;
     let zero_fill = size - image.len() as u64;
-    if !archive.starts_with(b"070701") {
-        return Err("initramfs must be an uncompressed newc archive".into());
-    }
-    let index =
-        memchr::memmem::find(&image, archive).ok_or("initramfs missing from Linux Image")?;
-    let start = address
-        .checked_add(index as u64)
-        .ok_or("initramfs address overflow")?;
-    let end = start
-        .checked_add(archive.len() as u64)
-        .ok_or("initramfs end overflow")?;
+    let archive = archive
+        .map(|archive| -> Result<_, String> {
+            if !archive.starts_with(b"070701") {
+                return Err("initramfs must be an uncompressed newc archive".into());
+            }
+            let index = memchr::memmem::find(&image, archive)
+                .ok_or("initramfs missing from Linux Image")?;
+            let start = address
+                .checked_add(index as u64)
+                .ok_or("initramfs address overflow")?;
+            let end = start
+                .checked_add(archive.len() as u64)
+                .ok_or("initramfs end overflow")?;
+            Ok(start..end)
+        })
+        .transpose()?;
     Ok((
         elf::Segment {
             address,
             data: image,
             zero_fill,
         },
-        start..end,
+        archive,
     ))
 }
 
@@ -212,8 +232,12 @@ impl Config {
         }
         let (mut segments, archive) = match self.payload {
             Payload::Linux { image, initramfs } => {
-                let (segment, range) = linux(read(&image)?, &read(&initramfs)?, ram.start)?;
-                (vec![segment], Some(range))
+                if initramfs.is_none() && self.disk.is_none() {
+                    return Err("Linux requires an initramfs or a disk image".into());
+                }
+                let archive = initramfs.as_ref().map(read).transpose()?;
+                let (segment, range) = linux(read(&image)?, archive.as_deref(), ram.start)?;
+                (vec![segment], range)
             }
             Payload::SupervisorElf(path) => {
                 let image = elf::load_without_stack(&read(&path)?, ram.clone())
@@ -255,6 +279,7 @@ impl Config {
         };
         Ok((
             Boot {
+                disk: self.disk.as_ref().map(read).transpose()?.map(Into::into),
                 platform,
                 payload_entry,
                 dtb: dtb_addr,
@@ -288,8 +313,16 @@ fn assemble(
     sv39: Sv39Config,
 ) -> Result<super::Configuration, super::ConfigError> {
     use sha2::{Digest, Sha256};
+    if boot.disk.is_some() != boot.platform.block.is_some() {
+        return Err("P6 disk image and virtio,mmio device must be configured together".into());
+    }
     let graph = super::Graph::p6(&boot, pipeline, sv39);
     let mut digest = Sha256::new();
+    if let Some(disk) = &boot.disk {
+        crate::devices::virtio::Block::new(crate::devices::virtio::CowImage::new(disk.clone()))
+            .map_err(|e| super::ConfigError::from(e.to_string()))?;
+        digest.update(Sha256::digest(disk));
+    }
     digest.update(boot.instructions.get().to_le_bytes());
     digest.update(boot.pio_latency.get().to_le_bytes());
     digest.update(Sha256::digest(&boot.rx));

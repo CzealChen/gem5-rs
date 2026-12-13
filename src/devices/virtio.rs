@@ -1,5 +1,8 @@
 mod block;
 mod image;
+mod mmio;
+pub use mmio::BlockState;
+pub(crate) use mmio::Mmio;
 mod queue;
 pub use image::CowImage;
 
@@ -8,6 +11,7 @@ use queue::Queue;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use virtio_bindings::{virtio_config::*, virtio_ids::VIRTIO_ID_BLOCK, virtio_mmio::*};
 
+pub(crate) const REGISTER_BYTES: u64 = VIRTIO_MMIO_CONFIG as u64 + 8;
 const SECTOR: u64 = 512;
 const FEATURES: u64 = 1 << VIRTIO_F_VERSION_1;
 const RUNNING: u32 = VIRTIO_CONFIG_S_ACKNOWLEDGE
@@ -15,7 +19,7 @@ const RUNNING: u32 = VIRTIO_CONFIG_S_ACKNOWLEDGE
     | VIRTIO_CONFIG_S_FEATURES_OK
     | VIRTIO_CONFIG_S_DRIVER_OK;
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Transport {
     device_sel: u32,
     driver_sel: u32,
@@ -24,6 +28,20 @@ struct Transport {
     interrupt: u32,
     selected: u32,
     queue: Queue,
+}
+
+impl Transport {
+    fn negotiated_status(&self) -> u32 {
+        let mut status =
+            self.status & (RUNNING | VIRTIO_CONFIG_S_FAILED | VIRTIO_CONFIG_S_NEEDS_RESET);
+        if self.features != FEATURES {
+            status &= !VIRTIO_CONFIG_S_FEATURES_OK;
+        }
+        if status & VIRTIO_CONFIG_S_FEATURES_OK == 0 {
+            status &= !VIRTIO_CONFIG_S_DRIVER_OK;
+        }
+        status
+    }
 }
 
 pub struct Block<D> {
@@ -78,7 +96,7 @@ impl<D: Read + Write + Seek> Block<D> {
         &mut self,
         offset: u32,
         value: u32,
-        memory: &mut impl GuestMemory,
+        memory: &mut dyn GuestMemory,
     ) -> io::Result<()> {
         let t = &mut self.transport;
         let q = &mut t.queue;
@@ -93,9 +111,7 @@ impl<D: Read + Write + Seek> Block<D> {
             VIRTIO_MMIO_STATUS if value == 0 => *t = Transport::default(),
             VIRTIO_MMIO_STATUS => {
                 t.status |= value & (RUNNING | VIRTIO_CONFIG_S_FAILED);
-                if t.features != FEATURES {
-                    t.status &= !(VIRTIO_CONFIG_S_FEATURES_OK | VIRTIO_CONFIG_S_DRIVER_OK);
-                }
+                t.status = t.negotiated_status();
             }
             VIRTIO_MMIO_INTERRUPT_ACK => t.interrupt &= !value,
             VIRTIO_MMIO_QUEUE_SEL => t.selected = value,
@@ -111,7 +127,10 @@ impl<D: Read + Write + Seek> Block<D> {
                 }
             }
             _ if t.selected != 0 => (),
-            VIRTIO_MMIO_QUEUE_READY => q.ready = value == 1 && q.valid(memory),
+            VIRTIO_MMIO_QUEUE_READY => {
+                q.ready =
+                    value == 1 && q.valid(|base, len| memory.contains(PhysicalAddress(base), len))
+            }
             _ if q.ready => (),
             VIRTIO_MMIO_QUEUE_NUM => q.size = value,
             VIRTIO_MMIO_QUEUE_DESC_LOW | VIRTIO_MMIO_QUEUE_DESC_HIGH => {

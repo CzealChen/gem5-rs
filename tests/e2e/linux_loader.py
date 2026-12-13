@@ -120,10 +120,15 @@ def resume(boot: P6Boot, data: bytes, at: Paused) -> RunResult:
 
 
 def check_checkpoint(
-    boot: P6Boot, events: int, *, trace: bool
+    boot: P6Boot, events: int, *, trace: bool, until: Tick | None = None
 ) -> tuple[Paused, RunResult]:
     with boot.start(trace=trace) as session:
-        assert isinstance(session.advance(events=events, until=boot.ticks), Paused)
+        assert isinstance(
+            session.advance(
+                events=events, until=boot.ticks if until is None else until
+            ),
+            Paused,
+        )
         at = session.drain(events=100_000)
         assert isinstance(at, Paused)
         saved = session.checkpoint()

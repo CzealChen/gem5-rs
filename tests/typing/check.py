@@ -207,6 +207,7 @@ def main() -> None:
         "        ticks=Tick(1),\n"
         "        instructions=1,\n"
         "        memory=NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000),\n"
+        '        disk="root.ext4",\n'
         "    )\n"
         '    P6FixedMemory(latency=Path("x"))\n'
     )
@@ -217,7 +218,11 @@ def main() -> None:
             r"\"P6FixedMemory \| P6NativeMemory \| RamulatorPreset\"  \[arg-type\]"
         ),
         re.compile(
-            r".*p6_memory\.py:16: error: Argument \"latency\" to \"P6FixedMemory\" "
+            r".*p6_memory\.py:15: error: Argument \"disk\" to \"P6Boot\" has "
+            r"incompatible type \"str\"; expected \"Path \| None\"  \[arg-type\]"
+        ),
+        re.compile(
+            r".*p6_memory\.py:17: error: Argument \"latency\" to \"P6FixedMemory\" "
             r"has incompatible type \"Path\"; expected \"Tick\"  \[arg-type\]"
         ),
     )
@@ -230,10 +235,12 @@ def main() -> None:
         snippet.replace(
             "memory=NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000),",
             "memory=P6NativeMemory(),",
-        ).replace(
+        )
+        .replace(
             'P6FixedMemory(latency=Path("x"))',
             "P6FixedMemory(latency=Tick(1))",
-        ),
+        )
+        .replace('disk="root.ext4"', 'disk=Path("root.ext4")'),
     )
 
     print(

@@ -50,6 +50,7 @@ with machine.start() as simulation:
 | CPU 与 ISA | [流水线时序](../tools/check-pipeline-timing.sh)、[预测器](../tools/check-pipeline-prediction.sh)、[特权核与翻译](../tools/check-privileged-core.sh)、[Spike 差分](../tools/check-spike.sh) |
 | 内存与性能 | [配置与 AM](../tools/check-am.sh)、[内存参数](../tools/check-memory-profiles.sh)、[资源对照](../tools/check-memory-resources.sh) |
 | Linux | `python -m tests.e2e.linux_acceptance`。加 `--cli` 使用真实 supervisor、release 二进制及[冻结镜像](../tools/check-linux-reference.sh)。另见[终端检查](../tools/check-linux-terminal.sh) |
+| Linux VirtIO | `devenv --profile linux shell -- just linux-block`，见[磁盘启动](p6_reference.md#virtio-磁盘启动输入) |
 | 日常入口验收 | [工作流测试](../tests/e2e/workflows.py)分别接受 `linux` 和 `benchmark` |
 
 ## 外部依赖与 CI

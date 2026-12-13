@@ -11,6 +11,22 @@ pub struct CowImage {
 }
 
 impl CowImage {
+    pub(super) fn snapshot(&self) -> BTreeMap<u64, Vec<u8>> {
+        self.sectors.clone()
+    }
+
+    pub(super) fn restore(&mut self, sectors: BTreeMap<u64, Vec<u8>>) -> Result<(), String> {
+        let bytes = self.base.get_ref().len() as u64;
+        if sectors.iter().any(|(&index, data)| {
+            index >= bytes.div_ceil(SECTOR)
+                || data.len() as u64 != SECTOR.min(bytes - index * SECTOR)
+        }) {
+            return Err("invalid disk sector in checkpoint".into());
+        }
+        self.sectors = sectors;
+        Ok(())
+    }
+
     pub fn new(base: Arc<[u8]>) -> Self {
         Self {
             base: Cursor::new(base),

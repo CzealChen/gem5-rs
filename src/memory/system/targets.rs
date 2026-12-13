@@ -329,6 +329,24 @@ impl System<'_> {
         id: TargetRequestId,
         completion: TargetCompletion,
     ) -> Result<(), String> {
+        if matches!(completion, TargetCompletion::Functional(_)) && self.ram_busy() {
+            let next = self
+                .queue
+                .next_tick()
+                .ok_or("pending RAM access without scheduled progress")?;
+            if next == self.queue.now() {
+                return self.defer_target_completion(base, id, completion);
+            }
+            return self.queue.schedule(
+                next,
+                COMPLETE,
+                Event::TargetComplete {
+                    base,
+                    id,
+                    completion,
+                },
+            );
+        }
         let Some(entry) = self.in_target.remove(&id) else {
             return Err(format!(
                 "duplicate or unknown completion for target request {}",
@@ -358,6 +376,7 @@ impl System<'_> {
         let mut exit = None;
         let result = match completion {
             TargetCompletion::Respond(result) => result,
+            TargetCompletion::Functional(service) => service(&mut self.device_memory()?),
             TargetCompletion::Exit(_) if self.exit_latched => {
                 ResponseResult::Fault(Fault::ExitAlreadyRequested)
             }
