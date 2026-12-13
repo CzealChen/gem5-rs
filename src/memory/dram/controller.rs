@@ -131,10 +131,21 @@ struct Fragment {
     decoded: DecodedAddress,
 }
 
+impl Fragment {
+    fn burst(&self, direction: Direction) -> Burst {
+        Burst {
+            bank: self.decoded.bank,
+            row: self.decoded.row,
+            direction,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
-struct QueueEntry {
+struct QueuedRead {
     parent: usize,
-    fragment: usize,
+    burst: Burst,
+    accepted: Tick,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,17 +167,8 @@ impl HostReply {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Selected {
-    Read(QueueEntry),
-    Write,
-}
-
 enum ParentKind {
-    Read {
-        fragments: Vec<Fragment>,
-        remaining: usize,
-    },
+    Read { remaining: usize },
     Ready,
 }
 
@@ -231,7 +233,7 @@ struct ControllerState<Payload> {
     last_direction: Option<Direction>,
     device_ready: BinaryHeap<Reverse<Scheduled<usize>>>,
     host_due: BinaryHeap<Reverse<Scheduled<usize>>>,
-    read_queue: VecDeque<QueueEntry>,
+    read_queue: VecDeque<QueuedRead>,
     write_queue: VecDeque<Fragment>,
     write_data_end: BinaryHeap<Reverse<Tick>>,
     parent_slots: Vec<Option<Parent<Payload>>>,
@@ -443,17 +445,14 @@ impl<Payload> Controller<Payload> {
             return Ok(None);
         }
         let total = fragments.len();
-        let mut pending = Vec::with_capacity(total);
-        for fragment in fragments {
-            let forwarded = self.state.write_queue.iter().any(|write| {
+        let mut pending = fragments;
+        pending.retain(|fragment| {
+            !self.state.write_queue.iter().any(|write| {
                 write.decoded.burst == fragment.decoded.burst
                     && write.start.0 <= fragment.start.0
                     && fragment.end.0 <= write.end.0
-            });
-            if !forwarded {
-                pending.push(fragment);
-            }
-        }
+            })
+        });
         let reply = if pending.is_empty() {
             let at = self
                 .response
@@ -495,6 +494,10 @@ impl<Payload> Controller<Payload> {
         )?;
         let parent_blocked = self.state.parent_count >= self.settings.max_parent_requests.get();
         if parent_blocked || fragments.len() > remaining {
+            if !parent_blocked && self.state.request_event.is_none() {
+                let next = now.0.checked_add(1).ok_or(AdmissionError::Overflow)?;
+                self.state.request_event = Some(Tick(next));
+            }
             self.state.stats.write_rejections += 1;
             self.state.write_retry = Some(RetryWait { parent_blocked });
             return Ok(None);
@@ -525,12 +528,20 @@ impl<Payload> Controller<Payload> {
         Ok(())
     }
 
+    fn writes_ready(&self) -> bool {
+        !self.state.write_queue.is_empty()
+            && (self.state.draining
+                || self
+                    .state
+                    .write_retry
+                    .is_some_and(|wait| !wait.parent_blocked)
+                || self.state.write_queue.len() > self.settings.write_low_threshold.get())
+    }
+
     fn arbitration_pending(&self) -> bool {
         !self.state.read_queue.is_empty()
-            || (!self.state.write_queue.is_empty()
-                && (self.state.draining
-                    || self.bus_state == Direction::Write
-                    || self.state.write_queue.len() > self.settings.write_low_threshold.get()))
+            || self.writes_ready()
+            || (self.bus_state == Direction::Write && !self.state.write_queue.is_empty())
     }
 
     pub(crate) fn advance(&mut self, now: Tick) -> Result<Advance<Payload>, String> {
@@ -592,7 +603,7 @@ impl<Payload> Controller<Payload> {
                     })?
                     .kind
                 {
-                    ParentKind::Read { remaining, .. } => *remaining,
+                    ParentKind::Read { remaining } => *remaining,
                     ParentKind::Ready => {
                         return Err(format!(
                             "DRAM ready event references ready parent slot {slot}"
@@ -632,7 +643,7 @@ impl<Payload> Controller<Payload> {
                     .get_mut(slot)
                     .and_then(Option::as_mut)
                     .expect("ready parent slot validated");
-                let ParentKind::Read { remaining, .. } = &mut parent.kind else {
+                let ParentKind::Read { remaining } = &mut parent.kind else {
                     return Err(format!(
                         "DRAM ready event references ready parent slot {slot}"
                     ));
@@ -727,11 +738,7 @@ impl<Payload> Controller<Payload> {
                 let mut direction = self.bus_next;
 
                 if direction == Direction::Read && self.state.read_queue.is_empty() {
-                    if !self.state.write_queue.is_empty()
-                        && (self.state.draining
-                            || self.state.write_queue.len()
-                                > self.settings.write_low_threshold.get())
-                    {
+                    if self.writes_ready() {
                         direction = Direction::Write;
                         reads_this_time = 0;
                     } else {
@@ -769,62 +776,34 @@ impl<Payload> Controller<Payload> {
                         .max(tick.0),
                 );
 
-                let candidates: Vec<Burst> = match direction {
-                    Direction::Read => self
-                        .state
-                        .read_queue
-                        .iter()
-                        .map(|entry| {
-                            let fragment = self.fragment(*entry)?;
-                            Ok(Burst {
-                                bank: fragment.decoded.bank,
-                                row: fragment.decoded.row,
-                                direction: Direction::Read,
-                            })
-                        })
-                        .collect::<Result<Vec<_>, String>>()?,
-                    Direction::Write => self
-                        .state
-                        .write_queue
-                        .iter()
-                        .map(|fragment| Burst {
-                            bank: fragment.decoded.bank,
-                            row: fragment.decoded.row,
-                            direction: Direction::Write,
-                        })
-                        .collect(),
-                };
-                let selected_index = choose(&self.device, tick, selection_min, &candidates)
-                    .map_err(|error| format!("DRAM burst scheduling failed: {error:?}"))?
-                    .ok_or_else(|| "DRAM scheduler found no candidate".to_string())?;
-                let burst = *candidates
-                    .get(selected_index)
-                    .ok_or_else(|| "DRAM scheduler returned an invalid candidate".to_string())?;
-                let selected = match direction {
+                let selected_index = match direction {
+                    Direction::Read => choose(
+                        &self.device,
+                        tick,
+                        selection_min,
+                        self.state.read_queue.iter().map(|entry| entry.burst),
+                    ),
+                    Direction::Write => choose(
+                        &self.device,
+                        tick,
+                        selection_min,
+                        self.state
+                            .write_queue
+                            .iter()
+                            .map(|fragment| fragment.burst(direction)),
+                    ),
+                }
+                .map_err(|error| format!("DRAM burst scheduling failed: {error:?}"))?
+                .ok_or_else(|| "DRAM scheduler found no candidate".to_string())?;
+                let (burst, accepted) = match direction {
                     Direction::Read => {
-                        let entry =
-                            *self.state.read_queue.get(selected_index).ok_or_else(|| {
-                                "DRAM scheduler returned an invalid candidate".to_string()
-                            })?;
-                        let fragment = self.fragment(entry)?;
-                        debug_assert_eq!(
-                            fragment.start.0,
-                            fragment.decoded.burst.0 + u64::from(fragment.decoded.byte_in_burst)
-                        );
-                        debug_assert!(fragment.end.0 > fragment.start.0);
-                        Selected::Read(entry)
+                        let entry = self.state.read_queue[selected_index];
+                        (entry.burst, entry.accepted)
                     }
                     Direction::Write => {
-                        self.state.write_queue.get(selected_index).ok_or_else(|| {
-                            "DRAM scheduler returned an invalid candidate".to_string()
-                        })?;
-                        Selected::Write
+                        let fragment = &self.state.write_queue[selected_index];
+                        (fragment.burst(direction), fragment.accepted)
                     }
-                };
-
-                let accepted = match selected {
-                    Selected::Read(entry) => self.fragment(entry)?.accepted,
-                    Selected::Write => self.state.write_queue[selected_index].accepted,
                 };
                 let burst_min_column = Tick(self.next_burst_at.0.max(tick.0));
                 let plan = self
@@ -840,7 +819,7 @@ impl<Payload> Controller<Payload> {
                     })
                     .ok_or_else(|| "DRAM burst plan contains no column command".to_string())?;
                 let data_ready_at = plan.completion_at();
-                if let Selected::Read(_) = selected {
+                if direction == Direction::Read {
                     self.response.read_at(data_ready_at).ok_or_else(|| {
                         format!(
                             "DRAM read response tick overflow at device ready {}",
@@ -862,13 +841,13 @@ impl<Payload> Controller<Payload> {
                         .max(tick.0),
                 );
                 let ready_seq = self.state.next_seq;
-                let next_sequence = match selected {
-                    Selected::Read(_) => Some(
+                let next_sequence = match direction {
+                    Direction::Read => Some(
                         ready_seq
                             .checked_add(1)
                             .ok_or_else(|| "DRAM event sequence exhausted".to_string())?,
                     ),
-                    Selected::Write => None,
+                    Direction::Write => None,
                 };
 
                 let mut next_bus_next = direction;
@@ -899,9 +878,11 @@ impl<Payload> Controller<Payload> {
                                 "DRAM write queue accounting underflow".to_string()
                             })?;
                         let below_threshold = write_queue_after
-                            .checked_add(self.settings.min_writes_per_switch)
-                            .ok_or_else(|| "DRAM write batch threshold overflow".to_string())?
-                            < self.settings.write_low_threshold.get();
+                            < self
+                                .settings
+                                .write_low_threshold
+                                .get()
+                                .saturating_sub(self.settings.min_writes_per_switch);
                         let switch_to_reads = write_queue_after == 0
                             || (below_threshold && !self.state.draining)
                             || (!self.state.read_queue.is_empty()
@@ -939,20 +920,21 @@ impl<Payload> Controller<Payload> {
                 self.bus_next = next_bus_next;
                 self.reads_this_time = reads_this_time;
                 self.writes_this_time = writes_this_time;
-                match selected {
-                    Selected::Read(entry) => {
+                match direction {
+                    Direction::Read => {
+                        let entry = self
+                            .state
+                            .read_queue
+                            .remove(selected_index)
+                            .expect("selected read candidate is in the read queue");
                         self.state.device_ready.push(Reverse(Scheduled {
                             at: data_ready_at,
                             seq: ready_seq,
                             value: entry.parent,
                         }));
                         self.state.next_seq = next_sequence.expect("read sequence staged");
-                        self.state
-                            .read_queue
-                            .remove(selected_index)
-                            .expect("selected read candidate is in the read queue");
                     }
-                    Selected::Write => {
+                    Direction::Write => {
                         self.state
                             .write_queue
                             .remove(selected_index)
@@ -998,34 +980,6 @@ impl<Payload> Controller<Payload> {
             commands,
             retry,
         })
-    }
-
-    fn fragment(&self, entry: QueueEntry) -> Result<Fragment, String> {
-        let parent = self
-            .state
-            .parent_slots
-            .get(entry.parent)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| {
-                format!(
-                    "DRAM read queue references missing parent slot {}",
-                    entry.parent
-                )
-            })?;
-        match &parent.kind {
-            ParentKind::Read { fragments, .. } => {
-                fragments.get(entry.fragment).copied().ok_or_else(|| {
-                    format!(
-                        "DRAM read queue references missing fragment {}",
-                        entry.fragment
-                    )
-                })
-            }
-            ParentKind::Ready => Err(format!(
-                "DRAM read queue references ready parent slot {}",
-                entry.parent
-            )),
-        }
     }
 
     pub(crate) fn next_wake(&self) -> Option<Tick> {
@@ -1085,15 +1039,15 @@ impl<Payload> Admission<'_, Payload> {
             id,
             payload,
             kind: ParentKind::Read {
-                fragments,
                 remaining: burst_count,
             },
         };
         let slot = state.insert_parent(parent);
-        for fragment in 0..burst_count {
-            state.read_queue.push_back(QueueEntry {
+        for fragment in fragments {
+            state.read_queue.push_back(QueuedRead {
                 parent: slot,
-                fragment,
+                burst: fragment.burst(Direction::Read),
+                accepted: fragment.accepted,
             });
         }
         state.read_bursts += burst_count;
@@ -1179,6 +1133,8 @@ fn split_fragments(
             .checked_add(burst_bytes)
             .ok_or(AdmissionError::Fault(Fault::AddressOverflow))?;
         let fragment_end = end.min(burst_end);
+        debug_assert_eq!(cursor, decoded.burst.0 + u64::from(decoded.byte_in_burst));
+        debug_assert!(fragment_end > cursor);
         fragments.push(Fragment {
             accepted,
             start: PhysicalAddress(cursor),

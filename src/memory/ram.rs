@@ -209,27 +209,31 @@ impl MemoryTarget for RamTarget {
                 }
                 let now = ctx.now();
                 let size = request.operation.size();
-                if request.operation.carries_write_data() {
-                    let admission = match controller.admit_write(now, request.address, size) {
-                        Ok(Some(admission)) => admission,
-                        Ok(None) => return Ok(TargetSend::Rejected),
+                let outcome = if request.operation.carries_write_data() {
+                    match controller.admit_write(now, request.address, size) {
+                        Ok(Some(admission)) => {
+                            let response = self.store.apply(offset, request)?;
+                            admission.commit(id, TargetCompletion::Respond(response));
+                            TargetSend::Accepted
+                        }
+                        Ok(None) => TargetSend::Rejected,
                         Err(error) => return admission_failure(error),
-                    };
-                    let response = self.store.apply(offset, request)?;
-                    admission.commit(id, TargetCompletion::Respond(response));
+                    }
                 } else {
-                    let admission = match controller.admit_read(now, request.address, size) {
-                        Ok(Some(admission)) => admission,
-                        Ok(None) => return Ok(TargetSend::Rejected),
+                    match controller.admit_read(now, request.address, size) {
+                        Ok(Some(admission)) => {
+                            let response = self.store.apply(offset, request)?;
+                            admission.commit(id, TargetCompletion::Respond(response));
+                            TargetSend::Accepted
+                        }
+                        Ok(None) => TargetSend::Rejected,
                         Err(error) => return admission_failure(error),
-                    };
-                    let response = self.store.apply(offset, request)?;
-                    admission.commit(id, TargetCompletion::Respond(response));
-                }
+                    }
+                };
                 if let Some(next) = controller.next_wake() {
                     ctx.wake_at(next);
                 }
-                Ok(TargetSend::Accepted)
+                Ok(outcome)
             }
         }
     }

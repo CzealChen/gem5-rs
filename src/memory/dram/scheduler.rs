@@ -6,12 +6,12 @@ pub(crate) fn choose(
     device: &Device,
     now: Tick,
     min_column: Tick,
-    candidates: &[Burst],
+    candidates: impl IntoIterator<Item = Burst>,
 ) -> Result<Option<usize>, TimingError> {
     let mut banks = [None; BANKS_PER_RANK as usize];
     let mut ready_hit = None;
     let mut pending_hit = None;
-    for (index, &burst) in candidates.iter().enumerate() {
+    for (index, burst) in candidates.into_iter().enumerate() {
         let hit = device.row_hit_at(burst)?;
         let (_, miss) = banks[burst.bank.0 as usize].get_or_insert((burst, None));
         match hit {

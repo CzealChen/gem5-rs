@@ -2,6 +2,28 @@
 
 [测量数据](../observations/host_2026-12-13.json.gz) · [基准入口](../workflows.md) · [PGO 环境与构建](../pgo.md) · [内存时序对照](dram-comparison.md)
 
+## 原生 DRAM 队列调度
+
+[配对样本](../observations/native-dram-queue.json)比较 `d517d35` 和 `0069f55`。后者直接遍历读写队列，并在读准入时复用片段列表完成前递筛选。测量覆盖两项改动的合计效果。
+
+Apple M4，devenv 普通 Release，CPython 3.13.18。单个 Traffic 直连 1 MiB NativeDram，默认控制器，每秒 10¹² tick。请求编号 `i` 从 0 到 1023，时刻为 `i * 间隔`，地址为 `((i * 17) % 128) * 8192 + (i % 16) * 64`。每次传输 64 字节。编号为 4 的倍数时写入重复字节 `i % 256`，其余读取。
+
+| 请求间隔（tick） | 拒收次数 | 原版 ms/次 | 优化后 ms/次 | 耗时降幅 |
+|---:|---:|---:|---:|---:|
+| 60,000 | 0 | 1.106 | 1.038 | 6.1% |
+| 4,000 | 0 | 1.141 | 1.083 | 5.1% |
+| 3,300 | 14,008 | 2.716 | 2.418 | 11.0% |
+
+按旧、新、新、旧顺序运行两轮。每进程每档先打开跟踪核对完整结果，再关闭跟踪计时 11 批，每批调用六次 `machine.run`。舍弃前两批，计算每进程的批次中位数，再取进程间中位数。两版各档的事务、事件、分层统计和最终 tick 一致。拒收次数包含同一请求的重复拒收。该负载不含 CPU 和缓存，不能据此推算 Linux 加速比。
+
+### 单核 MicroBench 复测
+
+[端到端报告](../observations/native-dram-queue-am.json.gz)使用上述两个普通 Release 构建，A 为 `d517d35`，B 为 `0069f55`。单核五级流水线搭配 L1、L2 和 NativeDram，运行[冻结 ELF](../../tests/baselines/p2/microbench-test.elf)。按 ABBA 顺序重复两轮，每个进程用[基准入口](../../tools/benchmark.py)执行 `--memory native_dram --input test --warmups 1 --repeats 5`。计时覆盖运行和结果解码。
+
+每版 20 次正式运行的宿主耗时中位数分别为 461.47 ms 和 458.50 ms，下降 0.64%。进程 CPU 时间中位数分别为 461.03 ms 和 458.13 ms，下降 0.63%。四组相邻配对中有一组变慢，差异小于进程间波动，无法确认稳定的端到端加速。
+
+两版配置、控制台、自检、ROI 和分层统计一致。每次处理 7,794,463 个事件，计量结束于 tick 1,337,577,000，ROI 合计 711,905 条指令、765,001,000 tick。各轮均通过排空检查，该版本报告未单独记录排空结束 tick。
+
 ## 普通 Release 的事件分发与事务跟踪
 
 [对照数据](../observations/release-dispatch.json.gz) 中的 `final` 比较 `534cb09` 和 `9b1e129`。Apple M4，devenv 普通 Release，五级核，冻结的 MicroBench test。每轮按 NativeDram、FixedRam、Ramulator 顺序运行[基准](../../tools/benchmark.py)，版本顺序 ABBA，每个进程预热一次、正式计时四次。下表为各版本八次宿主耗时中位数。各后端分别核对 ELF、时钟、配置、控制台、事件、ROI 与分层统计，结果一致，自检与排空通过。

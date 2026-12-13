@@ -1023,3 +1023,61 @@ fn two_cores_dma_and_deep_input_queue_replay_across_dram_backpressure() {
     }
     assert_eq!(run(31), continuous);
 }
+
+#[test]
+fn rejected_multiburst_write_unblocks_its_dependent_read_before_input_finishes() {
+    for at in [0, 20_000, 7_800_000] {
+        let mut source = CausalSource {
+            initial: vec![
+                SourceAction::Send {
+                    at: 0,
+                    id: 1,
+                    address: PhysicalAddress(BASE),
+                    operation: Operation::Write { data: vec![1; 64] },
+                },
+                SourceAction::Send {
+                    at,
+                    id: 2,
+                    address: PhysicalAddress(SECOND_BASE),
+                    operation: Operation::Write { data: vec![2; 128] },
+                },
+            ],
+            read_after_write: BTreeMap::from([(2, (3, PhysicalAddress(SECOND_BASE), 128))]),
+            outstanding: BTreeSet::new(),
+            received: Vec::new(),
+            finished: false,
+        };
+        let mut system = System::new(vec![0]).unwrap();
+        system
+            .mount(MemoryConfig::NativeDram {
+                config: config(),
+                settings: ControllerSettings {
+                    write_buffer: NonZeroUsize::new(2).unwrap(),
+                    write_low_threshold: NonZeroUsize::MIN,
+                    write_high_threshold: NonZeroUsize::MIN,
+                    ..settings()
+                },
+            })
+            .unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 1000,
+                ticks: at + 1_000_000,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::Idle, "at {at}");
+        assert!(run.drain_complete && source.finished);
+        assert_eq!(run.stats.accepted, 3);
+        assert_eq!(run.stats.rejected, 1);
+        assert_eq!(run.stats.retries, 1);
+        assert_eq!(
+            source.received,
+            vec![
+                (1, ResponseResult::WriteAck),
+                (2, ResponseResult::WriteAck),
+                (3, ResponseResult::ReadData(vec![2; 128].into())),
+            ]
+        );
+    }
+}

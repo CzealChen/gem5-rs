@@ -74,8 +74,11 @@ flowchart LR
 
 - 功能读写/原子/LR-SC 在 `try_send` 返回 `Accepted` 时按仲裁顺序经 `RamStore::apply` 于宿主 `StorageDomain` 序列化；拒收零副作用。功能字节一律在受理时采样，前递与否不改变结果。
 - **Native ReadData**：非全前递读在最后一个非前递 burst 的设备读就绪 tick 上加显式 `frontend_latency + backend_latency`；全前递读为受理 tick 加 `frontend_latency`。两个延迟是记录的显式宿主配置，不隐式取 gem5 默认值。
+- **读队列**：前递判定在受理时完成。待调度项持有父槽索引、受理时间和 burst，父槽只需跟踪剩余完成数和响应。调度时按[队列逻辑顺序](../src/memory/dram/scheduler/tests.rs)遍历，底层环形缓冲区的跨尾部存放不改变平局顺序。
 - **Native WriteAck**：写受理 tick 加显式 `frontend_latency`，对应固定版本 `MemCtrl::addToWriteQueue` 的 `accessAndRespond`。受理表示控制器承担写入责任，不表示已经发出 WR；物理数据结束另记为 WR 加 `tCWL + tBURST`。Ramulator callback 保留自己的含义，不冒充相同事件。
 - **写进展**：保留参考配置的正低水位；正常运行按阈值和读写切换策略调度，系统进入排空后绕过启动写处理的低水位条件。有限工作负载通过显式排空完成，不用阈值零、请求老化或空闲强制写出替代生命周期。
+- **写批次切换**：剩余写数与最小写批量之和严格低于低水位时，控制器可提前切回读方向。最小写批量达到或超过低水位时，这个条件恒为假，队列清空仍可切换。见[阈值边界验收](../src/memory/dram/controller/tests/capacity.rs)。
+- **多 burst 写反压**：当父请求槽可用、写缓冲剩余容量不足时，等待写确认的来源可能无法继续发请求或声明输入结束。此时即使队列未超过低水位，也允许控制器在读队列为空时启动写调度。沿用已有仲裁事件；若没有，则在拒收后的下一 tick 仲裁。只有实际释放资源才通知重试。该进展规则是本项目对可配置请求大小的处理，不作为 gem5 的逐 tick 对照结论。见[写合并与重试时序](../src/memory/dram/controller/tests.rs)和[写确认后再读取](../tests/native_dram_system.rs)。
 - **写退休与响应分开**：写退休是最后一个组成 WR 的发出 tick。响应 payload 在交付时释放；后台写项独立持有仍需执行的 burst 和有界诊断身份，不能引用已释放或复用的父槽。写合并不能无限积累已确认父请求列表；诊断 sink 在受理时记录父请求与 burst 的关联，队列仅保留必要调度信息。
 - **启动偏移**：初始 `nextBurstAt` 按固定版本由 `tRP + max(tRCD_RD, tRCD_WR)` 派生，不是用户可调的对齐偏移。
 

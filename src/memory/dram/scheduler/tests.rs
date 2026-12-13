@@ -59,13 +59,13 @@ fn seamless_row_hit_breaks_ahead_of_earlier_prepped_hit() {
 
     let forward = [read(0, 0), read(1, 0)];
     assert_eq!(
-        choose(&device, Tick(50_000), Tick(50_000), &forward),
+        choose(&device, Tick(50_000), Tick(50_000), forward),
         Ok(Some(1))
     );
 
     let reversed = [read(1, 0), read(0, 0)];
     assert_eq!(
-        choose(&device, Tick(50_000), Tick(50_000), &reversed),
+        choose(&device, Tick(50_000), Tick(50_000), reversed),
         Ok(Some(0))
     );
 
@@ -90,9 +90,9 @@ fn seamless_row_hit_breaks_ahead_of_earlier_prepped_hit() {
 fn tied_banks_preserve_queue_order_across_repeated_rows() {
     let device = device();
     let bursts = [read(15, 1), read(0, 0), read(15, 0), read(3, 2)];
-    assert_eq!(choose(&device, Tick(0), Tick(20_000), &bursts), Ok(Some(0)));
+    assert_eq!(choose(&device, Tick(0), Tick(20_000), bursts), Ok(Some(0)));
     let invalid = [bursts[0], read(16, 1)];
-    assert!(choose(&device, Tick(0), Tick(20_000), &invalid).is_err());
+    assert!(choose(&device, Tick(0), Tick(20_000), invalid).is_err());
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn ready_row_hit_does_not_require_time_for_an_unissued_precharge() {
         .unwrap();
     let now = Tick(u64::MAX - 17_492);
     let hit = read(0, 0);
-    assert_eq!(choose(&device, now, now, &[read(0, 1), hit]), Ok(Some(1)));
+    assert_eq!(choose(&device, now, now, [read(0, 1), hit]), Ok(Some(1)));
     let plan = device.prepare_burst(hit, now, now).unwrap();
     assert_eq!(plan.completion_at(), Tick(u64::MAX));
     assert_eq!(plan.commands().count(), 1);
@@ -120,7 +120,7 @@ fn a_cold_bank_can_be_selected_before_the_first_rcd_interval() {
     let mut device = device();
     let cold = read(0, 0);
     assert_eq!(
-        choose(&device, Tick(0), Tick(0), &[cold, read(1, 0)]),
+        choose(&device, Tick(0), Tick(0), [cold, read(1, 0)]),
         Ok(Some(0))
     );
     let plan = device.prepare_burst(cold, Tick(0), Tick(0)).unwrap();
@@ -146,5 +146,28 @@ fn delayed_activation_cannot_hide_before_the_first_column_window() {
         .unwrap();
     assert_eq!(preparation.activate_at, Tick(3_332));
     assert!(!preparation.hidden_prep);
-    assert_eq!(choose(&device, Tick(0), Tick(0), &candidates), Ok(Some(0)));
+    assert_eq!(choose(&device, Tick(0), Tick(0), candidates), Ok(Some(0)));
+}
+
+#[test]
+fn wrapped_queue_selection_uses_logical_order_and_validates_late_candidates() {
+    let mut device = device();
+    device
+        .commit(
+            Command::Activate {
+                bank: Bank(1),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    let mut queue = std::collections::VecDeque::from([read(2, 0), read(0, 0), read(1, 0)]);
+    queue.pop_front();
+    queue.push_back(read(1, 0));
+    assert_eq!(
+        choose(&device, Tick(20_000), Tick(20_000), queue.iter().copied()),
+        Ok(Some(1))
+    );
+    queue[2] = read(16, 0);
+    assert!(choose(&device, Tick(20_000), Tick(20_000), queue.iter().copied()).is_err());
 }

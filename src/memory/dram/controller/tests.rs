@@ -1000,22 +1000,7 @@ fn read_refresh_interleaving_emits_exact_commands_and_single_responses() {
 
 #[test]
 fn write_mode_continues_at_low_threshold_until_batch_completes() {
-    let mut controller = Controller::new(
-        config(),
-        ControllerSettings {
-            read_buffer: NonZeroUsize::new(4).unwrap(),
-            write_buffer: NonZeroUsize::new(4).unwrap(),
-            write_low_threshold: NonZeroUsize::new(2).unwrap(),
-            write_high_threshold: NonZeroUsize::new(3).unwrap(),
-            min_reads_per_switch: 1,
-            min_writes_per_switch: 2,
-            max_parent_requests: NonZeroUsize::new(4).unwrap(),
-            frontend_latency: Tick(10_000),
-            backend_latency: Tick(10_000),
-        },
-        Tick(0),
-    )
-    .unwrap();
+    let mut controller = Controller::new(config(), settings(), Tick(0)).unwrap();
 
     let payload = ResponseResult::WriteAck;
     for id in 0..3u64 {
@@ -1301,8 +1286,8 @@ fn queued_write_burst_merge_keeps_first_fragment_and_rejects_oversized_premerge(
     );
     assert_eq!(controller.pending(), 1);
 
-    controller.begin_drain(Tick(10_000)).unwrap();
-    let advance = controller.advance(Tick(10_000)).unwrap();
+    assert_eq!(controller.next_wake(), Some(Tick(10_001)));
+    let advance = controller.advance(Tick(10_001)).unwrap();
     assert_eq!(
         advance.commands,
         vec![
@@ -1311,7 +1296,7 @@ fn queued_write_burst_merge_keeps_first_fragment_and_rejects_oversized_premerge(
                     bank: Bank(0),
                     row: Row(0),
                 },
-                issue_at: Tick(10_000),
+                issue_at: Tick(10_001),
             },
             PreparedCommand {
                 command: Command::Write {

@@ -106,3 +106,34 @@ fn failed_write_retry_rearms_until_two_slots_release_then_completes_once() {
         vec![(TargetRequestId(0), 0u8), (TargetRequestId(1), 1u8)]
     );
 }
+
+#[test]
+fn write_batch_threshold_is_strict_and_handles_the_full_switch_range() {
+    for (minimum, expected) in [(0, 2), (1, 3), (2, 3), (usize::MAX, 3)] {
+        let mut controller = Controller::new(
+            config(),
+            ControllerSettings {
+                min_writes_per_switch: minimum,
+                ..settings()
+            },
+            Tick(0),
+        )
+        .unwrap();
+        for id in 0..3 {
+            controller
+                .admit_write(Tick(0), PhysicalAddress(id * 8192), 8)
+                .unwrap()
+                .unwrap()
+                .commit(TargetRequestId(id), ());
+        }
+        let advance = controller.advance(Tick(60_000)).unwrap();
+        assert_eq!(advance.due.len(), 3);
+        assert_eq!(controller.statistics().write_bursts, expected);
+        assert_eq!(controller.pending(), (3 - expected) as usize);
+        controller.begin_drain(Tick(60_000)).unwrap();
+        let drain = controller.advance(Tick(200_000)).unwrap();
+        assert!(drain.due.is_empty());
+        assert_eq!(controller.statistics().write_bursts, 3);
+        assert_eq!(controller.pending(), 0);
+    }
+}
