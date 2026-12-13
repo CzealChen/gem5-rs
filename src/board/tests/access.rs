@@ -476,12 +476,12 @@ fn instruction_sync_preserves_timing_and_counters_when_idle_suspension_changes()
     use crate::clock::Tick;
 
     let mut scan_events = None;
-    for sets in [None, Some(16), Some(256)] {
+    for geometry in [None, Some((16, 1)), Some((256, 1)), Some((1024, 3))] {
         let mut board = self_modifying_board(true, true, true);
-        if let Some(sets) = sets {
+        if let Some((sets, ports)) = geometry {
             let l2 = &mut board["nodes"][6]["config"];
             l2["sets"] = json!(sets);
-            l2["tag_ports"] = json!({"ports":1,"issue_interval":2});
+            l2["tag_ports"] = json!({"ports":ports,"issue_interval":2});
         }
         let mut awake = run_board(&board, 10000);
         board["nodes"][0]["pipeline_config"]["suspend_idle"] = json!(true);
@@ -494,10 +494,10 @@ fn instruction_sync_preserves_timing_and_counters_when_idle_suspension_changes()
         assert!(count < awake["stats"]["events"].as_u64().unwrap());
         awake["stats"]["events"] = json!(count);
         assert_eq!(awake, asleep);
-        if sets.is_some() {
+        if geometry.is_some() {
             assert_eq!(*scan_events.get_or_insert(count), count);
         }
-        if sets == Some(256) {
+        if geometry.is_some_and(|(sets, _)| sets >= 256) {
             let mut sim = config.start(true, 10000).unwrap();
             let cutoff = Tick(401);
             let partial: Value =

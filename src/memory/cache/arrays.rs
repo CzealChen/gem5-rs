@@ -42,28 +42,36 @@ impl Array {
     }
 
     pub fn reserve_scan(&mut self, now: u64, latency: u64, count: usize) -> Result<u64, String> {
-        let start = match self.available.as_slice() {
-            [] => Some(now),
-            [Some(at)] => Some(now.max(*at)),
-            _ => None,
-        };
-        let n = count as u64;
-        if let Some(first) = start
-            && n > 0
-            && let Some(span) = (n - 1).checked_mul(self.interval)
-            && let Some(last) = first.checked_add(span)
-            && let Some(end) = last.checked_add(latency)
-            && let Some(accesses) = self.accesses.checked_add(n)
+        let ports = self.available.len().max(1);
+        let rounds = (count / ports) as u64;
+        let mut first = u64::MAX;
+        let mut last = now;
+        let mut initial_wait = 0u128;
+        for available in &self.available {
+            let Some(at) = available else {
+                return (0..count).try_fold(now, |_, _| self.reserve(now, latency));
+            };
+            let start = now.max(*at);
+            first = first.min(start);
+            last = last.max(start);
+            initial_wait += u128::from(start - now);
+        }
+        if rounds > 0
+            && (self.available.is_empty() || last - first < self.interval)
+            && let Some(span) = (rounds - 1).checked_mul(self.interval)
+            && let Some(end) = last.checked_add(span).and_then(|t| t.checked_add(latency))
         {
-            let wait =
-                u128::from(first - now) * u128::from(n) + u128::from(span) * u128::from(n) / 2;
-            if let Ok(wait_ticks) = u64::try_from(u128::from(self.wait_ticks) + wait) {
-                if let [at] = self.available.as_mut_slice() {
-                    *at = last.checked_add(self.interval);
+            let batched = count - count % ports;
+            let wait = initial_wait * u128::from(rounds) + u128::from(span) * batched as u128 / 2;
+            if let Ok(wait_ticks) = u64::try_from(u128::from(self.wait_ticks) + wait)
+                && let Some(accesses) = self.accesses.checked_add(batched as u64)
+            {
+                for at in &mut self.available {
+                    *at = (now.max(at.unwrap()) + span).checked_add(self.interval);
                 }
                 self.accesses = accesses;
                 self.wait_ticks = wait_ticks;
-                return Ok(end);
+                return (batched..count).try_fold(end, |_, _| self.reserve(now, latency));
             }
         }
         (0..count).try_fold(now, |_, _| self.reserve(now, latency))
@@ -103,6 +111,36 @@ impl Array {
 mod tests {
     use super::*;
 
+    fn check_scan(array: &mut Array, now: u64, latency: u64, count: usize) {
+        let mut scalar = array.clone();
+        let expected = (0..count).try_fold(now, |_, _| scalar.reserve(now, latency));
+        assert_eq!(array.reserve_scan(now, latency, count), expected);
+        assert_eq!(array.available, scalar.available);
+        assert_eq!(array.accesses, scalar.accesses);
+        assert_eq!(array.wait_ticks, scalar.wait_ticks);
+    }
+
+    #[test]
+    fn multiport_scans_preserve_each_port_after_partial_rounds_and_overflow() {
+        for ports in 2..=7 {
+            for busy in 0..=ports {
+                let mut initial = Array::new(Some(ArrayPorts {
+                    ports: NonZeroUsize::new(ports).unwrap(),
+                    issue_interval: NonZeroU64::new(5).unwrap(),
+                }))
+                .unwrap();
+                for _ in 0..busy {
+                    initial.reserve(7, 0).unwrap();
+                }
+                for now in [6, 7, 8, 12, 20, u64::MAX - 6] {
+                    for count in 0..=ports * 4 {
+                        check_scan(&mut initial.clone(), now, 1, count);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn scan_matches_individual_reservations_including_busy_ports_and_overflow() {
         for ports in 0..=3 {
@@ -119,12 +157,7 @@ mod tests {
                 (u64::MAX - 4, 1, 2),
                 (u64::MAX, 1, 3),
             ] {
-                let mut scalar = array.clone();
-                let expected = (0..count).try_fold(now, |_, _| scalar.reserve(now, latency));
-                assert_eq!(array.reserve_scan(now, latency, count), expected);
-                assert_eq!(array.available, scalar.available);
-                assert_eq!(array.accesses, scalar.accesses);
-                assert_eq!(array.wait_ticks, scalar.wait_ticks);
+                check_scan(&mut array, now, latency, count);
             }
         }
     }
