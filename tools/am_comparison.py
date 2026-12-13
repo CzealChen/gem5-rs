@@ -171,6 +171,11 @@ def main() -> None:
     references: dict[str, int | None] = {"minor": 1}
     if args.frontend:
         references.update({"minor-0": 0, "minor-2": 2})
+        for cycles in (1, 2):
+            models[f"five-feedback-{cycles}"] = (
+                replace(predictor, feedback_cycles=cycles),
+                1,
+            )
     else:
         references["simple"] = None
         models.update(

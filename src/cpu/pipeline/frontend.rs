@@ -31,6 +31,12 @@ pub(super) struct Frontend {
     target_at: Option<Tick>,
 }
 
+pub(super) enum Lookup {
+    Ready,
+    Interval,
+    Target,
+}
+
 impl Frontend {
     pub fn occupancy(&self, depth: usize, slots: usize) -> Occupancy {
         Occupancy {
@@ -49,8 +55,14 @@ impl Frontend {
         self.slots.len() < slots && self.pending.len() < depth
     }
 
-    pub fn can_lookup(&self, at: u64) -> bool {
-        self.issue_at.is_none_or(|t| at >= t.0) && self.target_at.is_none_or(|t| at >= t.0)
+    pub fn lookup_status(&self, at: u64) -> Lookup {
+        if self.issue_at.is_some_and(|t| at < t.0) {
+            Lookup::Interval
+        } else if self.target_at.is_some_and(|t| at < t.0) {
+            Lookup::Target
+        } else {
+            Lookup::Ready
+        }
     }
 
     pub fn reserve_lookup(

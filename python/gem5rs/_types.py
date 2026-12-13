@@ -539,6 +539,8 @@ class PipelineStatistics:
     fetch_buffer_full_cycles: int
     fetch_stale_cycles: int
     fetch_empty_cycles: int
+    fetch_interval_wait_cycles: int
+    fetch_target_wait_cycles: int
     execution_serialized_cycles: int
     store_pending_forwarded: int
     fetch_requests: dict[OccupancyBucket, int]

@@ -854,6 +854,15 @@ fn trained_targets_wait_for_feedback_but_redirects_cancel_it() {
             .filter(|r| r[0].1 == 8 && r[1].1 == 4)
             .collect();
         assert!(predicted.len() >= 4);
+        let counters = cpu.cpu_counters(cpu.last_event);
+        assert_eq!(
+            counters["pipeline.fetch_interval_wait_cycles"] > 0,
+            interval > 1
+        );
+        assert_eq!(
+            counters["pipeline.fetch_target_wait_cycles"] > 0,
+            gap > u64::from(interval)
+        );
         for pair in predicted {
             assert_eq!(pair[1].0 - pair[0].0, gap);
         }
@@ -893,6 +902,7 @@ fn a_single_fetch_slot_waits_for_the_prediction_before_reuse() {
         assert_eq!(cpu.arch.registers[1], 0);
         assert_eq!(cpu.report().committed, 17);
         assert_eq!(counters["pipeline.predictions"], 8);
+        assert_eq!(counters["pipeline.fetch_target_wait_cycles"], 0);
         assert!(counters["pipeline.btb_hits"] > 0);
         assert!(counters["redirects"] < 7);
         assert_eq!(requests[1].0 - requests[0].0, 1 + u64::from(latency));
@@ -1048,4 +1058,34 @@ fn disabling_mem_load_bypass_interlocks_only_the_immediate_consumer() {
             assert_eq!(c["pipeline.bypass.wb_load.alu_rs1"], blocked);
         }
     }
+}
+
+#[test]
+fn lookup_interval_masks_target_wait_only_until_the_port_is_free() {
+    let mut cpu = FiveStageCore::configured(
+        ArchState::new(0, 256),
+        crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        PipelineConfig {
+            fetch_depth: std::num::NonZeroUsize::new(2).unwrap(),
+            btb_entries: 8,
+            lookup_interval: std::num::NonZeroU32::new(2).unwrap(),
+            feedback_cycles: 3,
+            ..Default::default()
+        },
+    );
+    cpu.predictor.train(
+        0,
+        true,
+        16,
+        false,
+        cpu.predictor.lookup(0),
+        riscv::ReturnStackAction::None,
+    );
+    for (at, interval, target) in [(0, 0, 0), (1, 1, 0), (2, 1, 1), (3, 1, 2), (4, 1, 2)] {
+        cpu.on_event(at, SourceEvent::Wake);
+        let counts = cpu.cpu_counters(at);
+        assert_eq!(counts["pipeline.fetch_interval_wait_cycles"], interval);
+        assert_eq!(counts["pipeline.fetch_target_wait_cycles"], target);
+    }
+    assert_eq!(cpu.fetch_pc, 20);
 }

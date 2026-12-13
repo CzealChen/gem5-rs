@@ -849,18 +849,29 @@ impl FiveStageCore {
         }
         if !matches!(self.memory, Some(Mem::Synchronizing(..)))
             && !self.fetch_paused
-            && self.frontend.can_lookup(at)
             && self
                 .frontend
                 .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots())
         {
-            let pc = self.fetch_pc;
-            let prediction = self.predictor.lookup(pc);
-            let ready =
-                self.frontend
-                    .reserve_lookup(at, self.cycle, self.config, pc, prediction)?;
-            self.fetch_pc = prediction.next;
-            self.start_fetch(at, pc, prediction, ready, actions);
+            match self.frontend.lookup_status(at) {
+                frontend::Lookup::Interval => {
+                    self.metrics.add(metrics::Counter::FetchIntervalWait, 1)
+                }
+                frontend::Lookup::Target => self.metrics.add(metrics::Counter::FetchTargetWait, 1),
+                frontend::Lookup::Ready => {
+                    let pc = self.fetch_pc;
+                    let prediction = self.predictor.lookup(pc);
+                    let ready = self.frontend.reserve_lookup(
+                        at,
+                        self.cycle,
+                        self.config,
+                        pc,
+                        prediction,
+                    )?;
+                    self.fetch_pc = prediction.next;
+                    self.start_fetch(at, pc, prediction, ready, actions);
+                }
+            }
         }
         self.advance_fetch_lookups(at, actions);
         self.stall = if load_interlock {

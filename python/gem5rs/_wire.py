@@ -340,6 +340,8 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
                 "fetch_buffer_full_cycles",
                 "fetch_stale_cycles",
                 "fetch_empty_cycles",
+                "fetch_interval_wait_cycles",
+                "fetch_target_wait_cycles",
                 "execution_serialized_cycles",
                 "store_pending_forwarded",
                 "load_ready_blocked",

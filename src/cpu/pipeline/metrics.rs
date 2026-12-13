@@ -50,6 +50,8 @@ pub(super) enum Counter {
     Jal,
     Jalr,
     WrongPathFetches,
+    FetchIntervalWait,
+    FetchTargetWait,
     StoreFull,
     StorePartialWait,
     StoreLookupStarted,
@@ -88,6 +90,8 @@ struct Scalars {
     fetch_buffer_full_cycles: u64,
     fetch_stale_cycles: u64,
     fetch_empty_cycles: u64,
+    fetch_interval_wait_cycles: u64,
+    fetch_target_wait_cycles: u64,
     execution_serialized_cycles: u64,
     store_pending_forwarded: u64,
     store_full_cycles: u64,
@@ -204,6 +208,8 @@ impl Metrics {
     pub fn add(&mut self, key: Counter, value: u64) {
         let field = match key {
             Counter::WrongPathFetches => &mut self.scalars.wrong_path_fetches,
+            Counter::FetchIntervalWait => &mut self.scalars.fetch_interval_wait_cycles,
+            Counter::FetchTargetWait => &mut self.scalars.fetch_target_wait_cycles,
             Counter::StorePartialWait => &mut self.scalars.store_partial_wait_cycles,
             Counter::StoreLookupStarted => &mut self.scalars.store_lookup_started,
             Counter::StoreLookupWait => &mut self.scalars.store_lookup_wait_cycles,

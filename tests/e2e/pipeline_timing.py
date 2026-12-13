@@ -130,6 +130,13 @@ def steady_state(path: Path) -> None:
         assert compare_trace(reference, architectural_trace(awake)) is None
         assert awake.commits == asleep.commits and awake.final_tick == asleep.final_tick
         assert awake.layers == asleep.layers
+        counts = awake.layers.cpus["core"].pipeline
+        assert counts is not None
+        assert (counts.fetch_interval_wait_cycles > 0) == (config.lookup_interval > 1)
+        assert (counts.fetch_target_wait_cycles > 0) == (
+            config.feedback_cycles > 0
+            or (config.lookup_cycles > 0 and config.fetch_buffer_entries != 1)
+        )
         for (begin, end), per_iteration in zip(windows, expected, strict=True):
             cycles = awake.commits[end].at - awake.commits[begin].at
             assert cycles == 256 * per_iteration, (config, begin, cycles)
