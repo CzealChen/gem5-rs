@@ -45,7 +45,7 @@ def configure(
 
 
 def check_walk_budget_and_latency(
-    elf: bytes, full: RunResult, five_stage: bool
+    elf: bytes, full: RunResult, five_stage: bool, reference: DifftestConfig
 ) -> None:
     pte = next(t for t in full.transactions if t.kind == AccessKind.PAGE_TABLE_READ)
     assert pte.accepted_at is not None and pte.completed_at is not None
@@ -60,17 +60,24 @@ def check_walk_budget_and_latency(
         for t in bounded.transactions
     )
     assert bounded.outstanding > 0 and bounded.exit_code is None
-    if not five_stage:
-        for config in (
-            Sv39Config(instruction_lookup_cycles=4),
-            Sv39Config(data_lookup_cycles=4),
-        ):
-            machine, limits = configure(elf, five_stage, False, True, None, config)
-            slow = machine.run(limits)
-            assert slow.exit_code == 0 and slow.final_tick > full.final_tick
-            assert [(c.pc, c.writeback) for c in slow.commits] == [
-                (c.pc, c.writeback) for c in full.commits
-            ]
+    for config, expect_slower in (
+        (Sv39Config(instruction_lookup_cycles=4), True),
+        (Sv39Config(data_lookup_cycles=4), True),
+        (Sv39Config(instruction_lookup_cycles=0, walkers=1), False),
+    ):
+        machine, limits = configure(elf, five_stage, False, True, reference, config)
+        variant = machine.run(limits)
+        assert variant.exit_code == 0 and variant.drain_complete
+        assert variant.difftest is not None and variant.difftest.passed
+        if not five_stage and expect_slower:
+            assert variant.final_tick > full.final_tick, (
+                config,
+                variant.final_tick,
+                full.final_tick,
+            )
+        assert [(c.pc, c.writeback) for c in variant.commits] == [
+            (c.pc, c.writeback) for c in full.commits
+        ]
 
 
 def check(elf_path: Path, probe: str) -> None:
@@ -103,7 +110,9 @@ def check(elf_path: Path, probe: str) -> None:
                     assert mmu.ptw_4k_leaves and mmu.ptw_2m_leaves and mmu.ptw_1g_leaves
                     assert result.difftest.traps == 8
                     if not cached:
-                        check_walk_budget_and_latency(elf, result, five_stage)
+                        check_walk_budget_and_latency(
+                            elf, result, five_stage, reference
+                        )
             else:
                 counters = result.layers.transactions
                 assert counters["load_reserved"] == 8

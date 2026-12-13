@@ -3,6 +3,8 @@
 import argparse
 import struct
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
+from itertools import product
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -349,13 +351,13 @@ def check_cache_probes(directory: Path) -> None:
             ]
 
 
-def checkpoint_machine(elf: bytes, native: bool) -> Machine:
+def checkpoint_machine(elf: bytes, native: bool, pipeline: PipelineConfig) -> Machine:
     return build(
         elf,
         Tick(10),
         Tick(1000) if native else CYCLE,
         five_stage=True,
-        pipeline=PipelineConfig.performance(),
+        pipeline=pipeline,
         l1=True,
         l2=True,
         dram=NativeDram(RAM_SIZE, 10**12) if native else None,
@@ -363,33 +365,59 @@ def checkpoint_machine(elf: bytes, native: bool) -> Machine:
 
 
 def resume_pipeline(
-    elf: bytes, native: bool, saved: bytes, drained: Paused
+    elf: bytes, native: bool, pipeline: PipelineConfig, saved: bytes, drained: Paused
 ) -> RunResult:
-    with checkpoint_machine(elf, native).restore(saved) as resumed:
+    with checkpoint_machine(elf, native, pipeline).restore(saved) as resumed:
         assert resumed.advance(events=0) == drained
         result = resumed.advance(events=100_000)
         assert isinstance(result, RunResult)
         return result
 
 
-def check_pipeline(directory: Path) -> None:
+def check_pipeline_checkpoint(directory: Path) -> None:
     elf = (directory / "loop.elf").read_bytes()
     reference = run_spike(directory / "loop.elf")
+    default = PipelineConfig.performance()
+    delayed_pipeline = replace(
+        default,
+        lookup_interval=2,
+        feedback_cycles=3,
+        alu_cycles=3,
+        mem_load_bypass=False,
+        suspend_idle=True,
+        fetch_buffer_entries=4,
+    )
     with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as worker:
-        for native in (False, True):
-            with checkpoint_machine(elf, native).start() as session:
+        for native, pipeline in product((False, True), (default, delayed_pipeline)):
+            with checkpoint_machine(elf, native, pipeline).start() as session:
                 before = session.advance(events=300)
                 assert isinstance(before, Paused)
                 drained = session.drain(events=10_000)
                 assert isinstance(drained, Paused) and drained.events >= before.events
                 saved = session.checkpoint()
+                mismatch = replace(
+                    pipeline, mem_load_bypass=not pipeline.mem_load_bypass
+                )
+                try:
+                    checkpoint_machine(elf, native, mismatch).restore(saved)
+                except SimulationError as error:
+                    assert "checkpoint configuration or ELF mismatch" in str(error)
+                else:
+                    raise AssertionError(
+                        "checkpoint accepted different load forwarding"
+                    )
                 expected = session.advance(events=100_000)
                 assert isinstance(expected, RunResult) and expected.exit_code == 0
                 assert compare_trace(reference, architectural_trace(expected)) is None
             assert (
-                worker.submit(resume_pipeline, elf, native, saved, drained).result()
+                worker.submit(
+                    resume_pipeline, elf, native, pipeline, saved, drained
+                ).result()
                 == expected
             )
+
+
+def check_pipeline(directory: Path) -> None:
     for name in (
         "alu_chain",
         "alu_independent",
@@ -536,6 +564,7 @@ def main() -> None:
                 assert wrong.accepted_at < jump.at <= wrong.delivered_at
                 assert all(c.pc != wrong.addr for c in run.commits)
     check_ramulator(directory / "rv64i.elf")
+    check_pipeline_checkpoint(directory)
     check_pipeline(directory)
     check_cache_probes(directory)
     check_cpu_errors()

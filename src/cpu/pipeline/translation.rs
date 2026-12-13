@@ -181,12 +181,131 @@ impl FiveStageCore {
 mod tests {
     use super::*;
     use crate::machine::{CounterValues, Machine, Sv39Config};
+    use std::num::NonZeroUsize;
+
+    #[test]
+    fn fetch_and_load_start_page_walks_on_the_configured_edges() {
+        for (instruction, data) in [(0, 4), (4, 0), (2, 3), (3, 2)] {
+            let mut arch = ArchState::new(0x4000, 0x40000000);
+            arch.machine = Some(supervisor_config(
+                false,
+                Sv39Config {
+                    instruction_lookup_cycles: instruction,
+                    data_lookup_cycles: data,
+                    ..Default::default()
+                },
+            ));
+            let mut cpu = FiveStageCore::new(
+                arch,
+                crate::clock::CpuClock::new(crate::clock::Tick(7)).unwrap(),
+            );
+            cpu.execute = Some((
+                0x4000,
+                cpu.predictor.lookup(0x4000),
+                Ok(Decoded::new(0x00013083)),
+            ));
+            cpu.fetch_pc = 0x4004;
+            let mut reads = Vec::new();
+            for edge in 0..=4 {
+                for action in cpu.on_event(edge * 7, SourceEvent::Wake) {
+                    if let SourceAction::Send {
+                        at,
+                        address,
+                        operation: Operation::PageTableRead,
+                        ..
+                    } = action
+                    {
+                        reads.push((address.0, at));
+                    }
+                }
+            }
+            reads.sort_unstable();
+            assert_eq!(
+                reads,
+                [
+                    (0x1000, 7 * u64::from(instruction)),
+                    (0x1008, 7 * u64::from(data))
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn redirect_releases_a_queued_lookup_before_issuing_the_target() {
+        let mut arch = ArchState::new(0x4000, 0);
+        arch.machine = Some(supervisor_config(
+            false,
+            Sv39Config {
+                instruction_lookup_cycles: 3,
+                ..Default::default()
+            },
+        ));
+        let mut cpu = FiveStageCore::new(
+            arch,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        );
+        cpu.on_event(0, SourceEvent::Wake);
+        cpu.reset_fetch(0x5000);
+        cpu.on_event(1, SourceEvent::Wake);
+        assert_eq!(cpu.fetch_translations.lookups.len(), 1);
+        let (_, pc, ready) = cpu.fetch_translations.lookups[0];
+        assert_eq!((pc, ready), (0x5000, 4));
+        assert_eq!(cpu.timing.discarded_fetches, 1);
+    }
+
+    #[test]
+    fn queued_fetch_gets_the_released_walker_before_a_new_lookup() {
+        let mut arch = ArchState::new(0x4000, 0);
+        arch.machine = Some(supervisor_config(
+            false,
+            Sv39Config {
+                instruction_lookup_cycles: 0,
+                walkers: NonZeroUsize::MIN,
+                ..Default::default()
+            },
+        ));
+        let mut cpu = FiveStageCore::configured(
+            arch,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            PipelineConfig {
+                fetch_depth: 4.try_into().unwrap(),
+                ..Default::default()
+            },
+        );
+        cpu.on_event(0, SourceEvent::Wake);
+        let id = *cpu.fetch_translations.walks.keys().next().unwrap();
+        cpu.on_event(1, SourceEvent::Wake);
+        let (waiting, pc, _) = cpu.fetch_translations.lookups[0];
+        assert_eq!(pc, 0x4004);
+        cpu.on_event(
+            2,
+            SourceEvent::Response(crate::memory::Response {
+                source: 0,
+                id,
+                result: ResponseResult::ReadData(0u64.to_le_bytes().to_vec().into()),
+            }),
+        );
+        cpu.on_event(2, SourceEvent::Wake);
+        assert_eq!(cpu.fetch_translations.walks.len(), 1);
+        assert_eq!(
+            cpu.fetch_translations.walks.values().next().unwrap().0,
+            waiting
+        );
+        assert_eq!(cpu.fetch_translations.lookups[0].1, 0x4008);
+    }
 
     fn supervisor(interrupt_pending: bool) -> Machine {
-        let mut machine = Machine::with_sv39(Sv39Config {
-            instruction_lookup_cycles: 0,
-            ..Default::default()
-        });
+        supervisor_config(
+            interrupt_pending,
+            Sv39Config {
+                instruction_lookup_cycles: 0,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn supervisor_config(interrupt_pending: bool, config: Sv39Config) -> Machine {
+        let mut machine = Machine::with_sv39(config);
         let mut registers = [0; 32];
         let counters = CounterValues::default();
         for (address, value) in [

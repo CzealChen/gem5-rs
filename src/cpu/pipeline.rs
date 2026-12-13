@@ -847,6 +847,7 @@ impl FiveStageCore {
                 self.decode = self.frontend.pop(at);
             }
         }
+        self.advance_fetch_lookups(at, actions);
         if !matches!(self.memory, Some(Mem::Synchronizing(..)))
             && !self.fetch_paused
             && self
@@ -873,7 +874,6 @@ impl FiveStageCore {
                 }
             }
         }
-        self.advance_fetch_lookups(at, actions);
         self.stall = if load_interlock {
             Stall::LoadUse
         } else if let Some(
