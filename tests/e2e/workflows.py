@@ -42,8 +42,16 @@ def main() -> None:
         report = record(json.loads(path.read_text()))
         assert report["measured_repeats"] == 1
         assert report["warmups"] == 0
-        assert count(record(report["result"])["roi_committed"]) > 0
-        assert count(record(report["result"])["roi_ticks"]) > 0
+        result = record(report["result"])
+        assert count(result["roi_committed"]) > 0
+        assert count(result["roi_ticks"]) > 0
+        assert result["stop_reason"] == "exit" and result["exit_code"] == 0
+        assert count(result["final_tick"]) >= count(result["measurement_end"])
+        drain = record(result["drain"])
+        assert drain["end_tick"] == result["final_tick"]
+        assert drain["complete"] is True and drain["error"] is None
+        assert count(drain["outstanding"]) == 0
+        assert count(record(report["run_limit"])["drain_events"]) > 0
     print(f"{args.case} workflow passed")
 
 

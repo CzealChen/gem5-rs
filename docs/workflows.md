@@ -22,6 +22,8 @@ Linux 先经[构建与镜像校验](../tools/run-linux.sh)，再由[运行器](.
 
 [基准构建](../tools/run-benchmark.sh) · [客户程序构建](../workloads/README.md) · [AM 高级实验](../workloads/am/README.md) · [镜像和参考环境](p6_reference.md)
 
+基准报告的 `run_limit` 保存运行预算。`result.measurement_end` 是计量结束时间，`result.final_tick` 包括停止后的排空；`result.drain` 和 `result.transport_totals` 采用 [AM 报告](../tools/am_benchmark.py)的格式。预热和正式测量都必须成功退出、完成排空，且完整运行结果与首轮一致。结果比较与报告序列化不计入宿主耗时。
+
 [内存单因素扫描](../tools/memory_experiments.py)和 FiveStage 基准共用 `l2-next-line-prefetch` 变体，仅开启二级缓存的下一行预取。基准采用 `PipelineConfig.performance()`，扫描使用五级核默认配置。应在同一入口内保持输入、流水线和内存后端一致，核对逐项 ROI 退休指令数，再比较周期、L2 填充字节与[预取效果](p3_plan.md#p33-参数与时序)。
 
 ## 暂停与继续

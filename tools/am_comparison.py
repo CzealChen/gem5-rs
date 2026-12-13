@@ -208,11 +208,7 @@ def main() -> None:
                 )
                 result = machine.run(limit)
                 validate(result, "microbench")
-                if (
-                    not result.drain_complete
-                    or result.outstanding
-                    or len(result.region_layers) != len(EXPECTED)
-                ):
+                if len(result.region_layers) != len(EXPECTED):
                     raise ValueError(f"incomplete run {key}")
                 regions = list(result.regions)
                 data = {

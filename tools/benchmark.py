@@ -12,12 +12,13 @@ import gem5rs._native as native
 from am_benchmark import (
     ROOT,
     BenchmarkMemory,
+    completion_report,
     input_size,
     layer_report,
     prepare_guest,
     validate,
 )
-from gem5rs import PipelineConfig, am_test_platform
+from gem5rs import PipelineConfig, RunResult, am_test_platform
 from memory_experiments import reference_models, sweep_models
 
 
@@ -109,7 +110,8 @@ def main() -> None:
             direction_entries=args.direction_entries,
             history_bits=args.history_bits or 0,
         )
-    first: dict[str, object] | None = None
+    first: RunResult | None = None
+    record: dict[str, object] = {}
     samples: list[float] = []
     cpu_samples: list[float] = []
     snapshot: object = None
@@ -137,27 +139,30 @@ def main() -> None:
         seconds = perf_counter() - start
         cpu_seconds = process_time() - cpu_start
         validate(result, "microbench")
-        assert result.failure is None and result.drain_complete
+        if first is not None and result != first:
+            raise ValueError("nondeterministic replay")
         output = bytes(byte.value for byte in result.console).decode("ascii")
-        assert f"[input *{mainargs}*]" in output
+        if f"[input *{mainargs}*]" not in output:
+            raise ValueError(f"guest output does not match input {mainargs}")
         roi_ticks = sum(r.end_tick - r.begin_tick for r in result.regions)
         committed = sum(r.committed for r in result.regions)
-        record: dict[str, object] = {
-            "measurement_end": result.measurement_end,
-            "roi_ticks": roi_ticks,
-            "roi_committed": committed,
-            "single_issue_floor_ticks": committed * model.period,
-            "events": result.stats.events,
-            "regions": [asdict(r) for r in result.regions],
-            "layers": layer_report(result.layers),
-            "region_layers": [layer_report(layers) for layers in result.region_layers],
-            "console": output,
-        }
         if first is None:
-            first = record
+            first = result
             snapshot = machine.snapshot()
-        else:
-            assert record == first, "nondeterministic replay"
+            record = {
+                **completion_report(result),
+                "measurement_end": result.measurement_end,
+                "roi_ticks": roi_ticks,
+                "roi_committed": committed,
+                "single_issue_floor_ticks": committed * model.period,
+                "events": result.stats.events,
+                "regions": [asdict(r) for r in result.regions],
+                "layers": layer_report(result.layers),
+                "region_layers": [
+                    layer_report(layers) for layers in result.region_layers
+                ],
+                "console": output,
+            }
         if repetition >= args.warmups:
             samples.append(seconds)
             cpu_samples.append(cpu_seconds)
@@ -180,13 +185,14 @@ def main() -> None:
         "cpu_period_ticks": model.period,
         "tick_femtoseconds": platform.tick_femtoseconds,
         "configuration": snapshot,
+        "run_limit": asdict(limit),
         "host_seconds": samples,
         "process_cpu_seconds": cpu_samples,
         "host_median_seconds": median(samples),
         "warmups": args.warmups,
         "measured_repeats": args.repeats,
         "host_scope": "machine.run including result decoding",
-        "result": first,
+        "result": record,
         "harness": Path(__file__).read_text(),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

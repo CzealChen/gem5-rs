@@ -504,6 +504,10 @@ def source_identity() -> dict[str, object]:
 
 
 def validate(result: RunResult, workload: Workload) -> list[dict[str, str]]:
+    if result.failure is not None:
+        raise ValueError(result.failure.message)
+    if not result.drain_complete or result.outstanding:
+        raise ValueError(f"simulation did not drain ({result.outstanding} outstanding)")
     if workload == "thread-os":
         output = bytes(byte.value for byte in result.console).decode("ascii")
         counts = {name: 0 for name in "ABCDE"}
@@ -1062,6 +1066,25 @@ def layer_report(layers: LayerStatistics) -> dict[str, object]:
     return report
 
 
+def completion_report(result: RunResult) -> dict[str, object]:
+    return {
+        "drain": {
+            "end_tick": result.final_tick,
+            "outstanding": result.outstanding,
+            "complete": result.drain_complete,
+            "error": None if result.failure is None else asdict(result.failure),
+        },
+        "transport_totals": {
+            "caches": {k: asdict(v) for k, v in result.caches.items()},
+            "interconnects": {k: asdict(v) for k, v in result.interconnects.items()},
+        },
+        "final_tick": result.final_tick,
+        "stop_reason": result.stop_reason,
+        "exit_code": result.exit_code,
+        "fault": None if result.fault is None else asdict(result.fault),
+    }
+
+
 def run_case(
     build: GuestBuild,
     platform: BareMetalPlatform,
@@ -1139,24 +1162,13 @@ def run_case(
             "measurement": interval(
                 0, result.measurement_end, result.stats.committed, model.period
             ),
-            "drain": {
-                "end_tick": result.final_tick,
-                "outstanding": result.outstanding,
-                "complete": result.drain_complete,
-                "error": None if result.failure is None else asdict(result.failure),
-            },
+            **completion_report(result),
             "unfinished_transactions": [
                 {**asdict(tx), "data": None if tx.data is None else list(tx.data)}
                 for tx in result.transactions
                 if tx.delivered_at is None and tx.withdrawn_at is None
             ],
             "layers": layer_report(result.layers),
-            "transport_totals": {
-                "caches": {k: asdict(v) for k, v in result.caches.items()},
-                "interconnects": {
-                    k: asdict(v) for k, v in result.interconnects.items()
-                },
-            },
             "roi": [
                 {
                     "id": r.id,
@@ -1166,10 +1178,6 @@ def run_case(
                 for r, layers in zip(result.regions, result.region_layers, strict=True)
             ],
             "host_seconds": host_seconds,
-            "final_tick": result.final_tick,
-            "stop_reason": result.stop_reason,
-            "exit_code": result.exit_code,
-            "fault": None if result.fault is None else asdict(result.fault),
             "statistics": asdict(result.stats),
             "regions": [asdict(region) for region in result.regions],
             "console": console,
@@ -1177,11 +1185,7 @@ def run_case(
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
-        if result.failure is not None:
-            raise ValueError(result.failure.message)
         report["items"] = validate(result, workload)
-        if not result.drain_complete:
-            raise ValueError("simulation did not drain")
         report["passed"] = True
     except ValueError as error:
         report["passed"] = False
