@@ -674,6 +674,11 @@ def check_prefetch_bandwidth() -> None:
             0,
         )
         link = run.interconnects["bus"]
+        assert link.capacity_wait_ticks == (10 if capacity == 1 else 0)
+        assert (
+            run.layers.interconnects["bus"].capacity_wait_ticks
+            == link.capacity_wait_ticks
+        )
         if capacity == 2:
             assert (link.request_wait_ticks, link.response_wait_ticks) == (3, 4)
         assert link.rejected == link.retries == 2 - capacity
@@ -684,6 +689,7 @@ def check_prefetch_bandwidth() -> None:
         ]
         summary = machine.run(RunLimit(100, trace=False))
         assert (summary.caches, summary.final_tick) == (run.caches, run.final_tick)
+        assert summary.interconnects == run.interconnects
 
 
 def check_nonblocking_cache() -> None:

@@ -225,6 +225,7 @@ def _interconnect(value: object) -> InterconnectStatistics:
         request_bytes=_uint(stats["request_bytes"]),
         response_bytes=_uint(stats["response_bytes"]),
         peak_occupied=_uint(stats["peak_occupied"]),
+        capacity_wait_ticks=_uint(stats["capacity_wait_ticks"]),
         request_wait_ticks=_uint(stats["request_wait_ticks"]),
         response_wait_ticks=_uint(stats["response_wait_ticks"]),
         forward_ticks=_uint(stats["forward_ticks"]),

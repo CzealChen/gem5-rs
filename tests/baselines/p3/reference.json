@@ -401,6 +401,7 @@
         "interconnects": {
           "bus": {
             "accepted": 7841,
+            "capacity_wait_ticks": 0,
             "forward_ticks": 0,
             "forwarded": 7841,
             "rejected": 0,
@@ -414,6 +415,7 @@
           },
           "memory_bus": {
             "accepted": 2840,
+            "capacity_wait_ticks": 0,
             "forward_ticks": 0,
             "forwarded": 2840,
             "rejected": 0,
@@ -576,6 +578,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 15,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 15,
                 "rejected": 0,
@@ -589,6 +592,7 @@
               },
               "memory_bus": {
                 "accepted": 15,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 15,
                 "rejected": 0,
@@ -752,6 +756,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 11,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 11,
                 "rejected": 0,
@@ -765,6 +770,7 @@
               },
               "memory_bus": {
                 "accepted": 11,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 11,
                 "rejected": 0,
@@ -928,6 +934,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 110,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 110,
                 "rejected": 0,
@@ -941,6 +948,7 @@
               },
               "memory_bus": {
                 "accepted": 46,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 46,
                 "rejected": 0,
@@ -1104,6 +1112,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 23,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 23,
                 "rejected": 0,
@@ -1117,6 +1126,7 @@
               },
               "memory_bus": {
                 "accepted": 23,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 23,
                 "rejected": 0,
@@ -1280,6 +1290,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 12,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 12,
                 "rejected": 0,
@@ -1293,6 +1304,7 @@
               },
               "memory_bus": {
                 "accepted": 12,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 12,
                 "rejected": 0,
@@ -1456,6 +1468,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 153,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 153,
                 "rejected": 0,
@@ -1469,6 +1482,7 @@
               },
               "memory_bus": {
                 "accepted": 136,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 136,
                 "rejected": 0,
@@ -1632,6 +1646,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 102,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 102,
                 "rejected": 0,
@@ -1645,6 +1660,7 @@
               },
               "memory_bus": {
                 "accepted": 39,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 39,
                 "rejected": 0,
@@ -1808,6 +1824,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 280,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 280,
                 "rejected": 0,
@@ -1821,6 +1838,7 @@
               },
               "memory_bus": {
                 "accepted": 29,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 29,
                 "rejected": 0,
@@ -1984,6 +2002,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 176,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 176,
                 "rejected": 0,
@@ -1997,6 +2016,7 @@
               },
               "memory_bus": {
                 "accepted": 64,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 64,
                 "rejected": 0,
@@ -2160,6 +2180,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 57,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 57,
                 "rejected": 0,
@@ -2173,6 +2194,7 @@
               },
               "memory_bus": {
                 "accepted": 39,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 39,
                 "rejected": 0,
@@ -2632,6 +2654,7 @@
         "interconnects": {
           "bus": {
             "accepted": 7841,
+            "capacity_wait_ticks": 0,
             "forward_ticks": 0,
             "forwarded": 7841,
             "rejected": 0,
@@ -2645,6 +2668,7 @@
           },
           "memory_bus": {
             "accepted": 2840,
+            "capacity_wait_ticks": 0,
             "forward_ticks": 0,
             "forwarded": 2840,
             "rejected": 0,
@@ -2807,6 +2831,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 15,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 15,
                 "rejected": 0,
@@ -2820,6 +2845,7 @@
               },
               "memory_bus": {
                 "accepted": 15,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 15,
                 "rejected": 0,
@@ -2983,6 +3009,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 11,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 11,
                 "rejected": 0,
@@ -2996,6 +3023,7 @@
               },
               "memory_bus": {
                 "accepted": 11,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 11,
                 "rejected": 0,
@@ -3159,6 +3187,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 110,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 110,
                 "rejected": 0,
@@ -3172,6 +3201,7 @@
               },
               "memory_bus": {
                 "accepted": 46,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 46,
                 "rejected": 0,
@@ -3335,6 +3365,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 23,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 23,
                 "rejected": 0,
@@ -3348,6 +3379,7 @@
               },
               "memory_bus": {
                 "accepted": 23,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 23,
                 "rejected": 0,
@@ -3511,6 +3543,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 12,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 12,
                 "rejected": 0,
@@ -3524,6 +3557,7 @@
               },
               "memory_bus": {
                 "accepted": 12,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 12,
                 "rejected": 0,
@@ -3687,6 +3721,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 153,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 153,
                 "rejected": 0,
@@ -3700,6 +3735,7 @@
               },
               "memory_bus": {
                 "accepted": 136,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 136,
                 "rejected": 0,
@@ -3863,6 +3899,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 102,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 102,
                 "rejected": 0,
@@ -3876,6 +3913,7 @@
               },
               "memory_bus": {
                 "accepted": 39,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 39,
                 "rejected": 0,
@@ -4039,6 +4077,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 280,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 280,
                 "rejected": 0,
@@ -4052,6 +4091,7 @@
               },
               "memory_bus": {
                 "accepted": 29,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 29,
                 "rejected": 0,
@@ -4215,6 +4255,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 176,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 176,
                 "rejected": 0,
@@ -4228,6 +4269,7 @@
               },
               "memory_bus": {
                 "accepted": 64,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 64,
                 "rejected": 0,
@@ -4391,6 +4433,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 57,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 57,
                 "rejected": 0,
@@ -4404,6 +4447,7 @@
               },
               "memory_bus": {
                 "accepted": 39,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 39,
                 "rejected": 0,
@@ -5080,6 +5124,7 @@
         "interconnects": {
           "bus": {
             "accepted": 7855,
+            "capacity_wait_ticks": 0,
             "forward_ticks": 0,
             "forwarded": 7855,
             "rejected": 0,
@@ -5093,6 +5138,7 @@
           },
           "memory_bus": {
             "accepted": 2851,
+            "capacity_wait_ticks": 0,
             "forward_ticks": 0,
             "forwarded": 2851,
             "rejected": 0,
@@ -5472,6 +5518,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 16,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 16,
                 "rejected": 0,
@@ -5485,6 +5532,7 @@
               },
               "memory_bus": {
                 "accepted": 16,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 16,
                 "rejected": 0,
@@ -5865,6 +5913,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 12,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 12,
                 "rejected": 0,
@@ -5878,6 +5927,7 @@
               },
               "memory_bus": {
                 "accepted": 12,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 12,
                 "rejected": 0,
@@ -6258,6 +6308,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 109,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 109,
                 "rejected": 0,
@@ -6271,6 +6322,7 @@
               },
               "memory_bus": {
                 "accepted": 45,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 45,
                 "rejected": 0,
@@ -6651,6 +6703,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 24,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 24,
                 "rejected": 0,
@@ -6664,6 +6717,7 @@
               },
               "memory_bus": {
                 "accepted": 24,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 24,
                 "rejected": 0,
@@ -7044,6 +7098,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 13,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 13,
                 "rejected": 0,
@@ -7057,6 +7112,7 @@
               },
               "memory_bus": {
                 "accepted": 13,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 13,
                 "rejected": 0,
@@ -7437,6 +7493,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 158,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 158,
                 "rejected": 0,
@@ -7450,6 +7507,7 @@
               },
               "memory_bus": {
                 "accepted": 140,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 140,
                 "rejected": 0,
@@ -7830,6 +7888,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 103,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 103,
                 "rejected": 0,
@@ -7843,6 +7902,7 @@
               },
               "memory_bus": {
                 "accepted": 40,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 40,
                 "rejected": 0,
@@ -8223,6 +8283,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 282,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 282,
                 "rejected": 0,
@@ -8236,6 +8297,7 @@
               },
               "memory_bus": {
                 "accepted": 31,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 31,
                 "rejected": 0,
@@ -8616,6 +8678,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 176,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 176,
                 "rejected": 0,
@@ -8629,6 +8692,7 @@
               },
               "memory_bus": {
                 "accepted": 63,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 63,
                 "rejected": 0,
@@ -9009,6 +9073,7 @@
             "interconnects": {
               "bus": {
                 "accepted": 58,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 58,
                 "rejected": 0,
@@ -9022,6 +9087,7 @@
               },
               "memory_bus": {
                 "accepted": 39,
+                "capacity_wait_ticks": 0,
                 "forward_ticks": 0,
                 "forwarded": 39,
                 "rejected": 0,

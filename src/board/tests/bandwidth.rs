@@ -223,3 +223,40 @@ fn xbar_separates_busy_layer_wait_from_capacity_retries() {
     assert_eq!(bus["rejected"], 1);
     assert_eq!(bus["retries"], 1);
 }
+
+#[test]
+fn sustained_capacity_pressure_rotates_senders_and_counts_each_offer_once() {
+    let mut board = two_sources();
+    board["nodes"][0]["operations"] = json!([read(0, 0), read(0, 0), read(0, 0)]);
+    board["nodes"][1]["operations"] = json!([write(0, 0, 1), write(0, 0, 2), write(0, 0, 3)]);
+    board["nodes"][2]["capacity"] = json!(1);
+    let run = run_board(&board, 200);
+    for (i, tx) in run["transactions"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(tx["accepted_at"], i * 10);
+        assert_eq!(tx["delivered_at"], (i + 1) * 10);
+        if i % 2 == 1 {
+            assert_eq!(tx["data"], json!([i / 2 + 1]));
+        } else {
+            assert_eq!(tx["source"], "writer");
+        }
+    }
+    let bus = &run["interconnects"]["bus"];
+    assert_eq!(bus["accepted"], 6);
+    assert_eq!(bus["responses"], 6);
+    assert_eq!(bus["retries"], bus["rejected"]);
+    assert_eq!(bus["capacity_wait_ticks"], 150);
+    assert_eq!(bus["request_wait_ticks"], 0);
+    assert_eq!(bus["round_trip_ticks"], 60);
+}
+
+#[test]
+fn downstream_capacity_wait_begins_at_the_local_hop() {
+    let mut board = network(false, false, 2, false);
+    board["nodes"][3]["capacity"] = json!(1);
+    let run = run_board(&board, 200);
+    let buses = &run["interconnects"];
+    assert_eq!(buses["bus0"]["capacity_wait_ticks"], 0);
+    assert_eq!(buses["bus1"]["capacity_wait_ticks"], 11);
+    assert_eq!(buses["bus0"]["request_wait_ticks"], 1);
+    assert_eq!(buses["bus1"]["request_wait_ticks"], 0);
+}

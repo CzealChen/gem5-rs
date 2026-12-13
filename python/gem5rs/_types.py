@@ -476,6 +476,7 @@ class InterconnectCounters:
     responses: int
     request_bytes: int
     response_bytes: int
+    capacity_wait_ticks: int = field(default=0, kw_only=True)
     request_wait_ticks: int = field(default=0, kw_only=True)
     response_wait_ticks: int = field(default=0, kw_only=True)
     forward_ticks: int = field(default=0, kw_only=True)

@@ -1,5 +1,6 @@
 //! Request arbitration for one bounded interconnect. Ingress lists reference
 //! offers owned by the adjacent senders. Only grants reserve a forwarding slot.
+use crate::clock::Tick;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 
@@ -106,6 +107,7 @@ impl Network {
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InterconnectStats {
+    pub capacity_wait_ticks: u64,
     pub request_wait_ticks: u64,
     pub response_wait_ticks: u64,
     pub forward_ticks: u64,
@@ -122,7 +124,7 @@ pub struct InterconnectStats {
 
 #[derive(Default)]
 struct Sender {
-    offers: VecDeque<usize>,
+    offers: VecDeque<(usize, Tick)>,
     limit: usize,
     rejected: bool,
 }
@@ -178,19 +180,19 @@ impl Arbiter {
 
     pub fn withdraw(&mut self, tx: usize) {
         for sender in &mut self.senders {
-            if sender.offers.front() == Some(&tx) {
+            if sender.offers.front().is_some_and(|(id, _)| *id == tx) {
                 sender.rejected = false;
             }
-            sender.offers.retain(|pending| *pending != tx);
+            sender.offers.retain(|(pending, _)| *pending != tx);
         }
     }
 
-    pub fn offer(&mut self, rank: usize, tx: usize) -> Result<(), String> {
+    pub fn offer(&mut self, rank: usize, tx: usize, at: Tick) -> Result<(), String> {
         let sender = &mut self.senders[rank];
         if sender.offers.len() >= sender.limit {
             return Err(format!("input {rank} exceeded its sender offer limit"));
         }
-        sender.offers.push_back(tx);
+        sender.offers.push_back((tx, at));
         Ok(())
     }
 
@@ -199,7 +201,7 @@ impl Arbiter {
         &mut self,
         wake: bool,
         mut attempt: impl FnMut(usize, bool, bool),
-    ) -> Vec<(usize, usize)> {
+    ) -> Vec<(usize, usize, Tick)> {
         self.scheduled = false;
         let mut grants = Vec::new();
         let count = self.senders.len();
@@ -207,7 +209,7 @@ impl Arbiter {
         let mut idle = 0;
         while idle < count {
             let sender = &mut self.senders[rank];
-            if let Some(&tx) = sender.offers.front()
+            if let Some(&(tx, offered_at)) = sender.offers.front()
                 && (!sender.rejected || wake)
             {
                 let accepted = self.occupied < self.capacity;
@@ -219,7 +221,7 @@ impl Arbiter {
                     sender.rejected = false;
                     self.occupied += 1;
                     self.stats.peak_occupied = self.stats.peak_occupied.max(self.occupied);
-                    grants.push((tx, rank));
+                    grants.push((tx, rank, offered_at));
                     self.next = (rank + 1) % count;
                     idle = 0;
                 } else {
@@ -245,25 +247,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn withdrawing_a_rejected_head_preserves_the_next_offers_arrival() {
+        let mut bus = Arbiter::new(&[3], 1);
+        bus.offer(0, 1, Tick(0)).unwrap();
+        bus.offer(0, 2, Tick(0)).unwrap();
+        assert_eq!(bus.arbitrate(false, |_, _, _| {}), [(1, 0, Tick(0))]);
+        bus.offer(0, 3, Tick(4)).unwrap();
+        bus.withdraw(2);
+        assert!(bus.release());
+        assert_eq!(
+            bus.arbitrate(true, |tx, retry, accepted| assert_eq!(
+                (tx, retry, accepted),
+                (3, false, true)
+            )),
+            [(3, 0, Tick(4))]
+        );
+        assert!(!bus.release());
+        assert_eq!(bus.stats.retries, 0);
+        bus.save().unwrap();
+    }
+
+    #[test]
     fn retry_loser_keeps_the_same_offer_until_granted() {
         let mut bus = Arbiter::new(&[1; 3], 1);
         for i in 0..3 {
-            bus.offer(i, i).unwrap();
+            bus.offer(i, i, Tick(7)).unwrap();
         }
         let mut attempts = Vec::new();
         assert_eq!(
             bus.arbitrate(false, |i, r, a| attempts.push((i, r, a))),
-            [(0, 0)]
+            [(0, 0, Tick(7))]
         );
         assert!(bus.release());
         assert_eq!(
             bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))),
-            [(1, 1)]
+            [(1, 1, Tick(7))]
         );
         assert!(bus.release());
         assert_eq!(
             bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))),
-            [(2, 2)]
+            [(2, 2, Tick(7))]
         );
         assert!(!bus.release());
         assert!(attempts.contains(&(2, true, false)));

@@ -339,7 +339,7 @@ impl<'a> System<'a> {
     }
 
     fn offer(&mut self, input: fabric::Ingress, tx: usize) -> Result<(), String> {
-        self.arbiters[input.hop].offer(input.rank, tx)?;
+        self.arbiters[input.hop].offer(input.rank, tx, self.queue.now())?;
         self.schedule_hop(input.hop)
     }
 
@@ -361,10 +361,14 @@ impl<'a> System<'a> {
                     record.attempts.push(at);
                 }
             });
-        for (tx, rank) in grants {
+        for (tx, rank, offered_at) in grants {
             self.record_acceptance(tx, at);
             let record = &self.transactions[&tx].record;
             let stats = &mut self.arbiters[hop].stats;
+            stats.capacity_wait_ticks = stats
+                .capacity_wait_ticks
+                .checked_add(at - offered_at.0)
+                .ok_or("interconnect capacity wait counter overflow")?;
             stats.accepted += 1;
             stats.request_bytes += record.request.operation.payload_bytes();
             self.paths.entry(tx).or_default().push(fabric::ReturnPath {
@@ -1826,6 +1830,7 @@ mod tests {
         assert_eq!(relayed.retries, [10, 20]);
         assert_eq!(run.interconnects["buffer"].accepted, 1);
         assert_eq!(run.interconnects["buffer"].responses, 1);
+        assert_eq!(run.interconnects["buffer"].capacity_wait_ticks, 0);
         assert_eq!(run.transactions.len(), 3);
     }
 
