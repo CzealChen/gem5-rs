@@ -137,3 +137,69 @@ fn write_batch_threshold_is_strict_and_handles_the_full_switch_range() {
         assert_eq!(controller.pending(), 0);
     }
 }
+
+#[test]
+fn delayed_retry_does_not_extend_a_low_watermark_write_batch() {
+    let run = |stepped: bool| {
+        let mut controller = Controller::new(
+            config(),
+            ControllerSettings {
+                min_writes_per_switch: 0,
+                ..settings()
+            },
+            Tick(0),
+        )
+        .unwrap();
+        controller
+            .admit_write(Tick(0), PhysicalAddress(0), 128)
+            .unwrap()
+            .unwrap()
+            .commit(TargetRequestId(0), ());
+        assert!(
+            controller
+                .admit_write(Tick(0), PhysicalAddress(4096), 192)
+                .unwrap()
+                .is_none()
+        );
+        let advance_to = |controller: &mut Controller<()>, end: Tick| {
+            let mut retries = 0;
+            let mut commands = Vec::new();
+            let mut completions = Vec::new();
+            loop {
+                let at = if stepped {
+                    controller.next_wake().unwrap().min(end)
+                } else {
+                    end
+                };
+                let advance = controller.advance(at).unwrap();
+                commands.extend(advance.commands);
+                completions.extend(advance.due);
+                retries += usize::from(advance.retry);
+                if at == end {
+                    break;
+                }
+                assert!(controller.next_wake().unwrap() > at);
+            }
+            (commands, completions, retries)
+        };
+        let end = Tick(100_000);
+        let (before, completions, retries) = advance_to(&mut controller, end);
+        assert_eq!(completions, vec![(TargetRequestId(0), ())]);
+        assert_eq!(retries, 1);
+        assert_eq!(controller.statistics().write_bursts, 1);
+        assert_eq!(controller.pending(), 1);
+        controller
+            .admit_write(end, PhysicalAddress(4096), 192)
+            .unwrap()
+            .unwrap()
+            .commit(TargetRequestId(1), ());
+        controller.begin_drain(end).unwrap();
+        let (after, completions, retries) = advance_to(&mut controller, Tick(500_000));
+        assert_eq!(completions, vec![(TargetRequestId(1), ())]);
+        assert_eq!(retries, 0);
+        assert_eq!(controller.statistics().write_bursts, 5);
+        assert_eq!(controller.pending(), 0);
+        (before, after)
+    };
+    assert_eq!(run(true), run(false));
+}

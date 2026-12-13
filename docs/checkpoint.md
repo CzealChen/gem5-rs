@@ -16,7 +16,7 @@
 
 [Rust 会话](../src/board/session.rs)通过 `Simulation::checkpoint` 导出已暂停实例，通过 `Configuration::restore` 恢复为暂停实例。使用同一构建、相同节点顺序、有效配置和 ELF。只加载可信来源的存档，[校验和](../src/board/checkpoint.rs)用于检测损坏。
 
-[板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指完成后或 WFI 等待期间保存。定时器与串口对照覆盖刷新前后的等待和输出。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
+[板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指完成后或 WFI 等待期间保存。定时器与串口对照覆盖刷新前后的等待和输出。原生 DRAM 刷新期间不能保存。当刷新完成与定时器唤醒在同一 tick 时，排空可在刷新完成后、CPU 唤醒前结束。此时再次排空不消耗事件，恢复后仍须在原 tick 唤醒一次。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
 
 [P6 启动对照](../src/board/p6/tests.rs)覆盖启动阶段、异常记录、指令预算和串口输入身份。使用 `P6Boot.start()` 或 `P6Boot.restore(data)` 获取会话。指令上限随机器生效，分段推进时由调用方给出本段事件预算和绝对 tick 上限，见[安装包跨进程对照](../tests/e2e/linux_loader.py)。
 

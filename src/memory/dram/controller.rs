@@ -548,38 +548,12 @@ impl<Payload> Controller<Payload> {
         let mut due = Vec::new();
         #[cfg(test)]
         let mut commands = Vec::new();
-        let mut read_buffer_released = false;
-        let mut write_buffer_released = false;
-        let mut parent_slot_released = false;
+        let mut retry = false;
 
-        loop {
-            let ready_at = self
-                .state
-                .device_ready
-                .peek()
-                .map(|Reverse(event)| event.at)
-                .filter(|at| at.0 <= now.0);
-            let host_at = self
-                .state
-                .host_due
-                .peek()
-                .map(|Reverse(event)| event.at)
-                .filter(|at| at.0 <= now.0);
-            let data_end_at = self
-                .state
-                .write_data_end
-                .peek()
-                .map(|Reverse(at)| *at)
-                .filter(|at| at.0 <= now.0);
-            let request_at = self.state.request_event.filter(|at| at.0 <= now.0);
-            let refresh_at = self.refresh.event_at().filter(|at| at.0 <= now.0);
-            let tick = [ready_at, host_at, data_end_at, request_at, refresh_at]
-                .into_iter()
-                .flatten()
-                .reduce(Tick::min);
-            let Some(tick) = tick else {
-                break;
-            };
+        while let Some(tick) = self.next_wake().filter(|at| *at <= now) {
+            let mut read_buffer_released = false;
+            let mut write_buffer_released = false;
+            let mut parent_slot_released = false;
 
             while let Some(Reverse(at)) = self.state.write_data_end.peek().copied() {
                 if at != tick {
@@ -725,7 +699,7 @@ impl<Payload> Controller<Payload> {
                 self.state.request_event = Some(tick);
             }
 
-            if self.state.request_event == Some(tick) {
+            while self.state.request_event == Some(tick) {
                 let switched = self.bus_state != self.bus_next;
                 let (mut reads_this_time, mut writes_this_time) =
                     (self.reads_this_time, self.writes_this_time);
@@ -737,24 +711,23 @@ impl<Payload> Controller<Payload> {
                 }
                 let mut direction = self.bus_next;
 
-                if direction == Direction::Read && self.state.read_queue.is_empty() {
-                    if self.writes_ready() {
-                        direction = Direction::Write;
-                        reads_this_time = 0;
-                    } else {
-                        self.bus_state = direction;
-                        self.reads_this_time = reads_this_time;
-                        self.writes_this_time = writes_this_time;
-                        self.state.request_event = None;
-                        continue;
-                    }
+                if direction == Direction::Read
+                    && self.state.read_queue.is_empty()
+                    && self.writes_ready()
+                {
+                    direction = Direction::Write;
+                    reads_this_time = 0;
                 }
-                if direction == Direction::Write && self.state.write_queue.is_empty() {
+                let empty = match direction {
+                    Direction::Read => self.state.read_queue.is_empty(),
+                    Direction::Write => self.state.write_queue.is_empty(),
+                };
+                if empty {
                     self.bus_state = direction;
                     self.reads_this_time = reads_this_time;
                     self.writes_this_time = writes_this_time;
                     self.state.request_event = None;
-                    continue;
+                    break;
                 }
 
                 let turning = switched || self.bus_state != direction;
@@ -945,35 +918,36 @@ impl<Payload> Controller<Payload> {
                 }
                 self.state.request_event = Some(next_request);
             }
-        }
 
-        self.device.advance(now);
-        let mut retry = false;
-        let read_slot_free = self.state.read_bursts < self.settings.read_buffer.get();
-        let write_slot_free = self.state.write_queue.len() < self.settings.write_buffer.get();
-        let parent_slot_free = self.state.parent_count < self.settings.max_parent_requests.get();
-        for (pending, released, available) in [
-            (
-                &mut self.state.read_retry,
-                read_buffer_released,
-                read_slot_free,
-            ),
-            (
-                &mut self.state.write_retry,
-                write_buffer_released,
-                write_slot_free,
-            ),
-        ] {
-            let Some(wait) = pending else { continue };
-            if released || (parent_slot_released && wait.parent_blocked) {
-                if available && parent_slot_free {
-                    *pending = None;
-                    retry = true;
-                } else {
-                    wait.parent_blocked = !parent_slot_free;
+            let read_slot_free = self.state.read_bursts < self.settings.read_buffer.get();
+            let write_slot_free = self.state.write_queue.len() < self.settings.write_buffer.get();
+            let parent_slot_free =
+                self.state.parent_count < self.settings.max_parent_requests.get();
+            for (pending, released, available) in [
+                (
+                    &mut self.state.read_retry,
+                    read_buffer_released,
+                    read_slot_free,
+                ),
+                (
+                    &mut self.state.write_retry,
+                    write_buffer_released,
+                    write_slot_free,
+                ),
+            ] {
+                let Some(wait) = pending else { continue };
+                if released || (parent_slot_released && wait.parent_blocked) {
+                    if available && parent_slot_free {
+                        *pending = None;
+                        retry = true;
+                    } else {
+                        wait.parent_blocked = !parent_slot_free;
+                    }
                 }
             }
         }
+
+        self.device.advance(now);
         Ok(Advance {
             due,
             #[cfg(test)]

@@ -153,11 +153,20 @@ fn compare_resumptions(config: &Configuration, expected: &str) -> usize {
     boundaries
 }
 
+fn native_memory(size_bytes: u64) -> Value {
+    json!({
+        "kind": "native_dram",
+        "name": "memory",
+        "size_bytes": size_bytes,
+        "ticks_per_second": 1_000_000_000_000u64
+    })
+}
+
 #[test]
 fn restores_native_open_row_and_periodic_refresh() {
     let mut board = cpu_board(&[0x13000193, 0x0001b283, 0x20000193, 0x0051b023]);
     board["nodes"][0]["cycle"] = json!(4_000_000);
-    board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":64,"ticks_per_second":1_000_000_000_000u64});
+    board["nodes"][2] = native_memory(64);
     let config = Configuration::build(&board.to_string()).unwrap();
     let expected = config.run(2000).unwrap();
     let report: Value = serde_json::from_str(&expected).unwrap();
@@ -214,7 +223,7 @@ fn drains_saturated_fetches_before_resuming_the_same_pipeline() {
     for native in [false, true] {
         if native {
             board["nodes"][0]["cycle"] = json!(1000);
-            board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":64,"ticks_per_second":1_000_000_000_000u64});
+            board["nodes"][2] = native_memory(64);
         }
         let config = Configuration::build(&board.to_string()).unwrap();
         let mut sim = config.start(true, 10000).unwrap();
@@ -310,6 +319,54 @@ fn wfi_beyond_tick_range_preserves_wait_across_checkpoint() {
 }
 
 #[test]
+fn checkpoint_after_refresh_preserves_same_tick_timer_wake() {
+    let refresh_done = Tick(8_150_000);
+    let mut board = timer_board(
+        &[
+            0x30000193, 0x00100213, 0x0041b423, 0x08000293, 0x3042a073, 0x10500073, 0x0001b203,
+            0x20000193, 0x0041b023,
+        ],
+        refresh_done.0,
+    );
+    board["nodes"][0]["cycle"] = json!(1000);
+    board["nodes"][2] = native_memory(64);
+    for pipeline in [false, true] {
+        board["nodes"][0]["five_stage"] = json!(pipeline);
+        let config = Configuration::build(&board.to_string()).unwrap();
+        let expected = config.run(5000).unwrap();
+        let result: Value = serde_json::from_str(&expected).unwrap();
+        assert_eq!(result["exit_code"], 1);
+        assert_eq!(result["layers"]["cpu/core"]["wfi_wakeups"], 1);
+        assert_eq!(result["layers"]["native_dram/memory.input"]["refreshes"], 1);
+        let mut sim = config.start(true, 10000).unwrap();
+        let Outcome::Paused {
+            events,
+            tick: Tick(8_000_000),
+        } = sim.advance(5000, Tick(8_000_000)).unwrap()
+        else {
+            panic!("expected WFI during refresh");
+        };
+        assert!(sim.checkpoint().is_err());
+        assert!(
+            matches!(sim.drain(1).unwrap(), Outcome::Paused {events: n, tick} if n == events + 1 && tick == refresh_done)
+        );
+        let saved = sim.checkpoint().unwrap();
+        let mut restored = config.restore(&saved).unwrap();
+        for instance in [&mut sim, &mut restored] {
+            assert!(
+                matches!(instance.drain(1).unwrap(), Outcome::Paused {events: n, tick} if n == events + 1 && tick == refresh_done)
+            );
+            assert!(
+                matches!(instance.advance(1, refresh_done).unwrap(), Outcome::Paused {events: n, tick} if n == events + 2 && tick == refresh_done)
+            );
+            assert!(
+                matches!(instance.advance(5000, Tick(u64::MAX)).unwrap(), Outcome::Finished(report) if report == expected)
+            );
+        }
+    }
+}
+
+#[test]
 fn resumes_timer_wait_across_refresh_without_repeating_uart_output() {
     let mut board = timer_board(
         &[
@@ -336,7 +393,7 @@ fn resumes_timer_wait_across_refresh_without_repeating_uart_output() {
         .push(edge(1, 3, 5, 0));
     for native in [false, true] {
         if native {
-            board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":128,"ticks_per_second":1_000_000_000_000u64});
+            board["nodes"][2] = native_memory(128);
         }
         for pipeline in [false, true] {
             board["nodes"][0]["five_stage"] = json!(pipeline);
@@ -386,7 +443,7 @@ fn drain_continues_terminal_native_writes_with_the_remaining_event_budget() {
     board["nodes"][0]["stack_pointer"] = json!(0x130);
     board["nodes"][0]["cycle"] = json!(1000);
     board["nodes"][0]["experiment"] = json!({"tick_femtoseconds":1000,"instruction_budget":1});
-    board["nodes"][2] = json!({"kind":"native_dram","name":"memory","size_bytes":64,"ticks_per_second":1_000_000_000_000u64});
+    board["nodes"][2] = native_memory(64);
     let config = Configuration::build(&board.to_string()).unwrap();
     let expected = config.run(1000).unwrap();
     let result: Value = serde_json::from_str(&expected).unwrap();
