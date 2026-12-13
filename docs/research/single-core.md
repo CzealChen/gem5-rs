@@ -1,0 +1,52 @@
+# 单核冷启动与稳态时序对照
+
+[逐指令周期、缓存与停顿统计](../observations/single_core_2026-12-13.json.gz) · [统计口径](../pipeline_statistics.md) · [互连差异](../p3_gem5_alignment.md)
+
+## 对照边界
+
+2026-12-13，Rust `eaace5d` release wheel 与[项目构建的 gem5 26.0](../../tools/gem5.nix)。用 GCC 16.2.0 构建的[同一批 RV64I ELF](../../workloads/build.sh) 在 Rust 裸机运行到正常退出并排空，再以退出写之前最后一条指令的提交 tick 为上限重跑，核对提交前缀。gem5 使用 RISC-V SE 模式，按对应指令数停止。从 tick 0 到 PC `0x8000001c`，包含[启动代码](../../workloads/start.S)，不含退出写。42 组 Exec 轨迹与 Rust 提交 PC 逐条一致。此项只验证控制流和测量区间。
+
+- 时钟 1 GHz，Rust 用 1 tick 表示一周期，gem5 用 1000 tick。独立 I/D L1，每侧 1 KiB、直接映射、32 B 行、1 个 MSHR、每个 MSHR 1 个目标、1 个写缓冲、关闭预取。命中 1 周期。RAM 延迟 10 或 50 ns。
+- [Rust 装配](../../tests/e2e/bare_metal.py)用 `build`，设置 `l1=True`、`cycle=Tick(1)`。五级核选 `PipelineConfig(fetch_depth=2, btb_entries=64)`。FixedRam 容量为一个在途请求。
+- gem5 用 SimpleMemory，128 MiB，带宽不限。SystemXBar 宽 32 B，头部占用 1 周期，前端、转发与响应延迟为 0。Classic Cache 并行 tag/data 各 1 周期，响应延迟为 0。Minor 的 `decodeInputWidth`、`executeInputWidth`、`executeIssueLimit`、`executeCommitLimit` 均为 1。Minor 32 使用默认整行取指，Minor 4 将 `fetch1LineWidth` 和 `fetch1LineSnapWidth` 同时设为 4 B。其余沿用参考默认值。
+
+## RAM 延迟 50 ns 时的模拟周期
+
+| ELF | 指令数 | Blocking | TimingSimple | FiveStage | Minor 32 | Minor 4 |
+|---|---:|---:|---:|---:|---:|---:|
+| alu_chain | 13 | 126 | 121 | 173 | 175 | 144 |
+| alu_independent | 14 | 128 | 122 | 173 | 175 | 199 |
+| branch_pattern | 30 | 210 | 190 | 208 | 327 | 261 |
+| dcache_conflict | 17 | 337 | 336 | 326 | 288 | 306 |
+| dcache_reuse | 17 | 237 | 232 | 226 | 230 | 205 |
+| load_use | 15 | 232 | 229 | 224 | 230 | 200 |
+| loop | 122 | 936 | 853 | 790 | 708 | 760 |
+
+## 归因
+
+- Blocking 与 TimingSimple 的 I/D 缺失次数在两档延迟下均一致。RAM 每次增加 40 周期，两者在七个探针上的总周期增量分别相等。`loop` 的差值始终为 83 周期，调整 RAM 延迟无法解释这个固定差值。
+- 在无数据访问的 `alu_chain` 中，[Blocking](../../src/cpu.rs#L274) 取指完成后另等一周期执行，[TimingSimple](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/simple/timing.cc#L805-L899) 可在完成取指的路径上执行并发起下次取指。50 ns 时，12 个相邻提交间隔中，Blocking 有 11 个为 2 周期，TimingSimple 有 9 个为 1 周期。
+- `branch_pattern` 的 Minor 32 在页内偏移 `0x60` 和 `0x80` 额外取行，提交轨迹没有进入这两行。取指收窄后 I 缺失由 5 降至 3，和 FiveStage 相同。RAM 由 10 增至 50 ns 时，Minor 32、Minor 4、FiveStage 分别增加 200、120、120 周期。后两者仍有 53 周期差距，其中 FiveStage 有 21 个相邻提交间隔为 1 周期，Minor 4 有 22 个为 2 周期。不能把全部差值归为预测失败惩罚。
+- `loop` 的 Minor 32 对包含页内偏移 `0x118` 的行发出四次写权限升级，Minor 4 未发出。两者 D 缺失分别为 9 和 5。归档中 `cache_trace` 保存这两个探针在 50 ns 下的 I 缺失和 D 请求生成记录。写缓冲和内存并发也可能影响结果，本次未独立测量两者的贡献。
+- 每组 IPC 取提交数除以末次提交周期。取指请求粒度不同，I 命中率不能直接横比。Rust 停顿计数可重叠，gem5 Exec 时间差只能反映提交间隔。短探针包含冷启动，无法外推稳定吞吐或真机误差。
+
+## 稳态对照
+
+[循环 ELF 源码](../../workloads/steady.S) · [Rust 与 Spike 验收](../../tests/e2e/pipeline_timing.py) · [18 条运行轨迹](../observations/steady_2026-12-13.json.gz)
+
+沿用上面的模拟器版本、工具链和装配，新增五级核关闭 BTB 的对照。每个循环预热 64 轮，取第 65 至第 321 次循环入口的提交时间差，共 256 轮，每轮提交 8 条指令。各组退出写前的 12,905 个 PC 与 Spike 一致，Rust 另核对指令和寄存器写回。运行 `devenv shell -- bash tools/check-pipeline-timing.sh` 可验证 Rust 基线。
+
+下表为每轮平均周期。前三行的 D 命中为 1 周期，RAM 从 10 ns 调到 50 ns 时所有窗口的周期数保持不变。最后一行固定 RAM 为 50 ns，将 D 命中调至 3 周期，Rust 采用 1 周期 tag 加 2 周期数据，gem5 并行访问分别为 1 和 3 周期。
+
+| 循环 | Blocking | TimingSimple | FiveStage | FiveStage 关闭 BTB | Minor 32 | Minor 4 |
+|---|---:|---:|---:|---:|---:|---:|
+| 连续依赖、独立算术 | 16 | 8 | 8 | 11 | 11 | 18 |
+| 两种加载，D 命中 1 周期 | 17 | 9 | 8 | 11 | 11 | 18 |
+| 额外一次固定跳转 | 16 | 8 | 8 | 14 | 13 | 20 |
+| 两种加载，D 命中 3 周期 | 19 | 11 | 10 | 12 | 11 | 18 |
+
+- Blocking 与 TimingSimple 每轮固定相差 8 周期，符合[阻塞核取指契约](../p2_contracts.md#时钟与兼容性)。两者对 D 命中延迟的增量相同。保留现有阻塞核的执行周期。
+- FiveStage 在 MEM 等待时[限制后续执行](../../src/cpu/pipeline.rs#L716-L754)。将加载结果的使用延后四条独立指令，周期数保持不变。这个窗口可以区分模型的停顿行为，无法单凭总周期判断是否前递正确。
+- 关闭 BTB 后，五级核在纯算术循环每轮多用 3 周期，在额外跳转循环多用 6 周期。额外跳转循环还跨越了缓存行，横比不同循环时需考虑取指布局。Minor 取指收窄在本组稳态探针中降低了吞吐，冷启动偏差缩小不足以支持修改默认取指宽度。
+
+归档的 `pc` 为 Spike 序列，`pc_by_run` 为各次实际轨迹。`windows` 保存起止提交的零基下标，周期数为 `commit_cycle_deltas[run][begin + 1:end + 1]` 的和。运行名中的数字表示 RAM 延迟（ns），`slow` 表示 D 命中 3 周期，`narrow` 表示 Minor 4，`ref-minor` 和 `slow-minor` 为 Minor 32。

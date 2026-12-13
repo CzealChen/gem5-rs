@@ -82,6 +82,55 @@ def probes(directory: Path) -> None:
     print("P4 ELF traces, response-driven wakeups and hard budgets passed")
 
 
+def steady_state(path: Path) -> None:
+    reference = run_spike(path, max_instructions=20_000)
+    assert reference.exit_code == 0
+    loops: dict[int, list[int]] = {}
+    for i, (a, b) in enumerate(zip(reference.commits, reference.commits[1:])):
+        if b.pc < a.pc and a.instruction & 127 == 0x63:
+            loops.setdefault(b.pc, []).append(i + 1)
+    assert len(loops) == 5
+    windows = []
+    for starts in loops.values():
+        assert len(starts) == 320
+        begin, end = starts[63], starts[-1]
+        assert end - begin == 256 * 8
+        windows.append((begin, end))
+    elf = path.read_bytes()
+    for five_stage, btb, normal, slow in (
+        (False, 0, (16, 16, 17, 17, 16), (16, 16, 19, 19, 16)),
+        (True, 64, (8, 8, 8, 8, 8), (8, 8, 10, 10, 8)),
+        (True, 0, (11, 11, 11, 11, 14), (11, 11, 12, 12, 14)),
+    ):
+        for latency, data, expected in (
+            (10, 0, normal),
+            (50, 0, normal),
+            (50, 2, slow),
+        ):
+            run = build(
+                elf,
+                Tick(latency),
+                Tick(1),
+                five_stage=five_stage,
+                pipeline=PipelineConfig(fetch_depth=2, btb_entries=btb),
+                dcache_data_latency=Tick(data),
+                l1=True,
+            ).run(RunLimit(500_000))
+            assert run.exit_code == 0 and run.drain_complete
+            diff = compare_trace(reference, architectural_trace(run))
+            assert diff is None, diff
+            for (begin, end), per_iteration in zip(windows, expected, strict=True):
+                cycles = run.commits[end].at - run.commits[begin].at
+                assert cycles == 256 * per_iteration, (
+                    five_stage,
+                    btb,
+                    latency,
+                    data,
+                    run.commits[begin].pc,
+                    cycles,
+                )
+
+
 def microbench() -> None:
     elf = (ROOT / "tests/baselines/p2/microbench-test.elf").read_bytes()
     platform = am_test_platform()
@@ -172,4 +221,5 @@ if __name__ == "__main__":
     import sys
 
     probes(Path(sys.argv[1]))
+    steady_state(Path(sys.argv[1]) / "steady.elf")
     microbench()

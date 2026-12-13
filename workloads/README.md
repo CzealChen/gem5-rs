@@ -20,6 +20,8 @@ mypy --strict -m tools.spike_trace -m workloads.test_spike_trace
 
 两个 ELF 的入口均为 `0x80000000`，工作负载使用从该地址起的 4 KiB RAM，共用启动代码将栈设为 `0x80000ff0`。首个向 `0x100000` 发出的 32 位写报告运行结果，两程序均应写入 `0`。`riscv64-none-elf-readelf -l -A` 可查看装载段和 ISA 属性，`riscv64-none-elf-objdump -d workloads/build/loop.elf` 可看到循环中的 `jalr … <term>`。
 
+[稳态循环及测量窗口](../docs/research/single-core.md#稳态对照)覆盖算术依赖、加载与分支，Spike 指令预算见[流水线验收](../tests/e2e/pipeline_timing.py)。
+
 ## 提交轨迹
 
 Spike 运行其 reset ROM（ROM 使用 Zicsr），启动代码随后初始化 ROM 修改的 `t0`、`a0` 和 `a1`，使 Spike 与从 ELF 入口直接启动的机器进入同一初始状态。参考轨迹从 `_start` 开始，按 PC、指令字和整数寄存器写回逐条比较，在首个退出写之前结束。Spike 用一页 RAM 捕获退出写，报告对应指令位置与写入值。

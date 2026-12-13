@@ -4,6 +4,7 @@
 
 ## 参考模型
 
+- [单核冷启动与稳态时序对照](single-core.md)
 - [gem5 内存模型](memory-model-gem5-reference.md)、[store 提交与物理路由故障](gem5-store-retirement.md)、[store 前递](gem5-store-forwarding.md)
 - [Ramulator 集成核验](ramulator-integration.md)、[gem5 PGO](gem5-pgo.md)
 

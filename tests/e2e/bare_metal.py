@@ -44,6 +44,7 @@ from spike_trace import (
 
 LIMIT = RunLimit(events=10_000)
 CYCLE = Tick(2)
+ZERO_LATENCY = Tick(0)
 EXIT_LATENCY = Tick(1)
 REFERENCE_PIPELINE = PipelineConfig()
 
@@ -56,6 +57,7 @@ def build(
     five_stage: bool = False,
     pipeline: PipelineConfig = REFERENCE_PIPELINE,
     icache_sets: int = 32,
+    dcache_data_latency: Tick = ZERO_LATENCY,
     competing_read: Tick | None = None,
     network: bool = False,
     l1: bool = False,
@@ -117,6 +119,7 @@ def build(
                 L1Cache(
                     ram_window,
                     read_only=index == 0,
+                    data_latency=ZERO_LATENCY if index == 0 else dcache_data_latency,
                     sets=icache_sets if index == 0 else 32,
                     observe=()
                     if index == 0
