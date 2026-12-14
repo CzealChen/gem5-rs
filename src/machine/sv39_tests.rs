@@ -283,6 +283,45 @@ fn pte_and_final_physical_failures_report_original_access_type_and_virtual_addre
 }
 
 #[test]
+fn read_only_page_table_distinguishes_disabled_and_denied_ad_updates() {
+    for (kind, leaf) in [
+        (AccessKind::Fetch, 0x09),
+        (AccessKind::Read, 0x03),
+        (AccessKind::Write, 0x47),
+    ] {
+        let mut m = configured();
+        m.pmp.write(0x3b0, 0x1008 >> 2);
+        m.pmp.write(0x3b1, u64::MAX);
+        m.pmp.write(0x3a0, 0x1f19);
+        let req = request(0x4000_0040, kind);
+        for (env, reason) in [
+            (0, FaultReason::PageFault(kind)),
+            (sv39::ADUE, FaultReason::AccessFault(kind)),
+        ] {
+            m.mmu.as_mut().unwrap().menvcfg = env;
+            let step = m.translate(req, 10);
+            let Translation::Fault(fault) = pte(&mut m, step, 0x1008, leaf) else {
+                panic!("expected {reason:?} for {kind:?}")
+            };
+            assert_eq!(fault.reason, reason);
+            assert_eq!(
+                (fault.pc, fault.address),
+                (req.pc, Some(req.virtual_address.0))
+            );
+            assert!(m.mmu.as_ref().unwrap().checkpoint_ready());
+        }
+        let step = m.translate(req, 10);
+        assert!(matches!(
+            pte(&mut m, step, 0x1008, leaf | 0xc0),
+            Translation::Physical(PhysicalAddress(0x40))
+        ));
+        let stats = m.translation_counters().unwrap();
+        assert_eq!(stats["ptw_ad_updates"], 0);
+        assert_eq!(stats["ptw_1g_leaves"], 1);
+    }
+}
+
+#[test]
 fn malformed_leaves_pointers_and_disabled_ad_updates_raise_page_fault_without_a_write() {
     for value in [
         0,

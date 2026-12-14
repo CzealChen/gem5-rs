@@ -1,3 +1,11 @@
+.equ MSTATUS_MPRV, 1 << 17
+.equ MSTATUS_MPP, 3 << 11
+.equ MENVCFG_ADUE, 1 << 61
+.equ LOAD_ACCESS_FAULT, 5
+.equ STORE_ACCESS_FAULT, 7
+.equ LOAD_PAGE_FAULT, 13
+.equ PROBE_VA, 0x9000
+.equ PROBE_PTE, (PROBE_VA >> 12) * 8
 .macro pte page, flags
     la t1, \page
     srli t1, t1, 2
@@ -26,9 +34,12 @@
 _start:
     la t0, machine_trap
     csrw mtvec, t0
-    li t0, -1
+    la t0, leaf_a+PROBE_PTE
+    srli t0, t0, 2
     csrw pmpaddr0, t0
-    li t0, 0x1f
+    li t0, -1
+    csrw pmpaddr1, t0
+    li t0, 0x1f19
     csrw pmpcfg0, t0
     li t0, 0xb100
     csrw medeleg, t0
@@ -40,6 +51,8 @@ _start:
     entry leaf_b+32, data_b, 7
     entry leaf_a+40, data_b, 0x19
     entry leaf_a+48, code_a, 0x4b
+    entry leaf_a+64, data_a, 0x17
+    entry leaf_a+PROBE_PTE, data_b, 0x17
     entry leaf_a+128, user, 0x1b
     la t0, root_a
     la t1, root_b
@@ -55,9 +68,9 @@ _start:
     csrw mepc, t0
     la t0, supervisor_trap
     csrw stvec, t0
-    li t0, 0x1800
+    li t0, MSTATUS_MPP
     csrc mstatus, t0
-    li t0, 0x800
+    li t0, MSTATUS_MPRV | (1 << 11)
     csrs mstatus, t0
     space root_a, 1
     mret
@@ -108,7 +121,7 @@ supervisor:
     bne t2, t5, fail
     li t1, 0x456
     sd t1, (s0)
-    li s7, 13
+    li s7, LOAD_PAGE_FAULT
     mv s8, s3
     ld t0, (s3)
     li t0, 1 << 18
@@ -225,15 +238,118 @@ machine_trap:
     li t1, 9
     bne t0, t1, machine_fail
     bnez a1, machine_fail
+    la t0, mprv_trap
+    csrw mtvec, t0
+    li t0, MSTATUS_MPP
+    csrc mstatus, t0
+    li t0, MSTATUS_MPRV
+    csrs mstatus, t0
+    ld s5, (s3)
+    li t1, 0x789
+    bne s5, t1, machine_fail
+    li t0, 0x8000
+    sd s5, (t0)
+mprv_denied:
+    ld s5, (s0)
+    j machine_fail
+mprv_trap:
+    csrr t0, mstatus
+    li t1, MSTATUS_MPRV | MSTATUS_MPP
+    and t0, t0, t1
+    bne t0, t1, machine_fail
+    csrr t0, mcause
+    li t1, LOAD_PAGE_FAULT
+    bne t0, t1, machine_fail
+    csrr t0, mtval
+    bne t0, s0, machine_fail
+    csrr t0, mepc
+    la t1, mprv_denied
+    bne t0, t1, machine_fail
+    li t1, 0x789
+    bne s5, t1, machine_fail
+    la t0, data_a
+    ld t1, (t0)
+    bne t1, s5, machine_fail
+    check_ad 64(s2), 0xc0
+    la t0, mprv_resume
+    csrw mepc, t0
+    mret
+mprv_resume:
+    ld t1, (s3)
+    bne t1, s5, machine_fail
+    li t0, MSTATUS_MPRV
+    csrc mstatus, t0
+    la t0, pte_trap
+    csrw mtvec, t0
+    li s8, PROBE_VA
+    ld s10, PROBE_PTE(s2)
+    li s6, -1
+    li s7, LOAD_PAGE_FAULT
+    la s9, pte_load
+    li t0, MENVCFG_ADUE
+    csrc menvcfg, t0
+    sfence.vma s8, zero
+    li t0, MSTATUS_MPRV
+    csrs mstatus, t0
+pte_load:
+    ld s6, (s8)
+    bne s6, s5, machine_fail
+    li t0, STORE_ACCESS_FAULT
+    bne s7, t0, machine_fail
+    la s9, pte_store
+pte_store:
+    sd zero, (s8)
+    bnez s7, machine_fail
+    li t0, MSTATUS_MPRV
+    csrc mstatus, t0
+    ld t1, PROBE_PTE(s2)
+    bne t1, s10, machine_fail
+    la t0, data_b
+    ld t1, (t0)
+    bnez t1, machine_fail
     li a0, 0
     j m5_exit
+pte_trap:
+    csrr t0, mcause
+    bne t0, s7, machine_fail
+    csrr t0, mepc
+    bne t0, s9, machine_fail
+    csrr t0, mtval
+    bne t0, s8, machine_fail
+    ld t0, PROBE_PTE(s2)
+    bne t0, s10, machine_fail
+    la t0, data_b
+    ld t1, (t0)
+    bne t1, s5, machine_fail
+    li t0, STORE_ACCESS_FAULT
+    beq s7, t0, repair_dirty
+    li t0, -1
+    bne s6, t0, machine_fail
+    li t0, LOAD_ACCESS_FAULT
+    beq s7, t0, repair_accessed
+    li s7, LOAD_ACCESS_FAULT
+    li t0, MENVCFG_ADUE
+    csrs menvcfg, t0
+    j retry_pte
+repair_accessed:
+    ori s10, s10, 0x40
+    li s7, STORE_ACCESS_FAULT
+    j update_pte
+repair_dirty:
+    ori s10, s10, 0x80
+    li s7, 0
+update_pte:
+    sd s10, PROBE_PTE(s2)
+retry_pte:
+    sfence.vma s8, zero
+    mret
 machine_fail:
     li a1, 1
     li a0, 0
     j m5_fail
 .balign 4096
 user:
-    li s7, 13
+    li s7, LOAD_PAGE_FAULT
     mv s8, s0
     ld t0, (s0)
     ecall
