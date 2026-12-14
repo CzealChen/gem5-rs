@@ -43,7 +43,7 @@ impl Config {
 /// One worker performs blocking pipe I/O; the simulation thread imposes a
 /// deadline on the whole exchange, including a potentially blocked write.
 pub struct Reference {
-    child: Child,
+    child: Option<Child>,
     requests: Option<SyncSender<String>>,
     responses: Receiver<Result<String, String>>,
     worker: Option<JoinHandle<()>>,
@@ -53,7 +53,10 @@ pub struct Reference {
 impl Reference {
     pub fn start(config: &Config) -> Result<Self, String> {
         config.clone().validate()?;
-        let mut child = Command::new(&config.adapter)
+        let mut command = Command::new(&config.adapter);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command
             .arg(crate::riscv::isa::ISA)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -96,7 +99,7 @@ impl Reference {
             }
         });
         let mut reference = Self {
-            child,
+            child: Some(child),
             requests: Some(send),
             responses,
             worker: Some(worker),
@@ -123,10 +126,7 @@ impl Reference {
             .recv_timeout(self.timeout)
             .map_err(|e| format!("reference response timeout/disconnect: {e}"))
             .and_then(|reply| reply);
-        if reply.is_err() {
-            let _ = self.child.kill();
-        }
-        let reply = reply?;
+        let reply = reply.map_err(|error| self.abort(error))?;
         if reply.starts_with("error ") {
             return Err(format!("reference rejected request: {reply}"));
         }
@@ -151,9 +151,12 @@ impl Reference {
         loop {
             if let Some(status) = self
                 .child
+                .as_mut()
+                .ok_or("reference already closed")?
                 .try_wait()
                 .map_err(|e| format!("reference wait: {e}"))?
             {
+                self.child.take();
                 return if status.success() {
                     Ok(())
                 } else {
@@ -161,20 +164,49 @@ impl Reference {
                 };
             }
             if start.elapsed() >= self.timeout {
-                return Err("reference shutdown timeout".into());
+                return Err(self.abort("reference shutdown timeout".into()));
             }
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    fn abort(&mut self, reason: String) -> String {
+        match self.terminate() {
+            Ok(()) => reason,
+            Err(error) => format!("{reason}, reference cleanup failed: {error}"),
+        }
+    }
+
+    fn terminate(&mut self) -> std::io::Result<()> {
+        self.requests.take();
+        let worker = self.worker.take();
+        if let Some(mut child) = self.child.take() {
+            #[cfg(unix)]
+            {
+                use rustix::process::{Pid, Signal, kill_process_group};
+                if let Err(error) = kill_process_group(Pid::from_child(&child), Signal::KILL) {
+                    child.kill()?;
+                    child.wait()?;
+                    return Err(error.into());
+                }
+            }
+            #[cfg(not(unix))]
+            child.kill()?;
+            child.wait()?;
+        }
+        if let Some(worker) = worker {
+            worker
+                .join()
+                .map_err(|_| std::io::Error::other("reference worker panicked"))?;
+        }
+        Ok(())
     }
 }
 
 impl Drop for Reference {
     fn drop(&mut self) {
-        self.requests.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        if let Err(error) = self.terminate() {
+            eprintln!("reference cleanup failed: {error}");
         }
     }
 }
@@ -275,33 +307,51 @@ impl Driver {
         })
     }
 
-    pub fn finish(&mut self, exit: Option<crate::experiment::Exit>) -> Result<Statistics, String> {
+    fn ensure_active(&self) -> Result<(), String> {
         if let Some(error) = &self.failure {
             return Err(error.clone());
         }
+        if self.stats.passed {
+            return Err("difftest already finished".into());
+        }
+        Ok(())
+    }
+
+    fn record_failure(&mut self, reason: String) -> &str {
+        self.failure.get_or_insert(reason)
+    }
+
+    fn reject<T>(&mut self, reason: String) -> Result<T, String> {
+        Err(self.record_failure(reason).to_owned())
+    }
+
+    fn complete(&mut self, bounded: bool) -> Result<Statistics, String> {
+        if let Err(error) = self.reference.finish() {
+            return self.reject(error);
+        }
+        self.stats.passed = true;
+        self.stats.bounded = bounded;
+        Ok(self.stats.clone())
+    }
+
+    pub fn finish(&mut self, exit: Option<crate::experiment::Exit>) -> Result<Statistics, String> {
+        self.ensure_active()?;
         let expected = crate::experiment::Exit {
             code: self.config.expected_exit_code,
             failed: self.config.expected_failure,
         };
         if exit != Some(expected) {
-            return Err(format!("difftest expected exit {expected:?}, got {exit:?}"));
+            return self.reject(format!("difftest expected exit {expected:?}, got {exit:?}"));
         }
-        self.reference.finish()?;
-        self.stats.passed = true;
-        Ok(self.stats.clone())
+        self.complete(false)
     }
 
     pub fn finish_instruction_limit(&mut self) -> Result<Statistics, String> {
-        if let Some(error) = &self.failure {
-            return Err(error.clone());
-        }
+        self.ensure_active()?;
         if !self.config.allow_instruction_limit {
-            return Err("difftest instruction-limit completion was not enabled".into());
+            return self.reject("difftest instruction-limit completion was not enabled".into());
         }
-        self.reference.finish()?;
-        self.stats.passed = true;
-        self.stats.bounded = true;
-        Ok(self.stats.clone())
+        self.complete(true)
     }
 
     fn check_machine(
@@ -480,16 +530,13 @@ impl Driver {
 
 impl Observer for Driver {
     fn interrupt_lines(&mut self, levels: u64) -> Result<(), String> {
-        if let Some(error) = &self.failure {
-            return Err(error.clone());
-        }
+        self.ensure_active()?;
         if !self.platform.machine_mode {
-            return Err("interrupt input requires machine mode".into());
+            return self.reject("interrupt input requires machine mode".into());
         }
         if levels != self.interrupt_lines {
             if let Err(error) = self.reference.ok(format!("interrupts {levels}")) {
-                self.failure = Some(error.clone());
-                return Err(error);
+                return self.reject(error);
             }
             self.interrupt_lines = levels;
         }
@@ -497,9 +544,7 @@ impl Observer for Driver {
     }
 
     fn trapped(&mut self, trap: &crate::observation::Trap) -> Result<(), String> {
-        if let Some(error) = &self.failure {
-            return Err(error.clone());
-        }
+        self.ensure_active()?;
         let result = (|| {
             if !self.platform.machine_mode || trap.pc != self.reference_pc {
                 return Err("trap pre-PC/configuration mismatch".to_string());
@@ -537,19 +582,16 @@ impl Observer for Driver {
                 "difftest first trap difference at {:#x}: {error}; recent: {:?}",
                 trap.pc, self.recent
             );
-            self.failure = Some(error.clone());
-            return Err(error);
+            return self.reject(error);
         }
         Ok(())
     }
 
     fn faulted(&mut self, fault: &crate::riscv::Fault) -> Result<(), String> {
-        if let Some(error) = &self.failure {
-            return Err(error.clone());
-        }
+        self.ensure_active()?;
         use crate::riscv::FaultReason;
         let Some((cause, value)) = fault.exception(crate::machine::Privilege::Machine) else {
-            return Err("DUT memory protocol error is not an architectural trap".into());
+            return self.reject("DUT memory protocol error is not an architectural trap".into());
         };
         let result = (|| {
             if fault.pc != self.reference_pc {
@@ -582,26 +624,22 @@ impl Observer for Driver {
                 "difftest first fault difference at pc {:#x}: {error}",
                 fault.pc
             );
-            self.failure = Some(error.clone());
-            return Err(error);
+            return self.reject(error);
         }
-        self.failure = Some(format!(
+        self.record_failure(format!(
             "DUT architectural fault matched reference: {fault:?}"
         ));
         Ok(())
     }
 
     fn retired(&mut self, retirement: &Retirement) -> Result<(), String> {
-        if let Some(error) = &self.failure {
-            return Err(error.clone());
-        }
+        self.ensure_active()?;
         if let Err(error) = self.compare(retirement) {
             let error = format!(
                 "difftest first difference at pc {:#x}: {error}; recent: {:?}",
                 retirement.pc, self.recent
             );
-            self.failure = Some(error.clone());
-            return Err(error);
+            return self.reject(error);
         }
         if self.recent.len() == 16 {
             self.recent.pop_front();
@@ -653,6 +691,9 @@ fn parse_state(reply: &str) -> Result<Retirement, String> {
                 return Err("reference invalid memory width".into());
             }
             let value = number(&mut fields)?;
+            if size < 8 && value >> (size * 8) != 0 {
+                return Err("reference memory value exceeds width".into());
+            }
             Some(MemoryEffect {
                 address,
                 physical_address,
@@ -714,6 +755,22 @@ fn parse_machine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_values_must_fit_the_reported_width() {
+        for kind in ["read", "write"] {
+            for width in [1, 2, 4, 8] {
+                let prefix = format!(
+                    "state 4096 19 4100{} 1 {kind} 8192 12288 {width}",
+                    " 0".repeat(32)
+                );
+                let limit = 1u128 << (8 * width);
+                let state = parse_state(&format!("{prefix} {}", limit - 1)).unwrap();
+                assert_eq!(state.memory.unwrap().data, vec![255; width]);
+                assert!(parse_state(&format!("{prefix} {limit}")).is_err());
+            }
+        }
+    }
 
     #[test]
     fn wire_parser_rejects_partial_extra_and_invalid_state() {

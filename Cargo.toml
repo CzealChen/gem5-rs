@@ -37,3 +37,6 @@ required-features = ["ramulator"]
 
 [profile.release]
 codegen-units = 1
+
+[target."cfg(unix)".dependencies]
+rustix = { version = "1", features = ["process"] }

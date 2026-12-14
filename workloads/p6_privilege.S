@@ -121,8 +121,9 @@ irq_before_fetch:
     csrw pmpaddr1, t0
     li t0, 0x1f11
     csrw pmpcfg0, t0
-    li t0, 0x1c4
+    li t0, 0x1c9
     csrw medeleg, t0
+    csrci mcounteren, 4
     li t0, 0x1800
     csrc mstatus, t0
     li t0, 0x800
@@ -134,13 +135,32 @@ supervisor:
     beq zero, zero, supervisor_path
     csrw sscratch, s0
 supervisor_path:
+    li s8, -1
+supervisor_counter:
+    rdinstret s8
+    li t0, -1
+    bne s8, t0, failed
+    rdinstret t0
+    csrci scounteren, 2
     la t0, user
     csrw sepc, t0
     sret
 user:
-    rdcycle t0
+    li s1, 0
+user_time:
+    rdtime s8
+    li t0, 1
+    bne s1, t0, failed
     rdtime t1
     bgeu s7, t1, failed
+    li s1, 0
+    li s9, 0
+    csrrs s8, instret, s9
+    li t0, 1
+    bne s1, t0, failed
+    li t0, -1
+    bne s8, t0, failed
+    rdcycle t0
     rdinstret t0
     rdinstret t1
     sub t1, t1, t0
@@ -181,10 +201,26 @@ user_path:
     bnez t1, failed
     lw t1, 4(s0)
     bnez t1, failed
+    li s10, 3
+    la s4, breakpoint
+breakpoint:
+    ebreak
+    li s10, 0
+    la s4, unaligned_jump
+    addi s4, s4, 2
+unaligned_jump:
+    jalr s8, 1(s4)
+    li t0, -1
+    bne s8, t0, failed
+    li t0, 10
+    bne s1, t0, failed
     li a0, 0
     j m5_exit
 supervisor_trap:
     csrr t3, scause
+    beqz t3, control_fault
+    li t0, 3
+    beq t3, t0, control_fault
     li t0, 2
     beq t3, t0, illegal
     li t0, 7
@@ -200,7 +236,14 @@ supervisor_trap:
 illegal:
     csrr s6, stval
     bnez s1, failed
+    csrr t0, sepc
+    la t1, user_time
+    bne t0, t1, resume_user
+    csrsi scounteren, 2
     j resume_user
+control_fault:
+    bne t3, s10, failed
+    j check_address
 denied:
     li t0, 1
     bltu s1, t0, failed
@@ -214,6 +257,7 @@ misaligned:
     bltu s1, t0, failed
     li t0, 6
     bltu t0, s1, failed
+check_address:
     csrr t0, stval
     bne t0, s4, failed
 resume_user:
@@ -224,12 +268,21 @@ resume_user:
     sret
 machine_trap:
     csrr t0, mcause
+    csrr t2, mepc
+    li t1, 2
+    beq t0, t1, counter_denied
     li t1, 9
     bne t0, t1, failed
     addi s2, s2, 1
-    csrr t0, mepc
-    addi t0, t0, 4
-    csrw mepc, t0
+    j resume_machine
+counter_denied:
+    la t1, supervisor_counter
+    bne t2, t1, failed
+    csrsi mcounteren, 4
+    csrsi medeleg, 4
+resume_machine:
+    addi t2, t2, 4
+    csrw mepc, t2
     mret
 failed:
     li a0, 0

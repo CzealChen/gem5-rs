@@ -131,6 +131,14 @@ fn real_reference_handles_normal_special_normal_and_consecutive_syncs() {
             (stats.compared, stats.synced_m5, stats.passed),
             (6, 3, true)
         );
+        assert_eq!(
+            driver.finish(None).unwrap_err(),
+            "difftest already finished"
+        );
+        assert_eq!(
+            driver.interrupt_lines(0).unwrap_err(),
+            "difftest already finished"
+        );
     }
 }
 
@@ -196,6 +204,42 @@ fn state(command: &str, pc: u64) -> String {
 
 #[test]
 #[ignore = "run devenv shell -- bash tools/check-spike.sh"]
+fn device_read_input_must_fit_the_access_width() {
+    for (width, load) in [
+        (1, "83400000"),
+        (2, "83500000"),
+        (4, "83600000"),
+        (8, "83300000"),
+    ] {
+        let limit = 1u128 << (8 * width);
+        for value in [limit - 1, limit] {
+            let mut reference = Reference::start(&config()).unwrap();
+            let init = state(&format!("init {ISA} bare {BASE} 4096"), BASE);
+            assert_eq!(reference.exchange(init).unwrap(), "ok");
+            assert_eq!(
+                reference.exchange(format!("load {BASE} {load}")).unwrap(),
+                "ok"
+            );
+            let reply = reference.exchange(format!("step-io 0 read {width} {value}"));
+            if value < limit {
+                let reply = reply.unwrap();
+                assert!(reply.ends_with(&format!(" 1 read 0 0 {width} {value}")));
+                assert_eq!(reply.split_whitespace().nth(5).unwrap(), value.to_string());
+                reference.finish().unwrap();
+            } else {
+                let expected = if width == 8 {
+                    "invalid unsigned integer"
+                } else {
+                    "device value exceeds width"
+                };
+                assert!(reply.unwrap_err().contains(expected));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn architectural_faults_are_compared_and_never_become_successful_exits() {
     use riscv::{AccessKind, Fault, FaultReason};
     for (word, reason, address) in [
@@ -255,6 +299,48 @@ fn architectural_faults_are_compared_and_never_become_successful_exits() {
             .unwrap_err()
             .contains("first fault difference")
     );
+}
+
+#[test]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
+fn rejected_observations_and_completions_keep_the_first_failure() {
+    let guest = image(&[0x13]);
+    let success = Some(Exit {
+        code: 0,
+        failed: false,
+    });
+    let verify = |allow_instruction_limit, inject: fn(&mut Driver) -> String| {
+        let mut driver = Driver::start(
+            Config {
+                allow_instruction_limit,
+                ..config()
+            },
+            BASE..BASE + 4096,
+            &guest,
+            Platform::default(),
+        )
+        .unwrap();
+        let first = inject(&mut driver);
+        assert_eq!(driver.finish(success).unwrap_err(), first);
+        assert_eq!(driver.finish_instruction_limit().unwrap_err(), first);
+        assert_eq!(driver.interrupt_lines(0).unwrap_err(), first);
+        let commit = ordinary(BASE, 0x13, &mut guest.initial_registers(), &mut []);
+        assert_eq!(driver.retired(&commit).unwrap_err(), first);
+    };
+    verify(true, |driver| driver.interrupt_lines(1 << 7).unwrap_err());
+    verify(true, |driver| {
+        driver
+            .faulted(&riscv::Fault {
+                pc: BASE,
+                reason: riscv::FaultReason::ResponseMismatch(riscv::AccessKind::Read),
+                address: Some(BASE),
+            })
+            .unwrap_err()
+    });
+    verify(true, |driver| driver.finish(None).unwrap_err());
+    verify(false, |driver| {
+        driver.finish_instruction_limit().unwrap_err()
+    });
 }
 
 #[test]
@@ -468,9 +554,44 @@ mod process_failures {
             assert!(start.elapsed() < Duration::from_secs(3));
         }
     }
+
     #[test]
-    fn matching_fetch_word_cannot_hide_an_incorrect_illegal_instruction_trap_value() {
-        let word = 0xabcd_0001;
+    fn timeout_closes_the_session_when_a_descendant_keeps_the_pipe_open() {
+        use rustix::process::{Pid, test_kill_process};
+
+        for (response, expected) in [("", "response timeout"), ("echo bye", "shutdown timeout")] {
+            let script = Script::new(&format!(
+                "read request
+echo 'hello {PROTOCOL_VERSION} {SPIKE_COMMIT} pc_gpr_mem_msu'
+read request
+echo $$
+read request
+(sleep 4 && echo survived >&3) 3>>\"$0\" &
+{response}
+wait"
+            ));
+            let mut reference = Reference::start(&script.config()).unwrap();
+            let pid = reference.exchange("pid".into()).unwrap().parse().unwrap();
+            let adapter = Pid::from_raw(pid).unwrap();
+            test_kill_process(adapter).unwrap();
+            let start = Instant::now();
+            let error = reference.finish().unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("cleanup failed"), "{error}");
+            assert_eq!(test_kill_process(adapter), Err(rustix::io::Errno::SRCH));
+            assert_eq!(reference.finish().unwrap_err(), "reference already closed");
+            drop(reference);
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(4500).saturating_sub(start.elapsed()));
+            assert!(
+                !fs::read_to_string(&script.0)
+                    .unwrap()
+                    .ends_with("survived\n")
+            );
+        }
+    }
+
+    fn scripted_driver(word: u32, response: &str) -> Driver {
         let script = Script::new(&format!(
             "read request
 echo 'hello {PROTOCOL_VERSION} {SPIKE_COMMIT} pc_gpr_mem_msu'
@@ -479,15 +600,22 @@ echo ok
 read request
 echo ok
 read request
-echo 'fault {BASE} {word} 2 {BASE} {word}'"
+{response}"
         ));
-        let mut driver = Driver::start(
+        Driver::start(
             script.config(),
             BASE..BASE + 4096,
             &image(&[word]),
             Platform::default(),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn matching_fetch_word_cannot_hide_an_incorrect_illegal_instruction_trap_value() {
+        let word = 0xabcd_0001;
+        let mut driver =
+            scripted_driver(word, &format!("echo 'fault {BASE} {word} 2 {BASE} {word}'"));
         let error = driver
             .faulted(&riscv::Fault {
                 pc: BASE,
@@ -500,11 +628,15 @@ echo 'fault {BASE} {word} 2 {BASE} {word}'"
 
     #[test]
     fn abnormal_exit_after_bye_is_not_success() {
-        let script = Script::new(&format!(
-            "read request\nprintf 'hello {PROTOCOL_VERSION} {SPIKE_COMMIT} pc_gpr_mem_msu\\n'\nread request\nprintf 'bye\\n'\nexit 42"
-        ));
-        let mut reference = Reference::start(&script.config()).unwrap();
-        assert!(reference.finish().unwrap_err().contains("abnormal exit"));
+        let mut driver = scripted_driver(0x13, "echo bye\nexit 42");
+        let exit = Some(Exit {
+            code: 0,
+            failed: false,
+        });
+        let error = driver.finish(exit).unwrap_err();
+        assert!(error.contains("abnormal exit"), "{error}");
+        assert_eq!(driver.finish(exit).unwrap_err(), error);
+        assert_eq!(driver.finish_instruction_limit().unwrap_err(), error);
     }
 }
 

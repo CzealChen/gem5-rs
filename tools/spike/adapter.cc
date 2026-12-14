@@ -115,7 +115,9 @@ public:
     const auto width = number(stream);
     require(direction == "read" || direction == "write", "invalid device direction");
     require(width == 1 || width == 2 || width == 4 || width == 8, "invalid device width");
-    io = DeviceAccess{address, width, direction == "write", direction == "read" ? number(stream) : 0};
+    const auto value = direction == "read" ? number(stream) : 0;
+    require(width == 8 || (value >> (width * 8)) == 0, "device value exceeds width");
+    io = DeviceAccess{address, width, direction == "write", value};
   }
   bool mmio_load(reg_t address, size_t size, uint8_t* bytes) override {
     if (in_ram(address)) {

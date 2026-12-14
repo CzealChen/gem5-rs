@@ -220,16 +220,20 @@ def check(elf_path: Path, probe: str) -> None:
             assert result.difftest is not None and result.difftest.passed
             assert result.difftest.compared == len(result.commits) - 1
             if machine_mode:
-                assert result.difftest.traps > 0
                 assert result.difftest.csr_compared >= len(result.commits)
-                if probe == "privilege" and five_stage:
-                    recovery = result.layers.cpus["cpu"].pipeline
-                    assert recovery is not None
-                    assert recovery.recovery_started - recovery.recovery_completed == 1
-                    assert (
-                        sum(recovery.recovery.buckets.values())
-                        == recovery.recovery_completed
-                    )
+                if probe == "privilege":
+                    assert result.difftest.traps == 15, result.difftest
+                    assert result.difftest.interrupts == 1
+                    if five_stage:
+                        recovery = result.layers.cpus["cpu"].pipeline
+                        assert recovery is not None
+                        assert (
+                            recovery.recovery_started - recovery.recovery_completed == 1
+                        )
+                        assert (
+                            sum(recovery.recovery.buckets.values())
+                            == recovery.recovery_completed
+                        )
                 if probe == "sv39":
                     dram = replace(fixed, memory=BenchmarkMemory.NATIVE)
                     native, budget = dram.build(reference)
