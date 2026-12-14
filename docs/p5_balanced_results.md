@@ -2,6 +2,8 @@
 
 [均衡实验与选型证据](observations/p5_balanced_2026-12-03.json.gz)记录六个补充候选、生效配置、完整结果、重复验证与资源估算口径；与[原始搜索](p5_search_results.md)合计 111 个不同配置。固定同一 train ELF、单发射 FiveStage、1 GHz、cache 和内存时序，1 tick = 1 ps。
 
+[当前性能配置](../configs/performance.json)显式固定流水线与两级缓存参数。[安装包验收](../tests/e2e/performance_profile.py)核对完整配置，并按归档当时的字段复核选型。后续新增的参数未参与原始搜索。
+
 ## 推荐参数
 
 | PipelineConfig 字段 | 推荐值 |

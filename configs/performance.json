@@ -41,6 +41,7 @@
       "ports": 1,
       "issue_interval": 1000
     },
+    "next_line_prefetch": false,
     "observe": []
   },
   "l2": {
@@ -67,16 +68,21 @@
       "ports": 1,
       "issue_interval": 1000
     },
+    "next_line_prefetch": false,
     "observe": []
   },
   "pipeline": {
+    "alu_cycles": 1,
     "btb_entries": 64,
     "direction_entries": 1024,
     "divide_cycles": 16,
+    "feedback_cycles": 0,
     "fetch_buffer_entries": 1,
     "fetch_depth": 2,
     "history_bits": 10,
     "lookup_cycles": 0,
+    "lookup_interval": 1,
+    "mem_load_bypass": true,
     "multiply_cycles": 3,
     "return_stack_entries": 8,
     "store_capacity": 32,

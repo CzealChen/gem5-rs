@@ -1,0 +1,62 @@
+{
+  "matrix": {
+    "blocking-none": {
+      "final_tick": 2371203000,
+      "committed": 1131242,
+      "compared": 1130465,
+      "synced_m5": 43,
+      "synced_console": 734
+    },
+    "blocking-l1": {
+      "final_tick": 2385185000,
+      "committed": 1131242,
+      "compared": 1130465,
+      "synced_m5": 43,
+      "synced_console": 734
+    },
+    "five-stage-none": {
+      "final_tick": 1536943000,
+      "committed": 1131239,
+      "compared": 1130462,
+      "synced_m5": 43,
+      "synced_console": 734
+    },
+    "five-stage-l1": {
+      "final_tick": 1473902000,
+      "committed": 1131203,
+      "compared": 1130426,
+      "synced_m5": 43,
+      "synced_console": 734
+    }
+  },
+  "yield-os": {
+    "final_tick": 7799549000,
+    "discarded_fetches": 0,
+    "statistics": {
+      "events": 22198179,
+      "accepted": 4799543,
+      "rejected": 0,
+      "retries": 0,
+      "fetches": 3000006,
+      "reads": 1199161,
+      "writes": 600376,
+      "committed": 3000000,
+      "timer_interrupts": 0
+    }
+  },
+  "thread-os": {
+    "final_tick": 15572161000,
+    "discarded_fetches": 11,
+    "statistics": {
+      "events": 44288609,
+      "accepted": 9572149,
+      "rejected": 0,
+      "retries": 0,
+      "fetches": 6000012,
+      "reads": 2379532,
+      "writes": 1192605,
+      "committed": 6000000,
+      "timer_interrupts": 15
+    }
+  }
+}

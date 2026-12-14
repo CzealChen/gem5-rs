@@ -123,7 +123,7 @@ MicroBench JSON。使用 devenv shell -- python -m tools.am_benchmark --difftest
 
 ## M2 多跳互连
 
-在 Board 中添加具名 Interconnect，以 inputs 接上游请求端口、outputs 接下游输入。每一项地址窗口对应同序号输出。多个实例可串联、分流或汇聚；构建时检查环路及下游对窗口的覆盖。旧的单 Router 配置仍可重放 M0 基线。多跳图的路由节点统一使用 Interconnect。
+在 Board 中添加具名 Interconnect，以 inputs 接上游请求端口、outputs 接下游输入。每一项地址窗口对应同序号输出。多个实例可串联、分流或汇聚；构建时检查环路及下游对窗口的覆盖。旧的单 Router 配置仍可重放 M0 工作负载。多跳图的路由节点统一使用 Interconnect。
 
 capacity 是该实例可同时持有的事务数。请求获准进入后占一个槽，下游拒收时由发送方持有原请求，直至获得重试机会。目标产生响应后，响应沿本次请求经过的节点逆序返回，各跳计入各自的 response_latency 并释放槽。forward_latency 和 response_latency 均以 Tick 表示，默认值均为零。事务记录中的 completed_at 是目标完成时间，源收到响应的时间还包括返回延迟。
 
@@ -169,7 +169,14 @@ m5 在 WB 执行，Exit MMIO 写的应答随对应 store 到达 WB 后产生退�
 
 ### 冻结 MicroBench test 验收
 
-四种组合均使用 tests/baselines/p2/microbench-test.elf，CPU 周期和 RAM
+[现行 AM 时序](../tests/baselines/am.json)取自 `820b7ce` 的模型与 Spike 协议 v7，沿用 [P2 冻结 ELF 和历史报告](../tests/baselines/p2/)的输入。下表保留 P2 当时的结果。用 `devenv shell -- bash tools/check-am.sh` 复验当前模型，[四组合验收](../tests/e2e/experiments.py)逐段核对原始 ROI 的编号与提交数，同时检查当前结束 tick、总提交数和 Spike 比较次数。
+
+- 用同一 ELF 在 `68adab8` 和 `481fbe8` 上重放，两个无缓存组合不变。[脏行写回与回填独立推进](p3_plan.md)后，Blocking 和 FiveStage 的 L1 组合分别减少 5,755 和 5,724 个周期。两者均有 5,723 次脏写回，各自的十段 ROI 合计提交 711,905 条指令。Blocking 全程少提交 16 条，差异在 ROI 之外，客户程序打印的耗时也随之变化。
+- [OS 重放](../tests/e2e/frozen_am.py)沿用原始平台、预算、退出原因、串口内容和 ROI。从 `3e6de47` 到 `1667229`，阻塞核改为[达到指令预算时停止](../src/board/tests/access.rs)，yield-os 和 thread-os 各省去一次取指。`d10bf16` 到 `c96e07f` 的[中断采样调整](../tests/machine_timer.rs)又让 thread-os 省去四次取指。此配置下每次减少 5 个事件和 2,000 tick。thread-os 仍触发 15 次定时器中断，其中 11 次需要丢弃已发出的取指。
+
+### P2 历史测量
+
+四种组合均使用[冻结程序](../tests/baselines/p2/microbench-test.elf)，CPU 周期和 RAM
 服务延迟均为 1,000 tick。每次完整运行十项自检，通过 Spike 差分并以
 退出码 0 停止。普通比较次数之外，各配置还同步了 43 条 m5 和 734 条串口写。
 
@@ -180,8 +187,7 @@ m5 在 WB 执行，Exit MMIO 写的应答随对应 store 到达 WB 后产生退�
 | FiveStageCore | 无缓存 | 1,536,943,000 | 1,131,239 | 1,130,462 |
 | FiveStageCore | I/D L1 | 1,479,626,000 | 1,131,203 | 1,130,426 |
 
-devenv shell -- bash tools/check-all.sh 运行五个汇编探针和安装后类型检查。
-devenv shell -- bash tools/check-am.sh 包含 frozen_am 的冻结 ELF 四组合差分。
+`devenv shell -- bash tools/check-all.sh` 运行五个汇编探针和安装后类型检查。
 
 ## M5 实验报告与接口迁移
 
@@ -207,6 +213,6 @@ ROI 从 work_begin 提交后持续到 work_end 提交前；同 tick 按事件相
 
 实现提交 `5bfc315` 在干净工作区通过 `bash tools/check-am.sh`。Rust 常规测试通过 81 项；独立 Spike 协议套件通过 10 项。安装后的 wheel 通过严格类型检查和 13 条预期接线诊断。两条 OS 前缀、定时器抢占及重放检查通过。
 
-冻结 MicroBench 四份报告各包含十段 ROI，结束 tick 和普通 Spike 比较次数与 M4 表格逐项相同。以首项 qsort 为例，BlockingCore 无缓存和 L1 的 ROI 分别为 17,933、17,996 个周期，FiveStageCore 对应为 13,066、10,525 个周期。
+P2 当时的四份 MicroBench 报告各包含十段 ROI，结束 tick 和普通 Spike 比较次数与 M4 表格逐项相同。以首项 qsort 为例，BlockingCore 无缓存和 L1 的 ROI 分别为 17,933、17,996 个周期，FiveStageCore 对应为 13,066、10,525 个周期。
 
 hello 扫描使用 FiveStageCore、1,000 tick 周期、1,000 tick RAM、1 tick L1 查找以及每路 32 组。基线为 11,715,000 tick。仅将 CPU 周期、RAM 延迟、查找延迟或组数加倍，四次结果依次为 27,572,000、11,830,000、11,715,000 和 11,690,000 tick。报告索引为 `target/am-results/m5/matrix.json` 和 `target/am-results/m5/sweep.json`。

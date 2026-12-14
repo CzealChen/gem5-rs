@@ -8,15 +8,15 @@ from pathlib import Path
 
 from am import main as check_compiled_guests
 from am_benchmark import ROOT, ModelConfig, cases, interval
-from check_am_baseline import check_matrix_counts, compare_reports, load_report
+from check_am_baseline import (
+    am_baseline,
+    check_matrix_counts,
+    compare_reports,
+    load_report,
+    record,
+)
 from frozen_am import check as check_frozen_guest
 from gem5rs import Tick
-
-
-def record(value: object) -> dict[str, object]:
-    if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
-        raise TypeError("expected a named record")
-    return dict(value)
 
 
 def read(path: Path) -> dict[str, object]:
@@ -55,7 +55,9 @@ def execute(destination: Path, options: list[str]) -> dict[str, Path]:
 def check_matrix(destination: Path) -> None:
     fixture = ROOT / "tests/baselines/p2/microbench-test.elf"
     baseline = load_report(fixture.with_suffix(".json"))
-    frozen_counts = read(fixture.with_name("matrix.json"))
+    frozen_counts = am_baseline(ROOT, "matrix")
+    regions = baseline["regions"]
+    assert isinstance(regions, list) and len(regions) == 10
     budgets = {
         "event_budget": 16_000_000,
         "tick_budget": 5_000_000_000,
@@ -114,10 +116,12 @@ def check_matrix(destination: Path) -> None:
         config = record(run["platform"])
         assert all(config[k] == n for k, n in budgets.items())
         roi = run["roi"]
-        assert isinstance(roi, list) and len(roi) == 10
-        for index, raw in enumerate(roi, 1):
+        assert isinstance(roi, list)
+        for index, (raw, frozen) in enumerate(zip(roi, regions, strict=True), 1):
             region = record(raw)
-            assert region["id"] == index
+            original = record(frozen)
+            assert region["id"] == original["id"] == index
+            assert region["committed"] == original["committed"], (label, index)
             expected = interval(
                 integer(region["begin_tick"]),
                 integer(region["end_tick"]),

@@ -5,6 +5,7 @@ import json
 from dataclasses import asdict, replace
 
 from am_benchmark import ROOT, Workload, run_guest, validate
+from check_am_baseline import am_baseline
 from gem5rs import Address, AddressRange, DifftestConfig, am_test_platform
 
 
@@ -27,13 +28,18 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
     assert asdict(platform) == expected["configuration"]
     run = run_guest(elf, platform, machine_mode=workload != "microbench")
     assert validate(run, workload) == expected["items"]
+    if budget is None:
+        timing = expected
+    else:
+        timing = am_baseline(ROOT, fixture)
+        assert run.layers.cpus["cpu"].discarded_fetches == timing["discarded_fetches"]
     assert (run.final_tick, run.stop_reason, run.exit_code, run.fault) == (
-        expected["final_tick"],
+        timing["final_tick"],
         expected["stop_reason"],
         expected["exit_code"],
         expected["fault"],
     )
-    assert asdict(run.stats) == expected["statistics"]
+    assert asdict(run.stats) == timing["statistics"]
     assert [asdict(region) for region in run.regions] == expected["regions"]
     assert (
         bytes(entry.value for entry in run.console).decode("ascii")
@@ -98,7 +104,7 @@ def check(workload: Workload, fixture: str, budget: int | None) -> None:
         for enabled in (False, True):
             wall = run_guest(elf, wall_platform, machine_mode=True, l1=enabled)
             assert len(validate(wall, workload)) == 5
-    print(f"{fixture}: M0 binary, tick, counters, ROI and console match", flush=True)
+    print(f"{fixture}: frozen ELF, timing, counters, ROI and console match", flush=True)
 
 
 if __name__ == "__main__":

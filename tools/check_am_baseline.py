@@ -58,6 +58,11 @@ def load_report(path: Path) -> dict[str, object]:
     return {key: value[key] for key in FIELDS}
 
 
+def am_baseline(root: Path, name: str) -> dict[str, object]:
+    baselines = record(json.loads((root / "tests/baselines/am.json").read_text()))
+    return record(baselines[name])
+
+
 def check_matrix_counts(
     label: str, report: dict[str, object], frozen: dict[str, object]
 ) -> None:

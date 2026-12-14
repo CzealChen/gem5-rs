@@ -16,7 +16,7 @@ from am_benchmark import (
     run_case,
     validate,
 )
-from check_am_baseline import check_matrix_counts
+from check_am_baseline import am_baseline, check_matrix_counts
 from gem5rs import (
     Address,
     ArrayPorts,
@@ -148,8 +148,7 @@ def check_budget_report() -> None:
 
 
 def check_matrix_regressions_are_rejected() -> None:
-    frozen: object = json.loads((ROOT / "tests/baselines/p2/matrix.json").read_text())
-    assert isinstance(frozen, dict)
+    frozen = am_baseline(ROOT, "matrix")
     for label, raw in frozen.items():
         assert isinstance(label, str) and isinstance(raw, dict)
         report: dict[str, object] = {
