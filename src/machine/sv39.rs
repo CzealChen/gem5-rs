@@ -3,6 +3,7 @@ use crate::address::{PhysicalAddress, VirtualAddress};
 use crate::memory::{Operation, ResponseResult};
 use std::{collections::VecDeque, num::NonZeroUsize};
 
+const ROOT_LEVEL: u8 = 2;
 const PPN: u64 = (1 << 44) - 1;
 const VALID: u64 = 1;
 const READ: u64 = 2;
@@ -13,6 +14,10 @@ const GLOBAL: u64 = 32;
 const ACCESSED: u64 = 64;
 const DIRTY: u64 = 128;
 pub(super) const ADUE: u64 = 1 << 61;
+
+fn canonical(va: u64) -> bool {
+    ((va << 25) as i64 >> 25) as u64 == va
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -95,6 +100,25 @@ struct Entry {
 }
 
 impl Entry {
+    fn valid_leaf(&self) -> bool {
+        let flags = u64::from(self.flags);
+        flags & VALID != 0
+            && flags & (READ | EXEC) != 0
+            && flags & (WRITE | READ) != WRITE
+            && self.ppn & (Self::mask(self.level) >> 12) == 0
+    }
+
+    fn checkpoint_ready(&self) -> bool {
+        let leaf_global = u64::from(self.flags) & GLOBAL != 0;
+        self.level <= ROOT_LEVEL
+            && self.ppn <= PPN
+            && canonical(self.va_base)
+            && self.va_base & Self::mask(self.level) == 0
+            && self.valid_leaf()
+            && u64::from(self.flags) & ACCESSED != 0
+            && (self.global == leaf_global || (self.global && self.level < ROOT_LEVEL))
+    }
+
     fn mask(level: u8) -> u64 {
         (1 << (12 + 9 * level)) - 1
     }
@@ -126,7 +150,7 @@ impl Entry {
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TranslationStats {
+struct TranslationStats {
     itlb_hits: u64,
     itlb_misses: u64,
     itlb_invalidations: u64,
@@ -141,7 +165,16 @@ pub(crate) struct TranslationStats {
     ptw_ad_updates: u64,
     ptw_cas_retries: u64,
     ptw_stale: u64,
-    ptw_ticks: u64,
+    ptw_ticks: u128,
+}
+
+impl TranslationStats {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.ptw_ticks > u128::from(u64::MAX) {
+            return Err("page table walk tick counter overflow");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -175,21 +208,27 @@ pub(crate) struct Sv39 {
     pub senvcfg: u64,
     instruction: VecDeque<Entry>,
     data: VecDeque<Entry>,
-    pub stats: TranslationStats,
+    stats: TranslationStats,
     generation: u64,
     active: usize,
 }
 
 impl Sv39 {
+    pub(super) fn counters(&self) -> Result<crate::memory::Counters, String> {
+        self.stats.validate()?;
+        Ok(crate::memory::counters(&self.stats))
+    }
+
     pub(super) fn checkpoint_ready(&self) -> bool {
         self.active == 0
+            && self.stats.validate().is_ok()
             && self.instruction.len() <= self.config.instruction_entries.get()
             && self.data.len() <= self.config.data_entries.get()
             && self
                 .instruction
                 .iter()
-                .chain(&self.data)
-                .all(|e| e.level <= 2 && e.ppn <= PPN && e.va_base & Entry::mask(e.level) == 0)
+                .all(|e| e.checkpoint_ready() && u64::from(e.flags) & EXEC != 0)
+            && self.data.iter().all(Entry::checkpoint_ready)
     }
 
     pub fn new(config: Sv39Config) -> Self {
@@ -240,7 +279,7 @@ impl Sv39 {
         at: u64,
     ) -> Translation {
         let va = req.virtual_address.0;
-        if ((va << 25) as i64 >> 25) as u64 != va {
+        if !canonical(va) {
             return req.fault(FaultReason::PageFault(req.kind));
         }
         let context = Context {
@@ -294,7 +333,7 @@ impl Sv39 {
                 context,
                 generation: self.generation,
                 started: at,
-                level: 2,
+                level: ROOT_LEVEL,
                 table: context.root,
                 global: false,
                 compare: None,
@@ -306,7 +345,7 @@ impl Sv39 {
 
     fn finish(&mut self, walk: &Walk, at: u64) {
         self.active -= 1;
-        self.stats.ptw_ticks += at - walk.started;
+        self.stats.ptw_ticks += u128::from(at - walk.started);
     }
 
     fn issue(&mut self, walk: Walk, pmp: &Pmp, at: u64) -> Translation {
@@ -348,7 +387,7 @@ impl Sv39 {
         match entry.level {
             0 => self.stats.ptw_4k_leaves += 1,
             1 => self.stats.ptw_2m_leaves += 1,
-            2 => self.stats.ptw_1g_leaves += 1,
+            ROOT_LEVEL => self.stats.ptw_1g_leaves += 1,
             _ => unreachable!(),
         }
         let (tlb, capacity) = if walk.request.kind == AccessKind::Fetch {
@@ -378,15 +417,14 @@ impl Sv39 {
             self.cancel(walk, Some(response), at);
             return Translation::Stale;
         }
-        let bytes = match response {
-            ResponseResult::ReadData(data) => data.as_slice().try_into().ok(),
-            _ => None,
-        };
-        let Some(value) = bytes.map(u64::from_le_bytes) else {
-            self.finish(&walk, at);
-            return walk
-                .request
-                .fault(FaultReason::AccessFault(walk.request.kind));
+        let req = walk.request;
+        let (response, _) = crate::riscv::Response::from_memory(response);
+        let value = match response.read_exact(req.pc, req.virtual_address.0, req.kind) {
+            Ok(bytes) => u64::from_le_bytes(bytes),
+            Err(fault) => {
+                self.finish(&walk, at);
+                return Translation::Fault(fault);
+            }
         };
         if let Some((expected, entry)) = walk.compare.take() {
             if value == expected {
@@ -394,18 +432,16 @@ impl Sv39 {
                 return self.install(walk, entry, pmp, at);
             }
             self.stats.ptw_cas_retries += 1;
-            walk.level = 2;
+            walk.level = ROOT_LEVEL;
             walk.table = walk.context.root;
             walk.global = false;
             return self.issue(walk, pmp, at);
         }
         let pointer = value & (READ | EXEC) == 0;
         let ppn = (value >> 10) & PPN;
-        let invalid = value & VALID == 0
-            || value >> 54 != 0
-            || value & (WRITE | READ) == WRITE
-            || (pointer && (walk.level == 0 || value & (USER | ACCESSED | DIRTY) != 0))
-            || (!pointer && ppn & ((1 << (9 * walk.level)) - 1) != 0);
+        let invalid = value >> 54 != 0
+            || (pointer
+                && (walk.level == 0 || value & (VALID | WRITE | USER | ACCESSED | DIRTY) != VALID));
         if invalid {
             self.finish(&walk, at);
             return walk
@@ -426,7 +462,7 @@ impl Sv39 {
             asid: walk.context.asid,
             global: walk.global,
         };
-        if !entry.allowed(walk.request, walk.context) {
+        if !entry.valid_leaf() || !entry.allowed(walk.request, walk.context) {
             self.finish(&walk, at);
             return walk
                 .request

@@ -48,6 +48,33 @@ pub enum Response<'a> {
     Fault,
 }
 
+impl<'a> Response<'a> {
+    pub(crate) fn from_memory(
+        result: &'a crate::memory::ResponseResult,
+    ) -> (Self, Option<crate::memory::Fault>) {
+        use crate::memory::ResponseResult;
+        match result {
+            ResponseResult::ReadData(data) => (Self::ReadData(data), None),
+            ResponseResult::WriteAck => (Self::WriteAck, None),
+            ResponseResult::Fault(fault) => (Self::Fault, Some(*fault)),
+        }
+    }
+
+    pub(crate) fn read_exact<const N: usize>(
+        self,
+        pc: u64,
+        address: u64,
+        kind: AccessKind,
+    ) -> Result<[u8; N], Fault> {
+        if let Self::ReadData(bytes) = self
+            && let Ok(data) = bytes.try_into()
+        {
+            return Ok(data);
+        }
+        Err(response_fault(pc, address, kind, self))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Commit {
     pub pc: u64,
@@ -152,12 +179,9 @@ pub fn fetch_address(pc: u64) -> Result<u64, Fault> {
 
 pub fn finish_fetch(pc: u64, response: Response<'_>) -> Result<u32, Fault> {
     fetch_address(pc)?;
-    match response {
-        Response::ReadData(bytes) => <[u8; 4]>::try_from(bytes)
-            .map(u32::from_le_bytes)
-            .map_err(|_| response_fault(pc, pc, AccessKind::Fetch, response)),
-        _ => Err(response_fault(pc, pc, AccessKind::Fetch, response)),
-    }
+    response
+        .read_exact(pc, pc, AccessKind::Fetch)
+        .map(u32::from_le_bytes)
 }
 
 pub fn execute(pc: u64, instruction: u32, registers: &[u64; 32]) -> Result<Step, Fault> {

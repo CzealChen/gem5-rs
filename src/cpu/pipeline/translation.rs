@@ -270,6 +270,53 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_walk_ticks_reject_overflow_on_completion_and_cancellation() {
+        for cancel in [false, true] {
+            for extra in [0, 1] {
+                let mut cpu = fetching(0x4ffc, 0);
+                cpu.on_event(0, SourceEvent::Wake);
+                cpu.on_event(1, SourceEvent::Wake);
+                let ids: Vec<_> = cpu.fetch_translations.walks.keys().copied().collect();
+                assert_eq!(ids.len(), 2);
+                let at = 1u64 << 63;
+                let response = |id| {
+                    SourceEvent::Response(crate::memory::Response {
+                        source: 0,
+                        id,
+                        result: ResponseResult::ReadData(0x4bu64.to_le_bytes().into()),
+                    })
+                };
+                cpu.on_event(at, response(ids[0]));
+                assert_eq!(cpu.cpu_counters(at).unwrap()["ptw_ticks"], at);
+                if cancel {
+                    cpu.on_stop();
+                }
+                cpu.on_event(at + extra, response(ids[1]));
+                let snapshot = cpu.cpu_counters(at + extra);
+                if extra == 0 {
+                    let counts = snapshot.unwrap();
+                    assert_eq!(counts["ptw_ticks"], u64::MAX);
+                    assert_eq!(counts["ptw_stale"], u64::from(cancel));
+                    let machine = cpu.arch.machine.as_ref().unwrap();
+                    assert!(machine.checkpoint_ready());
+                    let saved = serde_json::to_value(machine).unwrap();
+                    let restored: Machine = serde_json::from_value(saved).unwrap();
+                    assert_eq!(
+                        restored.translation_counters().unwrap()["ptw_ticks"],
+                        u64::MAX
+                    );
+                } else {
+                    assert_eq!(
+                        snapshot.unwrap_err(),
+                        "page table walk tick counter overflow"
+                    );
+                    assert!(!cpu.arch.machine.as_ref().unwrap().checkpoint_ready());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn repeated_fetch_misses_leave_capacity_for_an_independent_load() {
         let mut cpu = fetching(0x4000, 0);
         cpu.on_event(0, SourceEvent::Wake);

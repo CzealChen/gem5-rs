@@ -247,10 +247,10 @@ impl Machine {
         self.mmu.as_ref().map(|m| m.config)
     }
 
-    pub(crate) fn translation_counters(&self) -> crate::memory::Counters {
+    pub(crate) fn translation_counters(&self) -> Result<crate::memory::Counters, String> {
         self.mmu
             .as_ref()
-            .map_or_else(Default::default, |m| crate::memory::counters(&m.stats))
+            .map_or_else(|| Ok(Default::default()), sv39::Sv39::counters)
     }
 
     fn access_mode(&self, kind: AccessKind) -> Privilege {

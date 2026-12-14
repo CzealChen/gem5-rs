@@ -400,6 +400,7 @@ impl Phase {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BlockingState<A> {
     arch: A,
+    cycle: crate::clock::CpuClock,
     phase: ResumePhase,
     timing: Timing,
     last_event: u64,
@@ -424,6 +425,7 @@ impl CpuSource for BlockingCore {
         self.arch.check_checkpoint()?;
         serde_json::to_value(BlockingState {
             arch: &self.arch,
+            cycle: self.cycle,
             phase,
             timing: self.timing,
             last_event: self.last_event,
@@ -435,17 +437,17 @@ impl CpuSource for BlockingCore {
     fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
         let mut state: BlockingState<ArchState> =
             serde_json::from_value(state).map_err(|e| e.to_string())?;
-        state.arch.rebind(&mut self.arch)?;
-        self.arch = state.arch;
-        self.phase = match state.phase {
-            ResumePhase::Execute(word) if self.arch.waiting_since.is_none() => {
-                Phase::Execute(Ok(word))
-            }
-            ResumePhase::WaitingForInterrupt if self.arch.waiting_since.is_some() => {
-                Phase::WaitingForInterrupt
-            }
+        if state.cycle != self.cycle {
+            return Err("blocking CPU clock mismatch".into());
+        }
+        let phase = match (state.phase, state.arch.waiting_since) {
+            (ResumePhase::Execute(word), None) => Phase::Execute(Ok(word)),
+            (ResumePhase::WaitingForInterrupt, Some(_)) => Phase::WaitingForInterrupt,
             _ => return Err("invalid interrupt wait state".into()),
         };
+        state.arch.rebind(&mut self.arch, state.last_event)?;
+        self.arch = state.arch;
+        self.phase = phase;
         self.timing = state.timing;
         self.last_event = state.last_event;
         self.requests.next_id = state.next_id;
@@ -471,10 +473,7 @@ impl CpuSource for BlockingCore {
             _ => (),
         }
         let mut counters = crate::memory::counters(&timing);
-        self.arch.interrupt_counters(at, &mut counters);
-        if let Some(machine) = &self.arch.machine {
-            counters.extend(machine.translation_counters());
-        }
+        self.arch.extend_counters(at, &mut counters)?;
         Ok(counters)
     }
 }
@@ -566,7 +565,7 @@ impl Source for BlockingCore {
             }
             (Phase::Execute(instruction), SourceEvent::Wake) => self.execute(at, instruction),
             (Phase::Fetch(id), SourceEvent::Response(response)) if id == response.id => {
-                let (response, target_fault) = isa_response(&response.result);
+                let (response, target_fault) = riscv::Response::from_memory(&response.result);
                 let instruction = riscv::finish_fetch(self.arch.pc, response)
                     .map_err(|fault| isa_fault(fault, target_fault));
                 Ok(self.latch_fetch(at, instruction))
@@ -577,7 +576,7 @@ impl Source for BlockingCore {
                 let memory = self
                     .arch
                     .memory_effect(&pending, physical, &response.result);
-                let (response, target_fault) = isa_response(&response.result);
+                let (response, target_fault) = riscv::Response::from_memory(&response.result);
                 pending
                     .complete(response)
                     .map_err(|fault| isa_fault(fault, target_fault))
@@ -606,14 +605,6 @@ impl Source for BlockingCore {
     }
 }
 
-fn isa_response(response: &ResponseResult) -> (riscv::Response<'_>, Option<crate::memory::Fault>) {
-    match response {
-        ResponseResult::ReadData(data) => (riscv::Response::ReadData(data), None),
-        ResponseResult::WriteAck => (riscv::Response::WriteAck, None),
-        ResponseResult::Fault(fault) => (riscv::Response::Fault, Some(*fault)),
-    }
-}
-
 fn isa_fault(fault: riscv::Fault, target: Option<crate::memory::Fault>) -> Fault {
     let reason = match target {
         Some(target) => format!("{:?}: {target:?}", fault.reason),
@@ -635,6 +626,77 @@ mod tests {
     const LD: u32 = 0x0001_3183; // ld x3, 0(x2)
     const ADDI: u32 = 0x0011_8013; // addi x0, x3, 1
     const SD: u32 = 0x0430_3023; // sd x3, 64(x0)
+
+    #[test]
+    fn rejected_restore_preserves_the_latched_instruction_and_architecture() {
+        use crate::clock::{CpuClock, Tick};
+        use crate::memory::Response;
+
+        let ready = |period| {
+            let mut cpu = BlockingCore::new(0, 64, CpuClock::new(Tick(period)).unwrap())
+                .with_machine_mode(true);
+            let actions = cpu.on_event(0, SourceEvent::Wake);
+            let [SourceAction::Send { id, .. }] = actions.as_slice() else {
+                panic!("{actions:?}")
+            };
+            let fetch = Response {
+                source: 0,
+                id: *id,
+                result: ResponseResult::ReadData(0x02a0_0193u32.to_le_bytes().into()),
+            };
+            assert_eq!(
+                cpu.on_event(1, SourceEvent::Response(fetch)),
+                [SourceAction::WakeAt(1 + period)]
+            );
+            cpu
+        };
+        let mut cpu = ready(2);
+        cpu.arch.machine_external = Some(Default::default());
+        let before = cpu.save_cpu().unwrap();
+        let mut invalid = before.clone();
+        invalid["arch"]["pc"] = 32.into();
+        invalid["arch"]["waiting_since"] = 1.into();
+        assert!(cpu.restore_cpu(invalid).is_err());
+        assert_eq!(cpu.pc(), 0);
+        assert_eq!(cpu.save_cpu().unwrap(), before);
+        let mut future = before.clone();
+        future["phase"] = "WaitingForInterrupt".into();
+        future["arch"]["waiting_since"] = 2.into();
+        assert!(cpu.restore_cpu(future).is_err());
+        let mut waiting = before.clone();
+        waiting["phase"] = "WaitingForInterrupt".into();
+        waiting["arch"]["waiting_since"] = 1.into();
+        let mut no_source = ready(2);
+        assert!(no_source.restore_cpu(waiting.clone()).is_err());
+        no_source.arch.machine_external = Some(Default::default());
+        no_source.restore_cpu(waiting).unwrap();
+        assert!(cpu.restore_cpu(ready(3).save_cpu().unwrap()).is_err());
+        assert_eq!(cpu.save_cpu().unwrap(), before);
+        let mut restored =
+            BlockingCore::new(32, 0, CpuClock::new(Tick(2)).unwrap()).with_machine_mode(true);
+        restored.restore_cpu(before).unwrap();
+        assert_eq!(
+            cpu.on_event(3, SourceEvent::Wake),
+            restored.on_event(3, SourceEvent::Wake)
+        );
+        assert_eq!(cpu.pc(), 4);
+        assert_eq!(cpu.arch.registers[3], 42);
+        assert_eq!(restored.arch.registers, cpu.arch.registers);
+    }
+
+    #[test]
+    fn pipeline_restore_rejects_waits_after_the_last_cpu_event() {
+        let mut arch = ArchState::new(0, 64);
+        arch.machine = Some(crate::machine::Machine::default());
+        arch.machine_external = Some(Default::default());
+        let cycle = crate::clock::CpuClock::new(crate::clock::Tick(2)).unwrap();
+        let mut cpu = FiveStageCore::new(arch, cycle);
+        let before = cpu.save_cpu().unwrap();
+        let mut invalid = before.clone();
+        invalid["arch"]["waiting_since"] = 1.into();
+        assert!(cpu.restore_cpu(invalid).is_err());
+        assert_eq!(cpu.save_cpu().unwrap(), before);
+    }
 
     #[test]
     fn frozen_unaligned_memory_timing_baselines() {

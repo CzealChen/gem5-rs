@@ -611,7 +611,7 @@ impl FiveStageCore {
                 let response = ResponseResult::ReadData(data.into());
                 let effect = self.arch.memory_effect(&pending, physical, &response);
                 let commit = pending
-                    .complete(isa_response(&response).0)
+                    .complete(riscv::Response::from_memory(&response).0)
                     .expect("complete forwarded load");
                 Mem::Ready(ResultSlot::Plain(commit, effect, ValueKind::Load, None))
             }
@@ -947,7 +947,7 @@ impl FiveStageCore {
         if self.finish_walk_request(at, r.id, Some(&r.result), actions) {
             return;
         }
-        let (response, target) = isa_response(&r.result);
+        let (response, target) = riscv::Response::from_memory(&r.result);
         if let Some(stale) = self.frontend.complete(r.id, self.stopped, |pc| {
             riscv::finish_fetch(pc, response).map_err(|f| isa_fault(f, target))
         }) {
@@ -1036,7 +1036,7 @@ impl crate::memory::CpuSource for FiveStageCore {
             return Err("pipeline configuration mismatch".into());
         }
         saved.check_drained()?;
-        saved.arch.rebind(&mut self.arch)?;
+        saved.arch.rebind(&mut self.arch, saved.last_event)?;
         saved.access = self.access.clone();
         *self = saved;
         Ok(())
@@ -1072,10 +1072,7 @@ impl crate::memory::CpuSource for FiveStageCore {
         let mut timing = self.timing;
         self.stall.charge(&mut timing, at - self.last_event);
         let mut counters = crate::memory::counters(&timing);
-        self.arch.interrupt_counters(at, &mut counters);
-        if let Some(machine) = &self.arch.machine {
-            counters.extend(machine.translation_counters());
-        }
+        self.arch.extend_counters(at, &mut counters)?;
         if let Some(span) = self.idle_span() {
             let mut metrics = self.metrics.clone();
             metrics.idle(span, (at - self.last_event) / self.cycle.period().0)?;

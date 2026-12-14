@@ -131,7 +131,7 @@ fn stale_ad_cas_counts_its_physical_write_without_installing_a_translation() {
         m.resume_walk(walk, &completed, 12),
         Translation::Stale
     ));
-    let counters = m.translation_counters();
+    let counters = m.translation_counters().unwrap();
     assert_eq!(
         (
             counters["ptw_ad_updates"],
@@ -204,6 +204,46 @@ fn fence_asid_and_global_superpage_lifetime_and_stale_walk_completion() {
         m.translate(r, 4),
         Translation::Walk(_, PhysicalAddress(0x2008), _)
     ));
+}
+
+#[test]
+fn malformed_walk_responses_release_the_walker_without_entering_a_guest_trap() {
+    for kind in [AccessKind::Fetch, AccessKind::Read, AccessKind::Write] {
+        for update in [false, true] {
+            for response in [
+                ResponseResult::WriteAck,
+                ResponseResult::ReadData([0; 7].into()),
+                ResponseResult::ReadData([0; 9].into()),
+            ] {
+                let mut m = configured();
+                let req = request(0x40, kind);
+                let mut step = m.translate(req, 0);
+                if update {
+                    step = pte(&mut m, step, 0x1000, 0x0f);
+                    assert!(matches!(
+                        step,
+                        Translation::Walk(_, _, Operation::CompareExchange { .. })
+                    ));
+                }
+                let Translation::Walk(walk, ..) = step else {
+                    panic!("{step:?}")
+                };
+                let before = m.snapshot();
+                let Translation::Fault(fault) = m.resume_walk(walk, &response, 20) else {
+                    panic!("accepted {response:?}")
+                };
+                assert_eq!(fault.reason, FaultReason::ResponseMismatch(kind));
+                assert_eq!(
+                    (fault.pc, fault.address),
+                    (req.pc, Some(req.virtual_address.0))
+                );
+                assert_eq!(m.enter(&fault), None);
+                assert_eq!(m.snapshot(), before);
+                assert!(m.mmu.as_ref().unwrap().checkpoint_ready());
+                assert!(matches!(m.translate(req, 21), Translation::Walk(..)));
+            }
+        }
+    }
 }
 
 #[test]
@@ -310,6 +350,71 @@ fn asid_fence_preserves_other_roots_and_ancestor_global_mappings() {
 }
 
 #[test]
+fn cpu_restore_rejects_impossible_sv39_translations() {
+    use crate::clock::{CpuClock, Tick};
+    use crate::cpu::{ArchState, FiveStageCore};
+    use crate::memory::CpuSource;
+
+    let mut machine = configured();
+    for kind in [AccessKind::Fetch, AccessKind::Read] {
+        let step = machine.translate(request(0, kind), 0);
+        assert!(matches!(
+            pte(&mut machine, step, 0x1000, 0x4b),
+            Translation::Physical(_)
+        ));
+        let step = machine.translate(request(1 << 30, kind), 10);
+        assert!(matches!(
+            pte(&mut machine, step, 0x1008, 0x6b),
+            Translation::Physical(_)
+        ));
+        let step = machine.translate(request(u64::MAX << 38, kind), 10);
+        let step = pte(&mut machine, step, 0x1800, (2 << 10) | 0x21);
+        let flags = if kind == AccessKind::Fetch {
+            0x49
+        } else {
+            0x43
+        };
+        assert!(matches!(
+            pte(&mut machine, step, 0x2000, flags),
+            Translation::Physical(_)
+        ));
+    }
+    let mut arch = ArchState::new(0, 0);
+    arch.machine = Some(machine);
+    let mut cpu = FiveStageCore::new(arch, CpuClock::new(Tick(1)).unwrap());
+    let saved = cpu.save_cpu().unwrap();
+    cpu.restore_cpu(saved.clone()).unwrap();
+    let mut no_execute = saved.clone();
+    no_execute["arch"]["machine"]["mmu"]["instruction"][0]["flags"] = 0x43.into();
+    assert!(cpu.restore_cpu(no_execute).is_err());
+    for tlb in ["instruction", "data"] {
+        let mut invalid = saved.clone();
+        invalid["arch"]["machine"]["mmu"][tlb][0]["global"] = true.into();
+        assert!(cpu.restore_cpu(invalid).is_err(), "{tlb} root inherited G");
+        for (field, value) in [
+            ("ppn", 1u64),
+            ("ppn", 1 << 44),
+            ("level", 255),
+            ("va_base", 4096),
+            ("va_base", 1 << 38),
+            ("flags", 0x4a),
+            ("flags", 0x0b),
+            ("flags", 0x41),
+            ("flags", 0x4d),
+            ("flags", 0x6b),
+        ] {
+            let mut invalid = saved.clone();
+            invalid["arch"]["machine"]["mmu"][tlb][0][field] = serde_json::Value::from(value);
+            assert!(
+                cpu.restore_cpu(invalid).is_err(),
+                "{tlb} {field}={value:#x}"
+            );
+            assert_eq!(cpu.save_cpu().unwrap(), saved);
+        }
+    }
+}
+
+#[test]
 fn tlb_hits_refresh_recency_without_an_extra_walk() {
     for kind in [AccessKind::Fetch, AccessKind::Read] {
         let mut m = configured();
@@ -335,7 +440,7 @@ fn tlb_hits_refresh_recency_without_an_extra_walk() {
                 "{kind:?} page {page}: {result:?}"
             );
         }
-        let stats = m.translation_counters();
+        let stats = m.translation_counters().unwrap();
         assert_eq!(
             (
                 stats["ptw_started"],

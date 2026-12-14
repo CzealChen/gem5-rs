@@ -362,8 +362,24 @@ impl System<'_> {
                 id.0, entry.base
             ));
         }
+        let (mut result, mut exit) = match completion {
+            TargetCompletion::Respond(result) => (result, None),
+            TargetCompletion::Functional(service) => (service(&mut self.device_memory()?), None),
+            TargetCompletion::Exit(code) => (ResponseResult::WriteAck, Some(code)),
+        };
         let at = self.queue.now().0;
-        let arrived_at = self.transactions[&entry.tx].record.arrived_at;
+        let record = &self.transactions[&entry.tx].record;
+        let request = &record.request;
+        request
+            .operation
+            .validate_response(&result)
+            .map_err(|reason| {
+                format!(
+                    "invalid target response at {base:#x} for request {} at {:#x}: {reason}",
+                    id.0, request.address.0
+                )
+            })?;
+        let arrived_at = record.arrived_at;
         let route = self.routes.get_mut(&base).unwrap();
         route.stats.completed += 1;
         route.stats.service_ticks = route
@@ -376,19 +392,14 @@ impl System<'_> {
             .completion_latency_ticks
             .checked_add(at - arrived_at)
             .ok_or("target latency counter overflow")?;
-        let mut exit = None;
-        let result = match completion {
-            TargetCompletion::Respond(result) => result,
-            TargetCompletion::Functional(service) => service(&mut self.device_memory()?),
-            TargetCompletion::Exit(_) if self.exit_latched => {
-                ResponseResult::Fault(Fault::ExitAlreadyRequested)
-            }
-            TargetCompletion::Exit(code) => {
-                exit = Some(code);
+        if exit.is_some() {
+            if self.exit_latched {
+                exit = None;
+                result = ResponseResult::Fault(Fault::ExitAlreadyRequested);
+            } else {
                 self.exit_latched = true;
-                ResponseResult::WriteAck
             }
-        };
+        }
         self.finish_completion(entry.tx, result, exit)
     }
 }

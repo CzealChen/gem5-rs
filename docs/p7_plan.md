@@ -80,6 +80,8 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 
 ### P7.2 统一异步协议索引
 
+[目标完成路径](../src/memory/system/targets.rs)在记录完成、锁存退出和投递响应前核对请求与结果。普通写成功返回写确认，取指、读、页表读取和原子操作成功返回请求宽度的数据。目标可显式报告访问故障。[响应错误注入](../tests/async_target_protocol/completion.rs)验证类型或长度错误会终止仿真，读请求也不能触发设备退出。
+
 - 通用请求方与 CPU 分离：`Source` / `CpuSource`（[src/memory.rs](../src/memory.rs)）、`System::add_source` / `System::add_cpu_source`（[src/memory/system.rs](../src/memory/system.rs)）、[BlockingCore](../src/cpu.rs) 与 [FiveStageCore](../src/cpu/pipeline.rs)。
 - 统一异步目标协议：`MemoryTarget`、`TargetRequestId`、`TargetSend`、`TargetContext`（[src/memory.rs](../src/memory.rs)）、事件调度与同 tick 排序/排空校验（[src/memory/system.rs](../src/memory/system.rs)）。
 - [固定调度与 MMIO 适配器](../src/memory/fixed.rs)、[固定与分 bank RAM](../src/memory/ram.rs)、[功能存储](../src/memory/store.rs)和[统一挂载](../src/memory/mount.rs)。

@@ -65,6 +65,28 @@ impl Operation {
         }
     }
 
+    fn validate_response(&self, result: &ResponseResult) -> Result<(), String> {
+        match (self, result) {
+            (_, ResponseResult::Fault(_)) | (Self::Write { .. }, ResponseResult::WriteAck) => {
+                Ok(())
+            }
+            (Self::Write { .. }, ResponseResult::ReadData(data)) => Err(format!(
+                "expected write acknowledgement, received {} bytes",
+                data.len()
+            )),
+            (_, ResponseResult::WriteAck) => Err(format!(
+                "expected {} bytes, received write acknowledgement",
+                self.size()
+            )),
+            (_, ResponseResult::ReadData(data)) if data.len() == self.size() => Ok(()),
+            (_, ResponseResult::ReadData(data)) => Err(format!(
+                "expected {} bytes, received {}",
+                self.size(),
+                data.len()
+            )),
+        }
+    }
+
     fn carries_write_data(&self) -> bool {
         match self {
             Self::Write { .. } | Self::CompareExchange { .. } => true,

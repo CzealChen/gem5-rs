@@ -4,6 +4,12 @@
 
 ## 已验证范围
 
+[阻塞核恢复](../src/cpu.rs)在替换 CPU 状态前核对时钟周期和执行阶段。恢复失败后原 CPU 应能按原时钟继续执行已取回的指令。阻塞核存档包含时钟周期，缺少该字段的旧构建存档无法恢复。
+
+两种 CPU 都按[执行时的 WFI 条件](../src/cpu/arch.rs)检查恢复目标是否支持中断等待。等待起点不能晚于最后一次 CPU 事件。
+
+[Sv39 快照校验](../src/machine/sv39_tests.rs)从真实页表遍历生成指令和数据 TLB 条目。恢复时核对虚拟地址规范性、页级与物理页号对齐、叶项权限、访问位及全局映射。指令条目必须可执行。上级页表项设置的全局标志可以由叶项继承。无效条目会使恢复失败，保留原 CPU 状态。
+
 [WFI 等待](../src/board/tests/checkpoint.rs)允许事件队列为空且 CPU 仍在等待中断。定时器到期或 CPU 边沿对齐超出 tick 范围时，较早的[设备中断](../src/devices/tests.rs)仍可唤醒 CPU。没有更早的事件时，有限 tick 预算可以暂停和恢复，等待期间事件数保持不变。推进到 `u64::MAX` 仍无法表示唤醒时间时报告溢出。
 
 [Python 安装包验收](../tests/e2e/bare_metal.py)覆盖 `Simulation.checkpoint() -> bytes` 与 `Machine.restore(data) -> Simulation`，在独立进程对照五级流水线和两级缓存搭配固定 RAM 或原生 DRAM 的结果，并核对 Spike 提交轨迹。

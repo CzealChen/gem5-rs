@@ -1300,6 +1300,9 @@ fn staggered_arrivals_during_fixed_target_pacing_do_not_incur_spurious_rejection
 #[path = "async_target_protocol/ramulator.rs"]
 mod ramulator;
 
+#[path = "async_target_protocol/completion.rs"]
+mod completion;
+
 #[test]
 fn same_tick_arbitration_continuation_sees_every_admission_before_deferred_completion() {
     #[derive(Clone, Copy)]

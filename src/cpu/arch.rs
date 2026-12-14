@@ -45,7 +45,7 @@ impl ArchState {
         Ok(())
     }
 
-    pub(super) fn rebind(&mut self, previous: &mut Self) -> Result<(), String> {
+    pub(super) fn rebind(&mut self, previous: &mut Self, last_event: u64) -> Result<(), String> {
         previous.check_checkpoint()?;
         self.check_checkpoint()?;
         if previous.retain_trace != self.retain_trace
@@ -55,6 +55,12 @@ impl ArchState {
             || previous.experiment.is_some() != self.experiment.is_some()
         {
             return Err("CPU configuration mismatch".into());
+        }
+        if self
+            .waiting_since
+            .is_some_and(|start| start > last_event || !previous.can_wait_for_interrupt())
+        {
+            return Err("invalid interrupt wait state".into());
         }
         self.boot = previous.boot.take();
         self.timer = previous.timer.take();
@@ -277,7 +283,20 @@ impl ArchState {
         self.timer.is_some() || self.machine_external.is_some()
     }
 
-    pub(super) fn interrupt_counters(&self, at: u64, counts: &mut crate::memory::Counters) {
+    fn can_wait_for_interrupt(&self) -> bool {
+        self.machine.is_some()
+            && self.has_interrupt_sources()
+            && self
+                .timer
+                .as_ref()
+                .is_none_or(|timer| timer.borrow().simulated())
+    }
+
+    pub(super) fn extend_counters(
+        &self,
+        at: u64,
+        counts: &mut crate::memory::Counters,
+    ) -> Result<(), String> {
         if self.has_interrupt_sources() {
             counts.insert(
                 "wfi_wait_ticks".into(),
@@ -285,6 +304,10 @@ impl ArchState {
             );
             counts.insert("wfi_wakeups".into(), self.wfi_wakeups);
         }
+        if let Some(machine) = &self.machine {
+            counts.extend(machine.translation_counters()?);
+        }
+        Ok(())
     }
 
     pub(super) fn needs_interrupt_boundary(&self, level: u64) -> bool {
@@ -427,11 +450,7 @@ impl ArchState {
         }
         if commit.instruction == 0x1050_0073
             && !self.budget_reached(1)
-            && self.has_interrupt_sources()
-            && self
-                .timer
-                .as_ref()
-                .is_none_or(|timer| timer.borrow().simulated())
+            && self.can_wait_for_interrupt()
             && self
                 .machine
                 .as_ref()
