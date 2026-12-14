@@ -170,6 +170,27 @@ pub struct InterconnectStats {
     pub peak_occupied: usize,
 }
 
+impl InterconnectStats {
+    pub(super) fn record_response(&mut self, elapsed: u64, bytes: u64) -> Result<(), String> {
+        let responses = self
+            .responses
+            .checked_add(1)
+            .ok_or("interconnect response counter overflow")?;
+        let round_trip_ticks = self
+            .round_trip_ticks
+            .checked_add(elapsed)
+            .ok_or("interconnect round trip counter overflow")?;
+        let response_bytes = self
+            .response_bytes
+            .checked_add(bytes)
+            .ok_or("interconnect response byte counter overflow")?;
+        self.responses = responses;
+        self.round_trip_ticks = round_trip_ticks;
+        self.response_bytes = response_bytes;
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Sender {
     offers: VecDeque<(usize, Tick)>,

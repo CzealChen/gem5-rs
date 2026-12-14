@@ -438,31 +438,22 @@ impl<'a> System<'a> {
     }
 
     fn return_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        if let Some(fabric::ReturnPath {
+        let path = self
+            .paths
+            .get_mut(&tx)
+            .ok_or("missing buffered response path")?;
+        let Some(&fabric::ReturnPath {
             hop,
             entered_at: entered,
             input_rank: rank,
-        }) = self.paths.get_mut(&tx).and_then(Vec::pop)
-        {
-            let stage = &self.network.hops[hop];
-            let mut start = self.queue.now().0;
-            if let Some(rate) = stage.bandwidth {
-                let bytes = match &self.transactions[&tx].record.result {
-                    Some(ResponseResult::ReadData(data)) => data.len() as u64,
-                    _ => 0,
-                };
-                let payload = self.payloads.entry(tx).or_default();
-                (start, *payload) = self.transfer_layers[hop]
-                    .responses
-                    .entry(rank)
-                    .or_default()
-                    .reserve(rate, start, bytes, *payload)?;
-                let stats = &mut self.arbiters[hop].stats;
-                stats.response_wait_ticks = stats
-                    .response_wait_ticks
-                    .checked_add(start - self.queue.now().0)
-                    .ok_or("response layer wait counter overflow")?;
-            }
+        }) = path.last()
+        else {
+            self.paths.remove(&tx);
+            return self.schedule_delivery(self.queue.now().0, tx, exit);
+        };
+        let stage = &self.network.hops[hop];
+        let now = self.queue.now().0;
+        let mut schedule = |start: u64| {
             let at = start
                 .checked_add(stage.response)
                 .ok_or("response header overflow")?;
@@ -476,10 +467,27 @@ impl<'a> System<'a> {
                     exit,
                 },
             )
+        };
+        if let Some(rate) = stage.bandwidth {
+            let responses = &mut self.transfer_layers[hop].responses;
+            let mut layer = responses.get(&rank).cloned().unwrap_or_default();
+            let bytes = self.transactions[&tx].record.response_bytes();
+            let inherited = self.payloads.get(&tx).copied().unwrap_or_default();
+            let (start, payload) = layer.reserve(rate, now, bytes, inherited)?;
+            let stats = &mut self.arbiters[hop].stats;
+            let wait = stats
+                .response_wait_ticks
+                .checked_add(start - now)
+                .ok_or("response layer wait counter overflow")?;
+            schedule(start)?;
+            responses.insert(rank, layer);
+            self.payloads.insert(tx, payload);
+            stats.response_wait_ticks = wait;
         } else {
-            self.paths.remove(&tx);
-            self.schedule_delivery(self.queue.now().0, tx, exit)
+            schedule(now)?;
         }
+        path.pop();
+        Ok(())
     }
 
     pub fn with_drain_budget(mut self, events: u64) -> Self {
@@ -1012,17 +1020,10 @@ impl<'a> System<'a> {
                     entered,
                     exit,
                 } => {
-                    let stats = &mut self.arbiters[hop].stats;
-                    stats.responses += 1;
-                    stats.round_trip_ticks = stats
-                        .round_trip_ticks
-                        .checked_add(at - entered)
-                        .ok_or("interconnect round trip counter overflow")?;
-                    if let Some(ResponseResult::ReadData(data)) =
-                        &self.transactions[&tx].record.result
-                    {
-                        stats.response_bytes += data.len() as u64;
-                    }
+                    self.arbiters[hop].stats.record_response(
+                        at - entered,
+                        self.transactions[&tx].record.response_bytes(),
+                    )?;
                     self.release_hop(hop)?;
                     self.return_response(tx, exit)?;
                 }
@@ -1621,15 +1622,8 @@ impl<'a> System<'a> {
             .enters_direct_router(self.transactions[&tx].record.request.source)
         {
             let record = &self.transactions[&tx].record;
-            self.direct_stats.responses += 1;
-            self.direct_stats.round_trip_ticks = self
-                .direct_stats
-                .round_trip_ticks
-                .checked_add(at - record.arrived_at)
-                .ok_or("interconnect round trip counter overflow")?;
-            if let Some(ResponseResult::ReadData(data)) = &record.result {
-                self.direct_stats.response_bytes += data.len() as u64;
-            }
+            self.direct_stats
+                .record_response(at - record.arrived_at, record.response_bytes())?;
         }
         self.schedule_delivery(at, tx, exit)
     }
@@ -1737,6 +1731,103 @@ mod tests {
             self.remaining -= 1;
             Ok((self.remaining > 0).then(|| NonZeroU64::new(3).unwrap()))
         }
+    }
+
+    fn pending_read_response(network: fabric::Network) -> (System<'static>, usize) {
+        let mut system = System::new(vec![0]).unwrap().with_network(network);
+        let tx = system
+            .reserve(
+                Request {
+                    source: 0,
+                    initiator: None,
+                    id: 0,
+                    address: PhysicalAddress(0),
+                    operation: Operation::Read { size: 2 },
+                },
+                0,
+            )
+            .unwrap();
+        system.transactions.get_mut(&tx).unwrap().record.result =
+            Some(ResponseResult::ReadData(vec![1, 2].into()));
+        (system, tx)
+    }
+
+    #[test]
+    fn direct_response_overflow_preserves_counters() {
+        let mut network = fabric::Network::default();
+        network.entries.insert(0, Receiver::DirectRouter);
+        let (mut system, tx) = pending_read_response(network);
+        system.direct_stats.round_trip_ticks = u64::MAX;
+        let before = system.direct_stats;
+        assert_eq!(
+            system.direct_response(1, tx, None).unwrap_err(),
+            "interconnect round trip counter overflow"
+        );
+        assert_eq!(system.direct_stats, before);
+        system.direct_stats.round_trip_ticks = 0;
+        system.direct_stats.response_bytes = u64::MAX - 1;
+        let before = system.direct_stats;
+        assert_eq!(
+            system.direct_response(1, tx, None).unwrap_err(),
+            "interconnect response byte counter overflow"
+        );
+        assert_eq!(system.direct_stats, before);
+    }
+
+    #[test]
+    fn response_overflow_preserves_return_path_and_port() {
+        let rate = bandwidth::Bandwidth {
+            bytes_per_cycle: NonZeroU64::MIN,
+            period: NonZeroU64::MIN,
+        };
+        let mut network = fabric::Network::default();
+        network.hops.push(fabric::Hop {
+            name: "buffer".into(),
+            depth: 0,
+            capacity: 1,
+            bandwidth: Some(rate),
+            forward: 0,
+            response: u64::MAX,
+            offer_limits: vec![1],
+            links: vec![],
+        });
+        let (mut system, tx) = pending_read_response(network);
+        system
+            .paths
+            .entry(tx)
+            .or_default()
+            .push(fabric::ReturnPath {
+                hop: 0,
+                entered_at: 0,
+                input_rank: 0,
+            });
+        system.transfer_layers[0]
+            .responses
+            .entry(0)
+            .or_default()
+            .reserve(rate, 0, 0, 0)
+            .unwrap();
+        assert_eq!(
+            system.return_response(tx, None).unwrap_err(),
+            "response header overflow"
+        );
+        assert_eq!(system.paths[&tx].len(), 1);
+        assert!(!system.payloads.contains_key(&tx));
+        assert_eq!(system.arbiters[0].stats.response_wait_ticks, 0);
+        assert_eq!(system.queue.next_tick(), None);
+        system.network.hops[0].response = 1;
+        system.arbiters[0].stats.response_wait_ticks = u64::MAX;
+        assert_eq!(
+            system.return_response(tx, None).unwrap_err(),
+            "response layer wait counter overflow"
+        );
+        assert_eq!(system.arbiters[0].stats.response_wait_ticks, u64::MAX);
+        system.arbiters[0].stats.response_wait_ticks = 0;
+        system.return_response(tx, None).unwrap();
+        assert!(system.paths[&tx].is_empty());
+        assert_eq!(system.payloads[&tx], 2);
+        assert_eq!(system.arbiters[0].stats.response_wait_ticks, 1);
+        assert_eq!(system.queue.next_tick(), Some(Tick(2)));
     }
 
     #[test]

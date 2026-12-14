@@ -544,6 +544,13 @@ pub enum TransactionState {
 }
 
 impl Transaction {
+    fn response_bytes(&self) -> u64 {
+        match &self.result {
+            Some(ResponseResult::ReadData(data)) => data.len() as u64,
+            _ => 0,
+        }
+    }
+
     fn record_attempt(&mut self, at: u64, retry: bool) {
         self.attempts.push(at);
         if retry {

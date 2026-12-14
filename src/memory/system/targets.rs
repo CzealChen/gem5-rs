@@ -320,6 +320,18 @@ impl System<'_> {
         id: TargetRequestId,
         completion: TargetCompletion,
     ) -> Result<(), String> {
+        let Some(entry) = self.in_target.get(&id) else {
+            return Err(format!(
+                "duplicate or unknown completion for target request {}",
+                id.0
+            ));
+        };
+        if entry.base != base {
+            return Err(format!(
+                "target at {base:#x} completed request {} belonging to {:#x}",
+                id.0, entry.base
+            ));
+        }
         if matches!(completion, TargetCompletion::Functional(_)) && self.ram_busy() {
             let next = self
                 .queue
@@ -338,25 +350,27 @@ impl System<'_> {
                 },
             );
         }
-        let Some(entry) = self.in_target.remove(&id) else {
-            return Err(format!(
-                "duplicate or unknown completion for target request {}",
-                id.0
-            ));
-        };
-        if entry.base != base {
-            return Err(format!(
-                "target at {base:#x} completed request {} belonging to {:#x}",
-                id.0, entry.base
-            ));
-        }
+        let tx = entry.tx;
+        let at = self.queue.now().0;
+        let mut stats = self.routes[&base].stats.clone();
+        stats.completed = stats
+            .completed
+            .checked_add(1)
+            .ok_or("target completion counter overflow")?;
+        stats.service_ticks = stats
+            .service_ticks
+            .checked_add(at - entry.accepted_at)
+            .ok_or("target service tick counter overflow")?;
+        stats.completion_latency_ticks = stats
+            .completion_latency_ticks
+            .checked_add(at - self.transactions[&tx].record.arrived_at)
+            .ok_or("target latency counter overflow")?;
         let (mut result, mut exit) = match completion {
             TargetCompletion::Respond(result) => (result, None),
             TargetCompletion::Functional(service) => (service(&mut self.device_memory()?), None),
             TargetCompletion::Exit(code) => (ResponseResult::WriteAck, Some(code)),
         };
-        let at = self.queue.now().0;
-        let record = &self.transactions[&entry.tx].record;
+        let record = &self.transactions[&tx].record;
         let request = &record.request;
         request
             .operation
@@ -367,19 +381,8 @@ impl System<'_> {
                     id.0, request.address.0
                 )
             })?;
-        let arrived_at = record.arrived_at;
-        let route = self.routes.get_mut(&base).unwrap();
-        route.stats.completed += 1;
-        route.stats.service_ticks = route
-            .stats
-            .service_ticks
-            .checked_add(at - entry.accepted_at)
-            .ok_or("target service tick counter overflow")?;
-        route.stats.completion_latency_ticks = route
-            .stats
-            .completion_latency_ticks
-            .checked_add(at - arrived_at)
-            .ok_or("target latency counter overflow")?;
+        self.in_target.remove(&id);
+        self.routes.get_mut(&base).unwrap().stats = stats;
         if exit.is_some() {
             if self.exit_latched {
                 exit = None;
@@ -388,6 +391,84 @@ impl System<'_> {
                 self.exit_latched = true;
             }
         }
-        self.finish_completion(entry.tx, result, exit)
+        self.finish_completion(tx, result, exit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_completion_preserves_target_ownership_and_counters() {
+        let mut system = System::new(vec![0]).unwrap();
+        system
+            .mount(Route {
+                base: 0,
+                target: Target::FixedRam {
+                    bandwidth: None,
+                    issue_interval: Tick(0),
+                    size_bytes: 16,
+                    latency: 10,
+                    capacity: 1,
+                },
+            })
+            .unwrap();
+        let tx = system
+            .reserve(
+                Request {
+                    source: 0,
+                    initiator: None,
+                    id: 0,
+                    address: PhysicalAddress(0),
+                    operation: Operation::Read { size: 1 },
+                },
+                0,
+            )
+            .unwrap();
+        system.issue(tx).unwrap();
+        let Some((Tick(0), Event::Arbitrate(base))) = system.queue.pop() else {
+            panic!("expected target arbitration")
+        };
+        system.arbitrate(base).unwrap();
+        assert_eq!(system.in_target.len(), 1);
+        let id = *system.in_target.keys().next().unwrap();
+        let error = system
+            .complete_target(
+                0,
+                TargetRequestId(id.0 ^ 1),
+                TargetCompletion::Functional(Box::new(|_| panic!("unexpected functional access"))),
+            )
+            .unwrap_err();
+        assert!(error.contains("unknown completion"), "{error}");
+        assert_eq!(system.queue.next_tick(), Some(Tick(10)));
+        for (origin, reason) in [(16, "belonging to"), (0, "invalid target response")] {
+            let error = system
+                .complete_target(origin, id, TargetCompletion::Exit(1))
+                .unwrap_err();
+            assert!(error.contains(reason), "{error}");
+            assert!(system.in_target.contains_key(&id));
+            assert!(!system.exit_latched);
+        }
+        let Some((Tick(10), Event::TargetWake { base, phase })) = system.queue.pop() else {
+            panic!("expected RAM completion")
+        };
+        let stats = &mut system.routes.get_mut(&base).unwrap().stats;
+        assert_eq!(stats.accepted, 1);
+        assert_eq!(stats.completed, 0);
+        assert_eq!(stats.service_ticks, 0);
+        assert_eq!(stats.completion_latency_ticks, 0);
+        stats.completed = 1;
+        stats.accepted = 2;
+        stats.service_ticks = 5;
+        stats.completion_latency_ticks = u64::MAX - 9;
+        let error = system.target_wake(base, phase).unwrap_err();
+        assert_eq!(error, "target latency counter overflow");
+        let stats = &system.routes[&base].stats;
+        assert_eq!(stats.completed, 1);
+        assert_eq!(stats.service_ticks, 5);
+        assert_eq!(stats.completion_latency_ticks, u64::MAX - 9);
+        assert!(system.in_target.contains_key(&id));
+        assert_eq!(system.transactions[&tx].record.completed_at, None);
     }
 }

@@ -36,6 +36,8 @@ P3 借鉴非一致性传输路径与 Classic cache 的资源划分，不引入 s
 
 与 gem5 的边界：本模型实际调度每跳头部事件，按到达时刻预留后续发送层；gem5 的同步转发与累计 Packet headerDelay 在异频、拥塞时不保证同一仲裁顺序。本模型保留在途事务容量，且不模拟 gem5 的逐包端口拒收/重试握手。复用其发送层划分、头部占用和 payload 最大值规则，不宣称协议或所有时序动态等价。
 
+[响应返回路径](../src/memory/system.rs)在本跳返回事件成功入队后才消耗路径记录、预约带宽并累计等待时间。事件执行时，[直连和有缓冲互连](../src/memory/fabric.rs)按同一规则更新响应数、往返时间与响应字节数。任一计数溢出时，这三项均保留原值。
+
 ## 内存与缓存
 
 `SimpleMemory::recvTimingReq` 用 `packet_size × bandwidth` 决定接收端忙碌时间，其中 C++ 参数 bandwidth 是 tick/byte；读写共用此数据率限制。响应调度时间使用接收到的 header/payload 延迟与内存 latency。带宽占用不要求持续到响应返回。
