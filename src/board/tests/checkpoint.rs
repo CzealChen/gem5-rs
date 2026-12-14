@@ -268,6 +268,57 @@ fn restores_native_open_row_and_periodic_refresh() {
 }
 
 #[test]
+fn segmented_drain_during_refresh_keeps_the_original_target_wake() {
+    let mut board = cpu_board(&[0x20000193, 0x0001b023]);
+    board["nodes"][0]["cycle"] = json!(3_900_000);
+    board["nodes"][2] = native_memory(64);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let mut whole = config.start(true, 1000).unwrap();
+    let mut stepped = config.start(true, 1000).unwrap();
+    let start = Tick(8_000_000);
+    for sim in [&mut whole, &mut stepped] {
+        assert!(
+            matches!(sim.advance(1000, start).unwrap(), Outcome::Paused { tick, .. } if tick == start)
+        );
+        assert!(sim.checkpoint().is_err());
+    }
+    let Outcome::Paused { events, tick } = whole.drain(1000).unwrap() else {
+        panic!()
+    };
+    assert!(tick > Tick(8_150_000), "{tick}");
+    let Outcome::Paused {
+        events: first,
+        tick: at,
+    } = stepped.drain(1).unwrap()
+    else {
+        panic!()
+    };
+    assert!(first < events && at < tick);
+    assert!(
+        matches!(stepped.advance(0, at).unwrap(), Outcome::Paused { events, tick } if events == first && tick == at)
+    );
+    let Outcome::Paused {
+        events: n,
+        tick: end,
+    } = stepped.drain(1000).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((n, end), (events, tick));
+    assert_eq!(whole.checkpoint().unwrap(), stepped.checkpoint().unwrap());
+    let Outcome::Finished(expected) = whole.advance(1000, Tick(u64::MAX)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&expected).unwrap()["exit_code"],
+        0
+    );
+    assert!(
+        matches!(stepped.advance(1000, Tick(u64::MAX)).unwrap(), Outcome::Finished(actual) if actual == expected)
+    );
+}
+
+#[test]
 fn restores_five_stage_latches_predictor_and_counters() {
     for (depth, latency, interval, feedback, alu) in [
         (1, 0, 1, 0, 1),
@@ -315,12 +366,22 @@ fn drains_saturated_fetches_before_resuming_the_same_pipeline() {
             board["nodes"][2] = native_memory(64);
         }
         let config = Configuration::build(&board.to_string()).unwrap();
-        let mut sim = config.start(true, 10000).unwrap();
-        let Outcome::Paused { events, tick } = sim.advance(24, Tick(u64::MAX)).unwrap() else {
+        let partial_drain = || {
+            let mut sim = config.start(true, 10000).unwrap();
+            let Outcome::Paused { events, tick } = sim.advance(24, Tick(u64::MAX)).unwrap() else {
+                panic!()
+            };
+            assert!(sim.checkpoint().is_err());
+            assert!(matches!(sim.drain(1).unwrap(),Outcome::Paused {events:n,..} if n==events+1));
+            assert!(sim.checkpoint().is_err());
+            (sim, events, tick)
+        };
+        let (mut interrupted, _, _) = partial_drain();
+        let Outcome::Finished(report) = interrupted.advance(10000, Tick(u64::MAX)).unwrap() else {
             panic!()
         };
-        assert!(sim.checkpoint().is_err());
-        assert!(matches!(sim.drain(1).unwrap(),Outcome::Paused {events:n,..} if n==events+1));
+        assert_eq!(report, config.run(10000).unwrap());
+        let (mut sim, events, tick) = partial_drain();
         let Outcome::Paused {
             events: n,
             tick: at,

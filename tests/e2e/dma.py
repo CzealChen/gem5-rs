@@ -59,6 +59,9 @@ COPY_SOURCE = Address(SHARED.start + 0x83)
 COPY_DESTINATION = Address(SHARED.start + 0x203)
 COPY_BYTES = 139
 INTERRUPT_BYTES = 17
+RESERVED = Address(SHARED.start + 0x300)
+LR_BYTES = 8
+RESERVATION_WRITES = ((0, LR_BYTES), (LR_BYTES, 1), (LR_BYTES - 1, 1))
 RESET_SOURCE = Address(SHARED.start + 0x500)
 RESET_DESTINATION = Address(SHARED.start + 0x800)
 RESET_BYTES = 256
@@ -173,6 +176,49 @@ def delivered(tx: Transaction) -> tuple[int, int, int]:
 
 def dma_requests(result: RunResult) -> list[Transaction]:
     return [tx for tx in result.transactions if tx.source == "dma"]
+
+
+def check_reservations(result: RunResult) -> tuple[Transaction, Transaction]:
+    counters = result.layers.transactions
+    invalidated = sum(offset < LR_BYTES for offset, _ in RESERVATION_WRITES)
+    if (
+        counters["load_reserved"] != len(RESERVATION_WRITES)
+        or counters["store_conditional_success"]
+        != len(RESERVATION_WRITES) - invalidated
+        or counters["store_conditional_failure"] != invalidated
+        or counters["reservation_write_invalidations"] != invalidated
+    ):
+        raise ValueError(f"unexpected LR/SC accounting: {counters}")
+    atomic = [
+        tx
+        for tx in result.transactions
+        if tx.source == "cpu" and tx.kind == AccessKind.ATOMIC and tx.addr == RESERVED
+    ]
+    writes = [
+        tx
+        for tx in dma_requests(result)
+        if tx.kind == AccessKind.WRITE and RESERVED <= tx.addr <= RESERVED + LR_BYTES
+    ]
+    surviving = []
+    for lr, write, sc, (offset, size) in zip(
+        atomic[::2], writes, atomic[1::2], RESERVATION_WRITES, strict=True
+    ):
+        accepted, _, done = delivered(write)
+        overlaps = offset < LR_BYTES
+        if (
+            lr.size_bytes != LR_BYTES
+            or sc.size_bytes != LR_BYTES
+            or write.addr != RESERVED + offset
+            or write.size_bytes != size
+            or delivered(lr)[2] > accepted
+            or done > delivered(sc)[0]
+            or sc.data != int(overlaps).to_bytes(LR_BYTES, "little")
+        ):
+            raise ValueError(f"incorrect DMA reservation sequence: {lr}, {write}, {sc}")
+        if not overlaps:
+            surviving.append((write, sc))
+    (adjacent,) = surviving
+    return adjacent
 
 
 def wfi_index(result: RunResult) -> int:
@@ -366,10 +412,11 @@ def snapshot_record(
 
 def build_guest(root: Path, elf: Path) -> bytes:
     registers = dma_registers()
+    writes = ",".join(f"{{{offset},{size}}}" for offset, size in RESERVATION_WRITES)
     defines = {f"DMA_{name.upper()}": value for name, value in registers.items()}
     defines.update(
         DMA_BASE=MMIO,
-        SHARED_BASE=SHARED.start,
+        RESERVED=RESERVED,
         SCRATCH_BASE=SCRATCH,
         MODE_ADDRESS=MODE_ADDRESS,
         COPY_SOURCE=COPY_SOURCE,
@@ -395,6 +442,7 @@ def build_guest(root: Path, elf: Path) -> bytes:
             "-nostartfiles",
             "-static",
             "-Wl,--no-relax,--build-id=none,--discard-all",
+            f"-DRESERVATION_WRITES={{{writes}}}",
             *[f"-D{name}={value}" for name, value in sorted(defines.items())],
             "-T",
             str(root / "workloads/link.ld"),
@@ -460,9 +508,21 @@ def main(output: Path) -> None:
         for backend, ram in backends.items():
             for pipeline in (False, True):
                 label = f"{backend}-{'five-stage' if pipeline else 'blocking'}"
-                cached = assemble(image, ram, pipeline=pipeline, shared_cache=True)
-                cached_run = cached.run(limit)
+                build_cached = partial(
+                    assemble, image, ram, pipeline=pipeline, shared_cache=True
+                )
+                cached_run = build_cached().run(limit)
                 require_shutdown(cached_run)
+                adjacent, _ = check_reservations(cached_run)
+                if not isinstance(ram, RamulatorRam):
+                    drained, resumed = check_checkpoint(
+                        build_cached, limit, Tick(delivered(adjacent)[0])
+                    )
+                    write, sc = check_reservations(resumed)
+                    if not delivered(write)[2] <= drained.tick < sc.arrived_at:
+                        raise ValueError(
+                            f"{label}: checkpoint missed the live reservation"
+                        )
                 shared = cached_run.caches["shared"]
                 if shared.writebacks <= 0 or shared.hits <= 0:
                     raise ValueError(
@@ -500,6 +560,7 @@ def main(output: Path) -> None:
                         )
                 functional[label] = case
                 require_shutdown(result)
+                check_reservations(result)
                 requests = dma_requests(result)
                 if not isinstance(ram, RamulatorRam):
                     check_checkpoint(build, limit, Tick(delivered(requests[0])[0]))
@@ -540,7 +601,9 @@ def main(output: Path) -> None:
                 ]
                 if (
                     sum(tx.size_bytes for tx in normal_writes)
-                    != COPY_BYTES + 8 + INTERRUPT_BYTES
+                    != COPY_BYTES
+                    + sum(size for _, size in RESERVATION_WRITES)
+                    + INTERRUPT_BYTES
                 ):
                     raise ValueError(
                         "functional guest did not complete the expected copies"

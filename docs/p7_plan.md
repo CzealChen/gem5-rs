@@ -123,6 +123,8 @@ FixedRam 保留为确定性基线。P7 不要求复刻 gem5 原生 MemCtrl 的�
 - 在两种内存后端上验证数据一致；在明确可推导的受限配置上验证背压及窗口效果，不假定所有工作负载都随并发度单调加速。
 - 验证不支持的可缓存 DMA 地址被拒绝、共享区无缓存别名，并覆盖 DMA 写对 LR/SC reservation 的影响。
 
+[裸机程序](../workloads/dma_copy.c)以 8 字节 LR.D 建立保留。按本模型的[字节范围规则](../src/memory/atomic.rs)，DMA 覆盖整段或仅写最后一个字节时，SC.D 均失败。写入同一缓存行的紧邻字节时，SC.D 成功且不改变相邻字节。[安装包验收](../tests/e2e/dma.py)对照共享缓存和直达内存两条路径，检查事务顺序、返回值及失效次数。该保留范围是本模型的选择，其他 RISC-V 实现可以采用更大的保留粒度。
+
 ### C. Linux 与完整交付
 
 沿用 [P6 镜像与平台验收](p6_plan.md)、[Linux 运行入口](workflows.md)，分别以 FixedRam 和 Ramulator 冷启动 FiveStageCore，完成客户机自检、串口交互、正常关机及完整排空。Ramulator 路径从复位开始真实推进，不通过启动后 checkpoint、固定首 tick 延迟或切换回 FixedRam 绕过启动。

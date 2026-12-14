@@ -89,6 +89,42 @@ static int sample(uint64_t mode, volatile uint8_t *source, volatile uint8_t *des
     return 0;
 }
 
+static int check_reservations(void)
+{
+    volatile uint64_t *reserved = (volatile uint64_t *)(uintptr_t)RESERVED;
+    volatile uint64_t *replacement = (volatile uint64_t *)(uintptr_t)(RESERVED + 0x80);
+    volatile uint8_t *neighbor = (volatile uint8_t *)(reserved + 1);
+    const uint64_t initial = 0x6543;
+    const uint64_t copied = 0x1234;
+    const uint64_t stored = 0x9999;
+    const unsigned width = sizeof(*reserved);
+    static const struct {
+        unsigned offset, size;
+    } writes[] = RESERVATION_WRITES;
+    *replacement = copied;
+    for (unsigned i = 0; i < sizeof(writes) / sizeof(writes[0]); ++i) {
+        unsigned offset = writes[i].offset;
+        unsigned size = writes[i].size;
+        uint64_t expected[2] = {offset < width ? initial : stored, 0xfe};
+        for (unsigned j = 0; j < size; ++j)
+            ((uint8_t *)expected)[offset + j] = ((const uint8_t *)&copied)[j];
+        *reserved = initial;
+        *neighbor = 0xfe;
+        sync();
+        uint64_t old, rejected;
+        asm volatile("lr.d %0, (%1)" : "=&r"(old) : "r"(reserved) : "memory");
+        start((uintptr_t)replacement, (uintptr_t)reserved + offset, size);
+        if (wait_for_copy() != DMA_DONE)
+            return 6;
+        asm volatile("sc.d %0, %2, (%1)" : "=&r"(rejected) : "r"(reserved), "r"(stored) : "memory");
+        if (old != initial || rejected != (offset < width) || *reserved != expected[0] ||
+            *neighbor != (uint8_t)expected[1])
+            return 7;
+        *reg(DMA_COMMAND) = DMA_ACKNOWLEDGE;
+    }
+    return 0;
+}
+
 static int reset_copy(void)
 {
     volatile uint8_t *source = (volatile uint8_t *)(uintptr_t)RESET_SOURCE;
@@ -164,19 +200,9 @@ int workload_main(void)
         return 5;
     *reg(DMA_COMMAND) = DMA_ACKNOWLEDGE;
 
-    volatile uint64_t *reserved = (volatile uint64_t *)(uintptr_t)(SHARED_BASE + 0x300);
-    volatile uint64_t *replacement = (volatile uint64_t *)(uintptr_t)(SHARED_BASE + 0x380);
-    *reserved = 0x6543;
-    *replacement = 0x1234;
-    uint64_t old, rejected, unwanted = 0x9999;
-    asm volatile("lr.d %0, (%1)" : "=&r"(old) : "r"(reserved) : "memory");
-    start((uintptr_t)replacement, (uintptr_t)reserved, sizeof(*reserved));
-    if (wait_for_copy() != DMA_DONE)
-        return 6;
-    asm volatile("sc.d %0, %2, (%1)" : "=&r"(rejected) : "r"(reserved), "r"(unwanted) : "memory");
-    if (old != 0x6543 || rejected != 1 || *reserved != 0x1234)
-        return 7;
-    *reg(DMA_COMMAND) = DMA_ACKNOWLEDGE;
+    int reservation = check_reservations();
+    if (reservation)
+        return reservation;
 
     int reset = reset_copy();
     if (reset)

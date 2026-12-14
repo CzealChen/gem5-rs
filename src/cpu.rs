@@ -110,6 +110,7 @@ impl Requests {
 
 pub struct BlockingCore {
     arch: ArchState,
+    fetch_paused: bool,
     cycle: crate::clock::CpuClock,
     requests: Requests,
     timing: Timing,
@@ -150,6 +151,7 @@ impl BlockingCore {
     pub(crate) fn from_arch(arch: ArchState, cycle: crate::clock::CpuClock) -> Self {
         Self {
             arch,
+            fetch_paused: false,
             cycle,
             requests: Requests::default(),
             timing: Timing::default(),
@@ -225,6 +227,13 @@ impl BlockingCore {
     }
 
     fn fetch(&mut self, at: u64) -> SourceAction {
+        if self.fetch_paused {
+            self.phase = Phase::Start;
+            return match self.cycle.after_cycles(crate::clock::Tick(at), 1) {
+                Some(next) => SourceAction::WakeAt(next.0),
+                None => SourceAction::Stop("paused fetch tick overflow".into()),
+            };
+        }
         let Some(ready) = self
             .arch
             .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch)
@@ -384,6 +393,7 @@ impl BlockingCore {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum ResumePhase {
+    Start,
     Execute(u32),
     WaitingForInterrupt,
 }
@@ -391,6 +401,7 @@ enum ResumePhase {
 impl Phase {
     fn resume_phase(&self) -> Option<ResumePhase> {
         match self {
+            Self::Start => Some(ResumePhase::Start),
             Self::Execute(Ok(word)) => Some(ResumePhase::Execute(*word)),
             Self::WaitingForInterrupt => Some(ResumePhase::WaitingForInterrupt),
             _ => None,
@@ -409,6 +420,10 @@ struct BlockingState<A> {
 }
 
 impl CpuSource for BlockingCore {
+    fn pause_fetch(&mut self, paused: bool) {
+        self.fetch_paused = paused;
+    }
+
     fn defer_exit(&mut self, code: u64) -> bool {
         self.mmio_exit = Some(code);
         true
@@ -442,6 +457,7 @@ impl CpuSource for BlockingCore {
             return Err("blocking CPU clock mismatch".into());
         }
         let phase = match (state.phase, state.arch.waiting_since) {
+            (ResumePhase::Start, None) => Phase::Start,
             (ResumePhase::Execute(word), None) => Phase::Execute(Ok(word)),
             (ResumePhase::WaitingForInterrupt, Some(_)) => Phase::WaitingForInterrupt,
             _ => return Err("invalid interrupt wait state".into()),
@@ -627,6 +643,36 @@ mod tests {
     const LD: u32 = 0x0001_3183; // ld x3, 0(x2)
     const ADDI: u32 = 0x0011_8013; // addi x0, x3, 1
     const SD: u32 = 0x0430_3023; // sd x3, 64(x0)
+
+    #[test]
+    fn blocking_drain_finishes_the_latched_instruction_and_defers_the_next_fetch() {
+        let cycle = crate::clock::CpuClock::new(crate::clock::Tick(3)).unwrap();
+        let mut cpu = BlockingCore::new(0, 64, cycle);
+        cpu.phase = Phase::Execute(Ok(ADDI));
+        cpu.pause_fetch(true);
+        for at in [3, 6] {
+            assert_eq!(
+                cpu.on_event(at, SourceEvent::Wake),
+                [SourceAction::WakeAt(at + 3)]
+            );
+            assert_eq!(cpu.committed(), 1);
+            assert_eq!(cpu.pc(), 4);
+        }
+        let mut restored = BlockingCore::new(0, 64, cycle);
+        restored.restore_cpu(cpu.save_cpu().unwrap()).unwrap();
+        cpu.pause_fetch(false);
+        let actions = cpu.on_event(9, SourceEvent::Wake);
+        assert_eq!(actions, restored.on_event(9, SourceEvent::Wake));
+        assert!(matches!(
+            actions.as_slice(),
+            [SourceAction::Send {
+                at: 9,
+                id: 0,
+                address: PhysicalAddress(4),
+                operation: Operation::Fetch { .. }
+            }]
+        ));
+    }
 
     #[test]
     fn rejected_restore_preserves_the_latched_instruction_and_architecture() {

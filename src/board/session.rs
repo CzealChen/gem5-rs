@@ -86,14 +86,17 @@ impl Configuration {
                     restored,
                     |events, tick, machine| {
                         if let Some(end) = drain_end {
-                            if events < end && !machine.checkpoint_ready() {
+                            let ready = machine.checkpoint_ready();
+                            if events < end && !ready {
                                 return Ok(Some(RunLimits {
                                     events: 1,
                                     ticks: u64::MAX,
                                 }));
                             }
-                            machine.end_checkpoint_drain();
-                            drain_end = None;
+                            if ready || machine.is_stopping() {
+                                machine.end_checkpoint_drain();
+                                drain_end = None;
+                            }
                         }
                         reply
                             .send(Reply::Paused(events, tick))
@@ -101,6 +104,9 @@ impl Configuration {
                         loop {
                             match requests.recv().map_err(|_| "simulation cancelled")? {
                                 Command::Advance(limits, next) => {
+                                    if limits.events != 0 && drain_end.take().is_some() {
+                                        machine.end_checkpoint_drain();
+                                    }
                                     reply = next;
                                     return Ok(Some(limits));
                                 }
@@ -114,7 +120,8 @@ impl Configuration {
                                             events: budget,
                                             ticks: u64::MAX,
                                         }));
-                                    } else if let Err(error) = machine.begin_checkpoint_drain(tick)
+                                    } else if drain_end.is_none()
+                                        && let Err(error) = machine.begin_checkpoint_drain(tick)
                                     {
                                         next.send(Reply::Rejected(error))
                                             .map_err(|_| "simulation cancelled")?;

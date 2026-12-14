@@ -26,13 +26,15 @@
 
 暂停后可用 `simulation.drain(events=...)` 推进到可保存边界。排空消耗模拟时间和事件，可能改变后续时序。返回 `RunResult` 表示已结束，返回 `Paused` 也可能是预算耗尽，此时用 `checkpoint()` 确认能否保存。[排空对照](../src/board/tests/checkpoint.rs)从同一排空点分别原地继续和恢复。需要维持原始时序时，只在自然排空点保存。
 
+连续调用 `drain` 共用一次排空过程。事件预算用完后仍暂停新取指，目标保留排空状态。零事件的 `advance` 和 `drain` 不改变该状态。到达可保存边界或用正事件预算调用 `advance` 时，恢复正常执行。[刷新期间的分段排空测试](../src/board/tests/checkpoint.rs)覆盖原生 DRAM 正在刷新且有读取等待仲裁的情形，追加预算不能重复安排控制器唤醒。
+
 [Sv39 安装包验收](../tests/e2e/privileged_core.py)分别在首次页表读取和首次页表项原子更新被接收后暂停。阻塞核与五级核分别搭配无缓存或 L1、固定 RAM 或原生 DRAM，比较启用和关闭 Spike 时排空所需的事件数与 tick。[逐事件对照](../tests/e2e/checkpoint_steps.py)同时用于 Sv39 和 DMA，检查零预算不推进、单事件预算不超支、时间不倒退、排空后重复请求无副作用，并与一次排空比较存档字节和继续运行的完整结果。活动的参考进程可以随仿真原地继续，但无法保存到快照中。此时 `checkpoint()` 返回错误，继续执行仍须通过差分。未启用 Spike 的会话在独立进程从同一边界恢复，完整结果须与原地继续一致。
 
 如果暂停时已经结束计量，`drain(events=...)` 继续完成[在途工作](../src/board/tests/checkpoint.rs)。每次调用只消耗本次事件额度，创建会话时设定的 `drain_events` 仍是整个停止阶段的上限。此阶段不能再保存快照。
 
 [Rust 会话](../src/board/session.rs)通过 `Simulation::checkpoint` 导出已暂停实例，通过 `Configuration::restore` 恢复为暂停实例。使用同一构建、相同节点顺序、有效配置和 ELF。只加载可信来源的存档，[校验和](../src/board/checkpoint.rs)用于检测损坏。
 
-[板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指完成后或 WFI 等待期间保存。定时器与串口对照覆盖刷新前后的等待和输出。原生 DRAM 刷新期间不能保存。当刷新完成与定时器唤醒在同一 tick 时，排空可在刷新完成后、CPU 唤醒前结束。此时再次排空不消耗事件，恢复后仍须在原 tick 唤醒一次。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
+[板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指前、取指完成后或 WFI 等待期间保存。排空时允许已锁存的指令完成，随后按 CPU 周期等待，不再发起新取指。恢复后从保存的 PC 和取指阶段继续。定时器与串口对照覆盖刷新前后的等待和输出。原生 DRAM 刷新期间不能保存。当刷新完成与定时器唤醒在同一 tick 时，排空可在刷新完成后、CPU 唤醒前结束。此时再次排空不消耗事件，恢复后仍须在原 tick 唤醒一次。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
 
 [P6 启动对照](../src/board/p6/tests.rs)覆盖启动阶段、异常记录、指令预算和串口输入身份。使用 `P6Boot.start()` 或 `P6Boot.restore(data)` 获取会话。指令上限随机器生效，分段推进时由调用方给出本段事件预算和绝对 tick 上限，见[安装包跨进程对照](../tests/e2e/linux_loader.py)。
 
@@ -49,7 +51,7 @@ devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-check
 
 [VirtIO 块设备](../src/devices/virtio/mmio.rs)保存队列、中断状态和已写扇区，基础镜像摘要参与机器身份。[磁盘镜像构建](p6_reference.md#virtio-磁盘启动输入)后运行 `python -m tests.e2e.p6_block target/linux/block --checkpoint`。验收点位于[直接写入同步和回读之间](../workloads/linux/user/block.c)，[独立进程](../tests/e2e/linux_loader.py)与原地继续须得到相同结果。
 
-[DMA 裸机验收](../tests/e2e/dma.py)覆盖首次传输和 WFI 等待期间的排空请求。在途 DMA 阻止保存，逐事件排空与一次排空须到达相同的事件数和 tick，生成相同的存档。两种 CPU 分别搭配固定 RAM 和原生 DRAM，对照原地继续与独立进程重建机器并恢复后的完整结果。固定 RAM 用例在 DMA 响应交付后、下一个 CPU 边沿前保存，恢复后只唤醒一次。原生 DRAM 的后台写入可能将可保存边界推迟到唤醒之后。[中断线验收](../tests/dma.rs)覆盖恢复后确认中断。Ramulator 暂不支持存档。
+[DMA 裸机验收](../tests/e2e/dma.py)覆盖首次传输、共享缓存上的 LR/SC 保留和 WFI 等待期间的排空请求。共享缓存用例在 DMA 写入保留区相邻字节后、CPU 发出 SC 前保存，恢复后 SC 必须成功。在途 DMA 阻止保存，逐事件排空与一次排空须到达相同的事件数和 tick，生成相同的存档。两种 CPU 分别搭配固定 RAM 和原生 DRAM，对照原地继续与独立进程重建机器并恢复后的完整结果。固定 RAM 用例在 DMA 响应交付后、下一个 CPU 边沿前保存，恢复后只唤醒一次。原生 DRAM 的后台写入可能将可保存边界推迟到唤醒之后。[中断线验收](../tests/dma.rs)覆盖恢复后确认中断。Ramulator 暂不支持存档。
 
 [事件队列](../src/sim.rs)支持可序列化的事件载荷。[跨进程对照](../tests/queue_ordering.rs)覆盖同 tick 阶段、FIFO、恢复后新增事件、时间倒退和序号耗尽。
 
