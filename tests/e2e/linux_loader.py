@@ -147,7 +147,9 @@ def check_checkpoint(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("reference", type=Path)
-    parser.add_argument("--linux-checkpoint", action="store_true")
+    parser.add_argument(
+        "--linux-checkpoint", nargs="?", const="fixed", choices=("fixed", "native_dram")
+    )
     args = parser.parse_args()
     reference = args.reference
     check_firmware_reset(reference)
@@ -158,15 +160,27 @@ if __name__ == "__main__":
         assert len(firmware.commits) == firmware.stats.committed == short.instructions
         assert firmware.commits[-1].at > at.tick
     if args.linux_checkpoint:
-        linux = _boot(reference, None, 10**10, Tick(5 * P6Boot.ticks_per_second), 10**9)
+        native = args.linux_checkpoint == "native_dram"
+        linux = _boot(
+            reference,
+            P6NativeMemory() if native else P6FixedMemory(),
+            10**10,
+            Tick(5 * P6Boot.ticks_per_second),
+            10**9,
+        )
         at, result = check_checkpoint(linux, 1_500_000_000, trace=False)
         assert result.stop_reason == StopReason.EXIT and result.exit_code == 0
         assert result.drain_complete and result.outstanding == 0
+        assert bool(result.layers.native_drams) == native
+        if native:
+            dram = result.layers.native_drams["ram.input"]
+            assert dram.read_bursts and dram.write_bursts and dram.refreshes
         assert result.boot is not None and result.boot.retired[Privilege.USER] > 0
         serial = bytes(byte.value for byte in result.console)
         validate_serial("linux", serial.decode())
         assert result.console[serial.index(b"Linux version")].at < at.tick
         assert at.tick < result.console[serial.index(b"LINUX-SELFTEST: PASS")].at
         print(
-            f"Linux shutdown matched at tick {result.final_tick}, {result.stats.committed} commits"
+            f"{args.linux_checkpoint} Linux shutdown matched at tick "
+            f"{result.final_tick}, {result.stats.committed} commits"
         )

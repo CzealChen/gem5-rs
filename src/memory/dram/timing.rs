@@ -145,7 +145,7 @@ pub(crate) struct Device {
 }
 
 impl Device {
-    pub(super) fn restore(&mut self, state: Self) -> Result<(), String> {
+    pub(super) fn validate_checkpoint(&self, state: &Self) -> Result<(), String> {
         if self.timing != state.timing
             || self.bank_groups_per_rank != state.bank_groups_per_rank
             || self.rows_per_bank != state.rows_per_bank
@@ -163,7 +163,6 @@ impl Device {
         {
             return Err("invalid DRAM device checkpoint".into());
         }
-        *self = state;
         Ok(())
     }
 

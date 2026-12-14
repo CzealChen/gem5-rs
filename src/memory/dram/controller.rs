@@ -342,7 +342,7 @@ pub(crate) struct ControllerCheckpoint {
 }
 
 impl<Payload> Controller<Payload> {
-    pub(crate) fn save(&self) -> Result<ControllerCheckpoint, String> {
+    fn require_drained(&self) -> Result<(), String> {
         let state = &self.state;
         if self.pending() != 0
             || state.draining
@@ -355,6 +355,12 @@ impl<Payload> Controller<Payload> {
         {
             return Err("DRAM controller is not drained".into());
         }
+        Ok(())
+    }
+
+    pub(crate) fn save(&self) -> Result<ControllerCheckpoint, String> {
+        self.require_drained()?;
+        let state = &self.state;
         Ok(ControllerCheckpoint {
             device: self.device.clone(),
             stats: state.stats.clone(),
@@ -370,8 +376,39 @@ impl<Payload> Controller<Payload> {
         })
     }
 
-    pub(crate) fn restore(&mut self, saved: ControllerCheckpoint) -> Result<(), String> {
-        self.device.restore(saved.device)?;
+    pub(crate) fn restore(
+        &mut self,
+        saved: ControllerCheckpoint,
+        restore_contents: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.require_drained()?;
+        let stats = &saved.stats;
+        let bursts = u128::from(stats.read_bursts) + u128::from(stats.write_bursts);
+        let rows = u128::from(stats.row_hits)
+            + u128::from(stats.row_misses)
+            + u128::from(stats.row_conflicts);
+        let valid_peak = |peak: u64, issued: u64, capacity: NonZeroUsize| {
+            (peak == 0) == (issued == 0) && peak <= issued && peak <= capacity.get() as u64
+        };
+        if stats.reads.checked_add(stats.writes) != Some(stats.completed)
+            || stats.completed.checked_add(stats.read_bursts) != Some(saved.next_seq)
+            || bursts != rows
+            || !valid_peak(
+                stats.peak_read_buffer,
+                stats.read_bursts,
+                self.settings.read_buffer,
+            )
+            || !valid_peak(
+                stats.peak_write_buffer,
+                stats.write_bursts,
+                self.settings.write_buffer,
+            )
+        {
+            return Err("invalid drained DRAM controller accounting".into());
+        }
+        self.device.validate_checkpoint(&saved.device)?;
+        restore_contents()?;
+        self.device = saved.device;
         self.state = ControllerState {
             stats: saved.stats,
             last_direction: saved.last_direction,

@@ -25,7 +25,7 @@
 - 单通道、单 rank DDR4；以 `DDR4_2400_8x8` 为参数来源，参考机与 Rust 配置的 rank 数均显式设为一，不能沿用预设继承的双 rank 默认值。
 - RoRaBaCoCh 地址映射、open-page 策略、FR-FCFS 调度；读写队列、写排空阈值及切换参数显式固定，不依赖参考机隐式默认值。
 - 包含 bank group 时序、读写总线竞争、写合并、读前递、部分 burst、跨 burst 聚合和周期性 all-bank refresh；两个请求方产生实际竞争。
-- 用受限配置显式关闭低功耗和自刷新；不实现功耗统计、QoS 优先级、多 rank、多通道、DDR5/HBM、Ruby 或 checkpoint。不用占位实现冒充支持。
+- 用受限配置显式关闭低功耗和自刷新。当前范围不含功耗统计、QoS 优先级、多 rank、多通道、DDR5/HBM 和 Ruby。原生 DRAM 支持[已排空边界的存档和恢复](checkpoint.md)。
 - FixedRam 保留作快速基线；原生 DRAM 验收完成前不替换默认后端，也不删除 Ramulator。mapped aperture 可小于物理容量，允许高物理基址，解码使用相对 offset。
 
 ## 现有基础与设计约束
@@ -176,7 +176,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 
 [Cargo feature](../Cargo.toml) 与[构建脚本](../build.rs)控制外部 FFI。关闭 feature 时不得探测、编译或链接 Ramulator。启用但缺少锁定依赖时必须失败。装配和回归见[工作流索引](workflows.md)、[Rust Board](../src/board/tests/native_dram.rs)和 [Python 包](../tests/e2e/native_dram.py)。
 
-首版后按需求推进多 rank/多通道、其他页策略、DDR5/HBM、功耗与 checkpoint；复用现有职责，不重建地址解码/时钟/功能内存。缓存一致性与双核范围仍以[后续路线](next_plan.md)为准。
+后续扩展复用现有地址解码、时钟和功能内存。缓存一致性与双核范围以[后续路线](next_plan.md)为准。
 
 ## 执行切片 S1–S14
 
@@ -200,6 +200,8 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 | S14 | `Cargo.toml`、`build.rs`、`ramulator.rs`（仅在需要时含 `Cargo.lock`/模块门控） | 关 feature 不探测/不编译；开则回归 | 构建门控已验收；运行时与 D5 状态见「交付与扩展」 | S12 |
 
 ## 实现不变式
+
+[控制器恢复](../src/memory/dram/controller.rs)只接受已排空的存档。每个父请求产生一次主机响应，每次物理读突发还产生一次数据就绪事件，因此下一事件序号等于完成请求数加读突发数。完成数须等于受理的读写请求总数，行分类总数须等于物理突发总数，读写缓冲峰值分别不得超过配置容量和对应的累计突发数。各方向有物理突发时峰值必须为正。[跨突发读取用例](../src/memory/dram/controller/tests.rs)检查错误存档被拒绝后仍可恢复有效存档。
 
 - 每个已受理父事务恰好终结一次；拒收在任何功能、预留或时序副作用之前发生；错误不得孤立已受理子项。
 - 每个物理 RAM 区间恰好一份字节；所有区间共享唯一 reservation 域；任何后端都不得复制第二功能路径。

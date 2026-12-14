@@ -149,8 +149,7 @@ impl MemoryTarget for RamTarget {
                 scheduler.restore(timing, || self.store.restore(image))
             }
             (TimingBackend::Native(controller), super::TargetContents::Native(saved, image)) => {
-                controller.restore(*saved)?;
-                self.store.restore(image)
+                controller.restore(*saved, || self.store.restore(image))
             }
             _ => Err("RAM checkpoint backend mismatch".into()),
         }
@@ -313,10 +312,10 @@ mod tests {
     use crate::memory::{AtomicKind, AtomicWidth, Operation, ResponseResult};
     use std::num::NonZeroUsize;
 
-    fn native_config() -> Config {
+    fn native_config(ticks_per_second: u64) -> Config {
         Config::ddr4_2400_8x8(
             PhysicalAddress(0)..PhysicalAddress(1 << 20),
-            1_000_000_000_000,
+            ticks_per_second,
         )
         .unwrap()
     }
@@ -340,7 +339,13 @@ mod tests {
     }
 
     fn native_target_with(start: Tick, settings: ControllerSettings) -> RamTarget {
-        RamTarget::native(native_config(), settings, start, StorageDomain::default()).unwrap()
+        RamTarget::native(
+            native_config(1_000_000_000_000),
+            settings,
+            start,
+            StorageDomain::default(),
+        )
+        .unwrap()
     }
 
     fn small_write_settings() -> ControllerSettings {
@@ -1111,6 +1116,67 @@ mod tests {
         target
             .try_send(TargetRequestId(id), offset, request, &mut ctx)
             .unwrap()
+    }
+
+    #[test]
+    fn incompatible_native_checkpoint_preserves_controller_and_contents() {
+        use crate::memory::{TargetContents, TargetState};
+
+        let mut source = native_target(Tick(0));
+        source.initialize(0, &[42]).unwrap();
+        assert_eq!(
+            send(&mut source, 0, 0, &read_request(0, 1), 0),
+            TargetSend::Accepted
+        );
+        source
+            .advance(&mut TargetContext::new(Tick(100_000)))
+            .unwrap();
+        let TargetState(TargetContents::Native(saved, _)) = source.save_target().unwrap() else {
+            unreachable!()
+        };
+        let mut restored = native_target(Tick(0));
+        restored.initialize(0, &[11]).unwrap();
+        let snapshot = |ram: &RamTarget| serde_json::to_vec(&ram.save_target().unwrap()).unwrap();
+        let before = snapshot(&restored);
+        let wrong_size = target(8, 1, 3).store.save();
+        let invalid = TargetState(TargetContents::Native(saved, wrong_size));
+        assert!(restored.restore_target(invalid).is_err());
+        assert_eq!(snapshot(&restored), before);
+        let incompatible = RamTarget::native(
+            native_config(2_000_000_000_000),
+            native_settings(),
+            Tick(0),
+            StorageDomain::default(),
+        )
+        .unwrap();
+        assert!(
+            restored
+                .restore_target(incompatible.save_target().unwrap())
+                .is_err()
+        );
+        assert_eq!(snapshot(&restored), before);
+        restored
+            .restore_target(source.save_target().unwrap())
+            .unwrap();
+        assert_eq!(snapshot(&restored), snapshot(&source));
+    }
+
+    #[test]
+    fn native_restore_cannot_discard_an_accepted_request() {
+        let saved = native_target(Tick(0)).save_target().unwrap();
+        let mut active = native_target(Tick(0));
+        active.initialize(0, &[11]).unwrap();
+        assert_eq!(
+            send(&mut active, 0, 0, &read_request(0, 1), 0),
+            TargetSend::Accepted
+        );
+        assert!(active.restore_target(saved).is_err());
+        assert_eq!(active.observe(0), Some(11));
+        let mut ctx = TargetContext::new(Tick(100_000));
+        active.advance(&mut ctx).unwrap();
+        assert_eq!(ctx.completions.len(), 1);
+        assert_eq!(ctx.completions[0].id, TargetRequestId(0));
+        assert_eq!(active.pending_work(), 0);
     }
 
     #[test]

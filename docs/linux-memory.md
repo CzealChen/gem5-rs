@@ -24,6 +24,8 @@ Sv39 查询与 store buffer 前递组合的回归入口见[流水线翻译测试
 
 原生后端的验收范围和冷启动证据见[原生 DRAM 计划](native_dram_plan.md)。
 
+[启动报告校验](../tools/linux.py)逐阶段核对原生 DRAM 和 RAM 端口的受理、拒收与完成数。读写突发总数须等于行命中、行缺失和行冲突次数之和，各计数不得回退。停止计量的快照可能仍有未完成请求，最终排空由 `drain_complete` 和 `outstanding` 单独验证。[反例](../tests/e2e/linux_acceptance.py)覆盖统计缺失、后端混用和计数不一致。
+
 ## P6 非一致性 DMA
 
 [设备树约束](../src/board/p6/tree.rs)和[设备树生成器](../tools/dma_tree.py)定义可选的 `gem5rs,memory-mover`。共享缓冲区占用 RAM 尾部独立的 `no-map` 预留区。CPU 与设备按所有权交接访问，交接时使用屏障。普通缓存页不支持直接 DMA。

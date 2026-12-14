@@ -1863,3 +1863,59 @@ fn busy_read_refresh_two_sources_emits_expected_sequence() {
     assert_eq!(controller.pending(), 0);
     assert_eq!(controller.next_wake(), Some(Tick(23_357_520)));
 }
+
+#[test]
+fn drained_checkpoint_rejects_inconsistent_request_and_burst_accounting() {
+    let mut source = Controller::new(config(), settings(), Tick(0)).unwrap();
+    source
+        .admit_read(Tick(0), PhysicalAddress(60), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), ());
+    let advance = source.advance(Tick(1_000_000)).unwrap();
+    assert_eq!(advance.due, [(TargetRequestId(0), ())]);
+    let mut target = Controller::<()>::new(config(), settings(), Tick(0)).unwrap();
+    let mutations: [fn(&mut ControllerCheckpoint); 12] = [
+        |s| s.stats.completed = 0,
+        |s| s.stats.reads = 0,
+        |s| s.next_seq -= 1,
+        |s| s.stats.row_hits += 1,
+        |s| s.stats.peak_read_buffer = 0,
+        |s| s.stats.peak_read_buffer = 3,
+        |s| s.stats.peak_write_buffer = 1,
+        |s| {
+            let peak = settings().read_buffer.get() as u64 + 1;
+            s.next_seq += peak - s.stats.read_bursts;
+            s.stats.row_hits += peak - s.stats.read_bursts;
+            s.stats.read_bursts = peak;
+            s.stats.peak_read_buffer = peak;
+        },
+        |s| {
+            let peak = settings().write_buffer.get() as u64 + 1;
+            s.stats.writes = peak;
+            s.stats.completed += peak;
+            s.next_seq += peak;
+            s.stats.row_hits += peak;
+            s.stats.write_bursts = peak;
+            s.stats.peak_write_buffer = peak;
+        },
+        |s| s.stats.writes = u64::MAX,
+        |s| s.stats.row_misses = u64::MAX,
+        |s| s.stats.write_bursts = u64::MAX,
+    ];
+    for (index, mutate) in mutations.into_iter().enumerate() {
+        let mut saved = source.save().unwrap();
+        mutate(&mut saved);
+        assert!(
+            target
+                .restore(saved, || panic!("invalid timing applied RAM contents"))
+                .is_err(),
+            "accepted mutation {index}"
+        );
+        assert_eq!(target.statistics().completed, 0);
+    }
+    target.restore(source.save().unwrap(), || Ok(())).unwrap();
+    assert_eq!(target.statistics().completed, 1);
+    assert_eq!(target.statistics().read_bursts, 2);
+    assert_eq!(target.next_wake(), source.next_wake());
+}

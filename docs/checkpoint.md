@@ -34,10 +34,11 @@
 
 启动因预算耗尽而停止时，`result.boot.stopped_hart.csrs` 提供[特权状态快照](../python/gem5rs/_types.py)。[固件复位检查](../tests/e2e/linux_loader.py)在固定 RAM、原生 DRAM 和 Ramulator 下读取 `mcountinhibit`、`menvcfg` 和 `senvcfg`，核对计数器启用状态与 Sv39 硬件 A/D 位更新配置。
 
-[终端检查](../tools/check-linux-terminal.sh)默认对照固定 RAM 和原生 DRAM 的固件阶段。使用[冻结镜像](p6_reference.md)验证固定 RAM 下的 Linux 恢复、用户态自检和关机时运行以下命令。
+[终端检查](../tools/check-linux-terminal.sh)默认对照固定 RAM 和原生 DRAM 的固件阶段。加 `--linux-checkpoint` 使用[冻结镜像](p6_reference.md)验证固定 RAM，追加 `native_dram` 切换为原生 DRAM。保存点须在内核开始输出版本信息之后、用户态自检通过之前。原地继续与独立进程恢复须得到相同的完整关机报告。原生 DRAM 还须记录读写突发和刷新。
 
 ```sh
 devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-checkpoint
+devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-checkpoint native_dram
 ```
 
 [P6 设备对照](../src/devices/tests.rs)覆盖 UART 在途字符和队列、PLIC 仲裁、CLINT 时基及中断线。实时串口不支持存档。
@@ -51,6 +52,8 @@ devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-check
 ## 整机边界
 
 [固定延迟内存测试](../src/memory/ram.rs)覆盖排空、稀疏页、末页与下一次发请求的时间限制。[定时器测试](../src/timer.rs)覆盖共享中断线的时基与比较值。
+
+[原生 DRAM 恢复](../src/memory/dram/controller.rs)要求目标控制器已排空。控制器和设备时序校验通过后才装入 [RAM 镜像](../src/memory/store.rs)。[目标级测试](../src/memory/ram.rs)比较拒绝错误镜像前后的完整存档，并验证在途读取遇到恢复请求时仍能完成。
 
 | 状态归属 | 验收条件 |
 | --- | --- |

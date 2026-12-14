@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 
 from tools.linux import (
+    MemoryBackend,
     configuration,
     memory_backend,
     read_prompt,
@@ -243,15 +244,87 @@ def test_cold_boot_backend_gate() -> None:
     dram["firmware"]["read_bursts"] = 1
     dram["firmware"]["completed_bursts"] = 0
     reject_boot(report, preset)
-    for boundary in boundaries.values():
-        boundary["layers"] = {"memory": {"reads": 1}}
-    fixed_report["layers"] = boundaries["stop"]["layers"]
+    dram["firmware"]["completed_bursts"] = 1
+
+    def with_layers(
+        base: dict[str, object], activity: dict[str, dict[str, object]]
+    ) -> dict[str, object]:
+        snapshots = {
+            name: boundary | {"layers": activity[name]}
+            for name, boundary in boundaries.items()
+        }
+        return base | {
+            "boot": record(base["boot"]) | {"milestones": snapshots},
+            "layers": activity["stop"],
+        }
+
+    fixed_report = with_layers(
+        fixed_report, {name: {"memory": {"reads": 1}} for name in stages}
+    )
     validate("linux", fixed_report, LINUX_SERIAL)
+    native = {"instances": {"cpu": cpu, "ram": {"kind": "native_dram"}}}
+    native_report = fixed_report | {"configuration": native}
+    reject_boot(native_report, None, memory="native_dram")
+    activity: dict[str, dict[str, object]] = {
+        name: {
+            "native_dram/ram.input": {
+                "reads": index,
+                "writes": 1,
+                "completed": index,
+                "read_rejections": 1,
+                "write_rejections": 0,
+                "read_bursts": index,
+                "write_bursts": 1,
+                "row_hits": index,
+                "row_misses": 1,
+                "row_conflicts": 0,
+            },
+            "target/ram.input": {
+                "accepted": index + 1,
+                "completed": index,
+                "rejected": 1,
+            },
+        }
+        for index, name in enumerate(stages, 1)
+    }
+    native_report = with_layers(native_report, activity)
+    validate("linux", native_report, LINUX_SERIAL, memory="native_dram")
+    reject_boot(native_report | {"configuration": fixed}, None)
+    layers = activity["user"]
+    counters = record(layers["native_dram/ram.input"])
+    target = record(layers["target/ram.input"])
+    mismatched = layers | {"target/ram.input": target | {"rejected": 2}}
+    reject_boot(
+        with_layers(native_report, activity | {"user": mismatched}),
+        None,
+        memory="native_dram",
+    )
+    mixed = layers | {"dram/ram.input": dram["user"]}
+    reject_boot(
+        with_layers(native_report, activity | {"user": mixed}),
+        None,
+        memory="native_dram",
+    )
+    for changes in (
+        {"reads": 4},
+        {"completed": 4},
+        {"read_rejections": 0},
+        {"row_hits": 4},
+        {"read_bursts": 1, "row_hits": 1},
+    ):
+        altered = layers | {"native_dram/ram.input": counters | changes}
+        reject_boot(
+            with_layers(native_report, activity | {"user": altered}),
+            None,
+            memory="native_dram",
+        )
 
 
-def reject_boot(report: dict[str, object], preset: str | None) -> None:
+def reject_boot(
+    report: dict[str, object], preset: str | None, *, memory: MemoryBackend = "fixed"
+) -> None:
     try:
-        validate("linux", report, LINUX_SERIAL, preset)
+        validate("linux", report, LINUX_SERIAL, preset, memory=memory)
     except ValueError:
         return
     raise AssertionError("accepted an invalid cold boot report")

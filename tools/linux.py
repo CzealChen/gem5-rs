@@ -129,6 +129,44 @@ def validate_platform(
     return cycle_ticks
 
 
+def validate_native_activity(
+    stage: str, layers: dict[str, object], prior: dict[str, int]
+) -> dict[str, int]:
+    native = record(layers.get("native_dram/ram.input"))
+    target = record(layers.get("target/ram.input"))
+    current = {
+        key: count(native.get(key))
+        for key in (
+            "reads",
+            "writes",
+            "completed",
+            "read_rejections",
+            "write_rejections",
+            "read_bursts",
+            "write_bursts",
+            "row_hits",
+            "row_misses",
+            "row_conflicts",
+        )
+    }
+    accepted = current["reads"] + current["writes"]
+    rejected = current["read_rejections"] + current["write_rejections"]
+    bursts = current["read_bursts"] + current["write_bursts"]
+    rows = current["row_hits"] + current["row_misses"] + current["row_conflicts"]
+    if (
+        not current["reads"]
+        or not current["read_bursts"]
+        or not 0 < current["completed"] <= accepted
+        or accepted != count(target.get("accepted"))
+        or rejected != count(target.get("rejected"))
+        or current["completed"] != count(target.get("completed"))
+        or bursts != rows
+        or any(current[key] < value for key, value in prior.items())
+    ):
+        raise ValueError(f"invalid native DRAM activity at {stage}")
+    return current
+
+
 def validate(
     case: str,
     report: dict[str, object],
@@ -151,9 +189,8 @@ def validate(
         raise ValueError("outstanding transactions after shutdown")
     validate_serial(case, serial)
     boot = record(report["boot"])
-    cycle_ticks = validate_platform(
-        report, "ramulator" if ramulator is not None else memory, ramulator
-    )
+    backend = "ramulator" if ramulator is not None else memory
+    cycle_ticks = validate_platform(report, backend, ramulator)
     retired = record(boot["retired"])
     milestones = record(boot["milestones"])
     required = ["firmware", "payload"]
@@ -185,16 +222,18 @@ def validate(
     required.append("stop")
     prior = (0, 0)
     prior_reads = prior_writes = prior_completed = 0
+    prior_native: dict[str, int] = {}
     for stage in required:
         data = record(milestones[stage])
         here = (count(data["tick"]), count(data["retired"]))
         layers = record(data["layers"])
         if here[0] <= prior[0] or here[1] <= prior[1] or not layers:
             raise ValueError(f"invalid boundary {stage} at {here}")
-        if cycle_ticks is None:
-            if "dram/ram.input" in layers:
-                raise ValueError(f"unexpected DRAM activity on FixedRam at {stage}")
-        else:
+        if backend == "native_dram":
+            prior_native = validate_native_activity(stage, layers, prior_native)
+        elif "native_dram/ram.input" in layers:
+            raise ValueError(f"unexpected native DRAM activity on {backend} at {stage}")
+        if cycle_ticks is not None:
             dram = record(layers.get("dram/ram.input"))
             reads = count(dram["read_bursts"])
             writes = count(dram["write_bursts"])
@@ -210,6 +249,8 @@ def validate(
             ):
                 raise ValueError(f"invalid DRAM activity at {stage}")
             prior_reads, prior_writes, prior_completed = reads, writes, completed
+        elif "dram/ram.input" in layers:
+            raise ValueError(f"unexpected Ramulator activity on {backend} at {stage}")
         prior = here
     stats = record(report["stats"])
     if (
