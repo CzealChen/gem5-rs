@@ -805,15 +805,20 @@ impl FiveStageCore {
                 || fence_wait
                 || privilege_wait
                 || boundary && self.wb.is_some());
-            if let Some(boot) = &self.arch.boot
-                && self.execute.is_some()
-                && (matches!(&self.wb, Some(ResultSlot::Privileged(p)) if p.commit.instruction & 0x7000 != 0)
-                    || privilege_wait
-                        && self.execute.as_ref().is_some_and(|(_, _, d)| {
-                            d.as_ref().is_ok_and(|d| d.word & 0x7000 != 0)
-                        }))
+            if let Some((pc, _, decoded)) = &self.execute
+                && (matches!(&self.wb, Some(ResultSlot::Privileged(p)) if riscv::isa::is_csr(p.commit.instruction))
+                    || privilege_wait && decoded.as_ref().is_ok_and(|d| riscv::isa::is_csr(d.word)))
             {
-                boot.stalled_csr(self.cycle.period().0);
+                self.timing.csr_serialization_ticks = self
+                    .timing
+                    .csr_serialization_ticks
+                    .checked_add(self.cycle.period().0)
+                    .ok_or_else(|| Fault {
+                        reason: "CSR serialization tick overflow".into(),
+                        pc: *pc,
+                        addr: None,
+                        architectural: None,
+                    })?;
             }
             if issue
                 && self.execute_ready.is_none()

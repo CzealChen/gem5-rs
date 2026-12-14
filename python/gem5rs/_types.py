@@ -607,6 +607,7 @@ class CpuStatistics:
     load_use_stall_ticks: Tick
     control_stall_ticks: Tick
     arithmetic_stall_ticks: Tick
+    csr_serialization_ticks: Tick
     branches: int
     redirects: int
     discarded_fetches: int

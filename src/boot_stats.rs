@@ -52,7 +52,8 @@ pub struct BootReport {
     traps: BTreeMap<Privilege, BTreeMap<u64, u64>>,
     returns: u64,
     csr: u64,
-    csr_serialization_ticks: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    csr_serialization_ticks: Option<u64>,
     wfi: u64,
     recent_instructions: VecDeque<(u64, u32)>,
     recent_traps: VecDeque<Trap>,
@@ -92,6 +93,7 @@ impl BootStats {
                 != Some(state.total)
             || !state.report.in_flight.is_empty()
             || state.report.stopped_hart.is_some()
+            || state.report.csr_serialization_ticks.is_some()
         {
             return Err("invalid boot statistics checkpoint".into());
         }
@@ -112,7 +114,7 @@ impl BootStats {
                 traps: BTreeMap::new(),
                 returns: 0,
                 csr: 0,
-                csr_serialization_ticks: 0,
+                csr_serialization_ticks: None,
                 wfi: 0,
                 recent_instructions: VecDeque::with_capacity(16),
                 recent_traps: VecDeque::with_capacity(8),
@@ -144,7 +146,7 @@ impl BootStats {
         match word {
             0x30200073 | 0x10200073 => state.report.returns += 1,
             0x10500073 => state.report.wfi += 1,
-            _ if word & 0x7f == 0x73 && word & 0x7000 != 0 => state.report.csr += 1,
+            _ if crate::riscv::isa::is_csr(word) => state.report.csr += 1,
             _ => {}
         }
         let recent = &mut state.report.recent_instructions;
@@ -199,10 +201,6 @@ impl BootStats {
         self.0.borrow().pending.is_some()
     }
 
-    pub(crate) fn stalled_csr(&self, ticks: u64) {
-        self.0.borrow_mut().report.csr_serialization_ticks += ticks;
-    }
-
     pub fn capture(&self, tick: u64, layers: &Layers) {
         let mut state = self.0.borrow_mut();
         if let Some(name) = state.pending.take() {
@@ -221,6 +219,10 @@ impl BootStats {
     pub fn finish(&self, tick: u64, layers: &Layers) -> BootReport {
         let state = self.0.borrow();
         let mut report = state.report.clone();
+        report.csr_serialization_ticks = layers.iter().find_map(|(name, counts)| {
+            name.strip_prefix("cpu/")?;
+            counts.get("csr_serialization_ticks").copied()
+        });
         report.milestones.insert(
             "stop".into(),
             Boundary {

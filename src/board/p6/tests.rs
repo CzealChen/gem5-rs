@@ -141,6 +141,10 @@ fn boot_registers_and_standard_isa_apply_under_all_three_limits() {
             assert!(result["caches"]["l2"]["misses"].as_u64().unwrap() > 0);
             assert_eq!(result["boot"]["traps"]["machine"]["2"], 1);
             assert_eq!(
+                result["boot"]["csr_serialization_ticks"],
+                result["layers"]["cpu/cpu"]["csr_serialization_ticks"]
+            );
+            assert_eq!(
                 result["boot"]["recent_traps"][0]["pc"],
                 boot.platform.ram.start + 28
             );
@@ -321,6 +325,10 @@ fn checkpoint_preserves_boot_milestones_traps_and_the_instruction_budget() {
         assert_eq!(report["stats"]["committed"], 150);
         assert_eq!(report["boot"]["milestones"]["firmware"]["retired"], 1);
         assert_eq!(report["boot"]["traps"]["machine"]["2"], 1);
+        assert_eq!(
+            report["boot"]["csr_serialization_ticks"],
+            report["layers"]["cpu/cpu"]["csr_serialization_ticks"]
+        );
         let Outcome::Finished(actual) = restored.advance(100000, Tick(u64::MAX)).unwrap() else {
             panic!()
         };

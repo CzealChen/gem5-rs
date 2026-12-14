@@ -376,6 +376,7 @@ def _layers(value: object) -> LayerStatistics:
                 load_use_stall_ticks=Tick(stats["load_use_stall_ticks"]),
                 control_stall_ticks=Tick(stats["control_stall_ticks"]),
                 arithmetic_stall_ticks=Tick(stats["arithmetic_stall_ticks"]),
+                csr_serialization_ticks=Tick(stats["csr_serialization_ticks"]),
                 branches=stats["branches"],
                 redirects=stats["redirects"],
                 discarded_fetches=stats["discarded_fetches"],

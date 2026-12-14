@@ -510,7 +510,7 @@ impl Machine {
             }
             _ => {
                 let op = instruction >> 12 & 7;
-                if !matches!(op, 1 | 2 | 3 | 5 | 6 | 7) {
+                if !crate::riscv::isa::is_csr(instruction) {
                     return illegal();
                 }
                 let csr = instruction >> 20;

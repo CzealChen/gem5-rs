@@ -112,7 +112,7 @@ P6.0 是进入模型开发的门槛：如选定上游版本依赖额外 ISA 扩�
 
 保留现有 [流水线统计口径](pipeline_statistics.md)，新增统计以事件和组件状态为源，不从日志反推：
 
-- 按特权级统计退休数、异常/中断次数与分类；分别记录 trap、return、CSR 串行化和 WFI 等待。
+- 按特权级统计退休数、异常/中断次数与分类；分别记录 trap、return、CSR 串行化和 WFI 等待。启动报告的 `csr_serialization_ticks` 取自停止时的 [CPU 层统计](pipeline_statistics.md#阶段边沿采样)。
 - 分开记录 I/D TLB 命中、缺失、失效，PTW 次数、级数、PTE 流量、A/D 更新和完成延迟；统计旧路径请求的收尾。
 - 记录原子操作、SC 成败、保留失效与排序等待；区分 CPU 等待、缓存流量和 RAM 服务时间。
 - 分别报告 OpenSBI 入口→S 态入口、Linux→BusyBox init、用户态自检和关机的起止 tick、退休数及分层计数。里程碑观察不插入模拟延迟；识别方法与镜像身份绑定。

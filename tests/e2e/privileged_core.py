@@ -220,6 +220,12 @@ def check(elf_path: Path, probe: str) -> None:
             assert result.difftest is not None and result.difftest.passed
             assert result.difftest.compared == len(result.commits) - 1
             if machine_mode:
+                ticks = result.layers.cpus["cpu"].csr_serialization_ticks
+                assert ticks % am_test_platform().cpu_period == 0
+                if not five_stage:
+                    assert ticks == 0
+                elif cached:
+                    assert ticks > 0
                 assert result.difftest.csr_compared >= len(result.commits)
                 if probe == "privilege":
                     assert result.difftest.traps == 15, result.difftest

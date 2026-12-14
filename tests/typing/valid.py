@@ -183,6 +183,7 @@ def assemble(elf: bytes) -> None:
     assert_type(result.region_layers, tuple[LayerStatistics, ...])
     assert_type(result.layers.cpus["cpu"], CpuStatistics)
     assert_type(result.layers.cpus["cpu"].arithmetic_stall_ticks, Tick)
+    assert_type(result.layers.cpus["cpu"].csr_serialization_ticks, Tick)
     assert_type(result.layers.cpus["cpu"].wfi_wait_ticks, Tick)
     assert_type(result.layers.cpus["cpu"].wfi_wakeups, int)
     pipeline = result.layers.cpus["cpu"].pipeline

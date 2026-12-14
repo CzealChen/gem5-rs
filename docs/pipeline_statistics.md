@@ -98,7 +98,9 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 `fetch_requests`、`fetch_slots`、`fetch_stale` 使用与 store_occupancy 相同的 0、1、2、3、4、≥5 桶，分别采样全部在途取指、当前路径预留/已返回槽位、旧代在途取指。每个直方图之和均为 edges；采样在边沿推进前，挂起按静止状态补样本。
 
-`fetch_request_full_cycles` 和 `fetch_buffer_full_cycles` 表示对应资源达到配置上限的边沿数，不表示该边沿一定需要发新请求。`fetch_stale_cycles` 表示有旧代请求未回收；`fetch_empty_cycles` 表示队首无可交付指令，包含请求等待和空队列，不等于独占 CPU 停顿。`execution_serialized_cycles` 记录 EX 有指令但被 WB 的服务、故障或退出序列化的边沿。
+`fetch_request_full_cycles` 和 `fetch_buffer_full_cycles` 表示对应资源达到配置上限的边沿数，不表示该边沿一定需要发新请求。`fetch_stale_cycles` 表示有旧代请求未回收；`fetch_empty_cycles` 表示队首无可交付指令，包含请求等待和空队列，不等于独占 CPU 停顿。`execution_serialized_cycles` 记录 EX 有指令但被 WB 的服务、特权操作、故障或退出序列化的边沿。
+
+`result.layers.cpus[name].csr_serialization_ticks` 记录 CSR 串行化等待。五级核在 MEM 可推进且 EX 有指令时，若 WB 的 CSR 阻止 EX 发射，或 EX 的 CSR 等待 WB 清空，该边沿记一个 CPU 周期。两个条件同时成立只记一次。该指标与 `execution_serialized_cycles` 有重叠，不能相加。阻塞核始终为零。ROI 取起止标记提交时的计数差，见[相邻 CSR 与区间验收](../src/board/tests.rs)。
 
 取指发起时，先排除同步、暂停和请求或缓冲槽位不足的边沿。其余边沿若未满足查询发起间隔，计入 `fetch_interval_wait_cycles`。间隔已满足但预测跳转目标尚未就绪时，计入 `fetch_target_wait_cycles`，包含预测查询和额外反馈延迟。两者互斥，均可与后端执行或等待重叠，不能直接换算成减少延迟后的周期收益。单槽被未完成查询占用时不重复计入目标等待。见[稳态验收](../tests/e2e/pipeline_timing.py)。
 

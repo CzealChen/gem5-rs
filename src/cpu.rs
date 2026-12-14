@@ -50,6 +50,7 @@ enum Phase {
 #[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Timing {
     arithmetic_stall_ticks: u64,
+    csr_serialization_ticks: u64,
     fetch_stall_ticks: u64,
     data_stall_ticks: u64,
     load_use_stall_ticks: u64,
