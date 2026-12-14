@@ -70,14 +70,14 @@ impl PortCache {
         let at = match access {
             TagAccess::Scan => {
                 self.tags
-                    .reserve_scan(now, latency, self.config.sets * self.config.ways)?
+                    .reserve_scan(now, latency, self.config.sets * self.config.ways)
             }
-            TagAccess::Retry if self.config.tag_ports.is_none() => self.tags.reserve(now, 0)?,
-            _ => self.tags.reserve(now, latency)?,
+            TagAccess::Retry if self.config.tag_ports.is_none() => self.tags.reserve(now, 0),
+            _ => self.tags.reserve(now, latency),
         };
         self.model.stats.tag_accesses = self.tags.accesses;
         self.model.stats.tag_wait_ticks = self.tags.wait_ticks;
-        Ok(at)
+        at
     }
 
     pub(super) fn data_ready(&mut self, now: u64) -> Result<u64, String> {
@@ -169,13 +169,18 @@ impl System<'_> {
         Ok(())
     }
 
-    pub(super) fn start_cache(&mut self, tx: usize, receiver: SourceId) -> Result<(), String> {
+    pub(super) fn start_cache(
+        &mut self,
+        tx: usize,
+        receiver: SourceId,
+        retry: bool,
+    ) -> Result<(), String> {
         let now = self.queue.now().0;
         let tracked = self.transactions.get_mut(&tx).unwrap();
         let record = &mut tracked.record;
         let cache = self.caches.get_mut(&receiver).unwrap();
         if self.trace {
-            record.attempts.push(now);
+            record.record_attempt(now, retry);
         }
         if cache.active == cache.config.demand_slots {
             if cache.waiting.len() >= cache.offer_limit {
@@ -186,20 +191,21 @@ impl System<'_> {
             self.stats.rejected += 1;
             return Ok(());
         }
-        tracked.cache_receiver = Some(receiver);
-        cache.busy_since.get_or_insert(now);
-        cache.active += 1;
-        cache.lookup_order.push_back(tx);
-        cache.model.stats.accepted += 1;
         let at = if cache.config.coverage().contains(&record.request.address.0) {
             cache.tag_ready(now, TagAccess::Lookup)?
         } else {
             now.checked_add(cache.config.lookup_latency)
                 .ok_or("cache lookup time overflow")?
         };
-        self.record_acceptance(tx, now);
         self.queue
-            .schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())
+            .schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())?;
+        tracked.cache_receiver = Some(receiver);
+        cache.busy_since.get_or_insert(now);
+        cache.active += 1;
+        cache.lookup_order.push_back(tx);
+        cache.model.stats.accepted += 1;
+        self.record_acceptance(tx, now);
+        Ok(())
     }
 
     fn blocked_by_older(&self, port: SourceId, tx: usize) -> bool {
@@ -470,15 +476,10 @@ impl System<'_> {
         if let Some(next) = cache.waiting.pop_front() {
             cache.model.stats.retries += 1;
             self.stats.retries += 1;
-            if self.trace {
-                self.transactions
-                    .get_mut(&next)
-                    .unwrap()
-                    .record
-                    .retries
-                    .push(now);
+            if let Err(error) = self.start_cache(next, port, true) {
+                self.caches.get_mut(&port).unwrap().waiting.push_front(next);
+                return Err(error);
             }
-            self.start_cache(next, port)?;
         }
         Ok(())
     }
@@ -553,15 +554,35 @@ impl System<'_> {
     }
 
     fn retry_cache(&mut self, port: SourceId) -> Result<(), String> {
-        let stalled = std::mem::take(&mut self.caches.get_mut(&port).unwrap().stalled);
-        for (tx, wait) in stalled {
-            let ready = match &wait {
+        let cache = self.caches.get_mut(&port).unwrap();
+        if cache.stalled.is_empty() {
+            return Ok(());
+        }
+        let mut pending = std::mem::take(&mut cache.stalled);
+        let result = self.retry_batch(port, &mut pending);
+        if !pending.is_empty() {
+            self.caches
+                .get_mut(&port)
+                .unwrap()
+                .stalled
+                .append(&mut pending);
+        }
+        result
+    }
+
+    fn retry_batch(
+        &mut self,
+        port: SourceId,
+        pending: &mut VecDeque<(usize, Wait)>,
+    ) -> Result<(), String> {
+        while let Some(&(tx, ref wait)) = pending.front() {
+            let ready = match wait {
                 Wait::Order => !self.blocked_by_older(port, tx),
                 Wait::Resource(stall) => self.caches[&port].model.ready(stall),
             };
             let cache = self.caches.get_mut(&port).unwrap();
             if !ready {
-                cache.stalled.push_back((tx, wait));
+                cache.stalled.push_back(pending.pop_front().unwrap());
                 continue;
             }
             let now = self.queue.now().0;
@@ -574,7 +595,9 @@ impl System<'_> {
             if at > now {
                 self.queue
                     .schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())?;
-            } else {
+            }
+            pending.pop_front();
+            if at == now {
                 self.cache_lookup(tx)?;
             }
         }
@@ -625,5 +648,131 @@ impl System<'_> {
         }
         self.finish_transfer(tx, exit)?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn single_tag_port(slots: usize, interval: u64) -> System<'static> {
+        let mut system = System::new(vec![0, 1, 2, 3]).unwrap();
+        let config = serde_json::from_value(serde_json::json!({
+            "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":2,
+            "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,
+            "observe":[],"demand_slots":slots,"tag_ports":{"ports":1,"issue_interval":interval}
+        }))
+        .unwrap();
+        system.add_cache(1, "data".into(), config, 1).unwrap();
+        system
+    }
+
+    fn read(system: &mut System<'_>, source: SourceId, address: u64) -> usize {
+        system
+            .reserve(
+                Request {
+                    source,
+                    initiator: None,
+                    id: 0,
+                    address: crate::address::PhysicalAddress(address),
+                    operation: Operation::Read { size: 1 },
+                },
+                0,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn stalled_lookup_overflow_preserves_the_fill_waiter_and_its_successor() {
+        for (interval, error, accesses) in [
+            (1 << 62, "array issue tick overflow", 4),
+            (1, "event sequence exhausted", 5),
+        ] {
+            let mut system = single_tag_port(3, interval);
+            let mut state = serde_json::to_value(Queue::<()>::new()).unwrap();
+            state["next_sequence"] = (u64::MAX - 4).into();
+            let queue: Queue<()> = serde_json::from_value(state).unwrap();
+            system.queue = queue.try_map(|_, _| unreachable!()).unwrap();
+            let leader = 99;
+            let model = &mut system.caches.get_mut(&1).unwrap().model;
+            assert!(matches!(
+                model.lookup_for(leader, None, 0, Operation::Read { size: 1 }, true),
+                Ok(cache::Action::Send(..))
+            ));
+            let independent = read(&mut system, 3, 4);
+            let first = read(&mut system, 0, 0);
+            let second = read(&mut system, 2, 0);
+            for tx in [independent, first, second] {
+                system.start_cache(tx, 1, false).unwrap();
+            }
+            for _ in 0..3 {
+                let (_, Event::Model(event)) = system.queue.pop().unwrap() else {
+                    panic!("expected a tag lookup");
+                };
+                event.deliver(&mut system).unwrap();
+            }
+            let cache = system.caches.get_mut(&1).unwrap();
+            assert_eq!(cache.model.stats.mshr_full, 1);
+            assert_eq!(cache.model.stats.target_list_full, 1);
+            cache
+                .model
+                .complete_for(leader, ResponseResult::Fault(Fault::Unmapped))
+                .unwrap();
+            assert_eq!(system.retry_cache(1).unwrap_err(), error);
+            let cache = &system.caches[&1];
+            assert_eq!(cache.lookup_order, [independent, first, second]);
+            assert_eq!(cache.stalled.len(), 2);
+            assert!(
+                matches!(cache.stalled[0], (id, Wait::Resource(cache::Stall::Fill(fill))) if id == first && fill == leader)
+            );
+            assert!(matches!(cache.stalled[1], (id, Wait::Order) if id == second));
+            assert_eq!(cache.model.stats.tag_accesses, accesses);
+            assert!(
+                matches!(system.queue.pop(), Some((_, Event::Model(ModelEvent::Cache(CacheEvent::Lookup(id))))) if id == independent)
+            );
+            assert!(system.queue.is_empty());
+        }
+    }
+
+    #[test]
+    fn failed_tag_reservation_keeps_the_retry_queued() {
+        let mut system = single_tag_port(1, u64::MAX);
+        let first = read(&mut system, 0, 0);
+        let second = read(&mut system, 2, 0);
+        system.start_cache(first, 1, false).unwrap();
+        system.start_cache(second, 1, false).unwrap();
+        assert_eq!(
+            system.release_cache(1).unwrap_err(),
+            "array completion tick overflow"
+        );
+        let cache = &system.caches[&1];
+        assert_eq!(cache.waiting, [second]);
+        assert_eq!(cache.active, 0);
+        assert_eq!(cache.model.stats.accepted, 1);
+        assert_eq!(system.transactions[&second].record.accepted_at, None);
+    }
+
+    #[test]
+    fn scan_overflow_counts_only_issued_tags_and_cannot_admit_a_demand() {
+        let mut system = single_tag_port(1, u64::MAX);
+        let cache = system.caches.get_mut(&1).unwrap();
+        assert_eq!(
+            cache.tag_ready(0, TagAccess::Scan).unwrap_err(),
+            "array completion tick overflow"
+        );
+        assert_eq!(cache.model.stats.tag_accesses, 1);
+        assert_eq!(cache.model.stats.tag_wait_ticks, 0);
+        let tx = read(&mut system, 0, 0);
+        assert_eq!(
+            system.start_cache(tx, 1, false).unwrap_err(),
+            "array completion tick overflow"
+        );
+        let cache = &system.caches[&1];
+        assert_eq!(cache.model.stats.accepted, 0);
+        assert_eq!(cache.model.stats.tag_accesses, 1);
+        assert!(cache.save().is_ok());
+        let tracked = &system.transactions[&tx];
+        assert_eq!(tracked.cache_receiver, None);
+        assert_eq!(tracked.record.accepted_at, None);
     }
 }

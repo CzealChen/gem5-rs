@@ -234,6 +234,10 @@ def check_multihop() -> None:
             assert counters.peak_occupied == 4
         if not banked:
             assert run.stats.rejected == run.stats.retries == 6
+            for index, tx in enumerate(run.transactions):
+                assert tx.arrived_at == 0
+                assert tx.retries == (7, 12, 17)[:index]
+                assert tx.attempts == (0, 1, 2, *tx.retries)
 
     # Three upstream buffers converge on one slot. Each source keeps its own ID 0.
     board = Board()
@@ -256,6 +260,11 @@ def check_multihop() -> None:
         (tx.source, tx.id, tx.accepted_at, tx.completed_at) for tx in run.transactions
     ] == [("0", 0, 0, 4), ("1", 0, 0, 10), ("2", 0, 0, 16)]
     join = run.interconnects["join"]
+    assert [(tx.attempts, tx.retries) for tx in run.transactions] == [
+        ((0, 0, 0), ()),
+        ((0, 0, 6, 6), (6,)),
+        ((0, 0, 6, 12, 12), (6, 12)),
+    ]
     assert join.peak_occupied == 1
     assert join.accepted == join.responses == join.forwarded == 3
     assert join.retries == join.rejected == 3
@@ -732,6 +741,19 @@ def check_nonblocking_cache() -> None:
     run = machine.run(LIMIT)
     assert [tx.completed_at for tx in run.transactions] == [11, 11, 14]
     assert run.transactions[1].merged_into == ("probe", 0)
+    assert [(tx.arrived_at, tx.attempts, tx.retries) for tx in run.cache_transfers] == [
+        (1, (1,), ()),
+        (1, (1, 4), (4,)),
+    ]
+    partial = machine.run(RunLimit(events=100, ticks=Tick(2), trace=False))
+    assert [(tx.source, tx.arrived_at) for tx in partial.transactions] == [
+        ("probe", 0),
+        ("probe", 0),
+        ("probe", 0),
+        ("data", 1),
+        ("data", 1),
+    ]
+    assert all(not tx.attempts and not tx.retries for tx in partial.transactions)
     assert run.transactions[1].data == b"A"
     assert run.caches["data"].merged == 1 and run.caches["data"].fill_bytes == 16
     summary = machine.run(RunLimit(100, trace=False))

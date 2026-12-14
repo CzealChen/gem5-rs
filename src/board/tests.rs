@@ -60,8 +60,10 @@ fn ingress_priority_controls_read_visibility_and_backpressure() {
         result["transactions"],
         json!([
             {"parent_id": null, "withdrawn_at": null, "id": 0, "source": "writer", "addr": 0, "kind": "write", "size_bytes": 1,
+             "arrived_at": 0, "attempts": [0], "retries": [],
              "state": "delivered", "delivered_at": 10, "accepted_at": 0, "completed_at": 10, "data": null, "fault": null},
             {"parent_id": null, "withdrawn_at": null, "id": 0, "source": "reader", "addr": 0, "kind": "read", "size_bytes": 1,
+             "arrived_at": 0, "attempts": [0, 10], "retries": [10],
              "state": "delivered", "delivered_at": 20, "accepted_at": 10, "completed_at": 20, "data": [65], "fault": null},
         ])
     );

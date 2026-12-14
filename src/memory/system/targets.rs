@@ -43,13 +43,12 @@ impl System<'_> {
                 self.schedule_arbitration(base)
             }
             Err(fault) => {
-                if self.trace && self.transactions[&tx].record.accepted_at.is_none() {
+                if self.trace {
                     self.transactions
                         .get_mut(&tx)
                         .expect("live transaction")
                         .record
-                        .attempts
-                        .push(self.queue.now().0);
+                        .record_attempt(self.queue.now().0, false);
                 }
                 self.record_direct_acceptance(tx, target.is_ok());
                 self.accept_fault(tx, fault)
@@ -123,11 +122,8 @@ impl System<'_> {
                     self.direct_stats.retries += u64::from(retry);
                 }
                 self.stats.retries += u64::from(retry);
-                if retry && self.trace {
-                    record.retries.push(at);
-                }
                 if self.trace {
-                    record.attempts.push(at);
+                    record.record_attempt(at, retry);
                 }
                 self.ram_waiters.insert(tx);
                 ready
@@ -176,14 +172,6 @@ impl System<'_> {
             retry_signaled |= ctx.retry_ready;
             match outcome {
                 TargetSend::Accepted => {
-                    if self.trace && self.transactions[&tx].record.accepted_at.is_some() {
-                        self.transactions
-                            .get_mut(&tx)
-                            .expect("live transaction")
-                            .record
-                            .attempts
-                            .pop();
-                    }
                     self.accept_target(tx, base, id, at)?;
                     deferred_completions.extend(ctx.completions);
                     cursor = (rank + 1) % self.ranks.len();

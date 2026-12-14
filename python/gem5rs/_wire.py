@@ -166,6 +166,9 @@ def _transaction(value: object) -> Transaction:
         kind=AccessKind(_text(tx["kind"])),
         size_bytes=_uint(tx["size_bytes"]),
         state=TransactionState(_text(tx["state"])),
+        arrived_at=Tick(_uint(tx["arrived_at"])),
+        attempts=tuple(Tick(_uint(at)) for at in _items(tx["attempts"])),
+        retries=tuple(Tick(_uint(at)) for at in _items(tx["retries"])),
         accepted_at=None
         if tx["accepted_at"] is None
         else Tick(_uint(tx["accepted_at"])),

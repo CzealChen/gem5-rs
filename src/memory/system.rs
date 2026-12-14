@@ -353,12 +353,9 @@ impl<'a> System<'a> {
                     .expect("live transaction")
                     .record;
                 self.stats.retries += u64::from(retry);
-                if retry && self.trace {
-                    record.retries.push(at);
-                }
                 self.stats.rejected += u64::from(!accepted);
-                if self.trace && (!accepted || record.accepted_at.is_none()) {
-                    record.attempts.push(at);
+                if self.trace {
+                    record.record_attempt(at, retry);
                 }
             });
         for (tx, rank, offered_at) in grants {
@@ -1539,7 +1536,7 @@ impl<'a> System<'a> {
         let request = &self.transactions[&tx].record.request;
         match receiver {
             Receiver::Router(input) => self.offer(input, tx),
-            Receiver::Cache(id) => self.start_cache(tx, id),
+            Receiver::Cache(id) => self.start_cache(tx, id, false),
             Receiver::DirectRouter | Receiver::Target(_) => {
                 let target = self
                     .route(request.address.0, request.operation.size())
@@ -1834,7 +1831,7 @@ mod tests {
             (Some(0), Some(30), Some(30))
         );
         assert_eq!(relayed.result, Some(ResponseResult::WriteAck));
-        assert_eq!(relayed.attempts, [0, 1, 10]);
+        assert_eq!(relayed.attempts, [0, 1, 10, 20]);
         assert_eq!(relayed.retries, [10, 20]);
         assert_eq!(run.interconnects["buffer"].accepted, 1);
         assert_eq!(run.interconnects["buffer"].responses, 1);

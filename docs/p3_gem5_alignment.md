@@ -44,6 +44,8 @@ FixedRam 使用离散 beat 数据率，与 gem5 的连续 tick/byte 速率在不
 
 gem5 SimpleMemory 和本项目的 [FixedRam 与 DualBankRam](../src/memory/ram.rs) 都在内存目标接受请求时采样读数据或写入字节，随后延迟响应。拒收不改变数据。[RAM 单测](../src/memory/ram.rs)验证读快照不会被后续写入覆盖。两端的传输与仲裁时序可能不同，因此同一访问到达内存的 tick 也可能不同。
 
+开启追踪时，[事务记录](../src/memory.rs)的 `attempts` 依次保留每跳互连仲裁、缓存入口和目标端的尝试时刻，包括下游成功接收。同一 tick 的不同尝试分别记录。`retries` 只列出因拒收而重试的时刻，包含成功的重试。缓存内部重查不算入口重试。`accepted_at` 仍表示首次受理。
+
 [有缓冲互连的逐段验收](../src/memory/system.rs)区分首次接收、内存受理和写确认。写事务的 `accepted_at` 为互连分配槽的 tick 0。RAM 在 tick 1 和 10 拒收，直到 tick 20 接受后字节才改变，tick 30 交付写确认。
 
 Classic cache 分别声明 `mshrs`、`tgts_per_mshr` 和 `write_buffers`；分别对应当前 MSHR 数、每项目标数与写回槽。它们不直接定义 tag/data 阵列的访问带宽。

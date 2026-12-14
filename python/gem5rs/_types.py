@@ -431,6 +431,9 @@ class Transaction:
     kind: AccessKind
     size_bytes: int
     state: TransactionState
+    arrived_at: Tick
+    attempts: tuple[Tick, ...]
+    retries: tuple[Tick, ...]
     accepted_at: Tick | None
     completed_at: Tick | None
     delivered_at: Tick | None

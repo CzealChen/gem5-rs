@@ -123,6 +123,8 @@ MicroBench JSON。使用 devenv shell -- python -m tools.am_benchmark --difftest
 
 ## M2 多跳互连
 
+Python 的 `RunResult.transactions` 和 `cache_transfers` 均返回[事务记录](../python/gem5rs/_types.py)。`arrived_at` 表示该请求的计划发出时刻，缓存子请求单独计时。`attempts` 和 `retries` 按[逐跳规则](p3_gem5_alignment.md#内存与缓存)记录为 Tick 元组。关闭追踪后，预算耗尽时仍可从未完成事务读取到达时刻，两个历史元组为空。见[多跳与缓存验收](../tests/e2e/traffic.py)。
+
 在 Board 中添加具名 Interconnect，以 inputs 接上游请求端口、outputs 接下游输入。每一项地址窗口对应同序号输出。多个实例可串联、分流或汇聚；构建时检查环路及下游对窗口的覆盖。旧的单 Router 配置仍可重放 M0 工作负载。多跳图的路由节点统一使用 Interconnect。
 
 capacity 是该实例可同时持有的事务数。请求获准进入后占一个槽，下游拒收时由发送方持有原请求，直至获得重试机会。目标产生响应后，响应沿本次请求经过的节点逆序返回，各跳计入各自的 response_latency 并释放槽。forward_latency 和 response_latency 均以 Tick 表示，默认值均为零。事务记录中的 completed_at 是目标完成时间，源收到响应的时间还包括返回延迟。

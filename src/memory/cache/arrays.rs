@@ -78,8 +78,8 @@ impl Array {
     }
 
     pub fn reserve(&mut self, now: u64, latency: u64) -> Result<u64, String> {
-        let start = if self.available.is_empty() {
-            now
+        let (start, port) = if self.available.is_empty() {
+            (now, None)
         } else {
             let (port, available) = self
                 .available
@@ -88,21 +88,24 @@ impl Array {
                 .filter_map(|(p, t)| t.map(|t| (p, t)))
                 .min_by_key(|&(p, t)| (t, p))
                 .ok_or("array issue tick overflow")?;
-            let start = now.max(available);
-            self.available[port] = start.checked_add(self.interval);
-            start
+            (now.max(available), Some(port))
         };
         let end = start
             .checked_add(latency)
             .ok_or("array completion tick overflow")?;
-        self.accesses = self
+        let accesses = self
             .accesses
             .checked_add(1)
             .ok_or("array access counter overflow")?;
-        self.wait_ticks = self
+        let wait_ticks = self
             .wait_ticks
             .checked_add(start - now)
             .ok_or("array wait counter overflow")?;
+        if let Some(port) = port {
+            self.available[port] = start.checked_add(self.interval);
+        }
+        self.accesses = accesses;
+        self.wait_ticks = wait_ticks;
         Ok(end)
     }
 }
@@ -177,7 +180,31 @@ mod tests {
             array.reserve_scan(0, 0, 2).unwrap_err(),
             "array wait counter overflow"
         );
-        assert_eq!(array.accesses, 4);
+        assert_eq!(array.accesses, 3);
+        assert_eq!(array.available, [Some(start + 2)]);
+        assert_eq!(array.reserve(start + 2, 0).unwrap(), start + 2);
+    }
+
+    #[test]
+    fn failed_reservation_preserves_port_and_access_count() {
+        let mut array = Array::new(Some(ArrayPorts {
+            ports: NonZeroUsize::MIN,
+            issue_interval: NonZeroU64::MIN,
+        }))
+        .unwrap();
+        assert_eq!(
+            array.reserve(u64::MAX, 1).unwrap_err(),
+            "array completion tick overflow"
+        );
+        assert_eq!(array.available, [Some(0)]);
+        assert_eq!(array.accesses, 0);
+        array.accesses = u64::MAX;
+        assert_eq!(
+            array.reserve(u64::MAX, 0).unwrap_err(),
+            "array access counter overflow"
+        );
+        assert_eq!(array.available, [Some(0)]);
+        assert_eq!(array.accesses, u64::MAX);
     }
 
     #[test]

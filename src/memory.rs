@@ -544,6 +544,13 @@ pub enum TransactionState {
 }
 
 impl Transaction {
+    fn record_attempt(&mut self, at: u64, retry: bool) {
+        self.attempts.push(at);
+        if retry {
+            self.retries.push(at);
+        }
+    }
+
     pub fn state(&self) -> TransactionState {
         if self.withdrawn_at.is_some() {
             TransactionState::Withdrawn
