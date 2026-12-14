@@ -7,7 +7,7 @@
 | 任务 | 入口 | 验证依据 |
 | --- | --- | --- |
 | 装配机器与运行工作负载 | [Python 包](../python/gem5rs)、[工作负载](../workloads/README.md)、[AM 实验](../workloads/am/README.md) | [接线示例](../tests/typing/valid.py)、[类型验收](../tests/typing/check.py) |
-| 暂停与继续 | [运行实例](workflows.md#暂停与继续) | [分段对照](../src/board/tests/native_dram.rs) |
+| 暂停、排空与恢复 | [运行实例](workflows.md#暂停与继续)、[checkpoint 契约](checkpoint.md) | [板级对照](../src/board/tests/checkpoint.rs)、[安装包验收](../tests/e2e/bare_metal.py) |
 | 核查事件、时钟和事务 | [事件队列](../src/sim.rs)、[时钟](../src/clock.rs)、[事务协议](../src/memory.rs)、[目标调度](../src/memory/system/targets.rs) | [异步协议](../tests/async_target_protocol.rs)、[内存事务](../tests/memory_transactions.rs) |
 | 核查 CPU 与 ISA | [架构状态](../src/cpu/arch.rs)、[阻塞核](../src/cpu.rs)、[五级核](../src/cpu/pipeline.rs)、[特权态](../src/machine.rs) | [流水线统计](pipeline_statistics.md)、[Spike 差分](../tests/spike_difftest.rs) |
 | 启动 Linux | [镜像与环境](p6_reference.md)、[内存层次](linux-memory.md)、[启动图](../src/board/graph/p6.rs) | [启动与交互](p6_results.md)、[验收入口](../tests/e2e/linux_acceptance.py) |

@@ -6,7 +6,7 @@
 
 - [单核时序与 AM MicroBench 对照](single-core.md)
 - [gem5 内存模型](memory-model-gem5-reference.md)、[store 提交与物理路由故障](gem5-store-retirement.md)、[store 前递](gem5-store-forwarding.md)
-- [Ramulator 集成核验](ramulator-integration.md)、[gem5 PGO](gem5-pgo.md)
+- [Ramulator 集成核验](ramulator-integration.md)、[NativeDram 与 Ramulator 实验选择](dram-comparison.md)、[gem5 PGO](gem5-pgo.md)
 
 ## 宿主性能
 
