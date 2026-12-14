@@ -223,7 +223,7 @@ def check(elf_path: Path, probe: str) -> None:
                 assert result.difftest.csr_compared >= len(result.commits)
                 if probe == "privilege":
                     assert result.difftest.traps == 15, result.difftest
-                    assert result.difftest.interrupts == 1
+                    assert result.difftest.interrupts == 4, result.difftest
                     if five_stage:
                         recovery = result.layers.cpus["cpu"].pipeline
                         assert recovery is not None

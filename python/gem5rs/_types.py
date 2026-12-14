@@ -724,6 +724,9 @@ class CsrSnapshot:
     mcounteren: int
     scounteren: int
     satp: int
+    mcountinhibit: int
+    menvcfg: int
+    senvcfg: int
 
 
 @dataclass(frozen=True, slots=True)

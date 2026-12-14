@@ -32,6 +32,8 @@
 
 [P6 启动对照](../src/board/p6/tests.rs)覆盖启动阶段、异常记录、指令预算和串口输入身份。使用 `P6Boot.start()` 或 `P6Boot.restore(data)` 获取会话。指令上限随机器生效，分段推进时由调用方给出本段事件预算和绝对 tick 上限，见[安装包跨进程对照](../tests/e2e/linux_loader.py)。
 
+启动因预算耗尽而停止时，`result.boot.stopped_hart.csrs` 提供[特权状态快照](../python/gem5rs/_types.py)。[固件复位检查](../tests/e2e/linux_loader.py)在固定 RAM、原生 DRAM 和 Ramulator 下读取 `mcountinhibit`、`menvcfg` 和 `senvcfg`，核对计数器启用状态与 Sv39 硬件 A/D 位更新配置。
+
 [终端检查](../tools/check-linux-terminal.sh)默认对照固定 RAM 和原生 DRAM 的固件阶段。使用[冻结镜像](p6_reference.md)验证固定 RAM 下的 Linux 恢复、用户态自检和关机时运行以下命令。
 
 ```sh

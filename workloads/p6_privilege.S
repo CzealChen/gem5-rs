@@ -112,8 +112,12 @@ irq_before_fetch:
     bne t1, t2, failed
     la t0, machine_trap
     csrw mtvec, t0
-    la t0, supervisor_trap
+    la t0, supervisor_vectors
+    ori t0, t0, 1
     csrw stvec, t0
+    li t0, 0x222
+    csrw mideleg, t0
+    csrw mip, t0
     la s0, protected
     srli t0, s0, 2
     csrw pmpaddr0, t0
@@ -144,8 +148,13 @@ supervisor_counter:
     csrci scounteren, 2
     la t0, user
     csrw sepc, t0
+    li s11, 0
+    csrr t0, sip
+    csrw sie, t0
     sret
 user:
+    li t0, 0x915
+    bne s11, t0, failed
     li s1, 0
 user_time:
     rdtime s8
@@ -216,6 +225,37 @@ unaligned_jump:
     bne s1, t0, failed
     li a0, 0
     j m5_exit
+.balign 64
+supervisor_vectors:
+    j supervisor_trap
+    jal t2, supervisor_irq
+    .org supervisor_vectors + 5 * 4
+    jal t2, supervisor_irq
+    .org supervisor_vectors + 9 * 4
+    jal t2, supervisor_irq
+supervisor_irq:
+    csrr t0, scause
+    bgez t0, failed
+    andi t0, t0, 15
+    la t1, supervisor_vectors
+    addi t1, t1, 4
+    sub t2, t2, t1
+    srli t2, t2, 2
+    bne t2, t0, failed
+    csrr t1, sepc
+    la t2, user
+    bne t1, t2, failed
+    csrr t1, stval
+    bnez t1, failed
+    csrr t1, sstatus
+    andi t1, t1, 0x102
+    bnez t1, failed
+    slli s11, s11, 4
+    or s11, s11, t0
+    li t1, 1
+    sll t1, t1, t0
+    csrc sie, t1
+    sret
 supervisor_trap:
     csrr t3, scause
     beqz t3, control_fault

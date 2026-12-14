@@ -74,6 +74,8 @@ def check_firmware_reset(reference: Path) -> None:
         assert result.boot is not None and result.boot.stopped_hart is not None
         hart = result.boot.stopped_hart
         assert hart.csrs.satp == 0 and hart.csrs.privilege == 3
+        assert hart.csrs.mcountinhibit == hart.csrs.senvcfg == 0
+        assert hart.csrs.menvcfg == 1 << 61
         assert len(hart.registers) == 32 and not any(hart.registers[:11])
         assert hart.registers[11] > hart.pc
         assert result.initramfs is not None and result.initramfs.start > hart.pc
