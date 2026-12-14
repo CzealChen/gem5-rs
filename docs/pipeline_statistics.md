@@ -4,7 +4,7 @@
 
 ## 阶段边沿采样
 
-每个尚未停止的 CPU 边沿采样一次，空闲挂起时按跨过的边沿数累计，包含启动与终止边沿；`edges` 是样本数，不等于 elapsed ticks / period，完整执行通常多出启动样本。非边沿响应和排空不补样本。利用率分母统一使用 `edges`。
+每个尚未停止的 CPU 边沿采样一次，空闲挂起时按跨过的边沿数累计，包含启动与终止边沿；`edges` 是样本数，不等于 elapsed ticks / period，完整执行通常多出启动样本。非边沿响应和排空不补样本。边沿数使用 `u64`，含起始边沿的样本数超过上限时，[实时采样和空闲补计](../src/cpu/pipeline/metrics.rs)均报错。周期为 1 时，截止到倒数第二个 tick 可记录 `u64::MAX` 个样本，推进到最后一个 tick 会超限，见 [WFI 恢复对照](../src/board/tests/checkpoint.rs)。利用率分母统一使用 `edges`。
 
 WFI 等待期间仍按 CPU 周期计入边沿、各级状态和占用直方图。唤醒边沿只采样一次。等待时间 `wfi_wait_ticks` 按 tick 计，观测截止在两个边沿之间时只统计已到达的边沿。跨刷新与恢复的统计对照见[板级测试](../src/board/tests/checkpoint.rs)。
 

@@ -214,8 +214,8 @@ pub trait CpuSource: Source {
         None
     }
 
-    fn cpu_counters(&self, _at: u64) -> Counters {
-        Counters::new()
+    fn cpu_counters(&self, _at: u64) -> Result<Counters, String> {
+        Ok(Counters::new())
     }
 
     fn defer_exit(&mut self, _code: u64) -> bool {
@@ -288,7 +288,7 @@ impl<S: CpuSource + ?Sized> CpuSource for &mut S {
         (**self).take_roi_boundary()
     }
 
-    fn cpu_counters(&self, at: u64) -> Counters {
+    fn cpu_counters(&self, at: u64) -> Result<Counters, String> {
         (**self).cpu_counters(at)
     }
 

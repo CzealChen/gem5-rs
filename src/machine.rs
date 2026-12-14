@@ -73,6 +73,9 @@ pub struct Snapshot {
     pub mcounteren: u64,
     pub scounteren: u64,
     pub satp: u64,
+    pub mcountinhibit: u64,
+    pub menvcfg: u64,
+    pub senvcfg: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -322,6 +325,18 @@ impl Machine {
         self.mode
     }
 
+    fn mcountinhibit(&self) -> u64 {
+        u64::from(self.cycle.inhibited()) | (u64::from(self.instret.inhibited()) << 2)
+    }
+
+    fn menvcfg(&self) -> u64 {
+        self.mmu.as_ref().map_or(0, |m| m.menvcfg)
+    }
+
+    fn senvcfg(&self) -> u64 {
+        self.mmu.as_ref().map_or(0, |m| m.senvcfg)
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             privilege: self.mode as u64,
@@ -343,6 +358,9 @@ impl Machine {
             mcounteren: self.mcounteren,
             scounteren: self.scounteren,
             satp: self.mmu.as_ref().map_or(0, |m| m.satp),
+            mcountinhibit: self.mcountinhibit(),
+            menvcfg: self.menvcfg(),
+            senvcfg: self.senvcfg(),
         }
     }
 
@@ -382,8 +400,8 @@ impl Machine {
             0x104 => self.mie & self.mideleg,
             0x105 => self.supervisor.vector,
             0x106 => self.scounteren,
-            0x10a => self.mmu.as_ref().map_or(0, |m| m.senvcfg),
-            0x30a => self.mmu.as_ref().map_or(0, |m| m.menvcfg),
+            0x10a => self.senvcfg(),
+            0x30a => self.menvcfg(),
             0x140 => self.supervisor.scratch,
             0x141 => self.supervisor.epc,
             0x142 => self.supervisor.cause,
@@ -399,7 +417,7 @@ impl Machine {
             0x304 => self.mie,
             0x305 => self.machine.vector,
             0x306 => self.mcounteren,
-            0x320 => u64::from(self.cycle.inhibited()) | (u64::from(self.instret.inhibited()) << 2),
+            0x320 => self.mcountinhibit(),
             0x340 => self.machine.scratch,
             0x341 => self.machine.epc,
             0x342 => self.machine.cause,

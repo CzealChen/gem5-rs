@@ -705,6 +705,9 @@ fn parse_machine(
         mcounteren: number(fields)?,
         scounteren: number(fields)?,
         satp: number(fields)?,
+        mcountinhibit: number(fields)?,
+        menvcfg: number(fields)?,
+        senvcfg: number(fields)?,
     })
 }
 

@@ -1068,7 +1068,7 @@ impl crate::memory::CpuSource for FiveStageCore {
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         self.roi_boundary.take()
     }
-    fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
+    fn cpu_counters(&self, at: u64) -> Result<crate::memory::Counters, String> {
         let mut timing = self.timing;
         self.stall.charge(&mut timing, at - self.last_event);
         let mut counters = crate::memory::counters(&timing);
@@ -1078,12 +1078,12 @@ impl crate::memory::CpuSource for FiveStageCore {
         }
         if let Some(span) = self.idle_span() {
             let mut metrics = self.metrics.clone();
-            metrics.idle(span, (at - self.last_event) / self.cycle.period().0);
+            metrics.idle(span, (at - self.last_event) / self.cycle.period().0)?;
             counters.extend(metrics.counters());
         } else {
             counters.extend(self.metrics.counters());
         }
-        counters
+        Ok(counters)
     }
 
     fn defer_exit(&mut self, code: u64) -> bool {
@@ -1122,7 +1122,9 @@ impl Source for FiveStageCore {
         if let Some(span) = self.idle_span() {
             let period = self.cycle.period().0;
             let skipped = (at - self.last_event).saturating_sub(1) / period;
-            self.metrics.idle(span, skipped);
+            if let Err(reason) = self.metrics.idle(span, skipped) {
+                return vec![SourceAction::Stop(reason.into())];
+            }
             if self.arch.waiting_since.is_some() {
                 self.last_event += skipped * period;
             } else if matches!(event, SourceEvent::Response(_)) {
@@ -1147,6 +1149,10 @@ impl Source for FiveStageCore {
             }
             SourceEvent::Response(response) => self.response(at, response, &mut actions),
             SourceEvent::Wake if !self.stopped => {
+                let total = match self.metrics.checked_edges(1) {
+                    Ok(total) => total,
+                    Err(reason) => return vec![SourceAction::Stop(reason.into())],
+                };
                 let occupancy = self.stores.len();
                 self.metrics.advanced = [false; 5];
                 self.metrics.flushed = [false; 5];
@@ -1158,7 +1164,7 @@ impl Source for FiveStageCore {
                     actions.push(self.arch.stop_on_fault(fault));
                     self.stopped = true;
                 }
-                self.metrics.sample(span, self.stopped, occupancy);
+                self.metrics.sample(total, span, self.stopped, occupancy);
             }
             SourceEvent::Wake => (),
         }
@@ -1326,8 +1332,9 @@ mod tests {
             cpu.arch.commits.iter().map(|c| c.at).collect::<Vec<_>>(),
             [11, 18]
         );
-        assert_eq!(cpu.cpu_counters(19)["load_use_stall_ticks"], 7);
-        assert_eq!(cpu.cpu_counters(19)["data_stall_ticks"], 7);
+        let counters = cpu.cpu_counters(19).unwrap();
+        assert_eq!(counters["load_use_stall_ticks"], 7);
+        assert_eq!(counters["data_stall_ticks"], 7);
     }
 
     #[test]
@@ -1344,10 +1351,11 @@ mod tests {
             .collect();
         assert_eq!(&fetches[..4], &[(0, 0), (1, 4), (2, 8), (3, 8)]);
         assert_eq!(cpu.arch.commits[0].at, 5);
-        assert_eq!(cpu.cpu_counters(8)["branches"], 1);
-        assert_eq!(cpu.cpu_counters(8)["redirects"], 1);
-        assert_eq!(cpu.cpu_counters(8)["discarded_fetches"], 2);
-        assert_eq!(cpu.cpu_counters(8)["fetch_stall_ticks"], 1);
+        let counters = cpu.cpu_counters(8).unwrap();
+        assert_eq!(counters["branches"], 1);
+        assert_eq!(counters["redirects"], 1);
+        assert_eq!(counters["discarded_fetches"], 2);
+        assert_eq!(counters["fetch_stall_ticks"], 1);
     }
 
     #[test]
@@ -1373,7 +1381,7 @@ mod tests {
         for at in 1..=5 {
             cpu.on_event(at, SourceEvent::Wake);
         }
-        let before = cpu.cpu_counters(5)["discarded_fetches"];
+        let before = cpu.cpu_counters(5).unwrap()["discarded_fetches"];
         cpu.on_event(
             6,
             SourceEvent::Response(Response {
@@ -1382,7 +1390,10 @@ mod tests {
                 result: ResponseResult::Fault(TargetFault::Unmapped),
             }),
         );
-        assert_eq!(cpu.cpu_counters(6)["discarded_fetches"], before + 1);
+        assert_eq!(
+            cpu.cpu_counters(6).unwrap()["discarded_fetches"],
+            before + 1
+        );
         assert_eq!(cpu.arch.committed, 1);
         assert!(cpu.arch.fault.as_ref().is_none());
     }

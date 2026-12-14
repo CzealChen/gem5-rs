@@ -458,7 +458,7 @@ impl CpuSource for BlockingCore {
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         self.arch.roi_boundary.take()
     }
-    fn cpu_counters(&self, at: u64) -> crate::memory::Counters {
+    fn cpu_counters(&self, at: u64) -> Result<crate::memory::Counters, String> {
         let mut timing = self.timing;
         match self.phase {
             Phase::Fetch(_) | Phase::FetchLookup | Phase::FetchWalk(..) => {
@@ -475,7 +475,7 @@ impl CpuSource for BlockingCore {
         if let Some(machine) = &self.arch.machine {
             counters.extend(machine.translation_counters());
         }
-        counters
+        Ok(counters)
     }
 }
 

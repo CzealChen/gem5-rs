@@ -512,20 +512,41 @@ fn csr(address: u32, rd: u32, rs1: u32, op: u32) -> u32 {
     address << 20 | rs1 << 15 | op << 12 | rd << 7 | 0x73
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Corruption {
+    StaleControl,
+    ClockRegister,
+    Csr,
+    CsrAfterM5,
+    CsrAfterMmio,
+    MmioAddress,
+    RamPhysical,
+    MmioPhysical,
+    MmioWidth,
+    MmioRegister,
+    Irq,
+    Mepc,
+    Mstatus,
+}
+
 struct MachineObserver {
     driver: std::rc::Rc<std::cell::RefCell<Driver>>,
-    corrupt: Option<&'static str>,
+    corrupt: Option<Corruption>,
 }
 impl Observer for MachineObserver {
     fn retired(&mut self, retirement: &Retirement) -> Result<(), String> {
         let mut record = retirement.clone();
-        if self.corrupt == Some("clock_register") && record.clock.is_some() {
+        if self.corrupt == Some(Corruption::StaleControl) && record.pc == BASE {
+            record.machine =
+                Some(gem5rs::machine::Machine::with_sv39(Default::default()).snapshot());
+        }
+        if self.corrupt == Some(Corruption::ClockRegister) && record.clock.is_some() {
             let rd = ((record.instruction >> 7) & 31) as usize;
             record.registers[rd] ^= 1;
         }
-        if self.corrupt == Some("csr")
-            || (self.corrupt == Some("csr_after_m5") && record.service.is_some())
-            || (self.corrupt == Some("csr_after_mmio") && record.memory.is_some())
+        if self.corrupt == Some(Corruption::Csr)
+            || (self.corrupt == Some(Corruption::CsrAfterM5) && record.service.is_some())
+            || (self.corrupt == Some(Corruption::CsrAfterMmio) && record.memory.is_some())
         {
             record.machine.as_mut().unwrap().mscratch ^= 1;
         }
@@ -533,17 +554,17 @@ impl Observer for MachineObserver {
             && !memory.write
         {
             match self.corrupt {
-                Some("mmio_address") => memory.address += 8,
-                Some("ram_physical") if memory.physical_address >= BASE => {
+                Some(Corruption::MmioAddress) => memory.address += 8,
+                Some(Corruption::RamPhysical) if memory.physical_address >= BASE => {
                     memory.physical_address += 8;
                 }
-                Some("mmio_physical") if memory.physical_address == 4096 => {
+                Some(Corruption::MmioPhysical) if memory.physical_address == 4096 => {
                     memory.physical_address += 8;
                 }
-                Some("mmio_width") => {
+                Some(Corruption::MmioWidth) => {
                     memory.data.truncate(4);
                 }
-                Some("mmio_register") => record.registers[6] ^= 1,
+                Some(Corruption::MmioRegister) => record.registers[6] ^= 1,
                 _ => {}
             }
         }
@@ -552,7 +573,7 @@ impl Observer for MachineObserver {
     fn interrupt_lines(&mut self, levels: u64) -> Result<(), String> {
         self.driver
             .borrow_mut()
-            .interrupt_lines(if self.corrupt == Some("irq") {
+            .interrupt_lines(if self.corrupt == Some(Corruption::Irq) {
                 0
             } else {
                 levels
@@ -560,10 +581,10 @@ impl Observer for MachineObserver {
     }
     fn trapped(&mut self, trap: &gem5rs::observation::Trap) -> Result<(), String> {
         let mut record = trap.clone();
-        if self.corrupt == Some("mepc") {
+        if self.corrupt == Some(Corruption::Mepc) {
             record.machine.mepc += 4;
         }
-        if self.corrupt == Some("mstatus") {
+        if self.corrupt == Some(Corruption::Mstatus) {
             record.machine.mstatus ^= 128;
         }
         self.driver.borrow_mut().trapped(&record)
@@ -580,7 +601,7 @@ fn machine_run(
     words: &[u32],
     timer: Option<gem5rs::timer::Line>,
     sv39: bool,
-    corrupt: Option<&'static str>,
+    corrupt: Option<Corruption>,
 ) -> Result<gem5rs::difftest::Statistics, String> {
     use gem5rs::{cpu::BlockingCore, experiment, memory, timer as clock};
     use std::{cell::RefCell, num::NonZeroU64, rc::Rc};
@@ -673,6 +694,27 @@ fn machine_run(
 
 #[test]
 #[ignore = "run devenv shell -- bash tools/check-spike.sh"]
+fn control_csr_writes_are_checked_without_guest_readback() {
+    for instruction in [
+        csr(0x320, 0, 1, 6),
+        csr(0x320, 0, 4, 6),
+        csr(0x30a, 0, 1, 6),
+        csr(0x30a, 0, 0, 1),
+        csr(0x10a, 0, 1, 6),
+    ] {
+        let words = [instruction, m5::Operation::Exit.instruction()];
+        machine_run(&words, None, true, None).unwrap();
+        let error = machine_run(&words, None, true, Some(Corruption::StaleControl))
+            .expect_err("stale control CSR went undetected");
+        assert!(
+            error.contains("machine CSR state"),
+            "{instruction:#x}: {error}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "run devenv shell -- bash tools/check-spike.sh"]
 fn machine_csrs_synchronous_traps_and_mret_are_independently_compared() {
     let mut words = vec![
         0x00000097,
@@ -695,7 +737,12 @@ fn machine_csrs_synchronous_traps_and_mret_are_independently_compared() {
     let stats = machine_run(&words, None, false, None).unwrap();
     assert_eq!(stats.traps, 1);
     assert!(stats.csr_compared > 10);
-    for corrupt in ["csr", "mepc", "mstatus", "csr_after_m5"] {
+    for corrupt in [
+        Corruption::Csr,
+        Corruption::Mepc,
+        Corruption::Mstatus,
+        Corruption::CsrAfterM5,
+    ] {
         assert!(
             machine_run(&words, None, false, Some(corrupt))
                 .unwrap_err()
@@ -737,11 +784,11 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
     assert_eq!(stats.interrupts, 1);
     assert_eq!(stats.synced_mmio, 3);
     for corrupt in [
-        "clock_register",
-        "mmio_address",
-        "mmio_width",
-        "mmio_register",
-        "csr_after_mmio",
+        Corruption::ClockRegister,
+        Corruption::MmioAddress,
+        Corruption::MmioWidth,
+        Corruption::MmioRegister,
+        Corruption::CsrAfterMmio,
     ] {
         assert!(
             machine_run(&words, Some(timer_line()), false, Some(corrupt))
@@ -750,7 +797,7 @@ fn timer_mmio_is_synchronized_but_interrupt_entry_and_return_are_compared() {
         );
     }
     assert!(
-        machine_run(&words, Some(timer_line()), false, Some("irq"))
+        machine_run(&words, Some(timer_line()), false, Some(Corruption::Irq))
             .unwrap_err()
             .contains("trap")
     );
@@ -826,7 +873,7 @@ fn sv39_nonidentity_timer_reads_and_writes_use_the_translated_device_address() {
     ]);
     let stats = machine_run(&words, Some(timer_line()), true, None).unwrap();
     assert_eq!((stats.synced_mmio, stats.traps), (3, 0));
-    for corruption in ["ram_physical", "mmio_physical"] {
+    for corruption in [Corruption::RamPhysical, Corruption::MmioPhysical] {
         let error = machine_run(&words, Some(timer_line()), true, Some(corruption)).unwrap_err();
         assert!(error.contains("first difference"), "{error}");
     }
@@ -953,7 +1000,8 @@ fn machine_external_and_software_interrupts_preempt_exit_in_priority_order() {
         csr(0x304, 0, 6, 3),
         0x30200073,
     ]);
-    let mismatch = machine_run(&words, Some(platform.timer()), false, Some("irq")).unwrap_err();
+    let mismatch =
+        machine_run(&words, Some(platform.timer()), false, Some(Corruption::Irq)).unwrap_err();
     assert!(mismatch.contains("machine CSR state"), "{mismatch}");
     let stats = machine_run(&words, Some(platform.timer()), false, None).unwrap();
     assert_eq!(stats.interrupts, 2);

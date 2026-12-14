@@ -74,7 +74,7 @@ impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
         self.source.take_roi_boundary()
     }
-    fn cpu_counters(&self, at: u64) -> memory::Counters {
+    fn cpu_counters(&self, at: u64) -> Result<memory::Counters, String> {
         self.source.cpu_counters(at)
     }
 

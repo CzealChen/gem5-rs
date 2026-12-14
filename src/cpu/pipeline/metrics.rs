@@ -39,8 +39,9 @@ pub(super) enum CommitSlot {
     Pipeline,
 }
 
+pub(super) struct EdgeCount(u64);
+
 pub(super) enum Counter {
-    Edges,
     ExecutionSerialized,
     StorePendingForwarded,
     LoadDependencyWait,
@@ -217,7 +218,6 @@ impl Metrics {
             Counter::StoreFull => &mut self.scalars.store_full_cycles,
             Counter::ExecutionSerialized => &mut self.scalars.execution_serialized_cycles,
             Counter::StorePendingForwarded => &mut self.scalars.store_pending_forwarded,
-            Counter::Edges => &mut self.scalars.edges,
             Counter::LoadReadyBlocked => &mut self.scalars.load_ready_blocked,
             Counter::LoadDependencyWait => &mut self.scalars.load_dependency_wait,
             Counter::ConditionalBranches => &mut self.scalars.conditional_branches,
@@ -230,11 +230,19 @@ impl Metrics {
         *field += value;
     }
 
-    pub fn idle(&mut self, span: super::IdleSpan, edges: u64) {
-        self.sample_frontend(span, edges);
+    pub fn checked_edges(&self, edges: u64) -> Result<EdgeCount, &'static str> {
+        self.scalars
+            .edges
+            .checked_add(edges)
+            .map(EdgeCount)
+            .ok_or("pipeline edge count overflow")
+    }
+
+    pub fn idle(&mut self, span: super::IdleSpan, edges: u64) -> Result<(), &'static str> {
+        let total = self.checked_edges(edges)?;
+        self.sample_edges(span, total);
         self.commit_slots[span.commit_slot as usize] += edges;
         self.scalars.load_dependency_wait += u64::from(span.dependency) * edges;
-        self.scalars.edges += edges;
         self.occupancy[0] += edges;
         for (i, valid) in span.valid.into_iter().enumerate() {
             self.stages[i][usize::from(!valid)] += edges;
@@ -242,9 +250,12 @@ impl Metrics {
                 self.stages[i][if span.waiting[i] { 4 } else { 3 }] += edges;
             }
         }
+        Ok(())
     }
 
-    fn sample_frontend(&mut self, span: super::IdleSpan, edges: u64) {
+    fn sample_edges(&mut self, span: super::IdleSpan, total: EdgeCount) {
+        let edges = total.0 - self.scalars.edges;
+        self.scalars.edges = total.0;
         let front = span.frontend;
         for (histogram, count) in
             self.frontend
@@ -259,8 +270,14 @@ impl Metrics {
         self.scalars.fetch_empty_cycles += u64::from(!span.front_ready) * edges;
     }
 
-    pub fn sample(&mut self, span: super::IdleSpan, terminal: bool, stores: usize) {
-        self.sample_frontend(span, 1);
+    pub fn sample(
+        &mut self,
+        total: EdgeCount,
+        span: super::IdleSpan,
+        terminal: bool,
+        stores: usize,
+    ) {
+        self.sample_edges(span, total);
         let slot = if self.advanced[4] {
             CommitSlot::Retired
         } else if terminal {
@@ -271,7 +288,6 @@ impl Metrics {
         self.commit_slots[slot as usize] += 1;
         let super::IdleSpan { valid, waiting, .. } = span;
         self.occupancy[stores.min(5)] += 1;
-        self.add(Counter::Edges, 1);
         for i in 0..5 {
             self.stages[i][usize::from(!valid[i])] += 1;
             if valid[i] {

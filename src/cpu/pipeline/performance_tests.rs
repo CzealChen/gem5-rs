@@ -22,7 +22,7 @@ fn partial_store_lookup_retries_count_each_waiting_edge_once() {
             |_| 1,
             |cpu| {
                 let current =
-                    cpu.cpu_counters(cpu.last_event)["pipeline.store_partial_wait_cycles"];
+                    cpu.cpu_counters(cpu.last_event).unwrap()["pipeline.store_partial_wait_cycles"];
                 assert!(
                     current - previous <= 1,
                     "more than one sample at {}",
@@ -65,7 +65,7 @@ fn store_lookup_latency_delays_forwarding_and_dependent_execution() {
                 .iter()
                 .any(|(_, _, op)| matches!(op, Operation::Read { .. }))
         );
-        let counts = cpu.cpu_counters(cpu.last_event);
+        let counts = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(counts["pipeline.store_lookup_started"], 1);
         assert_eq!(
             counts["pipeline.store_lookup_wait_cycles"],
@@ -104,7 +104,7 @@ fn nonoverlapping_load_waits_for_store_lookup_before_accessing_memory() {
         assert_eq!(reads[0].1, 264);
         assert_eq!(cpu.arch.registers[3], 99);
         assert_eq!(
-            cpu.cpu_counters(cpu.last_event)["pipeline.store_forwarded"],
+            cpu.cpu_counters(cpu.last_event).unwrap()["pipeline.store_forwarded"],
             0
         );
     }
@@ -149,7 +149,7 @@ fn integer_units_occupy_execute_for_their_own_latency() {
         assert_eq!(cpu.arch.registers[5], 4096);
         assert_eq!(cpu.arch.registers[6], 4096 + 20);
         assert_eq!(
-            cpu.cpu_counters(cpu.last_event)["arithmetic_stall_ticks"],
+            cpu.cpu_counters(cpu.last_event).unwrap()["arithmetic_stall_ticks"],
             (4 * alu + multiply + divide - 6) as u64
         );
     }
@@ -164,7 +164,7 @@ fn steady_streams_retire_each_cycle_without_false_dependencies() {
         let commits = cpu.report().commits;
         assert_eq!(commits.len(), 128);
         assert!(commits.windows(2).all(|c| c[1].at - c[0].at == 1));
-        let c = cpu.cpu_counters(cpu.last_event);
+        let c = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(c["pipeline.commit_gap.1"], 127);
         assert_eq!(c["pipeline.bypass.mem_alu.alu_rs1"], expected);
         for stage in ["if", "id", "ex", "mem", "wb"] {
@@ -186,7 +186,7 @@ fn load_forwarding_distinguishes_store_operands_and_memory_wait() {
             u64::MAX,
             ResponseResult::ReadData(256u64.to_le_bytes().to_vec().into()),
         );
-        let c = cpu.cpu_counters(cpu.last_event);
+        let c = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(c[&format!("pipeline.bypass.mem_load.{role}")], 1);
         assert_eq!(c["pipeline.load_dependency_wait"], 6);
         assert_eq!(c["pipeline.load_ready_blocked"], 0);
@@ -204,7 +204,7 @@ fn recovery_histogram_ends_at_first_correct_path_retirement() {
         u64::MAX,
         ResponseResult::WriteAck,
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.conditional_branches"], 1);
     assert_eq!(c["pipeline.conditional_redirects"], 1);
     assert_eq!(c["pipeline.recovery.5_8"], 1);
@@ -226,7 +226,7 @@ fn independent_registers_and_wb_register_file_path() {
         .chain([0])
         .collect();
     let (cpu, _) = drive(&words, u64::MAX, ResponseResult::WriteAck);
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.commit_gap.1"], 127);
     assert_eq!(c["pipeline.bypass.mem_alu.alu_rs1"], 0);
     assert_eq!(c["pipeline.bypass.wb_alu.alu_rs1"], 126);
@@ -244,7 +244,7 @@ fn branch_patterns_and_consecutive_recoveries() {
         }
         words.extend([0x00110113, 0]);
         let (cpu, _) = drive(&words, u64::MAX, ResponseResult::WriteAck);
-        let c = cpu.cpu_counters(cpu.last_event);
+        let c = cpu.cpu_counters(cpu.last_event).unwrap();
         let expected = [16, 0, 8][pattern];
         assert_eq!(c["pipeline.conditional_branches"], 16);
         assert_eq!(c["pipeline.conditional_redirects"], expected);
@@ -264,7 +264,7 @@ fn jal_jalr_and_branch_consumers_are_distinct() {
         u64::MAX,
         ResponseResult::WriteAck,
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.jal"], 1);
     assert_eq!(c["pipeline.jalr"], 1);
     assert_eq!(c["pipeline.conditional_branches"], 1);
@@ -275,7 +275,7 @@ fn jal_jalr_and_branch_consumers_are_distinct() {
         u64::MAX,
         ResponseResult::WriteAck,
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.bypass.mem_alu.branch_rs1"], 1);
     assert_eq!(c["pipeline.bypass.mem_alu.branch_rs2"], 1);
 }
@@ -288,12 +288,12 @@ fn late_fetch_recovery_latency_and_unfinished_recovery() {
         ResponseResult::WriteAck,
         |address| if address == 4 { 12 } else { 1 },
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.recovery.9_16"], 1);
     assert_eq!(c["pipeline.recovery_cycles"], 15);
     assert_eq!(c["pipeline.recovery_completed"], 1);
     let (cpu, _) = drive(&[0x00000463, 0, 0], u64::MAX, ResponseResult::WriteAck);
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.recovery_started"], 1);
     assert_eq!(c["pipeline.recovery_completed"], 0);
 }
@@ -331,7 +331,7 @@ fn trap_handler_retirement_cannot_complete_an_interrupted_branch_recovery() {
                         timer.borrow_mut().compare = cpu.last_event;
                     } else {
                         interrupted_stalls
-                            .push(cpu.cpu_counters(cpu.last_event)["control_stall_ticks"]);
+                            .push(cpu.cpu_counters(cpu.last_event).unwrap()["control_stall_ticks"]);
                     }
                 }
             },
@@ -345,7 +345,7 @@ fn trap_handler_retirement_cannot_complete_an_interrupted_branch_recovery() {
             cpu.arch.registers[7],
             if interrupt { (1 << 63) | 7 } else { 11 }
         );
-        let counts = cpu.cpu_counters(cpu.last_event);
+        let counts = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(counts["pipeline.recovery_started"], 2);
         assert_eq!(counts["pipeline.recovery_completed"], 1);
         assert_eq!(counts["pipeline.recovery.5_8"], 1);
@@ -375,6 +375,7 @@ fn roi_markers_snapshot_before_younger_execute_activity() {
         |_| 1,
         |cpu| {
             if let Some(boundary) = cpu.take_roi_boundary() {
+                assert_eq!(boundary.1["pipeline.edges"], cpu.last_event);
                 boundaries.push(boundary);
             }
         },
@@ -395,7 +396,7 @@ fn wb_load_path_and_load_to_x0_do_not_create_false_bypasses() {
         u64::MAX,
         ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(cpu.arch.registers[4], 42);
     assert_eq!(c["pipeline.bypass.wb_load.alu_rs1"], 1);
     assert_eq!(c["pipeline.bypass.mem_alu.alu_rs2"], 1);
@@ -404,7 +405,7 @@ fn wb_load_path_and_load_to_x0_do_not_create_false_bypasses() {
         u64::MAX,
         ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(cpu.arch.registers[0], 0);
     assert_eq!(cpu.arch.registers[1], 1);
     assert_eq!(c["pipeline.load_dependency_wait"], 0);
@@ -420,7 +421,7 @@ fn changing_indirect_targets_and_sequential_taken_branch() {
         u64::MAX,
         ResponseResult::WriteAck,
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.jalr"], 2);
     assert_eq!(c["pipeline.recovery_completed"], 2);
     assert_eq!(
@@ -436,7 +437,7 @@ fn changing_indirect_targets_and_sequential_taken_branch() {
         u64::MAX,
         ResponseResult::WriteAck,
     );
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.conditional_branches"], 1);
     assert_eq!(c["pipeline.conditional_redirects"], 0);
     assert_eq!(c["pipeline.commit_gap.1"], 1);
@@ -457,7 +458,7 @@ fn newest_writer_supplies_both_store_operands_after_load_wait() {
         })
         .collect();
     assert_eq!(writes, [(11, 64, 64u64.to_le_bytes().as_slice())]);
-    let c = cpu.cpu_counters(cpu.last_event);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
     for role in ["store_address", "store_data"] {
         assert_eq!(c[&format!("pipeline.bypass.mem_load.{role}")], 1);
     }
@@ -472,7 +473,7 @@ fn illegal_load_encoding_does_not_consume_an_address_operand() {
     );
     assert_eq!(cpu.report().fault.unwrap().pc, 4);
     assert_eq!(
-        cpu.cpu_counters(cpu.last_event)["pipeline.load_dependency_wait"],
+        cpu.cpu_counters(cpu.last_event).unwrap()["pipeline.load_dependency_wait"],
         0
     );
 }
@@ -495,7 +496,7 @@ fn branch_chooses_mem_over_same_register_wb_and_flushes_younger_writer() {
         [(5, 0), (6, 4), (7, 8), (10, 16)]
     );
     assert_eq!(cpu.arch.registers[4], 1);
-    let counters = cpu.cpu_counters(cpu.last_event);
+    let counters = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(counters["pipeline.bypass.mem_alu.branch_rs1"], 1);
     assert_eq!(counters["pipeline.bypass.wb_alu.branch_rs1"], 0);
 }
@@ -559,6 +560,28 @@ fn idle_fetch_observes_timer_interrupt_before_memory_responds() {
 }
 
 #[test]
+fn sleeping_fetch_snapshot_checks_inclusive_edge_count_without_mutating_state() {
+    for period in [1, 2] {
+        let mut cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(period)).unwrap(),
+            PipelineConfig {
+                suspend_idle: true,
+                ..Default::default()
+            },
+        );
+        cpu.on_event(0, SourceEvent::Wake);
+        let snapshot = cpu.cpu_counters(u64::MAX);
+        if period == 1 {
+            assert_eq!(snapshot.unwrap_err(), "pipeline edge count overflow");
+        } else {
+            assert_eq!(snapshot.unwrap()["pipeline.edges"], 1 << 63);
+        }
+        assert_eq!(cpu.cpu_counters(0).unwrap()["pipeline.edges"], 1);
+    }
+}
+
+#[test]
 fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
     let config = PipelineConfig {
         suspend_idle: true,
@@ -571,7 +594,7 @@ fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
     );
     let actions = cpu.on_event(0, SourceEvent::Wake);
     assert!(!actions.iter().any(|a| matches!(a, SourceAction::WakeAt(_))));
-    assert_eq!(cpu.cpu_counters(8)["pipeline.edges"], 5);
+    assert_eq!(cpu.cpu_counters(8).unwrap()["pipeline.edges"], 5);
     let wake = cpu.on_event(
         10,
         SourceEvent::Response(crate::memory::Response {
@@ -582,8 +605,9 @@ fn sleeping_fetch_wakes_on_delivery_edge_and_accounts_for_skipped_cycles() {
     );
     assert_eq!(wake, [SourceAction::WakeAt(10)]);
     cpu.on_event(10, SourceEvent::Wake);
-    assert_eq!(cpu.cpu_counters(10)["pipeline.edges"], 6);
-    assert_eq!(cpu.cpu_counters(10)["fetch_stall_ticks"], 10);
+    let counters = cpu.cpu_counters(10).unwrap();
+    assert_eq!(counters["pipeline.edges"], 6);
+    assert_eq!(counters["fetch_stall_ticks"], 10);
 }
 
 #[test]
@@ -726,7 +750,7 @@ fn fetch_request_credits_and_instruction_slots_are_independent() {
     );
     assert_eq!(requests[1].0 - requests[0].0, 3);
     assert_eq!(cpu.report().committed, 3);
-    let counts = cpu.cpu_counters(cpu.last_event);
+    let counts = cpu.cpu_counters(cpu.last_event).unwrap();
     assert!(counts["pipeline.fetch_buffer_full_cycles"] > 0);
     assert_eq!(counts["pipeline.fetch_request_full_cycles"], 0);
     for name in [
@@ -807,7 +831,7 @@ fn pending_store_shadows_full_fifo_before_the_younger_load_executes() {
             .iter()
             .any(|(_, _, operation)| matches!(operation, Operation::Read { .. }))
     );
-    let counts = cpu.cpu_counters(cpu.last_event);
+    let counts = cpu.cpu_counters(cpu.last_event).unwrap();
     assert!(counts["pipeline.store_full_cycles"] > 0);
     assert_eq!(counts["pipeline.store_pending_forwarded"], 1);
 }
@@ -832,7 +856,7 @@ fn store_capacity_and_fence_order_retirement_after_full_fifo() {
         |_| 1,
         |cpu| observations.push(cpu.stores.len()),
     );
-    assert!(cpu.cpu_counters(cpu.last_event)["pipeline.store_full_cycles"] > 0);
+    assert!(cpu.cpu_counters(cpu.last_event).unwrap()["pipeline.store_full_cycles"] > 0);
     assert_eq!(observations.into_iter().max(), Some(1));
     let commits = cpu.report().commits;
     let writes: Vec<_> = requests
@@ -886,7 +910,7 @@ fn stale_taken_prediction_cannot_skip_the_successor_of_a_non_branch() {
             |_| {},
         );
         assert_eq!(cpu.arch.registers[4], 1, "{word:#x}");
-        let counters = cpu.cpu_counters(cpu.last_event);
+        let counters = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(counters["pipeline.predictions"], 0);
         assert_eq!(counters["pipeline.recovery_completed"], 1);
     }
@@ -955,7 +979,7 @@ fn trained_targets_wait_for_feedback_but_redirects_cancel_it() {
             .filter(|r| r[0].1 == 8 && r[1].1 == 4)
             .collect();
         assert!(predicted.len() >= 4);
-        let counters = cpu.cpu_counters(cpu.last_event);
+        let counters = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(
             counters["pipeline.fetch_interval_wait_cycles"] > 0,
             interval > 1
@@ -999,7 +1023,7 @@ fn a_single_fetch_slot_waits_for_the_prediction_before_reuse() {
             |_| 1,
             |_| {},
         );
-        let counters = cpu.cpu_counters(cpu.last_event);
+        let counters = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(cpu.arch.registers[1], 0);
         assert_eq!(cpu.report().committed, 17);
         assert_eq!(counters["pipeline.predictions"], 8);
@@ -1069,7 +1093,7 @@ fn a_load_to_branch_waits_for_the_newest_writer_and_squashes_the_fallthrough() {
         u64::MAX,
         ResponseResult::ReadData(0u64.to_le_bytes().into()),
     );
-    let counters = cpu.cpu_counters(cpu.last_event);
+    let counters = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(counters["pipeline.bypass.mem_load.branch_rs1"], 1);
     assert_eq!(counters["pipeline.load_dependency_wait"], 6);
     assert_eq!(cpu.arch.registers[4], 0);
@@ -1114,7 +1138,7 @@ fn branch_and_fence_flush_returned_words_before_prediction_finishes() {
                     }
                 }
             }
-            let c = cpu.cpu_counters(5);
+            let c = cpu.cpu_counters(5).unwrap();
             assert_eq!(c["pipeline.stage.if.flushed"], u64::from(returned));
             assert_eq!(c["discarded_fetches"], u64::from(returned));
         }
@@ -1146,7 +1170,7 @@ fn disabling_mem_load_bypass_interlocks_only_the_immediate_consumer() {
                 |_| {},
             );
             let blocked = u64::from(depends && !bypass);
-            let c = cpu.cpu_counters(cpu.last_event);
+            let c = cpu.cpu_counters(cpu.last_event).unwrap();
             assert_eq!(cpu.arch.registers[4], expected);
             assert_eq!(cpu.arch.commits[1].at - cpu.arch.commits[0].at, 1 + blocked);
             assert_eq!(c["pipeline.load_ready_blocked"], blocked);
@@ -1184,7 +1208,7 @@ fn lookup_interval_masks_target_wait_only_until_the_port_is_free() {
     );
     for (at, interval, target) in [(0, 0, 0), (1, 1, 0), (2, 1, 1), (3, 1, 2), (4, 1, 2)] {
         cpu.on_event(at, SourceEvent::Wake);
-        let counts = cpu.cpu_counters(at);
+        let counts = cpu.cpu_counters(at).unwrap();
         assert_eq!(counts["pipeline.fetch_interval_wait_cycles"], interval);
         assert_eq!(counts["pipeline.fetch_target_wait_cycles"], target);
     }
@@ -1229,7 +1253,7 @@ fn precise_traps_flush_younger_work_once_even_when_return_also_redirects() {
                     .last()
                     .is_some_and(|commit| commit.pc == 64)
                 {
-                    handler = Some(cpu.cpu_counters(cpu.last_event));
+                    handler = Some(cpu.cpu_counters(cpu.last_event).unwrap());
                 }
             },
         );
@@ -1282,7 +1306,7 @@ fn stopped_fetch_releases_both_request_and_buffer_capacity() {
             };
             assert!(cpu.on_event(1, SourceEvent::Response(response)).is_empty());
         }
-        assert_eq!(cpu.cpu_counters(1)["discarded_fetches"], 1);
+        assert_eq!(cpu.cpu_counters(1).unwrap()["discarded_fetches"], 1);
         assert!(cpu.frontend.has_capacity(1, 1));
     }
 }

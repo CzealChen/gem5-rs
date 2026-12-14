@@ -175,7 +175,9 @@ static void machine_state(state_t* state) {
             << ' ' << state->stvec->read() << ' ' << state->csrmap.at(CSR_SSCRATCH)->read()
             << ' ' << state->sepc->read() << ' ' << state->scause->read()
             << ' ' << state->stval->read() << ' ' << state->mcounteren->read()
-            << ' ' << state->scounteren->read() << ' ' << state->satp->read();
+            << ' ' << state->scounteren->read() << ' ' << state->satp->read()
+            << ' ' << state->mcountinhibit->read() << ' ' << state->menvcfg->read()
+            << ' ' << state->senvcfg->read();
 }
 
 static void sync(std::istream& input, state_t* state) {

@@ -828,7 +828,7 @@ impl<'a> System<'a> {
             if self.stopping.is_some() && measurement_end.is_none() {
                 measurement_end = Some(tick);
                 drain_start = events;
-                measured_layers = Some(self.snapshot(tick));
+                measured_layers = Some(self.snapshot(tick)?);
                 for source in self.sources.values_mut() {
                     source.as_source_mut().on_stop();
                 }
@@ -1126,7 +1126,10 @@ impl<'a> System<'a> {
                 observations.insert(cache.name.clone(), bytes);
             }
         }
-        let layers = measured_layers.unwrap_or_else(|| self.snapshot(tick));
+        let layers = match measured_layers {
+            Some(layers) => layers,
+            None => self.snapshot(tick)?,
+        };
         for cache in self.caches.values_mut() {
             if let Some(since) = cache.busy_since {
                 cache.model.stats.occupied_ticks += tick - since;
@@ -1213,13 +1216,13 @@ impl<'a> System<'a> {
         self.routes.get_mut(&base).expect("registered target").name = name.into();
     }
 
-    fn snapshot(&self, at: u64) -> Layers {
+    fn snapshot(&self, at: u64) -> Result<Layers, String> {
         let mut layers = Layers::new();
         for source in self.sources.values() {
             let Some(cpu) = source.as_cpu() else {
                 continue;
             };
-            let counts = cpu.cpu_counters(at);
+            let counts = cpu.cpu_counters(at)?;
             if !counts.is_empty() {
                 layers.insert(format!("cpu/{}", self.cpu_name), counts);
             }
@@ -1253,7 +1256,7 @@ impl<'a> System<'a> {
                 layers.insert(format!("dram/{}", target.name), counts);
             }
         }
-        layers
+        Ok(layers)
     }
 
     fn notify(&mut self, id: SourceId, event: SourceEvent) -> Result<(), String> {
@@ -1267,7 +1270,7 @@ impl<'a> System<'a> {
         if let Some(boot) = &self.boot
             && boot.pending()
         {
-            boot.capture(self.queue.now().0, &self.snapshot(self.queue.now().0));
+            boot.capture(self.queue.now().0, &self.snapshot(self.queue.now().0)?);
         }
         if let Some((begin, cpu)) = self
             .sources
@@ -1276,7 +1279,7 @@ impl<'a> System<'a> {
             .as_cpu_mut()
             .and_then(|cpu| cpu.take_roi_boundary())
         {
-            let mut snapshot = self.snapshot(self.queue.now().0);
+            let mut snapshot = self.snapshot(self.queue.now().0)?;
             if !cpu.is_empty() {
                 snapshot.insert(format!("cpu/{}", self.cpu_name), cpu);
             }

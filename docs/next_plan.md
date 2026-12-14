@@ -16,7 +16,7 @@
 
 时间契约覆盖 [CPU 时钟](../src/clock.rs)、[计时器配置](../src/timer.rs)与[设备树时基](../src/board/p6/tree.rs)。零周期、零频率和不能精确表示的模拟时基必须在执行前拒绝。两种时钟源的客户机 `mtime` 均按 64 位无符号整数回绕，宿主时钟按经过时间折算并向下取整。仿真事件完成时间溢出必须失败，边界通过[流水线](../src/cpu/pipeline.rs)、[计时器中断](../tests/machine_timer.rs)与[平台设备](../tests/virt_devices.rs)验证。
 
-差分契约以[驱动](../src/difftest.rs)、[参考适配器](../tools/spike/adapter.cc)及[故障注入](../tests/spike_difftest.rs)为入口。MMIO、时钟与中断输入同步保留参考机独立执行和中断资格判断；M5 只注入[服务 ABI](../src/m5.rs)约定结果，不能覆盖完整 DUT 寄存器状态掩盖错误。[协议 v6](../tools/spike/README.md)仅同步机器级软件、定时器和外部中断线。Spike 独立维护客户程序写入的待处理位，判断中断优先级和陷入目标。设备返回值和时间来源另由板级验收负责。
+差分契约以[驱动](../src/difftest.rs)、[参考适配器](../tools/spike/adapter.cc)及[故障注入](../tests/spike_difftest.rs)为入口。MMIO、时钟与中断输入同步保留参考机独立执行和中断资格判断；M5 只注入[服务 ABI](../src/m5.rs)约定结果，不能覆盖完整 DUT 寄存器状态掩盖错误。[协议](../tools/spike/README.md)逐步比较计数抑制和环境配置寄存器。中断输入仅同步机器级软件、定时器和外部中断线。Spike 独立维护客户程序写入的待处理位，判断中断优先级和陷入目标。设备返回值和时间来源另由板级验收负责。
 
 ## 单核开发顺序
 

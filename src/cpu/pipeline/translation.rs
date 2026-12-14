@@ -248,7 +248,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(fetches, [0x4000, 0x4004, 0x4008, 0x400c]);
-            let counters = cpu.cpu_counters(5);
+            let counters = cpu.cpu_counters(5).unwrap();
             assert_eq!(counters["ptw_pte_reads"], 1);
             assert_eq!(counters["itlb_misses"], 1);
             assert_eq!(counters["itlb_hits"], 3);
@@ -265,7 +265,7 @@ mod tests {
             }
             cpu.on_event(1, SourceEvent::Wake);
             assert_eq!(cpu.fetch_translations.walks.len(), 2);
-            assert_eq!(cpu.cpu_counters(1)["ptw_started"], 2);
+            assert_eq!(cpu.cpu_counters(1).unwrap()["ptw_started"], 2);
         }
     }
 
@@ -296,7 +296,7 @@ mod tests {
                 ..
             }
         )));
-        let counters = cpu.cpu_counters(3);
+        let counters = cpu.cpu_counters(3).unwrap();
         assert_eq!(counters["itlb_misses"], 1);
         assert_eq!(counters["dtlb_misses"], 1);
     }
@@ -361,7 +361,7 @@ mod tests {
         }
         assert!(!cpu.frontend.has_capacity(4, 4));
         cpu.on_stop();
-        assert_eq!(cpu.cpu_counters(4)["discarded_fetches"], 4);
+        assert_eq!(cpu.cpu_counters(4).unwrap()["discarded_fetches"], 4);
         assert!(cpu.frontend.has_capacity(1, 1));
     }
 
@@ -521,7 +521,7 @@ mod tests {
             late.iter()
                 .all(|action| !matches!(action, SourceAction::Send { .. }))
         );
-        assert_eq!(cpu.cpu_counters(2)["ptw_stale"], 1);
+        assert_eq!(cpu.cpu_counters(2).unwrap()["ptw_stale"], 1);
         assert_eq!(cpu.arch.machine.as_ref().unwrap().snapshot().mepc, 0x4000);
     }
 
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(result.measurement_end, stop);
         assert!(result.drain_complete && result.tick > stop);
         assert_eq!(cpu.report().committed, 0);
-        let counts = cpu.cpu_counters(result.tick);
+        let counts = cpu.cpu_counters(result.tick).unwrap();
         (result, counts)
     }
 
@@ -768,7 +768,7 @@ mod tests {
                 "dependent branch used the old register"
             );
             assert_eq!(cpu.arch.registers[6], 42);
-            let c = cpu.cpu_counters(result.tick);
+            let c = cpu.cpu_counters(result.tick).unwrap();
             assert_eq!(c["pipeline.store_forwarded"], 1);
             assert_eq!(
                 c["pipeline.load_ready_blocked"],

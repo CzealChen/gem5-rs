@@ -284,12 +284,41 @@ fn timer_board(words: &[u32], period: u64) -> Value {
     board
 }
 
+const WFI_UNTIL_MAX: [u32; 5] = [0x08000193, 0x3041a073, 0x10500073, 0x20000193, 0x0001b023];
+
+#[test]
+fn wfi_last_tick_rejects_unrepresentable_pipeline_sample_count() {
+    let mut board = timer_board(&WFI_UNTIL_MAX, 1);
+    board["nodes"][0]["five_stage"] = json!(true);
+    board["nodes"][0]["cycle"] = json!(1);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let last = u64::MAX - 1;
+    let result: Value =
+        serde_json::from_str(&config.run_with_options(1000, last, true).unwrap()).unwrap();
+    assert_eq!(result["layers"]["cpu/core"]["pipeline.edges"], u64::MAX);
+    let mut sim = config.start(true, 1000).unwrap();
+    assert!(
+        matches!(sim.advance(1000, Tick(last)).unwrap(), Outcome::Paused {tick, ..} if tick == Tick(last))
+    );
+    let mut restored = config.restore(&sim.checkpoint().unwrap()).unwrap();
+    for result in [
+        config.run(1000).map(|_| ()),
+        sim.advance(1000, Tick(u64::MAX)).map(|_| ()),
+        restored.advance(1000, Tick(u64::MAX)).map(|_| ()),
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            error.to_string().contains("pipeline edge count overflow"),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn wfi_beyond_tick_range_preserves_wait_across_checkpoint() {
-    let words = [0x08000193, 0x3041a073, 0x10500073, 0x20000193, 0x0001b023];
     for pipeline in [false, true] {
         for (cycle, period) in [(2, 1), (1, 2)] {
-            let mut board = timer_board(&words, period);
+            let mut board = timer_board(&WFI_UNTIL_MAX, period);
             board["nodes"][0]["five_stage"] = json!(pipeline);
             board["nodes"][0]["cycle"] = json!(cycle);
             let config = Configuration::build(&board.to_string()).unwrap();
