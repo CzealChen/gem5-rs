@@ -10,6 +10,18 @@ pub(super) struct Pmp {
 }
 
 impl Pmp {
+    fn writable_config(byte: u8) -> u8 {
+        byte & if byte & 1 == 0 { 0x9d } else { 0x9f }
+    }
+
+    pub(super) fn checkpoint_ready(&self) -> bool {
+        self.addresses.iter().all(|addr| addr & !ADDRESS_MASK == 0)
+            && self
+                .config
+                .iter()
+                .all(|&cfg| cfg == Self::writable_config(cfg))
+    }
+
     pub(super) fn read(&self, csr: u32) -> Option<u64> {
         match csr {
             0x3a0 | 0x3a2 => {
@@ -30,7 +42,7 @@ impl Pmp {
                 for (index, byte) in value.to_le_bytes().into_iter().enumerate() {
                     let cfg = &mut self.config[first + index];
                     if *cfg & LOCK == 0 {
-                        *cfg = byte & if byte & 1 == 0 { 0x9d } else { 0x9f };
+                        *cfg = Self::writable_config(byte);
                     }
                 }
             }

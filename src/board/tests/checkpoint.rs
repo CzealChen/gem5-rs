@@ -1,4 +1,5 @@
 use super::*;
+use crate::board::checkpoint::{decode, encode};
 use crate::board::{Configuration, Outcome};
 use crate::clock::Tick;
 use std::io::{Read, Write};
@@ -107,10 +108,51 @@ fn restores_untraced_reservation_between_lr_and_sc() {
     }
 }
 
+fn reject_checkpoint_field(config: &Configuration, saved: &Value, path: &str, value: Value) {
+    let mut altered = saved.clone();
+    *altered.pointer_mut(path).unwrap() = value;
+    let state = serde_json::from_value(altered).unwrap();
+    let bytes = encode(&config.identity, &state).unwrap();
+    assert!(config.restore(&bytes).is_err(), "{path}");
+}
+
+#[test]
+fn restore_preserves_locked_pmp_and_rejects_unreachable_translation_controls() {
+    let mut board = cpu_board(&[
+        0x04c00193, 0x3b019073, 0x09100193, 0x3a019073, 0x00100193, 0x03f19193, 0x18019073,
+        0x3a001073, 0x3a002273, 0x20000193, 0x0041b023,
+    ]);
+    board["nodes"][0]["machine_mode"] = json!(true);
+    board["nodes"][0]["sv39"] = json!({});
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run(1000).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&expected).unwrap()["exit_code"],
+        0x91
+    );
+    let saved = verified_checkpoints(&config, &expected)
+        .map(|bytes| serde_json::to_value(decode(&config.identity, &bytes).unwrap()).unwrap())
+        .find(|saved| saved["cpu"]["arch"]["machine"]["mmu"]["satp"] == 8u64 << 60)
+        .expect("checkpoint after enabling Sv39");
+    let machine = &saved["cpu"]["arch"]["machine"];
+    assert_eq!(machine["pmp"]["config"][0], 0x91);
+    assert_eq!(machine["pmp"]["addresses"][0], 0x4c);
+    for (path, value) in [
+        ("/cpu/arch/machine/mmu/satp", 9u64 << 60),
+        ("/cpu/arch/machine/mmu/satp", 1),
+        ("/cpu/arch/machine/mmu/menvcfg", 1 << 60),
+        ("/cpu/arch/machine/mmu/senvcfg", 1 << 61),
+        ("/cpu/arch/machine/pmp/addresses/0", 1 << 54),
+        ("/cpu/arch/machine/pmp/addresses/15", u64::MAX),
+        ("/cpu/arch/machine/pmp/config/0", 0x92),
+        ("/cpu/arch/machine/pmp/config/15", 0x20),
+    ] {
+        reject_checkpoint_field(&config, &saved, path, json!(value));
+    }
+}
+
 #[test]
 fn restores_busy_bus_and_rejects_impossible_port_state() {
-    use crate::board::checkpoint::{decode, encode};
-
     let mut board = cpu_board(&[0x20000193, 0x00010213, 0x0041b023]);
     board["nodes"][1]["capacity"] = json!(2);
     board["nodes"][1]["bandwidth"] = json!({"bytes_per_cycle":4,"period":13});
@@ -145,11 +187,7 @@ fn restores_busy_bus_and_rejects_impossible_port_state() {
         ),
         ("/transfer_layers/0/responses", json!({})),
     ] {
-        let mut altered = saved.clone();
-        *altered.pointer_mut(path).unwrap() = invalid;
-        let state = serde_json::from_value(altered).unwrap();
-        let bytes = encode(&config.identity, &state).unwrap();
-        assert!(config.restore(&bytes).is_err(), "{path}");
+        reject_checkpoint_field(&config, &saved, path, invalid);
     }
 }
 

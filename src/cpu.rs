@@ -685,6 +685,55 @@ mod tests {
     }
 
     #[test]
+    fn restored_interrupt_sample_tracks_the_next_external_line_change() {
+        let cycle = crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap();
+        for pipeline in [false, true] {
+            let make_cpu = |level: bool| -> Box<dyn CoreModel> {
+                let mut arch = ArchState::new(0, 64);
+                arch.machine = Some(crate::machine::Machine::default());
+                arch.machine_external = Some(std::rc::Rc::new(std::cell::Cell::new(level)));
+                assert!(!arch.sample_interrupt(arch.interrupt_lines(0)).unwrap());
+                if pipeline {
+                    Box::new(FiveStageCore::new(arch, cycle))
+                } else {
+                    let mut cpu = BlockingCore::from_arch(arch, cycle);
+                    cpu.phase = Phase::Execute(Ok(0x3440_21f3));
+                    Box::new(cpu)
+                }
+            };
+            let saved = make_cpu(true).save_cpu().unwrap();
+            assert_eq!(saved["arch"]["machine"]["device_pending"], 1 << 11);
+            let mut cpu = make_cpu(false);
+            let before = cpu.save_cpu().unwrap();
+            assert_eq!(before["arch"]["machine"]["device_pending"], 0);
+            for (field, mask) in [
+                ("device_pending", 1 << 1),
+                ("software_pending", 1 << 7),
+                ("mie", 1 << 13),
+                ("mideleg", 1 << 11),
+                ("medeleg", 1 << 11),
+                ("status", 2 << 11),
+                ("status", 1 << 20),
+            ] {
+                let mut invalid = saved.clone();
+                invalid["arch"]["machine"][field] = mask.into();
+                assert!(cpu.restore_cpu(invalid).is_err(), "{field}={mask:#x}");
+                assert_eq!(cpu.save_cpu().unwrap(), before);
+            }
+            cpu.restore_cpu(saved.clone()).unwrap();
+            assert_eq!(cpu.save_cpu().unwrap(), saved);
+            cpu.pause_fetch(true);
+            cpu.on_event(1, SourceEvent::Wake);
+            if pipeline {
+                let resumed = cpu.save_cpu().unwrap();
+                assert_eq!(resumed["arch"]["machine"]["device_pending"], 0);
+            } else {
+                assert_eq!(cpu.report().commits[0].writeback.unwrap().value, 0);
+            }
+        }
+    }
+
+    #[test]
     fn pipeline_restore_rejects_waits_after_the_last_cpu_event() {
         let mut arch = ArchState::new(0, 64);
         arch.machine = Some(crate::machine::Machine::default());

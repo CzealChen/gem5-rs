@@ -14,6 +14,8 @@ const GLOBAL: u64 = 32;
 const ACCESSED: u64 = 64;
 const DIRTY: u64 = 128;
 pub(super) const ADUE: u64 = 1 << 61;
+pub(super) const SENVCFG_MASK: u64 = 1;
+pub(super) const MENVCFG_MASK: u64 = ADUE | SENVCFG_MASK;
 
 fn canonical(va: u64) -> bool {
     ((va << 25) as i64 >> 25) as u64 == va
@@ -221,6 +223,9 @@ impl Sv39 {
 
     pub(super) fn checkpoint_ready(&self) -> bool {
         self.active == 0
+            && Self::writable_satp(self.satp) == Some(self.satp)
+            && self.menvcfg & !MENVCFG_MASK == 0
+            && self.senvcfg & !SENVCFG_MASK == 0
             && self.stats.validate().is_ok()
             && self.instruction.len() <= self.config.instruction_entries.get()
             && self.data.len() <= self.config.data_entries.get()
@@ -245,13 +250,19 @@ impl Sv39 {
         }
     }
 
-    pub fn set_satp(&mut self, value: u64) {
+    fn writable_satp(value: u64) -> Option<u64> {
         match value >> 60 {
-            8 => self.satp = value,
-            0 => self.satp = 0,
-            _ => return,
+            8 => Some(value),
+            0 => Some(0),
+            _ => None,
         }
-        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn set_satp(&mut self, value: u64) {
+        if let Some(satp) = Self::writable_satp(value) {
+            self.satp = satp;
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     pub fn fence(&mut self, address: Option<VirtualAddress>, asid: Option<u16>) {

@@ -30,6 +30,8 @@ const SSTATUS: u64 = SIE | SPIE | SPP | FS;
 const MSTATUS: u64 = SSTATUS | MIE | MPIE | MPP | MPRV | TW | TSR;
 const S_INTERRUPTS: u64 = (1 << 1) | (1 << 5) | (1 << 9);
 const M_INTERRUPTS: u64 = (1 << 3) | (1 << 7) | (1 << 11);
+const DEVICE_INTERRUPTS: u64 = M_INTERRUPTS | (1 << 9);
+const INTERRUPTS: u64 = S_INTERRUPTS | M_INTERRUPTS;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -240,7 +242,14 @@ impl Machine {
     }
 
     pub(crate) fn checkpoint_ready(&self) -> bool {
-        self.mmu.as_ref().is_none_or(sv39::Sv39::checkpoint_ready)
+        self.status == self.writable_status(self.status)
+            && self.mie & !INTERRUPTS == 0
+            && self.software_pending & !S_INTERRUPTS == 0
+            && self.device_pending & !DEVICE_INTERRUPTS == 0
+            && self.mideleg & !S_INTERRUPTS == 0
+            && self.medeleg & !self.exception_delegation_mask() == 0
+            && self.pmp.checkpoint_ready()
+            && self.mmu.as_ref().is_none_or(sv39::Sv39::checkpoint_ready)
     }
 
     pub(crate) fn sv39_config(&self) -> Option<Sv39Config> {
@@ -307,6 +316,20 @@ impl Machine {
             .as_mut()
             .expect("active translation")
             .cancel(walk, response, at);
+    }
+
+    fn writable_status(&self, value: u64) -> u64 {
+        let mask = (MSTATUS & !MPP)
+            | if self.mmu.is_some() {
+                TVM | SUM | MXR
+            } else {
+                0
+            };
+        (value & mask) | ((Privilege::from_mpp(value) as u64) << 11)
+    }
+
+    fn exception_delegation_mask(&self) -> u64 {
+        (1 << 19) | 0x3ff | if self.mmu.is_some() { 0xb000 } else { 0 }
     }
 
     fn supervisor_status_mask(&self) -> u64 {
@@ -584,9 +607,9 @@ impl Machine {
                 0x10a | 0x30a => {
                     if let Some(mmu) = &mut self.mmu {
                         if address == 0x10a {
-                            mmu.senvcfg = value & 1;
+                            mmu.senvcfg = value & sv39::SENVCFG_MASK;
                         } else {
-                            mmu.menvcfg = value & (sv39::ADUE | 1);
+                            mmu.menvcfg = value & sv39::MENVCFG_MASK;
                         }
                     }
                 }
@@ -595,21 +618,10 @@ impl Machine {
                         mmu.set_satp(value);
                     }
                 }
-                0x300 => {
-                    let mask = (MSTATUS & !MPP)
-                        | if self.mmu.is_some() {
-                            TVM | SUM | MXR
-                        } else {
-                            0
-                        };
-                    self.status = (value & mask) | ((Privilege::from_mpp(value) as u64) << 11)
-                }
-                0x302 => {
-                    self.medeleg =
-                        value & ((1 << 19) | 0x3ff | if self.mmu.is_some() { 0xb000 } else { 0 })
-                }
+                0x300 => self.status = self.writable_status(value),
+                0x302 => self.medeleg = value & self.exception_delegation_mask(),
                 0x303 => self.mideleg = value & S_INTERRUPTS,
-                0x304 => self.mie = value & (S_INTERRUPTS | M_INTERRUPTS),
+                0x304 => self.mie = value & INTERRUPTS,
                 0x305 => self.machine.vector = value & !2,
                 0x306 => self.mcounteren = value & 7,
                 0x320 => {
@@ -682,6 +694,10 @@ impl Machine {
             .into_iter()
             .find(|cause| eligible & (1 << cause) != 0)?;
         Some(((1 << 63) | cause, delegated))
+    }
+
+    pub(crate) fn needs_interrupt_boundary(&self, level: u64) -> bool {
+        self.device_pending != level || self.interrupt_eligible(level)
     }
 
     pub fn interrupt_eligible(&self, devices: u64) -> bool {

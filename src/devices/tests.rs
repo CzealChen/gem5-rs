@@ -45,6 +45,113 @@ impl Source for Doorbell {
     }
 }
 
+#[derive(Clone, Copy)]
+struct WfiCase {
+    five: bool,
+    doorbell: Option<u64>,
+    budget: Option<u64>,
+    period: u64,
+    timer_period: u64,
+    compare: u64,
+}
+
+impl WfiCase {
+    fn run(
+        self,
+        words: &[u32],
+        deadlines: &[u64],
+    ) -> (Box<dyn CoreModel>, crate::memory::RunResult) {
+        let Self {
+            five,
+            doorbell,
+            budget,
+            period,
+            timer_period,
+            compare,
+        } = self;
+        let platform = Platform::new(
+            ClockConfig::Simulated {
+                tick_period: NonZeroU64::new(timer_period).unwrap(),
+            },
+            10,
+            95,
+            NonZeroU64::MIN,
+            NonZeroU64::MIN,
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        platform.timer().borrow_mut().compare = compare;
+        let mut arch = ArchState::new(0, 4096);
+        if let Some(budget) = budget {
+            arch = arch.with_boot_arguments(0, 0, budget);
+        }
+        arch.machine = Some(Default::default());
+        arch.timer = Some(platform.timer());
+        let cycle = crate::clock::CpuClock::new(Tick(period)).unwrap();
+        let mut core: Box<dyn CoreModel> = if five {
+            Box::new(FiveStageCore::new(arch, cycle))
+        } else {
+            Box::new(BlockingCore::from_arch(arch, cycle))
+        };
+        let console = RefCell::default();
+        let mut bus = System::new(vec![0, 1]).unwrap();
+        bus.set_request_window(0, std::num::NonZeroUsize::new(2).unwrap())
+            .unwrap();
+        bus.mount(Route {
+            base: 0,
+            target: Target::FixedRam {
+                size_bytes: 4096,
+                latency: 1,
+                capacity: 4,
+                bandwidth: None,
+                issue_interval: Tick(0),
+            },
+        })
+        .unwrap();
+        bus.mount(Route {
+            base: 0x2000,
+            target: Target::ExitMmio {
+                width: 8,
+                latency: 1,
+            },
+        })
+        .unwrap();
+        bus.mount(MemoryMount::device(
+            PhysicalAddress(0x10000),
+            65536,
+            FixedTarget::new(
+                &[1],
+                platform.target(Kind::Clint, NonZeroU64::MIN, &console),
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+        bus.load_ram(
+            0,
+            &words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        bus.add_cpu_source(0, 0, core.as_mut()).unwrap();
+        bus.add_source(1, 0, Doorbell(doorbell)).unwrap();
+        let limit = |ticks| RunLimits { events: 300, ticks };
+        let mut pauses = deadlines.windows(2);
+        let result = bus
+            .run_with_pauses(limit(deadlines[0]), |_, tick| {
+                Ok(pauses.next().map(|pair| {
+                    assert_eq!(tick, Tick(pair[0]));
+                    limit(pair[1])
+                }))
+            })
+            .unwrap();
+        assert!(pauses.next().is_none());
+        (core, result)
+    }
+}
+
 #[test]
 fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked() {
     for five in [false, true] {
@@ -58,64 +165,6 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
             (None, None, 9998, 2, 1, u64::MAX),
             (Some(200), None, 20000, 1, 2, u64::MAX),
         ] {
-            let platform = Platform::new(
-                ClockConfig::Simulated {
-                    tick_period: NonZeroU64::new(timer_period).unwrap(),
-                },
-                10,
-                95,
-                NonZeroU64::MIN,
-                NonZeroU64::MIN,
-                vec![],
-                vec![],
-            )
-            .unwrap();
-            platform.timer().borrow_mut().compare = compare;
-            let mut arch = ArchState::new(0, 4096);
-            if let Some(budget) = budget {
-                arch = arch.with_boot_arguments(0, 0, budget);
-            }
-            arch.machine = Some(Default::default());
-            arch.timer = Some(platform.timer());
-            let cycle = crate::clock::CpuClock::new(Tick(period)).unwrap();
-            let mut core: Box<dyn CoreModel> = if five {
-                Box::new(FiveStageCore::new(arch, cycle))
-            } else {
-                Box::new(BlockingCore::from_arch(arch, cycle))
-            };
-            let console = RefCell::default();
-            let mut bus = System::new(vec![0, 1]).unwrap();
-            bus.set_request_window(0, std::num::NonZeroUsize::new(2).unwrap())
-                .unwrap();
-            bus.mount(Route {
-                base: 0,
-                target: Target::FixedRam {
-                    size_bytes: 4096,
-                    latency: 1,
-                    capacity: 4,
-                    bandwidth: None,
-                    issue_interval: Tick(0),
-                },
-            })
-            .unwrap();
-            bus.mount(Route {
-                base: 0x2000,
-                target: Target::ExitMmio {
-                    width: 8,
-                    latency: 1,
-                },
-            })
-            .unwrap();
-            bus.mount(MemoryMount::device(
-                PhysicalAddress(0x10000),
-                65536,
-                FixedTarget::new(
-                    &[1],
-                    platform.target(Kind::Clint, NonZeroU64::MIN, &console),
-                )
-                .unwrap(),
-            ))
-            .unwrap();
             let words = [
                 0x08800193_u32,
                 0x3041a073,
@@ -124,17 +173,15 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
                 0x00002137,
                 0x00013023,
             ];
-            bus.load_ram(
-                0,
-                &words
-                    .iter()
-                    .flat_map(|w| w.to_le_bytes())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap();
-            bus.add_cpu_source(0, 0, core.as_mut()).unwrap();
-            bus.add_source(1, 0, Doorbell(doorbell)).unwrap();
-            let result = bus.run(RunLimits { events: 300, ticks }).unwrap();
+            let (core, result) = WfiCase {
+                five,
+                doorbell,
+                budget,
+                period,
+                timer_period,
+                compare,
+            }
+            .run(&words, &[ticks]);
             if ticks < compare && doorbell.is_none() {
                 assert_eq!(result.stop, StopReason::TickLimit);
                 assert_eq!(core.report().committed, 3);
@@ -172,6 +219,61 @@ fn wfi_resumes_on_locally_enabled_interrupt_even_with_global_interrupts_masked()
                 read.at
             );
             assert_eq!(core.report().committed, 6);
+        }
+    }
+}
+
+#[test]
+fn wfi_samples_software_and_timer_priority_at_the_cpu_edge() {
+    let mut words = vec![
+        0x04000193, 0x30519073, 0x08800193, 0x30419073, 0x30046073, 0x10500073, 0x00002137,
+        0x00013023,
+    ];
+    words.resize(16, 0);
+    words.extend([
+        0x34202273, 0x00f27213, 0x341022f3, 0x00100313, 0x00431333, 0x30433073, 0x30200073,
+    ]);
+    for five in [false, true] {
+        for (arrival, causes) in [(304, [3, 7]), (305, [7, 3])] {
+            let case = WfiCase {
+                five,
+                doorbell: Some(arrival - 1),
+                budget: None,
+                period: 4,
+                timer_period: 1,
+                compare: 301,
+            };
+            let (cpu, result) = case.run(&words, &[1000]);
+            assert_eq!(result.stop, StopReason::Exit(0));
+            let doorbell = result
+                .transactions
+                .iter()
+                .find(|t| t.request.source == 1)
+                .unwrap();
+            assert_eq!(doorbell.completed_at, Some(arrival));
+            let report = cpu.report();
+            let writes = |pc| {
+                report
+                    .commits
+                    .iter()
+                    .filter(|c| c.pc == pc)
+                    .map(|c| c.writeback.unwrap().value)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                writes(64),
+                causes.map(|cause| (1 << 63) | cause),
+                "five={five} arrival={arrival}"
+            );
+            assert_eq!(writes(72), [24, 24]);
+            assert_eq!(report.timer_interrupts, 1);
+            assert_eq!(report.commits.iter().filter(|c| c.pc == 24).count(), 1);
+            let counters = &result.layers["cpu/cpu"];
+            assert_eq!(counters["wfi_wakeups"], 1);
+            assert_eq!(counters["wfi_wait_ticks"], 304 - report.commits[5].at);
+            let (resumed, segmented) = case.run(&words, &[300, 301, 303, 304, 305, 1000]);
+            assert_eq!(segmented, result);
+            assert_eq!(resumed.report().commits, report.commits);
         }
     }
 }

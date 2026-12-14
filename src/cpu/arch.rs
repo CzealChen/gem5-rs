@@ -10,7 +10,6 @@ pub(crate) struct ArchState {
     #[serde(skip)]
     pub(crate) machine_external: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     pub(super) timer_interrupts: u64,
-    device_pending: u64,
     pub(super) waiting_since: Option<u64>,
     wfi_wait_ticks: u64,
     wfi_wakeups: u64,
@@ -77,7 +76,6 @@ impl ArchState {
             timer: None,
             machine_external: None,
             timer_interrupts: 0,
-            device_pending: 0,
             waiting_since: None,
             wfi_wait_ticks: 0,
             wfi_wakeups: 0,
@@ -313,14 +311,13 @@ impl ArchState {
     pub(super) fn needs_interrupt_boundary(&self, level: u64) -> bool {
         self.machine
             .as_ref()
-            .is_some_and(|m| self.device_pending != level || m.interrupt_eligible(level))
+            .is_some_and(|m| m.needs_interrupt_boundary(level))
     }
 
     pub(super) fn sample_interrupt(&mut self, level: u64) -> Result<bool, Fault> {
         let Some(machine) = &mut self.machine else {
             return Ok(false);
         };
-        self.device_pending = level;
         if let Some(observer) = &mut self.observer
             && let Err(reason) = observer.interrupt_lines(level)
         {
