@@ -108,6 +108,52 @@ fn restores_untraced_reservation_between_lr_and_sc() {
 }
 
 #[test]
+fn restores_busy_bus_and_rejects_impossible_port_state() {
+    use crate::board::checkpoint::{decode, encode};
+
+    let mut board = cpu_board(&[0x20000193, 0x00010213, 0x0041b023]);
+    board["nodes"][1]["capacity"] = json!(2);
+    board["nodes"][1]["bandwidth"] = json!({"bytes_per_cycle":4,"period":13});
+    board["nodes"][2]["latency"] = json!(1);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run(1000).unwrap();
+    let mut checkpoints = verified_checkpoints(&config, &expected);
+    let bytes = checkpoints.next().unwrap();
+    assert_eq!(checkpoints.count(), 2);
+    let saved = serde_json::to_value(decode(&config.identity, &bytes).unwrap()).unwrap();
+    assert_eq!(saved["tick"], 26);
+    assert_eq!(
+        saved["transfer_layers"][0]["responses"]["0"]["next_free"],
+        39
+    );
+    for (path, invalid) in [
+        ("/routes/256/next_port", json!(2)),
+        ("/arbiters/0/0", json!(2)),
+        ("/arbiters/0/1/peak_occupied", json!(3)),
+        ("/arbiters/0/1/responses", json!(0)),
+        (
+            "/transfer_layers/0/responses",
+            json!({"1":{"next_free":39}}),
+        ),
+        ("/transfer_layers/0/responses/0/next_free", json!(40)),
+        ("/transfer_layers/0/requests/0/next_free", json!(0)),
+        ("/transfer_layers/0/requests/0/next_free", json!(40)),
+        ("/transfer_layers/0/requests", json!({"3":{"next_free":13}})),
+        (
+            "/transfer_layers/0/responses",
+            json!({"2":{"next_free":39}}),
+        ),
+        ("/transfer_layers/0/responses", json!({})),
+    ] {
+        let mut altered = saved.clone();
+        *altered.pointer_mut(path).unwrap() = invalid;
+        let state = serde_json::from_value(altered).unwrap();
+        let bytes = encode(&config.identity, &state).unwrap();
+        assert!(config.restore(&bytes).is_err(), "{path}");
+    }
+}
+
+#[test]
 fn restores_dirty_cache_hierarchy_and_replacement_order() {
     let mut board = cpu_board(&[
         0x13000193, 0x05a00213, 0x0041b023, 0x0041b423, 0x0001b283, 0xff81b303, 0x0001b283,
@@ -133,24 +179,29 @@ fn restores_dirty_cache_hierarchy_and_replacement_order() {
     assert_eq!(result["exit_code"], 90);
     assert_eq!(result["caches"]["data"]["writebacks"], 1);
     assert_eq!(result["caches"]["data"]["hits"], 2);
-    assert_eq!(compare_resumptions(&config, &expected), 9);
+    assert_eq!(verified_checkpoints(&config, &expected).count(), 9);
 }
 
-fn compare_resumptions(config: &Configuration, expected: &str) -> usize {
+fn verified_checkpoints<'a>(
+    config: &'a Configuration,
+    expected: &'a str,
+) -> impl Iterator<Item = Vec<u8>> + 'a {
     let mut sim = config.start(true, 1000).unwrap();
-    let mut boundaries = 0;
-    while let Outcome::Paused { .. } = sim.advance(1, Tick(u64::MAX)).unwrap() {
-        if let Ok(bytes) = sim.checkpoint() {
+    std::iter::from_fn(move || {
+        while let Outcome::Paused { .. } = sim.advance(1, Tick(u64::MAX)).unwrap() {
+            let Ok(bytes) = sim.checkpoint() else {
+                continue;
+            };
             let mut restored = config.restore(&bytes).unwrap();
             assert_eq!(restored.checkpoint().unwrap(), bytes);
             let Outcome::Finished(report) = restored.advance(2000, Tick(u64::MAX)).unwrap() else {
                 panic!()
             };
             assert_eq!(report, expected);
-            boundaries += 1;
+            return Some(bytes);
         }
-    }
-    boundaries
+        None
+    })
 }
 
 fn native_memory(size_bytes: u64) -> Value {
@@ -175,7 +226,7 @@ fn restores_native_open_row_and_periodic_refresh() {
     let dram = &report["layers"]["native_dram/memory.input"];
     assert!(dram["refreshes"].as_u64().unwrap() >= 2);
     assert!(dram["row_hits"].as_u64().unwrap() >= 1);
-    assert!(compare_resumptions(&config, &expected) >= 4);
+    assert!(verified_checkpoints(&config, &expected).count() >= 4);
 }
 
 #[test]
@@ -205,7 +256,7 @@ fn restores_five_stage_latches_predictor_and_counters() {
         assert_eq!(result["exit_code"], 90);
         assert_eq!(result["stats"]["committed"], 19);
         assert!(
-            compare_resumptions(&config, &expected) >= 2,
+            verified_checkpoints(&config, &expected).count() >= 2,
             "depth {depth}"
         );
     }

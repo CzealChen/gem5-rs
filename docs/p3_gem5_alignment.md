@@ -40,9 +40,11 @@ P3 借鉴非一致性传输路径与 Classic cache 的资源划分，不引入 s
 
 `SimpleMemory::recvTimingReq` 用 `packet_size × bandwidth` 决定接收端忙碌时间，其中 C++ 参数 bandwidth 是 tick/byte；读写共用此数据率限制。响应调度时间使用接收到的 header/payload 延迟与内存 latency。带宽占用不要求持续到响应返回。
 
-FixedRam 使用离散 beat 数据率，与 gem5 的连续 tick/byte 速率在不足一个 beat 时存在取整差异。发起间隔和字节带宽的组合规则见 [内存调度](../src/memory/system.rs)。
+FixedRam 使用离散 beat 数据率，与 gem5 的连续 tick/byte 速率在不足一个 beat 时存在取整差异。发起间隔和字节带宽的组合规则见[固定延迟调度器](../src/memory/fixed.rs)。
 
-两者仍有可见性差异：gem5 SimpleMemory 在接收处理内调用访问逻辑，再延迟响应；当前 RAM 在完成时读写数据。P3 保留明确的完成时可见性契约，源码对照不得宣称数据采样时点完全等价。
+gem5 SimpleMemory 和本项目的 [FixedRam 与 DualBankRam](../src/memory/ram.rs) 都在内存目标接受请求时采样读数据或写入字节，随后延迟响应。拒收不改变数据。[RAM 单测](../src/memory/ram.rs)验证读快照不会被后续写入覆盖。两端的传输与仲裁时序可能不同，因此同一访问到达内存的 tick 也可能不同。
+
+[有缓冲互连的逐段验收](../src/memory/system.rs)区分首次接收、内存受理和写确认。写事务的 `accepted_at` 为互连分配槽的 tick 0。RAM 在 tick 1 和 10 拒收，直到 tick 20 接受后字节才改变，tick 30 交付写确认。
 
 Classic cache 分别声明 `mshrs`、`tgts_per_mshr` 和 `write_buffers`；分别对应当前 MSHR 数、每项目标数与写回槽。它们不直接定义 tag/data 阵列的访问带宽。
 

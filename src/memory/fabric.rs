@@ -36,6 +36,54 @@ pub(crate) struct TransferLayers {
     pub responses: BTreeMap<usize, super::bandwidth::TransferLayer>,
 }
 
+impl TransferLayers {
+    pub fn validate(
+        &self,
+        hop: &Hop,
+        (next, stats): &(usize, InterconnectStats),
+        tick: Tick,
+    ) -> Result<(), String> {
+        let invalid = || format!("invalid transfer layers for {}", hop.name);
+        let Some(rate) = hop.bandwidth.filter(|_| stats.accepted > 0) else {
+            return (self.requests.is_empty() && self.responses.is_empty())
+                .then_some(())
+                .ok_or_else(invalid);
+        };
+        if self.requests.is_empty()
+            || self.responses.is_empty()
+            || self.requests.len() as u64 > stats.accepted
+            || self.responses.len() as u64 > stats.accepted
+        {
+            return Err(invalid());
+        }
+        for (&output, layer) in &self.requests {
+            if output > hop.links.len()
+                || (output == hop.links.len() && stats.forwarded == stats.accepted)
+                || layer
+                    .payload_end(rate)
+                    .is_none_or(|end| stats.request_bytes == 0 && end > tick.0)
+            {
+                return Err(invalid());
+            }
+        }
+        for (&rank, layer) in &self.responses {
+            if rank >= hop.offer_limits.len()
+                || layer.payload_end(rate).is_none_or(|end| end > tick.0)
+            {
+                return Err(invalid());
+            }
+        }
+        if !self
+            .responses
+            .keys()
+            .any(|rank| (rank + 1) % hop.offer_limits.len() == *next)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Hop {
     pub name: String,
@@ -153,8 +201,17 @@ impl Arbiter {
     }
 
     pub fn restore(&mut self, (next, stats): (usize, InterconnectStats)) -> Result<(), String> {
-        if next >= self.senders.len() {
+        if next >= self.senders.len() || (stats.accepted == 0 && next != 0) {
             return Err("invalid arbiter cursor".into());
+        }
+        if stats.responses != stats.accepted
+            || stats.forwarded > stats.accepted
+            || stats.retries > stats.rejected
+            || stats.peak_occupied > self.capacity
+            || stats.peak_occupied as u64 > stats.accepted
+            || (stats.peak_occupied == 0 && stats.accepted != 0)
+        {
+            return Err("invalid drained interconnect statistics".into());
         }
         self.next = next;
         self.stats = stats;

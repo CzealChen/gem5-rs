@@ -23,6 +23,10 @@ pub(crate) struct TransferLayer {
 }
 
 impl TransferLayer {
+    pub(super) fn payload_end(&self, rate: Bandwidth) -> Option<u64> {
+        self.next_free.checked_sub(rate.period.get())
+    }
+
     pub fn reserve(
         &mut self,
         rate: Bandwidth,

@@ -1743,22 +1743,25 @@ mod tests {
     }
 
     #[test]
-    fn buffered_request_survives_two_target_rejections() {
-        struct Burst(usize);
+    fn buffered_write_visibility_across_two_target_rejections() {
+        struct Burst(Vec<Operation>);
         impl Source for Burst {
             fn request_window(&self) -> std::num::NonZeroUsize {
-                std::num::NonZeroUsize::new(self.0).unwrap()
+                std::num::NonZeroUsize::new(self.0.len()).unwrap()
             }
             fn on_event(&mut self, _: u64, event: SourceEvent) -> Vec<SourceAction> {
                 if !matches!(event, SourceEvent::Wake) {
                     return vec![];
                 }
-                (0..self.0)
-                    .map(|id| SourceAction::Send {
+                self.0
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(id, operation)| SourceAction::Send {
                         at: 0,
                         id: id as u64,
                         address: crate::address::PhysicalAddress(0),
-                        operation: Operation::Read { size: 1 },
+                        operation,
                     })
                     .collect()
             }
@@ -1793,14 +1796,30 @@ mod tests {
                 },
             })
             .unwrap();
-        system.add_source(0, 0, Burst(2)).unwrap();
-        system.add_source(1, 0, Burst(1)).unwrap();
+        system
+            .add_source(0, 0, Burst(vec![Operation::Read { size: 1 }; 2]))
+            .unwrap();
+        system
+            .add_source(1, 0, Burst(vec![Operation::Write { data: vec![42] }]))
+            .unwrap();
+        let expected = [(0, 0), (1, 0), (10, 0), (19, 0), (20, 42), (29, 42)];
+        let mut budgets = expected
+            .iter()
+            .map(|&(tick, _)| tick)
+            .chain([100])
+            .map(|ticks| RunLimits { events: 100, ticks });
+        let mut snapshots = Vec::new();
         let run = system
-            .run(RunLimits {
-                events: 100,
-                ticks: 100,
+            .run_controlled(budgets.next().unwrap(), None, |_, tick, system| {
+                snapshots.push((tick.0, system.routes[&0].target.observe(0).unwrap()));
+                Ok(budgets.next())
             })
             .unwrap();
+        assert_eq!(snapshots, expected);
+        assert!(run.drain_complete);
+        for read in run.transactions.iter().filter(|tx| tx.request.source == 0) {
+            assert_eq!(read.result, Some(ResponseResult::ReadData(vec![0].into())));
+        }
         let relayed = run
             .transactions
             .iter()
@@ -1814,6 +1833,7 @@ mod tests {
             ),
             (Some(0), Some(30), Some(30))
         );
+        assert_eq!(relayed.result, Some(ResponseResult::WriteAck));
         assert_eq!(relayed.attempts, [0, 1, 10]);
         assert_eq!(relayed.retries, [10, 20]);
         assert_eq!(run.interconnects["buffer"].accepted, 1);

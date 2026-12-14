@@ -867,9 +867,17 @@ impl<Payload> Controller<Payload> {
                     }
                 }
 
+                let stats = &mut self.state.stats;
+                let wait_ticks = stats
+                    .wait_ticks
+                    .checked_add(column_issue.0 - accepted.0)
+                    .ok_or("DRAM wait tick counter overflow")?;
+                let service_ticks = stats
+                    .service_ticks
+                    .checked_add(data_ready_at.0 - column_issue.0)
+                    .ok_or("DRAM service tick counter overflow")?;
                 #[cfg(test)]
                 commands.extend(plan.commands());
-                let stats = &mut self.state.stats;
                 match plan.commands().next().map(|c| c.command) {
                     Some(Command::Precharge { .. }) => stats.row_conflicts += 1,
                     Some(Command::Activate { .. }) => stats.row_misses += 1,
@@ -885,8 +893,8 @@ impl<Payload> Controller<Payload> {
                     Direction::Read => stats.read_bursts += 1,
                     Direction::Write => stats.write_bursts += 1,
                 }
-                stats.wait_ticks += column_issue.0 - accepted.0;
-                stats.service_ticks += data_ready_at.0 - column_issue.0;
+                stats.wait_ticks = wait_ticks;
+                stats.service_ticks = service_ticks;
                 plan.commit();
                 self.next_burst_at = next_burst_at;
                 self.bus_state = direction;

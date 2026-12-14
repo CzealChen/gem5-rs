@@ -222,6 +222,22 @@ impl System<'_> {
         {
             return Err("invalid checkpoint topology or time".into());
         }
+        if state
+            .routes
+            .values()
+            .any(|route| route.next_port >= self.ranks.len())
+        {
+            return Err("invalid target arbitration cursor".into());
+        }
+        for ((hop, layers), arbiter) in self
+            .network
+            .hops
+            .iter()
+            .zip(&state.transfer_layers)
+            .zip(&state.arbiters)
+        {
+            layers.validate(hop, arbiter, state.tick)?;
+        }
         for route in self.routes.values_mut() {
             route.scheduled_wakes.clear();
         }

@@ -23,7 +23,7 @@
 
 | 评估问题 | 本项目唯一实现/验收入口 |
 | --- | --- |
-| RAM 完成时可见性、有限容量与发起间隔如何共同限制吞吐？ | [内存调度](../../src/memory/system.rs)，不能仅用名义字节带宽判断有效吞吐。 |
+| 互连已接收的写入何时对 RAM 读取可见？ | [FixedRam 受理与可见性](../p3_gem5_alignment.md#内存与缓存)区分互连分配槽、目标受理和响应交付。 |
 | refill 与 demand data access 是否分别争用阵列？ | [receive_transfer 与 Access 调度](../../src/memory/system/cache_port.rs)、[complete_for](../../src/memory/cache.rs)。与上表 Classic miss 返回路径分别解释。 |
 | dirty victim 是否使 refill 等待写回完成？ | [缓存事务状态机](../../src/memory/cache.rs)，与 gem5 无响应 writeback 和独立发送队列分别解释。 |
 | 已有 gem5 对照证明了什么？ | [memory_resources 验收](../../tests/e2e/memory_resources.py)比较传输地址/大小和命中、缺失、字节计数；不比较跨模拟器 tick，不构成性能校准。 |

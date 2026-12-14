@@ -1614,6 +1614,68 @@ fn nonforwarded_read_rejects_impossible_response_tick_before_commit() {
 }
 
 #[test]
+fn burst_tick_overflow_leaves_the_scheduled_request_unissued() {
+    for direction in [Direction::Read, Direction::Write] {
+        let issue = Tick(10_000);
+        let queued = || {
+            let mut controller = Controller::new(config(), settings(), Tick(0)).unwrap();
+            match direction {
+                Direction::Read => controller
+                    .admit_read(issue, PhysicalAddress(0), 8)
+                    .unwrap()
+                    .unwrap()
+                    .commit(TargetRequestId(0), 0u8),
+                Direction::Write => {
+                    controller
+                        .admit_write(Tick(0), PhysicalAddress(0), 8)
+                        .unwrap()
+                        .unwrap()
+                        .commit(TargetRequestId(0), 0u8);
+                    assert_eq!(
+                        controller.advance(issue).unwrap().due,
+                        [(TargetRequestId(0), 0)]
+                    );
+                    controller.begin_drain(issue).unwrap();
+                }
+            }
+            controller
+        };
+        let mut baseline = queued();
+        let commands = baseline.advance(issue).unwrap().commands;
+        let wait = baseline.statistics().wait_ticks;
+        let service = baseline.statistics().service_ticks;
+        assert!(wait > 0 && service > 0);
+        for (extra_wait, extra_service, expected) in [
+            (1, 0, "DRAM wait tick counter overflow"),
+            (0, 1, "DRAM service tick counter overflow"),
+        ] {
+            let mut controller = queued();
+            controller.state.stats.wait_ticks = u64::MAX - wait + extra_wait;
+            controller.state.stats.service_ticks = u64::MAX - service + extra_service;
+            let before = serde_json::to_value(controller.statistics()).unwrap();
+            let error = controller.advance(issue).err().expect("counter overflow");
+            assert_eq!(error, expected);
+            assert_eq!(
+                serde_json::to_value(controller.statistics()).unwrap(),
+                before
+            );
+            assert_eq!(controller.next_wake(), Some(issue));
+            assert_eq!(
+                controller.state.read_queue.len() + controller.state.write_queue.len(),
+                1
+            );
+            controller.state.stats.wait_ticks -= extra_wait;
+            controller.state.stats.service_ticks -= extra_service;
+            let issued = controller.advance(issue).unwrap();
+            assert_eq!(issued.commands, commands);
+            assert!(issued.due.is_empty());
+            assert_eq!(controller.statistics().wait_ticks, u64::MAX);
+            assert_eq!(controller.statistics().service_ticks, u64::MAX);
+        }
+    }
+}
+
+#[test]
 fn scheduled_read_response_overflow_keeps_request_and_device_legality() {
     let start = Tick(u64::MAX - 7_800_000);
     let now = Tick(u64::MAX - 50_000);

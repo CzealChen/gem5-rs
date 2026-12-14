@@ -34,6 +34,77 @@ fn direct_router_counts_a_dram_admission_fault_as_one_forward() {
     assert_eq!(result["drain_complete"], true);
 }
 
+fn small_buffer_ram(size_bytes: u64, read_buffer: usize) -> Value {
+    json!({"kind": "native_dram", "name": "memory",
+    "size_bytes": size_bytes, "ticks_per_second": TICKS_PER_SECOND,
+    "controller": {
+        "read_buffer": read_buffer, "write_buffer": 2,
+        "write_low_threshold": 1, "write_high_threshold": 1,
+        "min_reads_per_switch": 1, "min_writes_per_switch": 1,
+        "max_parent_requests": 8,
+        "frontend_latency": 10_000, "backend_latency": 10_000
+    }})
+}
+
+#[test]
+fn full_prefetch_target_list_retries_after_native_admission_or_fault() {
+    for (buffer, fails) in [(2, true), (4, false)] {
+        let mut board = super::cache_traffic(
+            vec![read(0, 0), read(4, 256), read(5, 257), read(6, 258)],
+            json!({"size_bytes":512,"line_bytes":256,"sets":2,"mshrs":3,
+            "targets_per_mshr":2,"demand_slots":4,"next_line_prefetch":true,
+            "tag_ports":{"ports":1,"issue_interval":1},"data_latency":2}),
+        );
+        board["nodes"][2] = small_buffer_ram(512, buffer);
+        board["nodes"].as_array_mut().unwrap().push(json!({
+            "kind":"interconnect","name":"bus","inputs":1,"priority":[0],
+            "capacity":2,"response_latency":10,"ranges":[{"start":0,"size_bytes":512}]
+        }));
+        board["connections"] = json!([edge(0, 0, 1, 0), edge(1, 0, 3, 0), edge(3, 0, 2, 0)]);
+        let run = run_board(&board, 1000);
+        let stats = &run["caches"]["cache"];
+        assert_eq!(stats["prefetches"], 1);
+        assert_eq!(stats["prefetch_merges"], 1);
+        assert_eq!(stats["merged"], 2);
+        assert_eq!(stats["target_list_full"], 1);
+        assert_eq!(stats["responses"], 4);
+        assert_eq!(run["outstanding"], 0);
+        assert_eq!(run["drain_complete"], true);
+        let transfers = run["cache_transfers"].as_array().unwrap();
+        assert_eq!(transfers.len(), if fails { 3 } else { 2 });
+        let requests = run["transactions"].as_array().unwrap();
+        assert_eq!(requests.len(), 4);
+        let prefetch = transfers
+            .iter()
+            .find(|tx| tx["addr"] == 256 && tx["parent_id"] == 0)
+            .unwrap();
+        for id in [1, 2] {
+            assert_eq!(
+                requests[id]["merged_into"],
+                json!(["cache", prefetch["id"]])
+            );
+        }
+        assert!(requests[3]["merged_into"].is_null());
+        let delivered = prefetch["delivered_at"].as_u64().unwrap();
+        if fails {
+            assert_eq!(stats["data_accesses"], 0);
+            let retry = transfers.iter().find(|tx| tx["parent_id"] == 3).unwrap();
+            assert_eq!(retry["addr"], 256);
+            assert!(retry["accepted_at"].as_u64().unwrap() > delivered);
+        } else {
+            assert_eq!(stats["hits"], 1);
+            assert!(requests[3]["completed_at"].as_u64().unwrap() > delivered);
+        }
+        for request in requests {
+            if fails {
+                assert_eq!(request["fault"], "RequestTooLarge");
+            } else {
+                assert_eq!(request["data"], json!([0]));
+            }
+        }
+    }
+}
+
 #[test]
 fn cold_read_at_zero_returns_zero_data_and_reference_tick() {
     let result = run_board(&native_board(64), 1_000);
@@ -58,15 +129,7 @@ fn small_write_buffers_retry_capacity_then_finish_before_refresh() {
                     json!({"kind": "write", "at": 1, "addr": 0, "data": vec![0x22; 128]}),
                 ],
             ),
-            json!({"kind": "native_dram", "name": "memory",
-            "size_bytes": 128, "ticks_per_second": TICKS_PER_SECOND,
-            "controller": {
-                "read_buffer": 2, "write_buffer": 2,
-                "write_low_threshold": 1, "write_high_threshold": 1,
-                "min_reads_per_switch": 1, "min_writes_per_switch": 1,
-                "max_parent_requests": 8,
-                "frontend_latency": 10_000, "backend_latency": 10_000
-            }}),
+            small_buffer_ram(128, 2),
         ],
         vec![edge(0, 0, 1, 0)],
     );
