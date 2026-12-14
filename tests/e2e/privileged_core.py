@@ -249,7 +249,7 @@ def check(elf_path: Path, probe: str) -> None:
                     assert mmu.ptw_4k_leaves and mmu.ptw_2m_leaves and mmu.ptw_1g_leaves
                     assert mmu.itlb_invalidations == 3
                     assert mmu.dtlb_invalidations == 3
-                    assert result.difftest.traps == 17, result.difftest
+                    assert result.difftest.traps == 23, result.difftest
                     counters = result.layers.transactions
                     assert counters["load_reserved"] == 5
                     assert counters["store_conditional_success"] == 2

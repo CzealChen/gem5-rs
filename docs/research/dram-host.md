@@ -2,6 +2,22 @@
 
 [测量数据](../observations/host_2026-12-13.json.gz) · [基准入口](../workflows.md) · [PGO 环境与构建](../pgo.md) · [内存时序对照](dram-comparison.md)
 
+## 事务追踪和响应校验回归
+
+[配对报告](../observations/transaction-return-host.json.gz)比较 A `5a92283` 和 B `08d7d65`。覆盖逐跳尝试记录、Python 时间字段、目标响应校验和互连返回路径的合计影响。Apple M4，devenv 普通 Release，rustc 1.100.0，CPython 3.13.18。两版用独立的 Cargo 构建目录安装 wheel，按原生库和源文件 SHA-256 核对身份。
+
+单核五级流水线搭配 L1、L2，关闭追踪，使用[冻结 ELF](../../tests/baselines/p2/microbench-test.elf)。按 ABBA 顺序重复两轮，每个版本依次测 NativeDram、FixedRam、Ramulator。每个后端独立进程运行[基准入口](../../tools/benchmark.py)，参数为 `--input test --warmups 1 --repeats 5` 和相应的 `--memory`。计时覆盖运行和结果解码，每格为 20 次正式样本中位数。变化按 B / A − 1 计算。
+
+| 后端 | A 宿主 ms | B 宿主 ms | 宿主耗时变化 | A 进程 CPU ms | B 进程 CPU ms |
+|---|---:|---:|---:|---:|---:|
+| NativeDram | 528.92 | 521.23 | −1.45% | 518.36 | 518.10 |
+| FixedRam | 510.82 | 510.45 | −0.07% | 506.34 | 502.89 |
+| Ramulator | 663.30 | 662.27 | −0.16% | 653.12 | 653.35 |
+
+每个后端的八份报告均核对 ELF、配置、运行预算、控制台、事件、ROI、分层统计和排空结果。两版逐项一致，ROI 均退休 711,905 条指令，排空后在途数为零。报告按后端保留一份共同字段和按运行顺序排列的计时样本。
+
+按相邻进程的耗时中位数配对，NativeDram 和 FixedRam 各有一对变慢，Ramulator 四对都变快。三种后端的进程 CPU 时间总体中位数变化均小于 0.7%。短测未见稳定回退，无法据此判定持续加速或开启追踪时的成本。
+
 ## 原生 DRAM 队列调度
 
 [配对样本](../observations/native-dram-queue.json)比较 `d517d35` 和 `0069f55`。后者直接遍历读写队列，并在读准入时复用片段列表完成前递筛选。测量覆盖两项改动的合计效果。

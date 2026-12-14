@@ -1,5 +1,8 @@
 .equ MSTATUS_MPRV, 1 << 17
 .equ MSTATUS_MPP, 3 << 11
+.equ MSTATUS_TVM, 1 << 20
+.equ MSTATUS_TW, 1 << 21
+.equ MSTATUS_TSR, 1 << 22
 .equ MENVCFG_ADUE, 1 << 61
 .equ LOAD_ACCESS_FAULT, 5
 .equ STORE_ACCESS_FAULT, 7
@@ -32,7 +35,7 @@
 .section .text.start, "ax"
 .globl _start
 _start:
-    la t0, machine_trap
+    la t0, control_trap
     csrw mtvec, t0
     la t0, leaf_a+PROBE_PTE
     srli t0, t0, 2
@@ -70,11 +73,25 @@ _start:
     csrw stvec, t0
     li t0, MSTATUS_MPP
     csrc mstatus, t0
-    li t0, MSTATUS_MPRV | (1 << 11)
+    li t0, MSTATUS_MPRV | (1 << 11) | MSTATUS_TVM | MSTATUS_TW | MSTATUS_TSR
     csrs mstatus, t0
     space root_a, 1
+    csrr s10, satp
+    la s11, supervisor
+    li s6, -1
     mret
 supervisor:
+    csrr s6, satp
+    csrw satp, zero
+    sfence.vma
+    wfi
+    sret
+    mret
+control_resume:
+    li t0, -1
+    bne s6, t0, fail
+    csrr t0, satp
+    bne t0, s10, fail
     li s0, 0x4000
     li s3, 0x5000
     li s4, 0
@@ -233,6 +250,30 @@ fail:
     li a1, 1
     ecall
     j .
+control_trap:
+    csrr t0, mcause
+    li t1, 2
+    bne t0, t1, machine_fail
+    csrr t0, mepc
+    bne t0, s11, machine_fail
+    lwu t1, (s11)
+    csrr t0, mtval
+    bne t0, t1, machine_fail
+    csrr t0, mstatus
+    li t1, MSTATUS_MPP
+    and t0, t0, t1
+    li t1, 1 << 11
+    bne t0, t1, machine_fail
+    addi s11, s11, 4
+    csrw mepc, s11
+    la t0, control_resume
+    bne s11, t0, 1f
+    li t0, MSTATUS_TVM | MSTATUS_TW | MSTATUS_TSR
+    csrc mstatus, t0
+    la t0, machine_trap
+    csrw mtvec, t0
+1:
+    mret
 machine_trap:
     csrr t0, mcause
     li t1, 9

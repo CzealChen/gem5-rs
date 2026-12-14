@@ -3,6 +3,8 @@ use super::*;
 const HERE: u64 = 0x8040_0000;
 const MRET: u32 = 0x3020_0073;
 const SRET: u32 = 0x1020_0073;
+const SFENCE_VMA: u32 = 0x1200_0073;
+const WFI: u32 = 0x1050_0073;
 
 fn operation(machine: &mut Machine, instruction: u32, value: u64) -> Result<Commit, Fault> {
     let mut registers = [0; 32];
@@ -143,17 +145,35 @@ fn pmp_locked_tor_preserves_predecessor_and_rv64_configuration_packing() {
 fn supervisor_control_traps_and_status_warl() {
     let mut m = Machine::default();
     let tvm_tw_tsr = 7 << 20;
-    assert!(operation(&mut m, 0x1200_0073, 0).is_err());
+    assert!(operation(&mut m, SFENCE_VMA, 0).is_err());
     csr(&mut m, 0x300, Some(tvm_tw_tsr | (1 << 11))).unwrap();
     operation(&mut m, MRET, 0).unwrap();
     assert_eq!(m.snapshot().privilege, 1);
     assert_eq!(csr(&mut m, 0x180, None).unwrap(), 0);
-    assert!(operation(&mut m, 0x1200_0073, 0).is_err());
-    assert!(operation(&mut m, 0x1050_0073, 0).is_err());
+    assert!(operation(&mut m, SFENCE_VMA, 0).is_err());
+    assert!(operation(&mut m, WFI, 0).is_err());
     assert!(operation(&mut m, SRET, 0).is_err());
     csr(&mut m, 0x100, Some(u64::MAX)).unwrap();
     assert_eq!(m.snapshot().mstatus & tvm_tw_tsr, 6 << 20);
     assert_eq!((m.snapshot().mstatus >> 32) & 15, 10);
+}
+
+#[test]
+fn supervisor_controls_only_restrict_their_own_operations() {
+    for control in [0, TVM, TW, TSR, TVM | TW | TSR] {
+        let mut m = Machine::with_sv39(Sv39Config::default());
+        csr(&mut m, 0x300, Some(control | (1 << 11))).unwrap();
+        operation(&mut m, MRET, 0).unwrap();
+        assert_eq!(csr(&mut m, 0x180, None).is_err(), control & TVM != 0);
+        assert_eq!(csr(&mut m, 0x180, Some(0)).is_err(), control & TVM != 0);
+        assert_eq!(
+            operation(&mut m, SFENCE_VMA, 0).is_err(),
+            control & TVM != 0
+        );
+        assert_eq!(operation(&mut m, WFI, 0).is_err(), control & TW != 0);
+        assert!(operation(&mut m, MRET, 0).is_err());
+        assert_eq!(operation(&mut m, SRET, 0).is_err(), control & TSR != 0);
+    }
 }
 
 #[test]
