@@ -1,4 +1,6 @@
 .equ MSTATUS_MPRV, 1 << 17
+.equ SSTATUS_SUM, 1 << 18
+.equ SSTATUS_MXR, 1 << 19
 .equ MSTATUS_MPP, 3 << 11
 .equ MSTATUS_TVM, 1 << 20
 .equ MSTATUS_TW, 1 << 21
@@ -6,9 +8,15 @@
 .equ MENVCFG_ADUE, 1 << 61
 .equ LOAD_ACCESS_FAULT, 5
 .equ STORE_ACCESS_FAULT, 7
+.equ INSTRUCTION_PAGE_FAULT, 12
 .equ LOAD_PAGE_FAULT, 13
+.equ USER_VA, 0x10000
+.equ USER_PTE, (USER_VA >> 12) * 8
 .equ PROBE_VA, 0x9000
 .equ PROBE_PTE, (PROBE_VA >> 12) * 8
+.equ DATA_A_INITIAL, 0x123
+.equ DATA_A_STORED, 0x456
+.equ DATA_B_INITIAL, 0x789
 .macro pte page, flags
     la t1, \page
     srli t1, t1, 2
@@ -24,6 +32,22 @@
     andi t0, t0, 0xc0
     li t4, \expected
     bne t0, t4, fail
+.endm
+.macro revoke_read bit
+    li t3, -1
+    li t4, \bit
+    csrc sstatus, t4
+    ld t3, (s3)
+1:
+    csrr t0, sepc
+    la t1, 1b
+    bne t0, t1, fail
+    li t0, -1
+    bne t3, t0, fail
+    csrs sstatus, t4
+    ld t3, (s3)
+    li t0, DATA_B_INITIAL
+    bne t3, t0, fail
 .endm
 .macro space root, asid
     la t0, \root
@@ -56,7 +80,7 @@ _start:
     entry leaf_a+48, code_a, 0x4b
     entry leaf_a+64, data_a, 0x17
     entry leaf_a+PROBE_PTE, data_b, 0x17
-    entry leaf_a+128, user, 0x1b
+    entry leaf_a+USER_PTE, user, 0x1b
     la t0, root_a
     la t1, root_b
     li t2, 0x2000000f
@@ -101,12 +125,12 @@ control_resume:
     ld t0, (s0)
     sc.w t2, t5, (t3)
     beqz t2, fail
-    li t1, 0x123
+    li t1, DATA_A_INITIAL
     bne t0, t1, fail
     check_ad 32(s2), 0x40
     addi t3, s2, 32
     lr.d t5, (t3)
-    li t0, 0x456
+    li t0, DATA_A_STORED
     sd t0, (s0)
     sc.d t2, t5, (t3)
     beqz t2, fail
@@ -119,7 +143,7 @@ control_resume:
     bnez t2, fail
     ld t0, (s0)
     bnez t0, fail
-    li t0, 0x456
+    li t0, DATA_A_STORED
     sd t0, (s0)
     lr.d t1, (s0)
     addi t5, t1, 1
@@ -136,19 +160,26 @@ control_resume:
     beqz t2, fail
     ld t2, (s0)
     bne t2, t5, fail
-    li t1, 0x456
+    li t1, DATA_A_STORED
     sd t1, (s0)
     li s7, LOAD_PAGE_FAULT
     mv s8, s3
     ld t0, (s3)
-    li t0, 1 << 18
+    li t0, SSTATUS_SUM
     csrs sstatus, t0
     ld t0, (s3)
-    li t0, 1 << 19
+    li t0, SSTATUS_MXR
     csrs sstatus, t0
     ld t0, (s3)
-    li t1, 0x789
+    li t1, DATA_B_INITIAL
     bne t0, t1, fail
+    revoke_read SSTATUS_MXR
+    revoke_read SSTATUS_SUM
+    li s7, INSTRUCTION_PAGE_FAULT
+    li s8, USER_VA
+    jalr ra, (s8)
+    check_ad USER_PTE(s2), 0
+    li s7, LOAD_PAGE_FAULT
     li t0, 0x200000
     lwu t0, (t0)
     la t1, _start
@@ -163,7 +194,7 @@ control_resume:
     sd zero, (s8)
     space root_b, 2
     ld t0, (s0)
-    li t1, 0x789
+    li t1, DATA_B_INITIAL
     bne t0, t1, fail
     la t3, leaf_b
     check_ad 32(t3), 0x40
@@ -176,7 +207,7 @@ control_resume:
     li t0, 2
     sfence.vma s0, t0
     ld t0, (s0)
-    li t1, 0x456
+    li t1, DATA_A_STORED
     bne t0, t1, fail
     space root_a, 1
     entry leaf_a+32, data_a, 3
@@ -192,7 +223,7 @@ control_resume:
     bne t2, t0, fail
     check_ad 32(s2), 0
     ld t0, (s0)
-    li t1, 0x456
+    li t1, DATA_A_STORED
     bne t0, t1, fail
     amoadd.d t2, t2, (s0)
     check_ad 32(s2), 0x40
@@ -204,7 +235,7 @@ control_resume:
     li t0, 1
     sfence.vma s9, t0
     jalr ra, (s9)
-    li t1, 0x457
+    li t1, DATA_A_STORED + 1
     bne t0, t1, fail
     pte code_a, 0x4b
     li t0, 1
@@ -214,10 +245,10 @@ control_resume:
     entry leaf_a+48, code_a, 0x43
     li t0, 1
     sfence.vma s9, t0
-    li s7, 12
+    li s7, INSTRUCTION_PAGE_FAULT
     mv s8, s9
     jalr ra, (s9)
-    li t0, 0x10000
+    li t0, USER_VA
     csrw sepc, t0
     li t0, 1 << 8
     csrc sstatus, t0
@@ -230,7 +261,7 @@ supervisor_trap:
     csrr t0, stval
     bne t0, s8, fail
     csrr t0, sepc
-    li t1, 12
+    li t1, INSTRUCTION_PAGE_FAULT
     bne s7, t1, 1f
     bne t0, s8, fail
     mv t0, ra
@@ -242,8 +273,9 @@ supervisor_trap:
     addi s4, s4, 1
     sret
 from_user:
-    li t0, 11
+    li t0, 14
     bne s4, t0, fail
+    check_ad USER_PTE(s2), 0x40
     li a1, 0
     ecall
 fail:
@@ -286,7 +318,7 @@ machine_trap:
     li t0, MSTATUS_MPRV
     csrs mstatus, t0
     ld s5, (s3)
-    li t1, 0x789
+    li t1, DATA_B_INITIAL
     bne s5, t1, machine_fail
     li t0, 0x8000
     sd s5, (t0)
@@ -306,7 +338,7 @@ mprv_trap:
     csrr t0, mepc
     la t1, mprv_denied
     bne t0, t1, machine_fail
-    li t1, 0x789
+    li t1, DATA_B_INITIAL
     bne s5, t1, machine_fail
     la t0, data_a
     ld t1, (t0)
@@ -416,9 +448,9 @@ code_b:
     remap_code -1
 .section .data
 .balign 4096
-data_a: .dword 0x123
+data_a: .dword DATA_A_INITIAL
 .balign 4096
-data_b: .dword 0x789
+data_b: .dword DATA_B_INITIAL
 .section .bss
 .balign 4096
 root_a: .space 4096
