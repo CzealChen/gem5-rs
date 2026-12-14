@@ -17,7 +17,7 @@ riscv64-none-elf-gcc -march="$(< workloads/linux/isa)" -mabi=lp64 -mno-relax \
 bash tools/build-spike-adapter.sh
 py=$(command -v python)
 bash tools/install-wheel.sh "$work" --release --offline
-cp tools/am_benchmark.py tests/e2e/privileged_core.py "$work/"
+cp tools/am_benchmark.py tests/e2e/{privileged_core,checkpoint_steps}.py "$work/"
 cd "$work"
 unset PYTHONPATH PYTHONHOME PYTHONOPTIMIZE MYPYPATH
 export GEM5RS_REPO_ROOT="$root"

@@ -32,8 +32,10 @@ pub(crate) struct ArchState {
 
 impl ArchState {
     pub(super) fn check_checkpoint(&self) -> Result<(), String> {
-        if self.observer.is_some()
-            || self.fault.is_some()
+        if self.observer.is_some() {
+            return Err("cannot checkpoint a CPU with an active observer".into());
+        }
+        if self.fault.is_some()
             || self.observation_error.is_some()
             || self.registers[0] != 0
             || self.machine.as_ref().is_some_and(|m| !m.checkpoint_ready())

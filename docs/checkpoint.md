@@ -12,6 +12,8 @@
 
 暂停后可用 `simulation.drain(events=...)` 推进到可保存边界。排空消耗模拟时间和事件，可能改变后续时序。返回 `RunResult` 表示已结束，返回 `Paused` 也可能是预算耗尽，此时用 `checkpoint()` 确认能否保存。[排空对照](../src/board/tests/checkpoint.rs)从同一排空点分别原地继续和恢复。需要维持原始时序时，只在自然排空点保存。
 
+[Sv39 安装包验收](../tests/e2e/privileged_core.py)分别在首次页表读取和首次页表项原子更新被接收后暂停。阻塞核与五级核分别搭配无缓存或 L1、固定 RAM 或原生 DRAM，比较启用和关闭 Spike 时排空所需的事件数与 tick。[逐事件对照](../tests/e2e/checkpoint_steps.py)同时用于 Sv39 和 DMA，检查零预算不推进、单事件预算不超支、时间不倒退、排空后重复请求无副作用，并与一次排空比较存档字节和继续运行的完整结果。活动的参考进程可以随仿真原地继续，但无法保存到快照中。此时 `checkpoint()` 返回错误，继续执行仍须通过差分。未启用 Spike 的会话在独立进程从同一边界恢复，完整结果须与原地继续一致。
+
 如果暂停时已经结束计量，`drain(events=...)` 继续完成[在途工作](../src/board/tests/checkpoint.rs)。每次调用只消耗本次事件额度，创建会话时设定的 `drain_events` 仍是整个停止阶段的上限。此阶段不能再保存快照。
 
 [Rust 会话](../src/board/session.rs)通过 `Simulation::checkpoint` 导出已暂停实例，通过 `Configuration::restore` 恢复为暂停实例。使用同一构建、相同节点顺序、有效配置和 ELF。只加载可信来源的存档，[校验和](../src/board/checkpoint.rs)用于检测损坏。

@@ -998,8 +998,7 @@ impl CoreModel for FiveStageCore {
     }
 }
 impl FiveStageCore {
-    fn check_checkpoint(&self) -> Result<(), String> {
-        self.arch.check_checkpoint()?;
+    fn check_drained(&self) -> Result<(), String> {
         if self.stopped
             || self.exit.is_some()
             || self.stores.len() != 0
@@ -1018,7 +1017,7 @@ impl FiveStageCore {
 
 impl crate::memory::CpuSource for FiveStageCore {
     fn checkpoint_ready(&self) -> bool {
-        self.check_checkpoint().is_ok()
+        self.check_drained().is_ok()
     }
 
     fn pause_fetch(&mut self, paused: bool) {
@@ -1026,7 +1025,8 @@ impl crate::memory::CpuSource for FiveStageCore {
     }
 
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
-        self.check_checkpoint()?;
+        self.check_drained()?;
+        self.arch.check_checkpoint()?;
         serde_json::to_value(self).map_err(|e| e.to_string())
     }
 
@@ -1035,7 +1035,7 @@ impl crate::memory::CpuSource for FiveStageCore {
         if self.config != saved.config || self.cycle != saved.cycle {
             return Err("pipeline configuration mismatch".into());
         }
-        saved.check_checkpoint()?;
+        saved.check_drained()?;
         saved.arch.rebind(&mut self.arch)?;
         saved.access = self.access.clone();
         *self = saved;

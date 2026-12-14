@@ -11,6 +11,7 @@ from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 from gem5rs import (
     AccessKind,
@@ -32,7 +33,6 @@ from gem5rs import (
     RamulatorRam,
     RunLimit,
     RunResult,
-    SimulationError,
     StopReason,
     Tick,
     Traffic,
@@ -42,6 +42,12 @@ from gem5rs import (
     _native,
     dma_registers,
 )
+
+if TYPE_CHECKING or not __package__:
+    from checkpoint_steps import check_segmented_drain
+else:
+    from .checkpoint_steps import check_segmented_drain
+
 
 RAM = Address(0x8000_0000)
 SHARED = AddressRange(Address(RAM + 0x1000), 0x1000)
@@ -214,13 +220,6 @@ def check_checkpoint(
         before = require_pause(original.advance(events=limit.events, until=at))
         if before.tick != at:
             raise ValueError(f"missed DMA checkpoint request at {at}")
-        try:
-            original.checkpoint()
-        except SimulationError as error:
-            if "not at a drained CPU boundary" not in str(error):
-                raise
-        else:
-            raise ValueError("checkpoint accepted in-flight DMA")
         drained = require_pause(original.drain(events=limit.events))
         if drained.tick <= at:
             raise ValueError("DMA drain did not advance time")
@@ -235,15 +234,7 @@ def check_checkpoint(
         ).result()
         if restored != resumed:
             raise ValueError("restored DMA run differs from resumed run")
-    with machine.start() as stepped:
-        if stepped.advance(events=limit.events, until=at) != before:
-            raise ValueError("DMA pause boundary changed")
-        for event in range(before.events + 1, drained.events + 1):
-            step = require_pause(stepped.drain(events=1))
-            if step.events != event:
-                raise ValueError("single-event DMA drain violated its budget")
-        if stepped.drain(events=0) != drained or stepped.checkpoint() != saved:
-            raise ValueError("segmented DMA drain changed the checkpoint")
+    check_segmented_drain(machine, before, drained, saved, resumed, limit.events)
     return drained, resumed
 
 

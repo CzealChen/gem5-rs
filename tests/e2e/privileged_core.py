@@ -1,22 +1,28 @@
-from dataclasses import replace
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, replace
 from itertools import pairwise
+from multiprocessing import get_context
 from pathlib import Path
 from sys import argv
 
-from am_benchmark import ROOT, prepare_guest
+from am_benchmark import ROOT, BenchmarkMemory, prepare_guest
+from checkpoint_steps import check_segmented_drain
 from gem5rs import (
     AccessKind,
     DifftestConfig,
     Machine,
+    Paused,
     PipelineConfig,
     RunLimit,
     RunResult,
+    SimulationError,
     StopReason,
     Sv39Config,
     Tick,
     am_test_platform,
 )
 
+DEFAULT_MEMORY = BenchmarkMemory.FIXED
 PIPELINE = PipelineConfig(fetch_depth=4, store_capacity=4)
 
 
@@ -29,10 +35,12 @@ def configure(
     sv39: Sv39Config | None,
     *,
     pipeline: PipelineConfig = PIPELINE,
+    memory: BenchmarkMemory = DEFAULT_MEMORY,
 ) -> tuple[Machine, RunLimit]:
     return prepare_guest(
         elf,
         am_test_platform(),
+        memory=memory,
         five_stage=five_stage,
         pipeline=pipeline if five_stage else None,
         ram_latency=Tick(13_000),
@@ -57,14 +65,118 @@ def check_variant(baseline: RunResult, variant: RunResult) -> None:
         )
 
 
+def walk_interval(full: RunResult, kind: AccessKind) -> tuple[Tick, Tick]:
+    pte = next(t for t in full.transactions if t.kind == kind)
+    if (
+        pte.accepted_at is None
+        or pte.completed_at is None
+        or pte.accepted_at >= pte.completed_at
+    ):
+        raise ValueError(f"expected a timed page table operation: {pte}")
+    if kind == AccessKind.ATOMIC:
+        assert pte.size_bytes == 8 and any(
+            t.kind == AccessKind.PAGE_TABLE_READ
+            and t.addr == pte.addr
+            and t.completed_at is not None
+            and t.completed_at <= pte.accepted_at
+            for t in full.transactions
+        ), pte
+    return pte.accepted_at, pte.completed_at
+
+
+@dataclass(frozen=True)
+class WalkCase:
+    elf: bytes
+    five_stage: bool
+    cached: bool
+    memory: BenchmarkMemory = DEFAULT_MEMORY
+
+    def build(
+        self, reference: DifftestConfig | None = None
+    ) -> tuple[Machine, RunLimit]:
+        return configure(
+            self.elf,
+            self.five_stage,
+            self.cached,
+            True,
+            reference,
+            Sv39Config(),
+            memory=self.memory,
+        )
+
+
+def restore_walk(case: WalkCase, saved: bytes, drained: Paused) -> RunResult:
+    machine, limit = case.build()
+    with machine.restore(saved) as resumed:
+        if resumed.advance(events=0) != drained or resumed.checkpoint() != saved:
+            raise ValueError("restored page walk boundary changed")
+        restored = resumed.advance(events=limit.events)
+        if not isinstance(restored, RunResult):
+            raise TypeError("restored Sv39 session exhausted its event budget")
+        return restored
+
+
+def check_walk_drain(
+    case: WalkCase, full: RunResult, compared: Machine, kind: AccessKind
+) -> None:
+    accepted, completed = walk_interval(full, kind)
+    machine, limit = case.build()
+    with machine.start() as session, compared.start() as observed:
+        before = session.advance(events=limit.events, until=accepted)
+        observed_before = observed.advance(events=limit.events, until=accepted)
+        if (
+            not isinstance(before, Paused)
+            or before.tick != accepted
+            or observed_before != before
+        ):
+            raise ValueError("Spike changed the page walk pause boundary")
+        drained = session.drain(events=10_000)
+        observed_drain = observed.drain(events=10_000)
+        if (
+            not isinstance(drained, Paused)
+            or drained.events <= before.events
+            or drained.tick < completed
+        ):
+            raise ValueError("drain did not finish the page table operation")
+        if observed_drain != drained or observed.drain(events=1) != drained:
+            raise ValueError(
+                f"Spike changed the drain boundary: {observed_drain}, {drained}"
+            )
+        saved = session.checkpoint()
+        try:
+            observed.checkpoint()
+        except SimulationError as error:
+            if "observer" not in str(error):
+                raise
+        else:
+            raise AssertionError("checkpoint discarded a live Spike observer")
+        expected = session.advance(events=limit.events)
+        actual = observed.advance(events=limit.events)
+        if not isinstance(expected, RunResult) or not isinstance(actual, RunResult):
+            raise TypeError("Sv39 session exhausted its event budget")
+        if (
+            actual.difftest is None
+            or not actual.difftest.passed
+            or replace(actual, difftest=None) != expected
+        ):
+            raise ValueError("Spike changed execution after page walk drain")
+        check_variant(full, actual)
+    check_segmented_drain(machine, before, drained, saved, expected, limit.events)
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as worker:
+        restored = worker.submit(restore_walk, case, saved, drained).result()
+        if restored != expected:
+            raise ValueError(
+                "restored Sv39 execution differs from in-place continuation"
+            )
+
+
 def check_walk_budget_and_latency(
     elf: bytes, full: RunResult, five_stage: bool, reference: DifftestConfig
 ) -> None:
-    pte = next(t for t in full.transactions if t.kind == AccessKind.PAGE_TABLE_READ)
-    assert pte.accepted_at is not None and pte.completed_at is not None
-    stop = Tick(pte.accepted_at + 1)
-    assert stop < pte.completed_at
-    machine, limits = configure(elf, five_stage, False, True, None, Sv39Config())
+    accepted, completed = walk_interval(full, AccessKind.PAGE_TABLE_READ)
+    stop = Tick(accepted + 1)
+    assert stop < completed
+    machine, limits = WalkCase(elf, five_stage, False).build()
     bounded = machine.run(replace(limits, ticks=stop, drain_events=0))
     assert bounded.stop_reason == StopReason.TICK_LIMIT and bounded.final_tick == stop
     assert bounded.commits == tuple(c for c in full.commits if c.at <= stop)
@@ -95,14 +207,13 @@ def check(elf_path: Path, probe: str) -> None:
     reference = DifftestConfig(str(ROOT / "target/spike/adapter"))
     for five_stage in (False, True):
         for cached in (False, True):
-            machine, limits = configure(
-                elf,
-                five_stage,
-                cached,
-                machine_mode,
-                reference,
-                Sv39Config() if probe == "sv39" else None,
-            )
+            fixed = WalkCase(elf, five_stage, cached)
+            if probe == "sv39":
+                machine, limits = fixed.build(reference)
+            else:
+                machine, limits = configure(
+                    elf, five_stage, cached, machine_mode, reference, None
+                )
             result = machine.run(limits)
             assert result.stop_reason == StopReason.EXIT, (result.fault, result.failure)
             assert result.exit_code == 0 and result.drain_complete
@@ -120,6 +231,13 @@ def check(elf_path: Path, probe: str) -> None:
                         == recovery.recovery_completed
                     )
                 if probe == "sv39":
+                    dram = replace(fixed, memory=BenchmarkMemory.NATIVE)
+                    native, budget = dram.build(reference)
+                    native_result = native.run(budget)
+                    check_variant(result, native_result)
+                    for kind in (AccessKind.PAGE_TABLE_READ, AccessKind.ATOMIC):
+                        check_walk_drain(fixed, result, machine, kind)
+                        check_walk_drain(dram, native_result, native, kind)
                     mmu = result.layers.cpus["cpu"].translation
                     assert mmu is not None
                     assert mmu.itlb_hits and mmu.dtlb_hits and mmu.ptw_ad_updates

@@ -23,7 +23,7 @@ for phase in generate optimized; do
     package="$work/$phase"
     RUSTFLAGS="${RUSTFLAGS:-} $flag" CARGO_TARGET_DIR="$work/build-$phase" \
         bash tools/install-wheel.sh "$package" --release --target "$host"
-    cp tools/{benchmark,am_benchmark,memory_experiments,check_am_baseline}.py tests/e2e/{dma,installed}.py "$package/"
+    cp tools/{benchmark,am_benchmark,memory_experiments,check_am_baseline}.py tests/e2e/{dma,installed,checkpoint_steps}.py "$package/"
     (
         cd "$package"
         if [[ "$phase" == generate ]]; then
