@@ -9,6 +9,40 @@ pub(super) struct Plic {
 }
 
 impl Plic {
+    fn valid_word(&self, word: usize) -> u32 {
+        let remaining = self.priority.len().saturating_sub(word * 32).min(32);
+        let mut valid = if remaining == 32 {
+            u32::MAX
+        } else {
+            (1u32 << remaining) - 1
+        };
+        if word == 0 {
+            valid &= !1;
+        }
+        valid
+    }
+
+    fn valid_bits(&self, bits: &[u32]) -> bool {
+        bits.iter()
+            .enumerate()
+            .all(|(word, &bits)| bits & !self.valid_word(word) == 0)
+    }
+
+    fn state_valid(&self) -> bool {
+        self.priority.first() == Some(&0)
+            && self.priority.iter().all(|&priority| priority <= 7)
+            && self.threshold.iter().all(|&threshold| threshold <= 7)
+            && self
+                .pending
+                .iter()
+                .zip(&self.active)
+                .all(|(&pending, &active)| pending & active == 0)
+            && self.valid_bits(&self.pending)
+            && self.valid_bits(&self.active)
+            && self.valid_bits(&self.level)
+            && self.enable.iter().all(|enable| self.valid_bits(enable))
+    }
+
     pub(super) fn restore(&mut self, saved: Self) -> Result<(), String> {
         let words = self.pending.len();
         if saved.priority.len() != self.priority.len()
@@ -18,6 +52,9 @@ impl Plic {
             || saved.enable.iter().any(|v| v.len() != words)
         {
             return Err("PLIC checkpoint geometry mismatch".into());
+        }
+        if !saved.state_valid() {
+            return Err("invalid PLIC checkpoint state".into());
         }
         *self = saved;
         Ok(())
@@ -113,7 +150,7 @@ impl Plic {
                 (4, Some(id)) if (1..self.priority.len() as u32).contains(&id) => {
                     let word = (id / 32) as usize;
                     let bit = 1 << (id % 32);
-                    if self.enable[context][word] & self.active[word] & bit != 0 {
+                    if self.active[word] & bit != 0 {
                         self.active[word] &= !bit;
                         self.pending[word] |= self.level[word] & bit;
                     }

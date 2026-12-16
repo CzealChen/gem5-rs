@@ -49,7 +49,7 @@ devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-check
 devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-checkpoint native_dram
 ```
 
-[P6 设备对照](../src/devices/tests.rs)覆盖 UART 在途字符和队列、PLIC 仲裁、CLINT 时基及中断线。实时串口不支持存档。
+[P6 设备对照](../src/devices/tests.rs)覆盖 UART 在途字符和队列、PLIC 仲裁、CLINT 时基及中断线。PLIC 恢复拒绝越界优先级与阈值、保留源位及同时处于 pending 与 active 的源；UART 恢复拒绝寄存器保留位。实时串口不支持存档。
 
 [VirtIO 块设备](../src/devices/virtio/mmio.rs)保存队列、中断状态和已写扇区，基础镜像摘要参与机器身份。[磁盘镜像构建](p6_reference.md#virtio-磁盘启动输入)后运行 `python -m tests.e2e.p6_block target/linux/block --checkpoint`。验收点位于[直接写入同步和回读之间](../workloads/linux/user/block.c)，[独立进程](../tests/e2e/linux_loader.py)与原地继续须得到相同结果。
 

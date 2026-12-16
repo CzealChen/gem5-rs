@@ -32,6 +32,10 @@ impl Uart {
             || saved.clock_hz != self.clock_hz
             || saved.rx.len() > saved.capacity()
             || saved.tx.len() > saved.capacity()
+            || saved.ier & !0x0f != 0
+            || saved.mcr & !0x1f != 0
+            || saved.modem_delta & !0x0f != 0
+            || saved.fifo & !0xc1 != 0
         {
             return Err("invalid UART checkpoint".into());
         }
@@ -283,7 +287,7 @@ impl Uart {
                     let old = self.modem_status();
                     self.mcr = value & 0x1f;
                     let new = self.modem_status();
-                    self.modem_delta |= ((old ^ new) & 0xb0 | (old & !new & 0x40)) >> 4;
+                    self.modem_delta |= ((old ^ new) >> 4) & 0x0f;
                     self.schedule_input(at);
                 }
                 7 => self.scratch = value,
@@ -320,5 +324,36 @@ impl Uart {
             7 => self.scratch,
             _ => 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_rejects_reserved_register_bits() {
+        let new = || {
+            Uart::new(
+                NonZeroU64::MIN,
+                NonZeroU64::new(256).unwrap(),
+                vec![],
+                vec![],
+            )
+        };
+        let saved = serde_json::to_value(new()).unwrap();
+        for (path, value) in [
+            ("/ier", serde_json::json!(0x10)),
+            ("/mcr", serde_json::json!(0x20)),
+            ("/modem_delta", serde_json::json!(0x10)),
+            ("/fifo", serde_json::json!(0x02)),
+        ] {
+            let mut altered = saved.clone();
+            *altered.pointer_mut(path).unwrap() = value;
+            let state: Uart = serde_json::from_value(altered).unwrap();
+            assert!(new().restore(state).is_err(), "{path}");
+        }
+        let restore = new().restore(serde_json::from_value(saved).unwrap());
+        assert!(restore.is_ok());
     }
 }

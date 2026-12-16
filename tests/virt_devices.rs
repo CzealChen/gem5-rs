@@ -150,6 +150,31 @@ fn uart_fifo_trigger_timeout_loopback_modem_delta_and_tx_interrupt_acknowledgeme
 }
 
 #[test]
+fn uart_loopback_ri_edges_set_modem_delta() {
+    let platform = Platform::new(
+        ClockConfig::Simulated {
+            tick_period: NonZeroU64::MIN,
+        },
+        10,
+        95,
+        NonZeroU64::MIN,
+        NonZeroU64::new(56).unwrap(),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let output = RefCell::default();
+    let mut uart = platform.target(Kind::Uart, NonZeroU64::new(2).unwrap(), &output);
+    let read = Operation::Read { size: 1 };
+    access(&mut uart, 0, 4, write(0x10, 1));
+    access(&mut uart, 0, 6, read.clone());
+    access(&mut uart, 0, 4, write(0x14, 1));
+    assert_eq!(access(&mut uart, 0, 6, read.clone()), 0x44);
+    access(&mut uart, 0, 4, write(0x10, 1));
+    assert_eq!(access(&mut uart, 0, 6, read), 0x04);
+}
+
+#[test]
 fn uart_deadlines_preserve_the_last_tick_and_reject_later_completions() {
     for (start, frames, delivered) in [(u64::MAX - 1, 1, 1), (u64::MAX, 1, 0), (u64::MAX - 1, 2, 1)]
     {

@@ -8,6 +8,7 @@ use crate::{
         System, Target,
     },
 };
+use serde_json::json;
 
 struct Doorbell(Option<u64>);
 
@@ -26,6 +27,50 @@ fn plic_arbitrates_equal_priorities_by_source_id_and_claims_below_threshold() {
     for id in [33, 65, 1, 0] {
         assert_eq!(plic.access(0x20_0004, None), id);
     }
+}
+
+#[test]
+fn plic_restore_rejects_impossible_state() {
+    let mut plic = plic::Plic::new(95);
+    plic.access(4, Some(3));
+    plic.access(0x2000, Some(1 << 1));
+    plic.input(1, true);
+    let saved = serde_json::to_value(&plic).unwrap();
+    for (path, value) in [
+        ("/priority/0", json!(1)),
+        ("/priority/1", json!(8)),
+        ("/threshold/0", json!(8)),
+        ("/pending/0", json!(1)),
+        ("/level/0", json!(1)),
+        ("/enable/0/0", json!(1)),
+        ("/active/0", json!(2)),
+    ] {
+        let mut altered = saved.clone();
+        *altered.pointer_mut(path).unwrap() = value;
+        let state: plic::Plic = serde_json::from_value(altered).unwrap();
+        assert!(plic::Plic::new(95).restore(state).is_err(), "{path}");
+    }
+    let narrow = plic::Plic::new(33);
+    let mut altered = serde_json::to_value(&narrow).unwrap();
+    *altered.pointer_mut("/enable/0/1").unwrap() = json!(4);
+    let state: plic::Plic = serde_json::from_value(altered).unwrap();
+    assert!(plic::Plic::new(33).restore(state).is_err());
+}
+
+#[test]
+fn plic_completion_clears_active_when_source_is_disabled() {
+    let mut plic = plic::Plic::new(95);
+    plic.access(4, Some(1));
+    plic.access(0x2000, Some(1 << 1));
+    plic.input(1, true);
+    assert_eq!(plic.access(0x20_0004, None), 1);
+    assert_eq!(plic.interrupts(), 0);
+    plic.access(0x2000, Some(0));
+    plic.access(0x20_0004, Some(1));
+    plic.access(0x2000, Some(1 << 1));
+    plic.input(1, true);
+    assert_eq!(plic.interrupts(), 1 << 11);
+    assert_eq!(plic.access(0x20_0004, None), 1);
 }
 
 impl Source for Doorbell {
