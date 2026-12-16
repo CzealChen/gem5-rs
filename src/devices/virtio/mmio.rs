@@ -171,6 +171,7 @@ fn checkpoint_restores_virtio_queue_irq_and_dirty_sectors() {
             operation: Operation::Write {
                 data: value.to_le_bytes().into(),
             },
+            priority: 0,
         };
         let TargetCompletion::Functional(service) = device.complete(Tick(0), offset, &request)
         else {

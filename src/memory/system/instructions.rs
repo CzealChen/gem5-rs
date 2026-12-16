@@ -91,6 +91,7 @@ impl System<'_> {
                         id,
                         address: crate::address::PhysicalAddress(address),
                         operation: Operation::Write { data },
+                        priority: 0,
                     },
                     at,
                 )?;

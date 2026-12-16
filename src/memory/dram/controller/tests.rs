@@ -2,7 +2,7 @@ use super::*;
 use crate::address::PhysicalAddress;
 use crate::clock::Tick;
 use crate::memory::dram::timing::{Burst, Command, Direction, PreparedCommand, TimingError};
-use crate::memory::dram::{Bank, Config, PagePolicy, Row};
+use crate::memory::dram::{Bank, Config, PagePolicy, Preset, Row};
 use crate::memory::{ResponseResult, TargetRequestId};
 use std::num::NonZeroUsize;
 
@@ -116,6 +116,356 @@ fn close_page_policy_controller_adds_auto_precharge_to_the_burst_plan() {
     assert_eq!(
         advance.commands.last().map(|command| command.command),
         Some(Command::Precharge { bank: Bank(0) })
+    );
+}
+
+#[test]
+fn active_powerdown_wakes_with_txp_and_records_state_time() {
+    let mut controller =
+        Controller::new(config().with_powerdown(true), settings(), Tick(0)).unwrap();
+    controller
+        .device
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    controller.advance(Tick(0)).unwrap();
+    assert_eq!(controller.power_states, vec![PowerState::ActivePowerdown]);
+    controller
+        .admit_read(Tick(1000), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    let advance = controller.advance(Tick(1000)).unwrap();
+    assert_eq!(controller.power_states, vec![PowerState::Awake]);
+    assert_eq!(controller.statistics().active_powerdown_ticks, 1000);
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Read {
+            bank: Bank(0),
+            row: Row(0),
+        })
+    );
+    assert_eq!(
+        advance.commands.first().map(|command| command.issue_at),
+        Some(Tick(28_320))
+    );
+}
+
+#[test]
+fn qos_priorities_select_the_highest_priority_read_first() {
+    let mut controller = Controller::new(
+        config().with_qos_priorities(2).unwrap(),
+        settings(),
+        Tick(0),
+    )
+    .unwrap();
+    controller
+        .admit_read_with_priority(Tick(0), PhysicalAddress(0), 8, 0)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    controller
+        .admit_read_with_priority(Tick(0), PhysicalAddress(128 * 64), 8, 1)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(1), 0);
+    let advance = controller.advance(Tick(0)).unwrap();
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Activate {
+            bank: Bank(1),
+            row: Row(0),
+        })
+    );
+}
+
+#[test]
+fn fixed_priority_qos_policy_maps_requestors_to_priorities() {
+    let config = config()
+        .with_qos_priorities(2)
+        .unwrap()
+        .with_qos_policy(QosPolicyConfig::FixedPriority {
+            default_priority: 0,
+            requestor_priorities: vec![(2, 1)],
+        })
+        .unwrap();
+    let mut controller = Controller::<u8>::new(config, settings(), Tick(0)).unwrap();
+    controller
+        .admit_read_with_requestor(Tick(0), PhysicalAddress(0), 8, 0, 1)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    controller
+        .admit_read_with_requestor(Tick(0), PhysicalAddress(128 * 64), 8, 0, 2)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(1), 0);
+    let advance = controller.advance(Tick(0)).unwrap();
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Activate {
+            bank: Bank(1),
+            row: Row(0),
+        })
+    );
+}
+
+#[test]
+fn precharge_powerdown_wakes_with_txp_before_activation() {
+    let mut controller =
+        Controller::new(config().with_powerdown(true), settings(), Tick(0)).unwrap();
+    controller.advance(Tick(0)).unwrap();
+    assert_eq!(
+        controller.power_states,
+        vec![PowerState::PrechargePowerdown]
+    );
+    controller
+        .admit_read(Tick(1000), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    let advance = controller.advance(Tick(1000)).unwrap();
+    assert_eq!(controller.power_states, vec![PowerState::Awake]);
+    assert_eq!(controller.statistics().precharge_powerdown_ticks, 1000);
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Activate {
+            bank: Bank(0),
+            row: Row(0),
+        })
+    );
+    assert_eq!(
+        advance.commands.first().map(|command| command.issue_at),
+        Some(Tick(7000))
+    );
+}
+
+#[test]
+fn precharge_powerdown_enters_self_refresh_at_refresh_due_and_exits_with_txs() {
+    let mut controller =
+        Controller::new(config().with_powerdown(true), settings(), Tick(0)).unwrap();
+    controller.advance(Tick(0)).unwrap();
+    let refresh_due = Tick(7_785_840);
+    controller.advance(refresh_due).unwrap();
+    assert_eq!(controller.power_states, vec![PowerState::SelfRefresh]);
+    assert_eq!(
+        controller.statistics().precharge_powerdown_ticks,
+        refresh_due.0
+    );
+    assert_eq!(controller.statistics().self_refresh_ticks, 0);
+    assert_eq!(controller.next_wake(), None);
+    controller
+        .admit_read(Tick(8_000_000), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    let advance = controller.advance(Tick(8_000_000)).unwrap();
+    assert_eq!(controller.power_states, vec![PowerState::Awake]);
+    assert_eq!(
+        controller.statistics().self_refresh_ticks,
+        8_000_000 - refresh_due.0
+    );
+    assert_eq!(
+        advance.commands,
+        vec![PreparedCommand {
+            command: Command::Refresh,
+            issue_at: Tick(8_340_000),
+        }]
+    );
+}
+
+#[test]
+fn energy_statistics_cover_precharge_and_active_standby() {
+    let mut idle = Controller::<u8>::new(config(), settings(), Tick(0)).unwrap();
+    idle.advance(Tick(1000)).unwrap();
+    let stats = idle.statistics();
+    assert_eq!(stats.active_ticks, 0);
+    assert_eq!(stats.precharge_ticks, 1000);
+    assert_eq!(stats.background_energy_pj, 40);
+    assert_eq!(
+        stats.energy_pj,
+        stats.activation_energy_pj
+            + stats.precharge_energy_pj
+            + stats.read_energy_pj
+            + stats.write_energy_pj
+            + stats.refresh_energy_pj
+            + stats.background_energy_pj
+    );
+    assert_eq!(stats.average_power_uw, 40_000);
+
+    let mut active = Controller::<u8>::new(config(), settings(), Tick(0)).unwrap();
+    active
+        .device
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    active.advance(Tick(1000)).unwrap();
+    let stats = active.statistics();
+    assert_eq!(stats.activations, 1);
+    assert_eq!(stats.active_ticks, 1000);
+    assert_eq!(stats.activation_energy_pj, 192);
+}
+
+#[test]
+fn energy_statistics_use_powerdown_current_while_paused() {
+    let mut controller =
+        Controller::<u8>::new(config().with_powerdown(true), settings(), Tick(0)).unwrap();
+    controller.advance(Tick(0)).unwrap();
+    controller
+        .admit_read(Tick(1000), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    controller.advance(Tick(1000)).unwrap();
+    let stats = controller.statistics();
+    assert_eq!(stats.precharge_ticks, 0);
+    assert_eq!(stats.precharge_powerdown_ticks, 1000);
+    assert_eq!(stats.background_energy_pj, 30);
+    assert_eq!(stats.average_power_uw, 30_000);
+}
+
+#[test]
+fn ddr5_preset_controller_uses_32_banks_and_close_adaptive_policy() {
+    let config = Config::from_preset(
+        Preset::DDR5_4400_4x8,
+        PhysicalAddress(0)..PhysicalAddress(1 << 20),
+        1_000_000_000_000,
+    )
+    .unwrap();
+    let mut controller = Controller::<u8>::new(config, settings(), Tick(0)).unwrap();
+    controller
+        .admit_read(Tick(0), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    let advance = controller.advance(Tick(0)).unwrap();
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Activate {
+            bank: Bank(0),
+            row: Row(0),
+        })
+    );
+    assert!(
+        advance
+            .commands
+            .iter()
+            .any(|command| matches!(command.command, Command::Read { .. }))
+    );
+    assert_eq!(
+        advance.commands.last().map(|command| command.command),
+        Some(Command::Precharge { bank: Bank(0) })
+    );
+}
+
+#[test]
+fn hbm_presets_use_zero_bank_groups_and_two_cycle_activate() {
+    for (preset, close_page) in [
+        (Preset::HBM_1000_4H_1x128, false),
+        (Preset::HBM_2000_4H_1x64, true),
+    ] {
+        let config = Config::from_preset(
+            preset,
+            PhysicalAddress(0)..PhysicalAddress(1 << 20),
+            1_000_000_000_000,
+        )
+        .unwrap();
+        let mut controller = Controller::<u8>::new(config, settings(), Tick(0)).unwrap();
+        controller
+            .admit_read(Tick(0), PhysicalAddress(0), 8)
+            .unwrap()
+            .unwrap()
+            .commit(TargetRequestId(0), 0);
+        let advance = controller.advance(Tick(0)).unwrap();
+        assert_eq!(
+            advance.commands.first().map(|command| command.command),
+            Some(Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            })
+        );
+        assert!(
+            advance
+                .commands
+                .iter()
+                .any(|command| matches!(command.command, Command::Read { .. }))
+        );
+        if close_page {
+            assert_eq!(
+                advance.commands.last().map(|command| command.command),
+                Some(Command::Precharge { bank: Bank(0) })
+            );
+        } else {
+            assert_eq!(
+                advance.commands.last().map(|command| command.command),
+                Some(Command::Read {
+                    bank: Bank(0),
+                    row: Row(0),
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn multi_rank_controller_schedules_requests_to_the_decoded_rank() {
+    let config = config().with_ranks(2).unwrap();
+    let mut controller = Controller::new(config, settings(), Tick(0)).unwrap();
+    assert_eq!(controller.refreshes.len(), 2);
+    controller
+        .admit_read(Tick(0), PhysicalAddress(16 * 128 * 64), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    let advance = controller.advance(Tick(0)).unwrap();
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Activate {
+            bank: Bank(16),
+            row: Row(0),
+        })
+    );
+    assert!(
+        advance
+            .commands
+            .iter()
+            .any(|command| matches!(command.command, Command::Read { bank: Bank(16), .. }))
+    );
+}
+
+#[test]
+fn multi_channel_controller_decodes_channel_requests_and_refreshes() {
+    let config = config().with_channels(2).unwrap();
+    let mut controller = Controller::new(config, settings(), Tick(0)).unwrap();
+    assert_eq!(controller.refreshes.len(), 2);
+    controller
+        .admit_read(Tick(0), PhysicalAddress(16 * 128 * 64), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    let advance = controller.advance(Tick(0)).unwrap();
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Activate {
+            bank: Bank(16),
+            row: Row(0),
+        })
+    );
+    assert!(
+        advance
+            .commands
+            .iter()
+            .any(|command| matches!(command.command, Command::Read { bank: Bank(16), .. }))
     );
 }
 

@@ -1416,6 +1416,7 @@ impl<'a> System<'a> {
                 .get(&(id, index))
                 .ok_or_else(|| format!("unbound output {id}.{index}"))?
         };
+        let priority = self.sources[&id].as_source().priority();
         let tx = self.reserve(
             Request {
                 source: port,
@@ -1423,6 +1424,7 @@ impl<'a> System<'a> {
                 id: tx,
                 address,
                 operation,
+                priority,
             },
             at,
         )?;
@@ -1744,6 +1746,7 @@ mod tests {
                     id: 0,
                     address: PhysicalAddress(0),
                     operation: Operation::Read { size: 2 },
+                    priority: 0,
                 },
                 0,
             )
@@ -1980,6 +1983,7 @@ mod tests {
                     id: 0,
                     address: PhysicalAddress(0),
                     operation: Operation::Read { size: 1 },
+                    priority: 0,
                 },
                 0,
             )

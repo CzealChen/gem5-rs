@@ -37,6 +37,8 @@ enum Model {
     },
     Traffic {
         operations: Vec<Value>,
+        #[serde(default)]
+        priority: u8,
     },
     Core {
         #[serde(default)]
@@ -88,11 +90,23 @@ enum Model {
         #[serde(default)]
         controller: Option<memory::dram::ControllerSettings>,
         #[serde(default)]
+        preset: memory::dram::Preset,
+        #[serde(default = "default_ranks_per_channel")]
+        ranks_per_channel: u32,
+        #[serde(default = "default_channels")]
+        channels: u32,
+        #[serde(default)]
         page_policy: memory::dram::PagePolicy,
         #[serde(default)]
         max_accesses_per_row: u32,
         #[serde(default)]
         address_mapping: memory::dram::AddressMapping,
+        #[serde(default)]
+        enable_dram_powerdown: bool,
+        #[serde(default = "default_qos_priorities")]
+        qos_priorities: u32,
+        #[serde(default)]
+        qos_policy: BoardQosPolicy,
     },
     DualBankRam {
         size_bytes: u64,
@@ -148,6 +162,21 @@ enum Operation {
     Write { at: u64, addr: u64, data: Vec<u8> },
 }
 
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum BoardQosPolicy {
+    #[default]
+    RequestPriority,
+    FixedPriority {
+        default_priority: u8,
+        requestor_priorities: Vec<(String, u8)>,
+    },
+    ProportionalFair {
+        weight: f64,
+        requestor_scores: Vec<(String, f64)>,
+    },
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Connection {
@@ -198,7 +227,10 @@ pub(super) struct Requestor {
 }
 
 pub(super) enum Source {
-    Traffic(Vec<Scheduled>),
+    Traffic {
+        operations: Vec<Scheduled>,
+        priority: u8,
+    },
     Dma(crate::devices::dma::Config),
     Core(Box<Core>),
 }
@@ -268,6 +300,18 @@ impl MountTarget {
 
 fn default_stack() -> u64 {
     16
+}
+
+fn default_ranks_per_channel() -> u32 {
+    1
+}
+
+fn default_qos_priorities() -> u32 {
+    1
+}
+
+fn default_channels() -> u32 {
+    1
 }
 
 impl Graph {
@@ -589,7 +633,7 @@ impl Graph {
                     ..
                 } if *five_stage => pipeline_config.request_window(*sv39)?.get(),
                 Model::Core { .. } => 1,
-                Model::Traffic { operations } => operations.len(),
+                Model::Traffic { operations, .. } => operations.len(),
                 Model::MemoryMover { window, .. } => window.get(),
                 Model::Cache { config } => {
                     cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
@@ -638,7 +682,7 @@ impl Graph {
                 _ => None,
             };
             mounted.insert(id, routes.len());
-            routes.push(node.mount(id, window)?);
+            routes.push(node.mount(id, window, &self.nodes)?);
         }
         let mut physical: Vec<_> = routes.iter().map(|m| &m.range).collect();
         physical.sort_by_key(|r| r.start);
@@ -799,8 +843,11 @@ impl Graph {
                 let node = &self.nodes[id];
                 let label = node.port(Side::Output, 0);
                 let source = match &node.model {
-                    Model::Traffic { operations } => Source::Traffic(
-                        operations
+                    Model::Traffic {
+                        operations,
+                        priority,
+                    } => Source::Traffic {
+                        operations: operations
                             .iter()
                             .enumerate()
                             .map(|(i, op)| {
@@ -811,7 +858,8 @@ impl Graph {
                                 })
                             })
                             .collect::<Result<_, _>>()?,
-                    ),
+                        priority: *priority,
+                    },
                     Model::Core {
                         elf,
                         stack_pointer,
@@ -1168,6 +1216,41 @@ impl Graph {
     }
 }
 
+fn resolve_qos_policy(
+    policy: &BoardQosPolicy,
+    nodes: &[Node],
+) -> Result<memory::dram::QosPolicyConfig, String> {
+    let resolve = |name: &str| {
+        nodes
+            .iter()
+            .position(|node| node.name == name)
+            .map(|id| id as u64)
+            .ok_or_else(|| format!("QoS policy references unknown requestor {name}"))
+    };
+    match policy {
+        BoardQosPolicy::RequestPriority => Ok(memory::dram::QosPolicyConfig::RequestPriority),
+        BoardQosPolicy::FixedPriority {
+            default_priority,
+            requestor_priorities,
+        } => Ok(memory::dram::QosPolicyConfig::FixedPriority {
+            default_priority: *default_priority,
+            requestor_priorities: requestor_priorities
+                .iter()
+                .map(|(name, priority)| Ok((resolve(name)?, *priority)))
+                .collect::<Result<_, String>>()?,
+        }),
+        BoardQosPolicy::ProportionalFair {
+            weight,
+            requestor_scores,
+        } => Ok(memory::dram::QosPolicyConfig::ProportionalFair {
+            weight: *weight,
+            requestor_scores: requestor_scores
+                .iter()
+                .map(|(name, score)| Ok((resolve(name)?, *score)))
+                .collect::<Result<_, String>>()?,
+        }),
+    }
+}
 impl Node {
     fn is_requestor(&self) -> bool {
         matches!(
@@ -1255,7 +1338,12 @@ impl Node {
         Ok(())
     }
 
-    fn mount(&self, node_id: usize, window: Option<(&Window, &str)>) -> Result<Mount, String> {
+    fn mount(
+        &self,
+        node_id: usize,
+        window: Option<(&Window, &str)>,
+        nodes: &[Node],
+    ) -> Result<Mount, String> {
         use memory::{MemoryConfig, Route, Target};
 
         let label = self.port(Side::Input, 0);
@@ -1358,6 +1446,10 @@ impl Node {
                 label,
             });
         }
+        let native_dram_qos_policy = match &self.model {
+            Model::NativeDram { qos_policy, .. } => Some(qos_policy),
+            _ => None,
+        };
         let (base, size, target) = match self.model {
             Model::FixedRam {
                 bandwidth,
@@ -1441,9 +1533,15 @@ impl Node {
                 size_bytes,
                 ticks_per_second,
                 controller,
+                preset,
+                ranks_per_channel,
+                channels,
                 page_policy,
                 max_accesses_per_row,
                 address_mapping,
+                enable_dram_powerdown,
+                qos_priorities,
+                ..
             } => {
                 let size = ram_size(size_bytes)?;
                 let settings = match controller {
@@ -1455,14 +1553,27 @@ impl Node {
                 let end = router_base
                     .checked_add(size as u64)
                     .ok_or_else(|| err("native DRAM aperture overflows u64".into()))?;
-                let config = memory::dram::Config::ddr4_2400_8x8(
+                let config = memory::dram::Config::from_preset(
+                    preset,
                     crate::address::PhysicalAddress(router_base)
                         ..crate::address::PhysicalAddress(end),
                     ticks_per_second,
                 )
                 .map_err(|error| err(error.to_string()))?
+                .with_ranks(ranks_per_channel)
+                .map_err(|error| err(error.to_string()))?
+                .with_channels(channels)
+                .map_err(|error| err(error.to_string()))?
                 .with_page_policy(page_policy, max_accesses_per_row)
-                .with_address_mapping(address_mapping);
+                .with_address_mapping(address_mapping)
+                .with_powerdown(enable_dram_powerdown)
+                .with_qos_priorities(qos_priorities)
+                .map_err(|error| err(error.to_string()))?
+                .with_qos_policy(
+                    resolve_qos_policy(native_dram_qos_policy.expect("native DRAM policy"), nodes)
+                        .map_err(&err)?,
+                )
+                .map_err(|error| err(error.to_string()))?;
                 (
                     router_base,
                     size_bytes,

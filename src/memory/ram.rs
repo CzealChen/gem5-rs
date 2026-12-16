@@ -208,8 +208,15 @@ impl MemoryTarget for RamTarget {
                 }
                 let now = ctx.now();
                 let size = request.operation.size();
+                let requestor = request.initiator.unwrap_or(request.source) as u64;
                 let outcome = if request.operation.carries_write_data() {
-                    match controller.admit_write(now, request.address, size) {
+                    match controller.admit_write_with_requestor(
+                        now,
+                        request.address,
+                        size,
+                        request.priority,
+                        requestor,
+                    ) {
                         Ok(Some(admission)) => {
                             let response = self.store.apply(offset, request)?;
                             admission.commit(id, TargetCompletion::Respond(response));
@@ -219,7 +226,13 @@ impl MemoryTarget for RamTarget {
                         Err(error) => return admission_failure(error),
                     }
                 } else {
-                    match controller.admit_read(now, request.address, size) {
+                    match controller.admit_read_with_requestor(
+                        now,
+                        request.address,
+                        size,
+                        request.priority,
+                        requestor,
+                    ) {
                         Ok(Some(admission)) => {
                             let response = self.store.apply(offset, request)?;
                             admission.commit(id, TargetCompletion::Respond(response));
@@ -1069,6 +1082,7 @@ mod tests {
             id,
             address: PhysicalAddress(0),
             operation,
+            priority: 0,
         }
     }
 

@@ -71,10 +71,10 @@ fn idle_dma_allows_finite_input_to_drain() {
 }
 
 fn run_writes(system: System<'static>) {
-    let traffic = Traffic(vec![
-        write(0, 1, vec![0x11; 64]),
-        write(1, 2, vec![0x22; 128]),
-    ]);
+    let traffic = Traffic {
+        operations: vec![write(0, 1, vec![0x11; 64]), write(1, 2, vec![0x22; 128])],
+        priority: 0,
+    };
     let mut system = system.with_trace(true);
     system.add_source(0, 0, traffic).unwrap();
     let run = system
@@ -111,7 +111,16 @@ fn run_writes(system: System<'static>) {
 #[test]
 fn empty_traffic_finishes_input_without_work() {
     let mut system = native_system(vec![0]);
-    system.add_source(0, 0, Traffic(Vec::new())).unwrap();
+    system
+        .add_source(
+            0,
+            0,
+            Traffic {
+                operations: Vec::new(),
+                priority: 0,
+            },
+        )
+        .unwrap();
     let run = system
         .run(RunLimits {
             events: 100,
@@ -128,10 +137,13 @@ fn empty_traffic_finishes_input_without_work() {
 #[test]
 fn traffic_preserves_future_scheduled_write_until_arrival() {
     let future = 10_000_000;
-    let traffic = Traffic(vec![
-        write(0, 1, vec![0x11; 64]),
-        write(future, 2, vec![0x22; 64]),
-    ]);
+    let traffic = Traffic {
+        operations: vec![
+            write(0, 1, vec![0x11; 64]),
+            write(future, 2, vec![0x22; 64]),
+        ],
+        priority: 0,
+    };
     let mut system = native_system(vec![0]).with_trace(true);
     system.add_source(0, 0, traffic).unwrap();
     let run = system

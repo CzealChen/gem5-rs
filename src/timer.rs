@@ -191,6 +191,7 @@ mod tests {
             id: 0,
             address: crate::address::PhysicalAddress(0),
             operation,
+            priority: 0,
         }
     }
 

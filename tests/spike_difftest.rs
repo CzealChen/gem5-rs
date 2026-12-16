@@ -1106,6 +1106,7 @@ fn machine_external_and_software_interrupts_preempt_exit_in_priority_order() {
             id: 0,
             address: PhysicalAddress(offset as u64),
             operation: Operation::Write { data },
+            priority: 0,
         };
         let mut target = platform.target(kind, one, &output);
         assert_eq!(target.select_lane(offset, &request), Ok(0));

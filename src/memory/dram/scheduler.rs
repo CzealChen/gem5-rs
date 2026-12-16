@@ -1,4 +1,3 @@
-use super::config::BANKS_PER_RANK;
 use super::timing::{Burst, Device, TimingError};
 use crate::clock::Tick;
 
@@ -36,7 +35,7 @@ pub(crate) fn choose(
     min_column: Tick,
     candidates: impl IntoIterator<Item = Burst>,
 ) -> Result<Option<usize>, TimingError> {
-    let mut banks = [None; BANKS_PER_RANK as usize];
+    let mut banks = vec![None; device.bank_count()];
     let mut ready_hit = None;
     let mut pending_hit = None;
     for (index, burst) in candidates.into_iter().enumerate() {

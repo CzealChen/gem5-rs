@@ -341,6 +341,7 @@ impl System<'_> {
                 id: self.next_tx as u64,
                 address: crate::address::PhysicalAddress(address),
                 operation,
+                priority: 0,
             },
             issue_at.0,
         )?;
@@ -430,6 +431,7 @@ impl System<'_> {
                             id: child as u64,
                             address: crate::address::PhysicalAddress(address),
                             operation,
+                            priority: 0,
                         },
                         issue_at,
                         Some(parent),
@@ -684,6 +686,7 @@ mod tests {
                     id: 0,
                     address: crate::address::PhysicalAddress(address),
                     operation: Operation::Read { size: 1 },
+                    priority: 0,
                 },
                 0,
             )

@@ -111,6 +111,8 @@ pub struct Request {
     pub id: u64,
     pub address: PhysicalAddress,
     pub operation: Operation,
+    #[serde(default)]
+    pub priority: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -184,6 +186,10 @@ pub trait Source {
     }
 
     fn output(&self, _operation: &Operation) -> usize {
+        0
+    }
+
+    fn priority(&self) -> u8 {
         0
     }
 

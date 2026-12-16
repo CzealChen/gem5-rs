@@ -526,6 +526,7 @@ fn checkpoint_restores_the_dma_interrupt_on_the_bound_line_until_acknowledged() 
         operation: Operation::Write {
             data: value.to_le_bytes().to_vec(),
         },
+        priority: 0,
     };
     mmio.complete(Tick(1), Register::Command as usize, &command(START));
     assert_eq!(original.status(), Status::Error);

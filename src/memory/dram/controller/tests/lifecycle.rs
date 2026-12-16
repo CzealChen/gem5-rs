@@ -333,13 +333,13 @@ fn mixed_rows_obey_bank_and_rank_deadlines_across_refresh() {
                 assert!(at >= since + timing.t_ras.0);
                 next_activate[bank.0 as usize] = at + timing.t_rp.0;
             }
-            Command::PrechargeAll => {
+            Command::PrechargeAll | Command::PrechargeAllRank { .. } => {
                 for (bank, (_, since)) in std::mem::take(&mut open) {
                     assert!(at >= since + timing.t_ras.0);
                     next_activate[bank as usize] = at + timing.t_rp.0;
                 }
             }
-            Command::Refresh => {
+            Command::Refresh | Command::RefreshRank { .. } => {
                 assert!(open.is_empty());
                 assert!(next_activate.iter().all(|ready| at >= *ready));
                 available = at + timing.t_rfc.0;

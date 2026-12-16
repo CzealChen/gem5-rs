@@ -32,6 +32,39 @@ pub struct Timing {
     pub t_ppd: Tick,
     pub t_aad: Tick,
     pub command_window: Tick,
+    pub t_xp: Tick,
+    pub t_xs: Tick,
+    pub two_cycle_activate: bool,
+    pub data_clock_sync: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PowerSpec {
+    pub voltage_mv: [u64; 2],
+    pub idd0_ma: [u64; 2],
+    pub idd2n_ma: [u64; 2],
+    pub idd3n_ma: [u64; 2],
+    pub idd4r_ma: [u64; 2],
+    pub idd4w_ma: [u64; 2],
+    pub idd5_ma: [u64; 2],
+    pub idd6_ma: [u64; 2],
+    pub idd2p_ma: [u64; 2],
+    pub idd3p_ma: [u64; 2],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum QosPolicyConfig {
+    #[default]
+    RequestPriority,
+    FixedPriority {
+        default_priority: u8,
+        requestor_priorities: Vec<(u64, u8)>,
+    },
+    ProportionalFair {
+        weight: f64,
+        requestor_scores: Vec<(u64, f64)>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -67,8 +100,29 @@ pub enum AddressMapping {
     RoCoRaBaCh,
 }
 
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Preset {
+    #[default]
+    DDR4_2400_8x8,
+    DDR5_4400_4x8,
+    DDR5_6400_4x8,
+    DDR5_8400_4x8,
+    HBM_1000_4H_1x128,
+    HBM_1000_4H_1x64,
+    HBM_2000_4H_1x64,
+    HBM_6400_8H_1x64,
+    HBM_9600_8H_1x64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bank(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rank(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Channel(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BankGroup(pub u32);
@@ -81,6 +135,8 @@ pub struct BurstColumn(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodedAddress {
+    pub rank: Rank,
+    pub channel: Channel,
     pub bank: Bank,
     pub bank_group: BankGroup,
     pub row: Row,
@@ -89,16 +145,21 @@ pub struct DecodedAddress {
     pub byte_in_burst: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Snapshot {
     pub aperture_start: PhysicalAddress,
     pub aperture_end: PhysicalAddress,
     pub ticks_per_second: u64,
+    pub preset: Preset,
     pub timing: Timing,
+    pub power: PowerSpec,
     pub geometry: Geometry,
     pub page_policy: PagePolicy,
     pub max_accesses_per_row: u32,
     pub address_mapping: AddressMapping,
+    pub enable_dram_powerdown: bool,
+    pub qos_priorities: u32,
+    pub qos_policy: QosPolicyConfig,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +183,14 @@ pub enum ConfigError {
     CommandWindowHasNoSlots {
         command_window: Tick,
         tck: Tick,
+    },
+    InvalidRanks {
+        ranks: u32,
+    },
+    ZeroQosPriorities,
+    ZeroChannels,
+    InvalidQosPolicy {
+        reason: &'static str,
     },
 }
 
@@ -156,46 +225,261 @@ impl std::fmt::Display for ConfigError {
                 formatter,
                 "command window of {command_window} ticks has no slot at tCK {tck}"
             ),
+            Self::InvalidRanks { ranks } => write!(
+                formatter,
+                "ranks per channel {ranks} must be a nonzero power of two"
+            ),
+            Self::ZeroQosPriorities => write!(formatter, "qos_priorities must be positive"),
+            Self::ZeroChannels => write!(formatter, "channels must be positive"),
+            Self::InvalidQosPolicy { reason } => write!(formatter, "invalid QoS policy: {reason}"),
         }
     }
 }
 
 impl std::error::Error for ConfigError {}
 
+fn validate_qos_policy(policy: &QosPolicyConfig, qos_priorities: u32) -> Result<(), ConfigError> {
+    let max_priority = u8::try_from(qos_priorities.saturating_sub(1)).unwrap_or(u8::MAX);
+    let invalid = |reason| ConfigError::InvalidQosPolicy { reason };
+    match policy {
+        QosPolicyConfig::RequestPriority => Ok(()),
+        QosPolicyConfig::FixedPriority {
+            default_priority,
+            requestor_priorities,
+        } => {
+            if *default_priority > max_priority
+                || requestor_priorities
+                    .iter()
+                    .any(|(_, priority)| *priority > max_priority)
+            {
+                return Err(invalid("priority exceeds qos_priorities"));
+            }
+            Ok(())
+        }
+        QosPolicyConfig::ProportionalFair {
+            weight,
+            requestor_scores,
+        } => {
+            if !weight.is_finite() || !(0.0..=1.0).contains(weight) {
+                return Err(invalid("proportional-fair weight must be within 0..1"));
+            }
+            if requestor_scores.len() > qos_priorities as usize {
+                return Err(invalid("requestor count exceeds qos_priorities"));
+            }
+            if requestor_scores.iter().any(|(_, score)| !score.is_finite()) {
+                return Err(invalid("requestor scores must be finite"));
+            }
+            Ok(())
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config(Box<Snapshot>);
 
-pub(super) const BANKS_PER_RANK: u32 = 16;
+fn geometry(params: GeometryParams) -> Geometry {
+    let GeometryParams {
+        channels,
+        ranks_per_channel,
+        bank_groups_per_rank,
+        banks_per_rank,
+        devices_per_rank,
+        device_bus_width_bits,
+        burst_length,
+        device_row_buffer_bytes,
+        device_size_bytes,
+    } = params;
+    let burst_bytes = devices_per_rank * burst_length * device_bus_width_bits / 8;
+    let row_buffer_bytes = devices_per_rank * device_row_buffer_bytes;
+    let channel_capacity = device_size_bytes * devices_per_rank * u64::from(ranks_per_channel);
+    let capacity_bytes = channel_capacity * u64::from(channels);
+    let rows_per_bank = channel_capacity
+        / (row_buffer_bytes * u64::from(banks_per_rank) * u64::from(ranks_per_channel));
+    Geometry {
+        channels,
+        ranks_per_channel,
+        bank_groups_per_rank,
+        banks_per_rank,
+        rows_per_bank,
+        burst_bytes,
+        row_buffer_bytes,
+        capacity_bytes,
+    }
+}
+
+struct GeometryParams {
+    channels: u32,
+    ranks_per_channel: u32,
+    bank_groups_per_rank: u32,
+    banks_per_rank: u32,
+    devices_per_rank: u64,
+    device_bus_width_bits: u64,
+    burst_length: u64,
+    device_row_buffer_bytes: u64,
+    device_size_bytes: u64,
+}
+
+impl Preset {
+    fn geometry(self, ranks_per_channel: u32, channels: u32) -> Geometry {
+        match self {
+            Self::DDR4_2400_8x8 => geometry(GeometryParams {
+                channels,
+                ranks_per_channel,
+                bank_groups_per_rank: 4,
+                banks_per_rank: 16,
+                devices_per_rank: 8,
+                device_bus_width_bits: 8,
+                burst_length: 8,
+                device_row_buffer_bytes: 1 << 10,
+                device_size_bytes: 1 << 30,
+            }),
+            Self::DDR5_4400_4x8 | Self::DDR5_6400_4x8 | Self::DDR5_8400_4x8 => {
+                geometry(GeometryParams {
+                    channels,
+                    ranks_per_channel,
+                    bank_groups_per_rank: 8,
+                    banks_per_rank: 32,
+                    devices_per_rank: 4,
+                    device_bus_width_bits: 8,
+                    burst_length: 16,
+                    device_row_buffer_bytes: 256,
+                    device_size_bytes: 512 << 20,
+                })
+            }
+            Self::HBM_1000_4H_1x128 => geometry(GeometryParams {
+                channels,
+                ranks_per_channel,
+                bank_groups_per_rank: 0,
+                banks_per_rank: 8,
+                devices_per_rank: 1,
+                device_bus_width_bits: 128,
+                burst_length: 4,
+                device_row_buffer_bytes: 2048,
+                device_size_bytes: 128 << 20,
+            }),
+            Self::HBM_1000_4H_1x64 => geometry(GeometryParams {
+                channels,
+                ranks_per_channel,
+                bank_groups_per_rank: 0,
+                banks_per_rank: 16,
+                devices_per_rank: 1,
+                device_bus_width_bits: 64,
+                burst_length: 4,
+                device_row_buffer_bytes: 1024,
+                device_size_bytes: 256 << 20,
+            }),
+            Self::HBM_2000_4H_1x64 => geometry(GeometryParams {
+                channels,
+                ranks_per_channel,
+                bank_groups_per_rank: 4,
+                banks_per_rank: 16,
+                devices_per_rank: 1,
+                device_bus_width_bits: 64,
+                burst_length: 4,
+                device_row_buffer_bytes: 1024,
+                device_size_bytes: 256 << 20,
+            }),
+            Self::HBM_6400_8H_1x64 | Self::HBM_9600_8H_1x64 => geometry(GeometryParams {
+                channels,
+                ranks_per_channel,
+                bank_groups_per_rank: 4,
+                banks_per_rank: 16,
+                devices_per_rank: 1,
+                device_bus_width_bits: 64,
+                burst_length: 8,
+                device_row_buffer_bytes: 1024,
+                device_size_bytes: 512 << 20,
+            }),
+        }
+    }
+
+    fn page_policy(self) -> PagePolicy {
+        match self {
+            Self::DDR4_2400_8x8 => PagePolicy::Open,
+            Self::HBM_1000_4H_1x128 | Self::HBM_1000_4H_1x64 => PagePolicy::OpenAdaptive,
+            Self::DDR5_4400_4x8
+            | Self::DDR5_6400_4x8
+            | Self::DDR5_8400_4x8
+            | Self::HBM_2000_4H_1x64
+            | Self::HBM_6400_8H_1x64
+            | Self::HBM_9600_8H_1x64 => PagePolicy::CloseAdaptive,
+        }
+    }
+
+    fn max_accesses_per_row(self) -> u32 {
+        match self {
+            Self::DDR4_2400_8x8 => 0,
+            Self::DDR5_4400_4x8
+            | Self::DDR5_6400_4x8
+            | Self::DDR5_8400_4x8
+            | Self::HBM_1000_4H_1x128
+            | Self::HBM_1000_4H_1x64
+            | Self::HBM_2000_4H_1x64
+            | Self::HBM_6400_8H_1x64
+            | Self::HBM_9600_8H_1x64 => 16,
+        }
+    }
+
+    fn power(self) -> PowerSpec {
+        match self {
+            Self::DDR4_2400_8x8 => PowerSpec {
+                voltage_mv: [1200, 2500],
+                idd0_ma: [43, 3],
+                idd2n_ma: [34, 0],
+                idd3n_ma: [38, 3],
+                idd4r_ma: [110, 0],
+                idd4w_ma: [103, 0],
+                idd5_ma: [250, 0],
+                idd6_ma: [30, 0],
+                idd2p_ma: [25, 0],
+                idd3p_ma: [32, 0],
+            },
+            Self::DDR5_4400_4x8 | Self::DDR5_6400_4x8 | Self::DDR5_8400_4x8 => PowerSpec {
+                voltage_mv: [1100, 0],
+                idd0_ma: [122, 0],
+                idd2n_ma: [92, 0],
+                idd3n_ma: [142, 0],
+                idd4r_ma: [530, 0],
+                idd4w_ma: [479, 0],
+                idd5_ma: [277, 0],
+                idd6_ma: [102, 0],
+                idd2p_ma: [88, 0],
+                idd3p_ma: [140, 0],
+            },
+            Self::HBM_1000_4H_1x128
+            | Self::HBM_1000_4H_1x64
+            | Self::HBM_2000_4H_1x64
+            | Self::HBM_6400_8H_1x64
+            | Self::HBM_9600_8H_1x64 => PowerSpec {
+                voltage_mv: [0, 0],
+                idd0_ma: [0, 0],
+                idd2n_ma: [0, 0],
+                idd3n_ma: [0, 0],
+                idd4r_ma: [0, 0],
+                idd4w_ma: [0, 0],
+                idd5_ma: [0, 0],
+                idd6_ma: [0, 0],
+                idd2p_ma: [0, 0],
+                idd3p_ma: [0, 0],
+            },
+        }
+    }
+}
 
 impl Config {
     pub fn ddr4_2400_8x8(
         aperture: Range<PhysicalAddress>,
         ticks_per_second: u64,
     ) -> Result<Self, ConfigError> {
-        const CHANNELS: u32 = 1;
-        const RANKS_PER_CHANNEL: u32 = 1;
-        const BANK_GROUPS_PER_RANK: u32 = 4;
-        const DEVICES_PER_RANK: u64 = 8;
-        const DEVICE_BUS_WIDTH_BITS: u64 = 8;
-        const BURST_LENGTH: u64 = 8;
-        const DEVICE_ROW_BUFFER_BYTES: u64 = 1 << 10;
-        const DEVICE_SIZE_BYTES: u64 = 1 << 30;
+        Self::from_preset(Preset::DDR4_2400_8x8, aperture, ticks_per_second)
+    }
 
-        let burst_bytes = DEVICES_PER_RANK * BURST_LENGTH * DEVICE_BUS_WIDTH_BITS / 8;
-        let row_buffer_bytes = DEVICES_PER_RANK * DEVICE_ROW_BUFFER_BYTES;
-        let capacity_bytes = DEVICE_SIZE_BYTES * DEVICES_PER_RANK * u64::from(RANKS_PER_CHANNEL);
-        let rows_per_bank = capacity_bytes
-            / (row_buffer_bytes * u64::from(BANKS_PER_RANK) * u64::from(RANKS_PER_CHANNEL));
-        let geometry = Geometry {
-            channels: CHANNELS,
-            ranks_per_channel: RANKS_PER_CHANNEL,
-            bank_groups_per_rank: BANK_GROUPS_PER_RANK,
-            banks_per_rank: BANKS_PER_RANK,
-            rows_per_bank,
-            burst_bytes,
-            row_buffer_bytes,
-            capacity_bytes,
-        };
+    pub fn from_preset(
+        preset: Preset,
+        aperture: Range<PhysicalAddress>,
+        ticks_per_second: u64,
+    ) -> Result<Self, ConfigError> {
+        let geometry = preset.geometry(1, 1);
         let bytes = aperture
             .end
             .0
@@ -222,19 +506,61 @@ impl Config {
                 capacity: geometry.capacity_bytes,
             });
         }
-        let timing = Timing::ddr4_2400_8x8(ticks_per_second)?;
+        let timing = preset.timing(ticks_per_second)?;
         Ok(Self(Box::new(Snapshot {
             aperture_start: aperture.start,
             aperture_end: aperture.end,
             ticks_per_second,
+            preset,
             timing,
+            power: preset.power(),
             geometry,
-            page_policy: PagePolicy::Open,
-            max_accesses_per_row: 0,
+            page_policy: preset.page_policy(),
+            max_accesses_per_row: preset.max_accesses_per_row(),
             address_mapping: AddressMapping::RoRaBaCoCh,
+            enable_dram_powerdown: false,
+            qos_priorities: 1,
+            qos_policy: QosPolicyConfig::RequestPriority,
         })))
     }
 
+    pub fn preset(&self) -> Preset {
+        self.0.preset
+    }
+
+    pub fn with_ranks(mut self, ranks: u32) -> Result<Self, ConfigError> {
+        if ranks == 0 || !ranks.is_power_of_two() {
+            return Err(ConfigError::InvalidRanks { ranks });
+        }
+        let geometry = self.0.preset.geometry(ranks, self.0.geometry.channels);
+        let bytes = self.0.aperture_end.0 - self.0.aperture_start.0;
+        if bytes > geometry.capacity_bytes {
+            return Err(ConfigError::ApertureExceedsCapacity {
+                bytes,
+                capacity: geometry.capacity_bytes,
+            });
+        }
+        self.0.geometry = geometry;
+        Ok(self)
+    }
+    pub fn with_channels(mut self, channels: u32) -> Result<Self, ConfigError> {
+        if channels == 0 {
+            return Err(ConfigError::ZeroChannels);
+        }
+        let geometry = self
+            .0
+            .preset
+            .geometry(self.0.geometry.ranks_per_channel, channels);
+        let bytes = self.0.aperture_end.0 - self.0.aperture_start.0;
+        if bytes > geometry.capacity_bytes {
+            return Err(ConfigError::ApertureExceedsCapacity {
+                bytes,
+                capacity: geometry.capacity_bytes,
+            });
+        }
+        self.0.geometry = geometry;
+        Ok(self)
+    }
     pub fn with_address_mapping(mut self, address_mapping: AddressMapping) -> Self {
         self.0.address_mapping = address_mapping;
         self
@@ -244,6 +570,26 @@ impl Config {
         self.0.page_policy = page_policy;
         self.0.max_accesses_per_row = max_accesses_per_row;
         self
+    }
+
+    pub fn with_powerdown(mut self, enable_dram_powerdown: bool) -> Self {
+        self.0.enable_dram_powerdown = enable_dram_powerdown;
+        self
+    }
+
+    pub fn with_qos_priorities(mut self, qos_priorities: u32) -> Result<Self, ConfigError> {
+        if qos_priorities == 0 {
+            return Err(ConfigError::ZeroQosPriorities);
+        }
+        validate_qos_policy(&self.0.qos_policy, qos_priorities)?;
+        self.0.qos_priorities = qos_priorities;
+        Ok(self)
+    }
+
+    pub fn with_qos_policy(mut self, qos_policy: QosPolicyConfig) -> Result<Self, ConfigError> {
+        validate_qos_policy(&qos_policy, self.0.qos_priorities)?;
+        self.0.qos_policy = qos_policy;
+        Ok(self)
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -260,27 +606,38 @@ impl Config {
         let burst_index = offset / config.geometry.burst_bytes;
         let columns_per_row = config.geometry.row_buffer_bytes / config.geometry.burst_bytes;
         let banks = u64::from(config.geometry.banks_per_rank);
-        let (column, bank, row) = match config.address_mapping {
+        let ranks = u64::from(config.geometry.ranks_per_channel);
+        let channels = u64::from(config.geometry.channels);
+        let (column, bank, rank, channel, row) = match config.address_mapping {
             AddressMapping::RoRaBaCoCh | AddressMapping::RoRaBaChCo => {
                 let bank_index = burst_index / columns_per_row;
                 (
                     burst_index % columns_per_row,
                     bank_index % banks,
-                    bank_index / banks,
+                    (bank_index / banks) % ranks,
+                    (bank_index / (banks * ranks)) % channels,
+                    bank_index / (banks * ranks * channels),
                 )
             }
             AddressMapping::RoCoRaBaCh => {
                 let after_bank = burst_index / banks;
+                let after_rank = after_bank / ranks;
                 (
-                    after_bank % columns_per_row,
+                    after_rank % columns_per_row,
                     burst_index % banks,
-                    after_bank / columns_per_row,
+                    after_bank % ranks,
+                    (after_rank / columns_per_row) % channels,
+                    (after_rank / columns_per_row) / channels,
                 )
             }
         };
-        let bank_group = bank % u64::from(config.geometry.bank_groups_per_rank);
+        let groups = u64::from(config.geometry.bank_groups_per_rank);
+        let bank_group = if groups == 0 { bank } else { bank % groups };
+        let bank = (channel * ranks + rank) * banks + bank;
         let to_u32 = |value: u64| u32::try_from(value).map_err(|_| Fault::AddressOverflow);
         Ok(DecodedAddress {
+            rank: Rank(to_u32(rank)?),
+            channel: Channel(to_u32(channel)?),
             bank: Bank(to_u32(bank)?),
             bank_group: BankGroup(to_u32(bank_group)?),
             row: Row(row),
@@ -291,8 +648,312 @@ impl Config {
     }
 }
 
-impl Timing {
-    fn ddr4_2400_8x8(ticks_per_second: u64) -> Result<Self, ConfigError> {
+#[derive(Clone, Copy)]
+struct TimingPicos {
+    tck: u64,
+    t_burst: u64,
+    t_ccd_l: u64,
+    t_rcd: u64,
+    t_rcd_wr: u64,
+    t_cl: u64,
+    t_cwl: u64,
+    t_rp: u64,
+    t_ras: u64,
+    t_rrd: u64,
+    t_rrd_l: u64,
+    t_xaw: u64,
+    activation_limit: u32,
+    t_rfc: u64,
+    t_refi: u64,
+    t_wr: u64,
+    t_wtr: u64,
+    t_wtr_l: u64,
+    t_rtp: u64,
+    t_rtw: u64,
+    t_cs: u64,
+    t_ppd: u64,
+    t_aad: u64,
+    command_window: u64,
+    t_xp: u64,
+    t_xs: u64,
+    two_cycle_activate: bool,
+    data_clock_sync: bool,
+}
+
+impl Preset {
+    fn timing(self, ticks_per_second: u64) -> Result<Timing, ConfigError> {
+        let picos = match self {
+            Self::DDR4_2400_8x8 => TimingPicos {
+                tck: 833,
+                t_burst: 3332,
+                t_ccd_l: 5000,
+                t_rcd: 14_160,
+                t_rcd_wr: 14_160,
+                t_cl: 14_160,
+                t_cwl: 14_160,
+                t_rp: 14_160,
+                t_ras: 32_000,
+                t_rrd: 3332,
+                t_rrd_l: 4900,
+                t_xaw: 21_000,
+                activation_limit: 4,
+                t_rfc: 350_000,
+                t_refi: 7_800_000,
+                t_wr: 15_000,
+                t_wtr: 5000,
+                t_wtr_l: 5000,
+                t_rtp: 7500,
+                t_rtw: 1666,
+                t_cs: 1666,
+                t_ppd: 0,
+                t_aad: 833,
+                command_window: 10_000,
+                t_xp: 6000,
+                t_xs: 340_000,
+                two_cycle_activate: false,
+                data_clock_sync: false,
+            },
+            Self::DDR5_4400_4x8 => TimingPicos {
+                tck: 454,
+                t_burst: 3632,
+                t_ccd_l: 5000,
+                t_rcd: 14_545,
+                t_rcd_wr: 14_545,
+                t_cl: 14_545,
+                t_cwl: 13_637,
+                t_rp: 14_545,
+                t_ras: 32_000,
+                t_rrd: 3632,
+                t_rrd_l: 5000,
+                t_xaw: 14_545,
+                activation_limit: 4,
+                t_rfc: 295_000,
+                t_refi: 3_900_000,
+                t_wr: 30_000,
+                t_wtr: 16_137,
+                t_wtr_l: 23_637,
+                t_rtp: 7500,
+                t_rtw: 2497,
+                t_cs: 1000,
+                t_ppd: 908,
+                t_aad: 454,
+                command_window: 10_000,
+                t_xp: 7500,
+                t_xs: 295_000,
+                two_cycle_activate: false,
+                data_clock_sync: false,
+            },
+            Self::DDR5_6400_4x8 => TimingPicos {
+                tck: 312,
+                t_burst: 2496,
+                t_ccd_l: 5000,
+                t_rcd: 14_375,
+                t_rcd_wr: 14_375,
+                t_cl: 14_375,
+                t_cwl: 13_751,
+                t_rp: 14_375,
+                t_ras: 32_000,
+                t_rrd: 2496,
+                t_rrd_l: 5000,
+                t_xaw: 10_000,
+                activation_limit: 4,
+                t_rfc: 295_000,
+                t_refi: 3_900_000,
+                t_wr: 30_000,
+                t_wtr: 16_251,
+                t_wtr_l: 23_751,
+                t_rtp: 7500,
+                t_rtw: 1716,
+                t_cs: 1000,
+                t_ppd: 908,
+                t_aad: 312,
+                command_window: 10_000,
+                t_xp: 7500,
+                t_xs: 295_000,
+                two_cycle_activate: false,
+                data_clock_sync: false,
+            },
+            Self::DDR5_8400_4x8 => TimingPicos {
+                tck: 238,
+                t_burst: 1904,
+                t_ccd_l: 5000,
+                t_rcd: 14_285,
+                t_rcd_wr: 14_285,
+                t_cl: 14_285,
+                t_cwl: 13_809,
+                t_rp: 14_285,
+                t_ras: 32_000,
+                t_rrd: 1904,
+                t_rrd_l: 5000,
+                t_xaw: 10_000,
+                activation_limit: 4,
+                t_rfc: 295_000,
+                t_refi: 3_900_000,
+                t_wr: 30_000,
+                t_wtr: 16_309,
+                t_wtr_l: 23_809,
+                t_rtp: 7500,
+                t_rtw: 1309,
+                t_cs: 1000,
+                t_ppd: 908,
+                t_aad: 238,
+                command_window: 10_000,
+                t_xp: 7500,
+                t_xs: 295_000,
+                two_cycle_activate: false,
+                data_clock_sync: false,
+            },
+            Self::HBM_1000_4H_1x128 => TimingPicos {
+                tck: 2000,
+                t_burst: 4000,
+                t_ccd_l: 0,
+                t_rcd: 15_000,
+                t_rcd_wr: 15_000,
+                t_cl: 15_000,
+                t_cwl: 15_000,
+                t_rp: 15_000,
+                t_ras: 33_000,
+                t_rrd: 4000,
+                t_rrd_l: 0,
+                t_xaw: 30_000,
+                activation_limit: 4,
+                t_rfc: 160_000,
+                t_refi: 3_900_000,
+                t_wr: 18_000,
+                t_wtr: 10_000,
+                t_wtr_l: 10_000,
+                t_rtp: 7500,
+                t_rtw: 4000,
+                t_cs: 0,
+                t_ppd: 0,
+                t_aad: 2000,
+                command_window: 10_000,
+                t_xp: 8000,
+                t_xs: 168_000,
+                two_cycle_activate: false,
+                data_clock_sync: false,
+            },
+            Self::HBM_1000_4H_1x64 => TimingPicos {
+                tck: 2000,
+                t_burst: 4000,
+                t_ccd_l: 0,
+                t_rcd: 15_000,
+                t_rcd_wr: 15_000,
+                t_cl: 15_000,
+                t_cwl: 15_000,
+                t_rp: 15_000,
+                t_ras: 33_000,
+                t_rrd: 4000,
+                t_rrd_l: 0,
+                t_xaw: 30_000,
+                activation_limit: 4,
+                t_rfc: 260_000,
+                t_refi: 3_900_000,
+                t_wr: 18_000,
+                t_wtr: 10_000,
+                t_wtr_l: 10_000,
+                t_rtp: 7500,
+                t_rtw: 4000,
+                t_cs: 2000,
+                t_ppd: 0,
+                t_aad: 2000,
+                command_window: 10_000,
+                t_xp: 10_000,
+                t_xs: 65_000,
+                two_cycle_activate: false,
+                data_clock_sync: false,
+            },
+            Self::HBM_2000_4H_1x64 => TimingPicos {
+                tck: 1000,
+                t_burst: 2000,
+                t_ccd_l: 3000,
+                t_rcd: 12_000,
+                t_rcd_wr: 6000,
+                t_cl: 18_000,
+                t_cwl: 7000,
+                t_rp: 14_000,
+                t_ras: 28_000,
+                t_rrd: 4000,
+                t_rrd_l: 6000,
+                t_xaw: 16_000,
+                activation_limit: 4,
+                t_rfc: 220_000,
+                t_refi: 3_900_000,
+                t_wr: 14_000,
+                t_wtr: 4000,
+                t_wtr_l: 9000,
+                t_rtp: 5000,
+                t_rtw: 18_000,
+                t_cs: 0,
+                t_ppd: 0,
+                t_aad: 1000,
+                command_window: 10_000,
+                t_xp: 8000,
+                t_xs: 216_000,
+                two_cycle_activate: true,
+                data_clock_sync: false,
+            },
+            Self::HBM_6400_8H_1x64 => TimingPicos {
+                tck: 625,
+                t_burst: 2500,
+                t_ccd_l: 2500,
+                t_rcd: 14_000,
+                t_rcd_wr: 8000,
+                t_cl: 18_000,
+                t_cwl: 8000,
+                t_rp: 14_000,
+                t_ras: 29_000,
+                t_rrd: 3000,
+                t_rrd_l: 4000,
+                t_xaw: 12_000,
+                activation_limit: 4,
+                t_rfc: 350_000,
+                t_refi: 3_900_000,
+                t_wr: 14_000,
+                t_wtr: 4000,
+                t_wtr_l: 9000,
+                t_rtp: 7500,
+                t_rtw: 18_000,
+                t_cs: 0,
+                t_ppd: 0,
+                t_aad: 1000,
+                command_window: 10_000,
+                t_xp: 4000,
+                t_xs: 360_000,
+                two_cycle_activate: true,
+                data_clock_sync: false,
+            },
+            Self::HBM_9600_8H_1x64 => TimingPicos {
+                tck: 417,
+                t_burst: 1670,
+                t_ccd_l: 2500,
+                t_rcd: 14_000,
+                t_rcd_wr: 8000,
+                t_cl: 18_000,
+                t_cwl: 8000,
+                t_rp: 14_000,
+                t_ras: 29_000,
+                t_rrd: 3000,
+                t_rrd_l: 4000,
+                t_xaw: 12_000,
+                activation_limit: 4,
+                t_rfc: 350_000,
+                t_refi: 3_900_000,
+                t_wr: 14_000,
+                t_wtr: 4000,
+                t_wtr_l: 9000,
+                t_rtp: 7500,
+                t_rtw: 18_000,
+                t_cs: 0,
+                t_ppd: 0,
+                t_aad: 1000,
+                command_window: 10_000,
+                t_xp: 3000,
+                t_xs: 360_000,
+                two_cycle_activate: true,
+                data_clock_sync: false,
+            },
+        };
         let convert = |name: &'static str, picoseconds: u64| {
             ticks_from_picoseconds(picoseconds, ticks_per_second).map_err(|error| match error {
                 PicosecondTickError::ZeroTicksPerSecond => ConfigError::ZeroTicksPerSecond,
@@ -305,41 +966,38 @@ impl Timing {
                 }
             })
         };
-        let tck = convert("tCK", 833)?;
-        let command_window = convert("commandWindow", 10_000)?;
-        let t_burst = convert("tBURST", 3332)?;
-        let t_ccd_l = convert("tCCD_L", 5000)?;
-        let t_rcd = convert("tRCD", 14_160)?;
-        let t_cl = convert("tCL", 14_160)?;
-        let t_wtr = convert("tWTR", 5000)?;
-        let timing = Self {
-            tck,
-            t_burst,
-            t_burst_min: t_burst,
-            t_burst_max: t_burst,
-            t_ccd_l,
-            t_ccd_l_wr: t_ccd_l,
-            t_rcd,
-            t_rcd_wr: t_rcd,
-            t_cl,
-            t_cwl: t_cl,
-            t_rp: convert("tRP", 14_160)?,
-            t_ras: convert("tRAS", 32_000)?,
-            t_rrd: convert("tRRD", 3332)?,
-            t_rrd_l: convert("tRRD_L", 4900)?,
-            t_xaw: convert("tXAW", 21_000)?,
-            activation_limit: 4,
-            t_rfc: convert("tRFC", 350_000)?,
-            t_refi: convert("tREFI", 7_800_000)?,
-            t_wr: convert("tWR", 15_000)?,
-            t_wtr,
-            t_wtr_l: t_wtr,
-            t_rtp: convert("tRTP", 7500)?,
-            t_rtw: convert("tRTW", 1666)?,
-            t_cs: convert("tCS", 1666)?,
-            t_ppd: convert("tPPD", 0)?,
-            t_aad: tck,
-            command_window,
+        let timing = Timing {
+            tck: convert("tCK", picos.tck)?,
+            t_burst: convert("tBURST", picos.t_burst)?,
+            t_burst_min: convert("tBURST_MIN", picos.t_burst)?,
+            t_burst_max: convert("tBURST_MAX", picos.t_burst)?,
+            t_ccd_l: convert("tCCD_L", picos.t_ccd_l)?,
+            t_ccd_l_wr: convert("tCCD_L_WR", picos.t_ccd_l)?,
+            t_rcd: convert("tRCD", picos.t_rcd)?,
+            t_rcd_wr: convert("tRCD_WR", picos.t_rcd_wr)?,
+            t_cl: convert("tCL", picos.t_cl)?,
+            t_cwl: convert("tCWL", picos.t_cwl)?,
+            t_rp: convert("tRP", picos.t_rp)?,
+            t_ras: convert("tRAS", picos.t_ras)?,
+            t_rrd: convert("tRRD", picos.t_rrd)?,
+            t_rrd_l: convert("tRRD_L", picos.t_rrd_l)?,
+            t_xaw: convert("tXAW", picos.t_xaw)?,
+            activation_limit: picos.activation_limit,
+            t_rfc: convert("tRFC", picos.t_rfc)?,
+            t_refi: convert("tREFI", picos.t_refi)?,
+            t_wr: convert("tWR", picos.t_wr)?,
+            t_wtr: convert("tWTR", picos.t_wtr)?,
+            t_wtr_l: convert("tWTR_L", picos.t_wtr_l)?,
+            t_rtp: convert("tRTP", picos.t_rtp)?,
+            t_rtw: convert("tRTW", picos.t_rtw)?,
+            t_cs: convert("tCS", picos.t_cs)?,
+            t_ppd: convert("tPPD", picos.t_ppd)?,
+            t_aad: convert("tAAD", picos.t_aad)?,
+            command_window: convert("commandWindow", picos.command_window)?,
+            t_xp: convert("tXP", picos.t_xp)?,
+            t_xs: convert("tXS", picos.t_xs)?,
+            two_cycle_activate: picos.two_cycle_activate,
+            data_clock_sync: picos.data_clock_sync,
         };
         if timing.commands_per_window() == 0 {
             return Err(ConfigError::CommandWindowHasNoSlots {
@@ -349,7 +1007,9 @@ impl Timing {
         }
         Ok(timing)
     }
+}
 
+impl Timing {
     pub(crate) fn commands_per_window(&self) -> u64 {
         self.command_window.0 / self.tck.0
     }

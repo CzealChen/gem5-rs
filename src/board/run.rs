@@ -83,16 +83,22 @@ impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
     }
 }
 
-struct Traffic(Vec<Scheduled>);
+struct Traffic {
+    operations: Vec<Scheduled>,
+    priority: u8,
+}
 
 impl memory::Source for Traffic {
     fn request_window(&self) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(self.0.len().max(1)).unwrap()
+        std::num::NonZeroUsize::new(self.operations.len().max(1)).unwrap()
+    }
+    fn priority(&self) -> u8 {
+        self.priority
     }
     fn on_event(&mut self, _: u64, event: memory::SourceEvent) -> Vec<memory::SourceAction> {
         match event {
             memory::SourceEvent::Wake => self
-                .0
+                .operations
                 .drain(..)
                 .map(|op| memory::SourceAction::Send {
                     at: op.at,
@@ -409,13 +415,19 @@ pub(super) fn execute(
     let mut core_source = cpu.as_deref_mut();
     for req in &plan.sources {
         let registration = match &req.source {
-            Source::Traffic(operations) => {
+            Source::Traffic {
+                operations,
+                priority,
+            } => {
                 let first_at = operations.iter().map(|op| op.at).min().unwrap_or(0);
                 machine.add_source(
                     req.id,
                     first_at,
                     SourcePorts {
-                        source: Traffic(operations.clone()),
+                        source: Traffic {
+                            operations: operations.clone(),
+                            priority: *priority,
+                        },
                         split: req.data_port.is_some(),
                     },
                 )

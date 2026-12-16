@@ -277,7 +277,8 @@ fn console_rejects_read_fetch_wide_and_nonregister_accesses() {
                     initiator: Some(0),
                     id: 0,
                     address: gem5rs::address::PhysicalAddress(4096 + offset as u64),
-                    operation
+                    operation,
+                    priority: 0,
                 }
             ),
             Err(Fault::InvalidMmioAccess)

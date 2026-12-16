@@ -422,6 +422,7 @@ mod tests {
                     id: 0,
                     address: PhysicalAddress(0),
                     operation: Operation::Read { size: 1 },
+                    priority: 0,
                 },
                 0,
             )

@@ -324,6 +324,7 @@ fn access(
         id: 1,
         address: gem5rs::address::PhysicalAddress(offset as u64),
         operation: op,
+        priority: 0,
     };
     assert_eq!(target.select_lane(offset, &request), Ok(0));
     match target.complete(gem5rs::clock::Tick(at), offset, &request) {

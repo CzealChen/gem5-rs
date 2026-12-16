@@ -1,5 +1,6 @@
 mod config;
 mod controller;
+mod qos;
 mod refresh;
 mod scheduler;
 mod timing;
