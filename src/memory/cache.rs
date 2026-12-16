@@ -58,14 +58,18 @@ impl Config {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if !self.line_bytes.is_power_of_two()
+        if self.size_bytes == 0
+            || self.start.checked_add(self.size_bytes).is_none()
+            || !self.line_bytes.is_power_of_two()
             || !self.sets.is_power_of_two()
             || self.ways == 0
             || self.lookup_latency == 0
             || !self.start.is_multiple_of(self.line_bytes as u64)
             || !self.size_bytes.is_multiple_of(self.line_bytes as u64)
         {
-            return Err("invalid cache geometry, line alignment or lookup latency".into());
+            return Err(
+                "invalid cache geometry, coverage range, line alignment or lookup latency".into(),
+            );
         }
         if [
             self.demand_slots,
@@ -719,6 +723,20 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_rejects_empty_or_wrapping_coverage() {
+        let config = |start, size_bytes| -> Config {
+            serde_json::from_value(serde_json::json!({
+                "read_only":false,"start":start,"size_bytes":size_bytes,"line_bytes":8,"sets":1,
+                "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[]
+            }))
+            .unwrap()
+        };
+        assert!(config(0, 0).validate().is_err());
+        assert!(config(u64::MAX - 7, 8).validate().is_err());
+        assert!(config(0, 8).validate().is_ok());
+    }
 
     #[test]
     fn failed_prefetch_counts_one_merge_and_faults_every_waiter() {

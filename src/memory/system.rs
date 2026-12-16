@@ -1439,28 +1439,28 @@ impl<'a> System<'a> {
     }
 
     fn reserve(&mut self, request: Request, at: u64) -> Result<usize, String> {
-        let live = self.live.entry(request.source).or_default();
-        if live.contains_key(&request.id) {
+        let port = request.source;
+        let live = self.live.get(&port);
+        if live.is_some_and(|live| live.contains_key(&request.id)) {
             return Err(format!(
                 "source {} reused in-flight transaction ID {}",
-                request.source, request.id
+                port, request.id
             ));
         }
-        let port = request.source;
         let capacity = self
             .request_windows
             .get(&port)
             .copied()
             .unwrap_or(std::num::NonZeroUsize::MIN)
             .get();
-        if live.len() >= capacity {
+        if live.map_or(0, BTreeMap::len) >= capacity {
             return Err(format!(
                 "source {port} exceeded its request window of {capacity}"
             ));
         }
         let tx = self.next_tx;
-        live.insert(request.id, tx);
         self.next_tx = tx.checked_add(1).ok_or("transaction sequence exhausted")?;
+        self.live.entry(port).or_default().insert(request.id, tx);
         self.transactions
             .insert(tx, TrackedTransaction::new(request, at, None));
         Ok(tx)
@@ -1965,5 +1965,27 @@ mod tests {
                 assert_eq!(log.into_inner(), expected[..count as usize]);
             }
         }
+    }
+
+    #[test]
+    fn transaction_sequence_exhaustion_preserves_live_state() {
+        let mut system = System::new(vec![0]).unwrap();
+        system.next_tx = usize::MAX;
+        let error = system
+            .reserve(
+                Request {
+                    source: 0,
+                    initiator: None,
+                    id: 0,
+                    address: PhysicalAddress(0),
+                    operation: Operation::Read { size: 1 },
+                },
+                0,
+            )
+            .unwrap_err();
+        assert_eq!(error, "transaction sequence exhausted");
+        assert!(system.live.is_empty());
+        assert_eq!(system.next_tx, usize::MAX);
+        assert!(system.transactions.is_empty());
     }
 }
