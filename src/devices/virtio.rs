@@ -128,8 +128,12 @@ impl<D: Read + Write + Seek> Block<D> {
             }
             _ if t.selected != 0 => (),
             VIRTIO_MMIO_QUEUE_READY => {
-                q.ready =
-                    value == 1 && q.valid(|base, len| memory.contains(PhysicalAddress(base), len))
+                let ready =
+                    value == 1 && q.valid(|base, len| memory.contains(PhysicalAddress(base), len));
+                if !ready {
+                    q.reset();
+                }
+                q.ready = ready;
             }
             _ if q.ready => (),
             VIRTIO_MMIO_QUEUE_NUM => q.size = value,

@@ -196,6 +196,21 @@ fn queue_wraps_without_losing_or_repeating_a_request() {
 }
 
 #[test]
+fn reinitialized_queue_restarts_available_index() {
+    let (mut block, mut ram) = configure(Cursor::new(vec![0; 1024]));
+    block.write(0x50, 0, &mut ram).unwrap();
+    assert_eq!(ram.bytes[0x600], 0);
+    block.write(0x44, 0, &mut ram).unwrap();
+    assert_eq!(block.read(0x44), 0);
+    ram.bytes[0x102..0x104].copy_from_slice(&1u16.to_le_bytes());
+    ram.bytes[0x600] = 0xff;
+    block.write(0x44, 1, &mut ram).unwrap();
+    block.write(0x50, 0, &mut ram).unwrap();
+    assert_eq!(ram.bytes[0x600], 0);
+    assert_eq!(ram.bytes[0x202..0x204], 1u16.to_le_bytes());
+}
+
+#[test]
 fn invalid_features_and_misaligned_or_oversized_queues_do_not_activate() {
     let (mut block, mut ram) = configure(Cursor::new(vec![0; 1024]));
     block.write(0x70, 0, &mut ram).unwrap();

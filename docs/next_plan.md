@@ -26,7 +26,7 @@
 
 ## virtio 块设备
 
-[设备接口](../src/devices/virtio.rs)采用现代 MMIO v2，不保留[参考实现的 v1 寄存器布局](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/riscv/vio_mmio.hh#L66-L101)。[设备验收](../tests/virtio_block.rs)通过 MMIO 操作[分离式队列](../src/devices/virtio/queue.rs)与[块镜像](../src/devices/virtio/block.rs)。[写时复制镜像](../src/devices/virtio/image.rs)以机器实例为写入边界。镜像验收以宿主可读回为界，不保证断电持久性。[板级接线](../src/board/graph/p6.rs)通过 PLIC 通知 Linux，见[磁盘启动验收](p6_reference.md#virtio-磁盘启动输入)。
+[设备接口](../src/devices/virtio.rs)采用现代 MMIO v2，不保留[参考实现的 v1 寄存器布局](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/riscv/vio_mmio.hh#L66-L101)。[设备验收](../tests/virtio_block.rs)通过 MMIO 操作[分离式队列](../src/devices/virtio/queue.rs)与[块镜像](../src/devices/virtio/block.rs)；关闭并重新启用队列会从可用环索引重新开始处理。[写时复制镜像](../src/devices/virtio/image.rs)以机器实例为写入边界。镜像验收以宿主可读回为界，不保证断电持久性。[板级接线](../src/board/graph/p6.rs)通过 PLIC 通知 Linux，见[磁盘启动验收](p6_reference.md#virtio-磁盘启动输入)。
 
 [Linux 队列分配与映射](https://github.com/torvalds/linux/blob/v6.12/drivers/virtio/virtio_ring.c#L280-L349)可能使用普通缓存页。[共享缓存验收](p7_plan.md#共享缓存与-dma)覆盖数据可见性。[功能访存](../src/memory/system/functional.rs)要求唯一可写缓存路径。设备通过[完成事件](../src/memory/system/targets.rs)等待在途 RAM 请求结束，见[并发验收](../tests/async_target_protocol.rs)。
 

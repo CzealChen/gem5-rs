@@ -30,6 +30,10 @@ fn read<const N: usize>(memory: &dyn GuestMemory, addr: u64) -> io::Result<[u8; 
 }
 
 impl Queue {
+    pub(super) fn reset(&mut self) {
+        self.next = 0;
+    }
+
     pub fn valid(&self, contains: impl Fn(u64, u64) -> bool) -> bool {
         let n = u64::from(self.size);
         let mut regions = [
