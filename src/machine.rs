@@ -32,6 +32,7 @@ const S_INTERRUPTS: u64 = (1 << 1) | (1 << 5) | (1 << 9);
 const M_INTERRUPTS: u64 = (1 << 3) | (1 << 7) | (1 << 11);
 const DEVICE_INTERRUPTS: u64 = M_INTERRUPTS | (1 << 9);
 const INTERRUPTS: u64 = S_INTERRUPTS | M_INTERRUPTS;
+const COUNTER_ENABLES: u64 = 7;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -131,6 +132,10 @@ struct TrapBank {
 }
 
 impl TrapBank {
+    fn checkpoint_ready(&self) -> bool {
+        self.vector & 2 == 0 && self.epc & 3 == 0
+    }
+
     fn enter(&mut self, pc: u64, cause: u64, tval: u64) -> u64 {
         self.epc = pc & !3;
         self.cause = cause;
@@ -248,6 +253,10 @@ impl Machine {
             && self.device_pending & !DEVICE_INTERRUPTS == 0
             && self.mideleg & !S_INTERRUPTS == 0
             && self.medeleg & !self.exception_delegation_mask() == 0
+            && self.mcounteren & !COUNTER_ENABLES == 0
+            && self.scounteren & !COUNTER_ENABLES == 0
+            && self.machine.checkpoint_ready()
+            && self.supervisor.checkpoint_ready()
             && self.pmp.checkpoint_ready()
             && self.mmu.as_ref().is_none_or(sv39::Sv39::checkpoint_ready)
     }
@@ -594,7 +603,7 @@ impl Machine {
                 }
                 0x104 => self.mie = (self.mie & !self.mideleg) | (value & self.mideleg),
                 0x105 => self.supervisor.vector = value & !2,
-                0x106 => self.scounteren = value & 7,
+                0x106 => self.scounteren = value & COUNTER_ENABLES,
                 0x140 => self.supervisor.scratch = value,
                 0x141 => self.supervisor.epc = value & !3,
                 0x142 => self.supervisor.cause = value,
@@ -623,7 +632,7 @@ impl Machine {
                 0x303 => self.mideleg = value & S_INTERRUPTS,
                 0x304 => self.mie = value & INTERRUPTS,
                 0x305 => self.machine.vector = value & !2,
-                0x306 => self.mcounteren = value & 7,
+                0x306 => self.mcounteren = value & COUNTER_ENABLES,
                 0x320 => {
                     self.cycle.set(
                         self.cycle.value(counters.cycle),

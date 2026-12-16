@@ -18,7 +18,7 @@
 
 [Sv39 快照校验](../src/machine/sv39_tests.rs)从真实页表遍历生成指令和数据 TLB 条目。恢复时核对虚拟地址规范性、页级与物理页号对齐、叶项权限、访问位及全局映射。指令条目必须可执行。上级页表项设置的全局标志可以由叶项继承。无效条目会使恢复失败，保留原 CPU 状态。
 
-[地址翻译](../src/machine/sv39.rs)和[物理内存保护](../src/machine/pmp.rs)在恢复时复用 CSR 写入规则。`satp` 只接受当前模型可保存的 Bare 零值或 Sv39 编码。`menvcfg`、`senvcfg` 和 PMP 配置中的保留位、超宽 PMP 地址及只写无读权限均会导致恢复失败。[板级验收](../src/board/tests/checkpoint.rs)在锁定 PMP 条目并启用 Sv39 后恢复，客户程序尝试清除锁定配置，随后读回原值。篡改单个字段并重新计算校验和的用例单独验证状态检查。
+[地址翻译](../src/machine/sv39.rs)和[物理内存保护](../src/machine/pmp.rs)在恢复时复用 CSR 写入规则。`satp` 只接受当前模型可保存的 Bare 零值或 Sv39 编码。`menvcfg`、`senvcfg` 和 PMP 配置中的保留位、超宽 PMP 地址及只写无读权限均会导致恢复失败。非四字节对齐的 PC、`mepc`/`sepc`、保留的陷阱向量模式、计数器使能保留位及超出可写掩码的 `mstatus` 和中断状态同样拒绝恢复。[板级验收](../src/board/tests/checkpoint.rs)在锁定 PMP 条目并启用 Sv39 后恢复，客户程序尝试清除锁定配置，随后读回原值。篡改单个字段并重新计算校验和的用例单独验证状态检查。
 
 [WFI 等待](../src/board/tests/checkpoint.rs)允许事件队列为空且 CPU 仍在等待中断。定时器到期或 CPU 边沿对齐超出 tick 范围时，较早的[设备中断](../src/devices/tests.rs)仍可唤醒 CPU。没有更早的事件时，有限 tick 预算可以暂停和恢复，等待期间事件数保持不变。推进到 `u64::MAX` 仍无法表示唤醒时间时报告溢出。
 
@@ -38,7 +38,7 @@
 
 [板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指前、取指完成后或 WFI 等待期间保存。排空时允许已锁存的指令完成，随后按 CPU 周期等待，不再发起新取指。恢复后从保存的 PC 和取指阶段继续。定时器与串口对照覆盖刷新前后的等待和输出。原生 DRAM 刷新期间不能保存。当刷新完成与定时器唤醒在同一 tick 时，排空可在刷新完成后、CPU 唤醒前结束。此时再次排空不消耗事件，恢复后仍须在原 tick 唤醒一次。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
 
-[P6 启动对照](../src/board/p6/tests.rs)覆盖启动阶段、异常记录、指令预算和串口输入身份。使用 `P6Boot.start()` 或 `P6Boot.restore(data)` 获取会话。指令上限随机器生效，分段推进时由调用方给出本段事件预算和绝对 tick 上限，见[安装包跨进程对照](../tests/e2e/linux_loader.py)。
+[P6 启动对照](../src/board/p6/tests.rs)覆盖启动阶段、异常记录、指令预算和串口输入身份。恢复校验最近提交与陷入窗口长度及里程碑名称。使用 `P6Boot.start()` 或 `P6Boot.restore(data)` 获取会话。指令上限随机器生效，分段推进时由调用方给出本段事件预算和绝对 tick 上限，见[安装包跨进程对照](../tests/e2e/linux_loader.py)。
 
 启动因预算耗尽而停止时，`result.boot.stopped_hart.csrs` 提供[特权状态快照](../python/gem5rs/_types.py)。[固件复位检查](../tests/e2e/linux_loader.py)在固定 RAM、原生 DRAM 和 Ramulator 下读取 `mcountinhibit`、`menvcfg` 和 `senvcfg`，核对计数器启用状态与 Sv39 硬件 A/D 位更新配置。
 

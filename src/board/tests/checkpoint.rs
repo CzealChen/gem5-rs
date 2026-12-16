@@ -152,6 +152,36 @@ fn restore_preserves_locked_pmp_and_rejects_unreachable_translation_controls() {
 }
 
 #[test]
+fn restore_rejects_impossible_privileged_and_cpu_control_state() {
+    let mut board = cpu_board(&[0x20000193, 0x00010213, 0x0041b023]);
+    board["nodes"][0]["machine_mode"] = json!(true);
+    board["nodes"][0]["sv39"] = json!({});
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run(1000).unwrap();
+    let saved = verified_checkpoints(&config, &expected)
+        .map(|bytes| serde_json::to_value(decode(&config.identity, &bytes).unwrap()).unwrap())
+        .next()
+        .expect("checkpoint with machine state");
+    for (path, value) in [
+        ("/cpu/arch/pc", json!(1)),
+        ("/cpu/arch/machine/status", json!(1u64 << 30)),
+        ("/cpu/arch/machine/mie", json!(1 << 2)),
+        ("/cpu/arch/machine/software_pending", json!(1 << 3)),
+        ("/cpu/arch/machine/device_pending", json!(1 << 1)),
+        ("/cpu/arch/machine/mideleg", json!(1 << 3)),
+        ("/cpu/arch/machine/medeleg", json!(1 << 10)),
+        ("/cpu/arch/machine/mcounteren", json!(8)),
+        ("/cpu/arch/machine/scounteren", json!(8)),
+        ("/cpu/arch/machine/machine/vector", json!(2)),
+        ("/cpu/arch/machine/machine/epc", json!(1)),
+        ("/cpu/arch/machine/supervisor/vector", json!(2)),
+        ("/cpu/arch/machine/supervisor/epc", json!(1)),
+    ] {
+        reject_checkpoint_field(&config, &saved, path, value);
+    }
+}
+
+#[test]
 fn restores_busy_bus_and_rejects_impossible_port_state() {
     let mut board = cpu_board(&[0x20000193, 0x00010213, 0x0041b023]);
     board["nodes"][1]["capacity"] = json!(2);

@@ -94,6 +94,14 @@ impl BootStats {
             || !state.report.in_flight.is_empty()
             || state.report.stopped_hart.is_some()
             || state.report.csr_serialization_ticks.is_some()
+            || state.report.recent_instructions.len() > 16
+            || state.report.recent_traps.len() > 8
+            || state.report.milestones.keys().any(|name| {
+                !matches!(
+                    name.as_str(),
+                    "firmware" | "payload" | "user" | "poweroff_request"
+                )
+            })
         {
             return Err("invalid boot statistics checkpoint".into());
         }
@@ -248,5 +256,43 @@ impl BootStats {
                 state: r.state(),
             })
             .collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_rejects_oversized_diagnostics_and_unknown_milestones() {
+        let stats = BootStats::new(0x8000, 0xa000);
+        let saved = stats.save();
+        let mut instructions = saved.clone();
+        instructions.report.recent_instructions =
+            (0..17).map(|index| (0x8000 + index, 0x13)).collect();
+        assert!(stats.restore(instructions).is_err());
+        let mut traps = saved.clone();
+        traps.report.recent_traps = (0..9)
+            .map(|index| Trap {
+                pc: index,
+                handler: index,
+                from: Privilege::Machine,
+                to: Privilege::Supervisor,
+                cause: index,
+                tval: index,
+            })
+            .collect();
+        assert!(stats.restore(traps).is_err());
+        let mut milestone = saved.clone();
+        milestone.report.milestones.insert(
+            "stop".into(),
+            Boundary {
+                tick: 0,
+                retired: 0,
+                layers: Layers::new(),
+            },
+        );
+        assert!(stats.restore(milestone).is_err());
+        stats.restore(saved).unwrap();
     }
 }

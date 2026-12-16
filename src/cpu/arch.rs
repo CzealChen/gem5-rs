@@ -550,3 +550,4 @@ impl ArchState {
         SourceAction::Stop(reason)
     }
 }
+            || self.pc & 3 != 0
