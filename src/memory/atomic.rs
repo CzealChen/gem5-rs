@@ -82,12 +82,51 @@ pub(super) struct Reservations {
 }
 
 impl Reservations {
+    fn clear(&mut self, source: SourceId) {
+        self.by_source.remove(&source);
+    }
+
     fn invalidate(&mut self, address: u64, size: usize) {
         let last = address + (size - 1) as u64;
         let previous = self.by_source.len();
         self.by_source
             .retain(|_, span| last < *span.start() || *span.end() < address);
         self.counters.reservation_write_invalidations += (previous - self.by_source.len()) as u64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_a_reservation_affects_only_its_source() {
+        let domain = StorageDomain::default();
+        let mut bytes = [0; 8];
+        let lr = Operation::Atomic {
+            kind: AtomicKind::LoadReserved,
+            width: AtomicWidth::Double,
+            operand: 0,
+        };
+        let sc = Operation::Atomic {
+            kind: AtomicKind::StoreConditional,
+            width: AtomicWidth::Double,
+            operand: 7,
+        };
+        domain.access(Some(0), 0, &lr, &mut bytes);
+        domain.access(Some(1), 0, &lr, &mut bytes);
+        domain.clear(0);
+        let (failed, _) = domain.access(Some(0), 0, &sc, &mut bytes);
+        assert_eq!(
+            failed,
+            ResponseResult::ReadData(1u64.to_le_bytes().to_vec().into())
+        );
+        let (succeeded, _) = domain.access(Some(1), 0, &sc, &mut bytes);
+        assert_eq!(
+            succeeded,
+            ResponseResult::ReadData(0u64.to_le_bytes().to_vec().into())
+        );
+        assert_eq!(bytes, 7u64.to_le_bytes());
     }
 }
 
@@ -108,6 +147,10 @@ impl StorageDomain {
 
     pub fn invalidate(&self, address: u64, size: usize) {
         self.0.borrow_mut().invalidate(address, size);
+    }
+
+    pub fn clear(&self, source: SourceId) {
+        self.0.borrow_mut().clear(source);
     }
 
     pub fn access(

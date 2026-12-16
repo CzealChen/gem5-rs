@@ -837,6 +837,50 @@ fn pending_store_shadows_full_fifo_before_the_younger_load_executes() {
 }
 
 #[test]
+fn atomics_wait_for_buffered_stores_and_count_ordering_wait() {
+    for (word, kind) in [
+        (0x100132af, crate::memory::AtomicKind::LoadReserved),
+        (0x181132af, crate::memory::AtomicKind::StoreConditional),
+        (0x001132af, crate::memory::AtomicKind::Add),
+    ] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            PipelineConfig {
+                store_capacity: 4,
+                ..Default::default()
+            },
+        )
+        .with_access(ram_access(256..272));
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[0x00213023, word, 0],
+            ResponseResult::ReadData(0u64.to_le_bytes().to_vec().into()),
+            |_| 1,
+            |_| {},
+        );
+        let write_at = requests
+            .iter()
+            .find(|(_, _, operation)| matches!(operation, Operation::Write { .. }))
+            .expect("buffered store write")
+            .0;
+        let atomic_at = requests
+            .iter()
+            .find(|(_, _, operation)| {
+                matches!(operation, Operation::Atomic { kind: actual, .. } if *actual == kind)
+            })
+            .expect("atomic request")
+            .0;
+        assert!(
+            atomic_at >= write_at + 7,
+            "{kind:?} issued at {atomic_at} after {write_at}"
+        );
+        let counts = cpu.cpu_counters(cpu.last_event).unwrap();
+        assert!(counts["pipeline.store_order_wait_cycles"] > 0, "{kind:?}");
+    }
+}
+
+#[test]
 fn store_capacity_and_fence_order_retirement_after_full_fifo() {
     let mut observations = Vec::new();
     let words = [0x00213023, 0x00013423, 0x0000000f, 0x00013183, 0];

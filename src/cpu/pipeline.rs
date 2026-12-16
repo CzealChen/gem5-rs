@@ -1170,6 +1170,9 @@ impl Source for FiveStageCore {
             }
             SourceEvent::Wake => (),
         }
+        if self.arch.take_trap_reservation_clear() {
+            actions.insert(0, SourceAction::ClearReservation);
+        }
         actions
     }
 }
@@ -1263,6 +1266,7 @@ mod tests {
                     }
                     SourceAction::Stop(_) | SourceAction::Exit(_) => return (cpu, requests),
                     SourceAction::WakeAt(_) => (),
+                    SourceAction::ClearReservation => (),
                     SourceAction::WaitForInterrupt => panic!("fixture has no interrupt device"),
                     SourceAction::SynchronizeInstructions { .. }
                     | SourceAction::WriteFailure { .. }

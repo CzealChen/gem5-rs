@@ -611,14 +611,18 @@ impl Source for BlockingCore {
                 return Vec::new();
             }
         };
-        vec![match action {
+        let mut actions = vec![match action {
             Ok(action) => action,
             Err(fault) => match self.arch.handle_fault(&fault) {
                 Ok(true) => self.fetch(at),
                 Ok(false) => self.arch.stop_on_fault(fault),
                 Err(error) => self.arch.stop_on_fault(error),
             },
-        }]
+        }];
+        if self.arch.take_trap_reservation_clear() {
+            actions.insert(0, SourceAction::ClearReservation);
+        }
+        actions
     }
 }
 
@@ -1108,5 +1112,21 @@ mod tests {
         );
         assert_eq!(cpu.fault(), None);
         assert!(cpu.commits().is_empty());
+    }
+
+    #[test]
+    fn trap_requests_reservation_clear_before_fetching_handler() {
+        let mut cpu = BlockingCore::new(
+            0,
+            64,
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+        )
+        .with_machine_mode(true);
+        cpu.phase = Phase::Execute(Ok(0x0000_0001));
+        let actions = cpu.on_event(0, SourceEvent::Wake);
+        assert!(
+            matches!(actions.first(), Some(SourceAction::ClearReservation)),
+            "{actions:?}"
+        );
     }
 }

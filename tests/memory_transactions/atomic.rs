@@ -1,6 +1,26 @@
 use super::*;
 use gem5rs::memory::{AtomicKind, AtomicWidth};
 
+#[derive(Default)]
+struct ClearAfterLr;
+
+impl Source for ClearAfterLr {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(2).unwrap()
+    }
+
+    fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+        match event {
+            SourceEvent::Wake => vec![atomic(0, 0, 0, AtomicKind::LoadReserved, 0)],
+            SourceEvent::Response(response) if response.id == 0 => vec![
+                SourceAction::ClearReservation,
+                atomic(at + 1, 1, 0, AtomicKind::StoreConditional, 77),
+            ],
+            SourceEvent::Response(_) => vec![],
+        }
+    }
+}
+
 fn atomic(at: u64, id: u64, address: u64, kind: AtomicKind, operand: u64) -> SourceAction {
     send(
         at,
@@ -182,4 +202,19 @@ fn failed_reservations_still_check_alignment_mapping_and_mmio() {
             Some(ResponseResult::Fault(expected))
         );
     }
+}
+
+#[test]
+fn clearing_a_reservation_makes_the_next_store_conditional_fail() {
+    let mut system = System::new(vec![0]).unwrap();
+    system
+        .mount(Route {
+            base: 0,
+            target: fixed(32, 2, 2),
+        })
+        .unwrap();
+    system.add_source(0, 0, ClearAfterLr).unwrap();
+    let result = system.run(LIMITS).unwrap();
+    assert_eq!(result.stop, StopReason::Idle);
+    assert_eq!(value(&result, 0, 1), 1);
 }

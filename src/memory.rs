@@ -163,6 +163,7 @@ pub enum SourceAction {
     },
     WakeAt(u64),
     WaitForInterrupt,
+    ClearReservation,
     FinishInput,
     Withdraw {
         id: u64,

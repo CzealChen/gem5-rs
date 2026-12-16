@@ -27,6 +27,8 @@ pub(crate) struct ArchState {
     #[serde(skip)]
     pub(super) observer: Option<Box<dyn crate::observation::Observer>>,
     pub(super) observation_error: Option<String>,
+    #[serde(skip)]
+    trap_reservation_clear: bool,
 }
 
 impl ArchState {
@@ -36,7 +38,9 @@ impl ArchState {
         }
         if self.fault.is_some()
             || self.observation_error.is_some()
+            || self.trap_reservation_clear
             || self.registers[0] != 0
+            || self.pc & 3 != 0
             || self.machine.as_ref().is_some_and(|m| !m.checkpoint_ready())
         {
             return Err("CPU state cannot be checkpointed".into());
@@ -91,6 +95,7 @@ impl ArchState {
             instruction_limit: false,
             observer: None,
             observation_error: None,
+            trap_reservation_clear: false,
         }
     }
 
@@ -350,6 +355,7 @@ impl ArchState {
     }
 
     fn enter_vector(&mut self, pc: u64, vector: u64) -> Result<(), Fault> {
+        self.trap_reservation_clear = true;
         if let Some(boot) = &self.boot {
             boot.trapped(pc, vector, self.machine.as_ref().unwrap(), &self.registers);
         }
@@ -372,6 +378,10 @@ impl ArchState {
         }
         self.pc = vector;
         Ok(())
+    }
+
+    pub(super) fn take_trap_reservation_clear(&mut self) -> bool {
+        std::mem::take(&mut self.trap_reservation_clear)
     }
 
     pub(super) fn memory_effect(
@@ -550,4 +560,3 @@ impl ArchState {
         SourceAction::Stop(reason)
     }
 }
-            || self.pc & 3 != 0

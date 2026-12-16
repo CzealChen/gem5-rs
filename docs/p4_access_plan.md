@@ -34,6 +34,10 @@ MMIO 取指在设备副作用前拒绝；错误路径故障不触发架构异常
 
 Store 查询采用 [gem5 源码研究](research/gem5-store-forwarding.md) 的单条完整覆盖规则，实现见 [Stores](../src/cpu/pipeline/stores.rs)。`PipelineConfig.store_lookup_cycles` 指定额外 CPU 查询周期，默认值由 [Rust 配置](../src/cpu/pipeline.rs) 派生；容量不自动决定延迟。当前顺序核只允许一个查询在途，查询结果在发起时捕获，期间 store 排空不改变已捕获的数据。无重叠时也须等待查询完成才能发出内存请求；空 buffer 不查询。逐周期契约见 [流水线探针](../src/cpu/pipeline/performance_tests.rs)，真实 RAM 与挂起等价性见 [板级测试](../src/board/tests/access.rs)。
 
+LR、SC 与 AMO 复用同一数据端口。更老的 buffered store 尚未排空时，原子访问等待其完成后再发往内存，等待计入 `store_order_wait_cycles`；首版顺序核不并行发出原子访问，所有原子操作按数据端口串行执行。见[流水线探针](../src/cpu/pipeline/performance_tests.rs)。
+
+进入异常或中断处理程序时，清除该来源的 LR/SC 保留；该清除不计入写失效统计。对照 gem5 `fed0e07` 的 [Fault::invoke](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/arch/riscv/faults.cc#L243-L244)。来源保留的清除接口见[原子存储域](../src/memory/atomic.rs)，参考 CPU 的异常动作和系统处理见[阻塞核测试](../src/cpu.rs)与[事务测试](../tests/memory_transactions/atomic.rs)。
+
 未来投机 load 的副作用与排序属性归内存访问契约，指令失效和事务收尾归 LSU。读取转发资格不等于投机发出资格。当前保持顺序 EX，不实现越过未解决分支的 load。
 
 ## FENCE.I 等待期间的宿主开销

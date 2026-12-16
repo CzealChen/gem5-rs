@@ -1360,6 +1360,7 @@ impl<'a> System<'a> {
                 SourceAction::WaitForInterrupt => {
                     self.interrupt_waiters.insert(id);
                 }
+                SourceAction::ClearReservation => self.storage.clear(id),
                 SourceAction::WakeAt(at) => {
                     if at < self.queue.now().0 || (at == self.queue.now().0 && !responding) {
                         return Err("source wake must advance time".into());
