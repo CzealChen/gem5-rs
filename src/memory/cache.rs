@@ -107,6 +107,7 @@ struct Demand {
     initiator: Option<super::SourceId>,
     address: u64,
     operation: Operation,
+    miss: bool,
 }
 
 struct Victim {
@@ -142,6 +143,7 @@ pub enum Action {
         data: Vec<u8>,
     },
     Respond(ResponseResult),
+    HitRespond(ResponseResult),
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -553,6 +555,7 @@ impl Cache {
                     initiator,
                     address,
                     operation,
+                    miss: true,
                 },
             ));
             return Ok(Action::Merged(leader));
@@ -567,6 +570,15 @@ impl Cache {
                 return Err(Stall::Fill(leader));
             }
             self.stats.hits += 1;
+            let tag_only = self.accesses.is_empty()
+                && matches!(
+                    operation,
+                    Operation::Write { .. }
+                        | Operation::Atomic {
+                            kind: crate::memory::AtomicKind::StoreConditional,
+                            ..
+                        }
+                );
             let line = self.lines[way].as_mut().unwrap();
             self.stats.prefetch_hits += u64::from(std::mem::take(&mut line.prefetched));
             self.accesses.insert(
@@ -577,9 +589,13 @@ impl Cache {
                         initiator,
                         address,
                         operation,
+                        miss: false,
                     },
                 ),
             );
+            if tag_only {
+                return Ok(self.complete_access(tx));
+            }
             return Ok(Action::Access);
         }
         if !self.ready(&Stall::Mshr) {
@@ -607,6 +623,7 @@ impl Cache {
                         initiator,
                         address,
                         operation,
+                        miss: true,
                     },
                 )],
             },
@@ -636,7 +653,11 @@ impl Cache {
             self.domain
                 .access(demand.initiator, demand.address, &demand.operation, bytes);
         line.dirty |= written;
-        Action::Respond(result)
+        if demand.miss {
+            Action::Respond(result)
+        } else {
+            Action::HitRespond(result)
+        }
     }
 
     pub fn complete_writeback(
@@ -789,7 +810,7 @@ mod tests {
             restored
                 .lookup(0, Operation::Read { size: 1 }, true)
                 .unwrap(),
-            Action::Respond(ResponseResult::ReadData(vec![7].into()))
+            Action::HitRespond(ResponseResult::ReadData(vec![7].into()))
         );
         restored.invalidate_clean();
         assert_eq!(
@@ -963,6 +984,70 @@ mod transport_tests {
         }
     }
 
+    #[test]
+    fn hit_response_does_not_charge_miss_response_latency() {
+        struct Timed(Vec<SourceAction>);
+        impl Source for Timed {
+            fn request_window(&self) -> std::num::NonZeroUsize {
+                self.0.len().try_into().unwrap()
+            }
+            fn on_event(&mut self, _: u64, _: SourceEvent) -> Vec<SourceAction> {
+                std::mem::take(&mut self.0)
+            }
+        }
+        let mut network = super::super::fabric::Network::default();
+        network
+            .entries
+            .insert(0, super::super::fabric::Receiver::Cache(1));
+        let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
+        let read = |at, id| SourceAction::Send {
+            at,
+            id,
+            address: crate::address::PhysicalAddress(0),
+            operation: Operation::Read { size: 4 },
+        };
+        system
+            .add_source(0, 0, Timed(vec![read(0, 0), read(100, 1)]))
+            .unwrap();
+        system
+            .mount(crate::memory::MemoryMount::device(
+                crate::address::PhysicalAddress(0),
+                8,
+                FixedTarget::new(
+                    &[1],
+                    FaultRam {
+                        fail_fill: false,
+                        fail_write: false,
+                    },
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":1,
+            "lookup_latency":1,"response_latency":10,"bypass_latency":0,"install_latency":0,"observe":[]
+        }))
+        .unwrap();
+        system.add_cache(1, "d".into(), config, 2).unwrap();
+        let run = system
+            .run(RunLimits {
+                events: 100,
+                ticks: 200,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::Idle);
+        let transaction = |id| {
+            run.transactions
+                .iter()
+                .find(|transaction| transaction.request.id == id)
+                .unwrap()
+        };
+        assert_eq!(
+            transaction(1).completed_at.unwrap() - transaction(1).accepted_at.unwrap(),
+            1
+        );
+        assert!(transaction(0).completed_at.unwrap() - transaction(0).accepted_at.unwrap() > 10);
+    }
     #[test]
     fn failed_fill_does_not_reserve_data_array() {
         let mut network = super::super::fabric::Network::default();

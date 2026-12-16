@@ -54,6 +54,8 @@ Classic cache 分别声明 `mshrs`、`tgts_per_mshr` 和 `write_buffers`；分�
 
 `BaseCache::calculateAccessLatency` 区分 tag 与 data 延迟：命中串行访问采用两者之和，并行访问采用两者最大值；缺失使用 tag 查找代价，还需考虑块的可用时间。本项目采用串行 tag→data，`lookup_latency` 表示 tag 阶段。阵列发起约束由 [ArrayPorts](../src/memory/cache/arrays.rs) 表示；命中、fill 与 writeback 通过 [缓存端口](../src/memory/system/cache_port.rs) 调度。首版只模拟整体阵列端口，不模拟 bank、子行 beat 或 tag/data 并行访问；不宣称等同于 gem5 的全部 cache timing。
 
+命中响应不附加 `response_latency`；缺失和下游返回路径附加该延迟，与 gem5 将 hit latency 与 miss return path 分开处理一致。没有更早数据访问时，`Write` 与 SC 命中只计 tag 延迟；存在更早访问时经数据阵列保持顺序。见[缓存延迟用例](../src/memory/cache.rs)与[缓存端口](../src/memory/system/cache_port.rs)。
+
 gem5 的 [BaseCache::getNextQueueEntry](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/cache/base.cc#L905) 在 MSHR 和写缓冲间仲裁。[本模型](../src/memory/system/cache_port.rs)在缺失时预留脏行，先调度回填读，写回占用数据阵列后参与下游竞争。两端不保证相同的发起顺序或完成时刻。
 
 ## 验收入口

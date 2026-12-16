@@ -451,6 +451,14 @@ impl System<'_> {
                     CacheEvent::Response(tx, exit).into(),
                 )
             }
+            cache::Action::HitRespond(result) => {
+                self.transactions.get_mut(&tx).unwrap().record.result = Some(result);
+                self.queue.schedule_after(
+                    Tick(delay),
+                    RESPOND,
+                    CacheEvent::Response(tx, exit).into(),
+                )
+            }
         }
     }
 

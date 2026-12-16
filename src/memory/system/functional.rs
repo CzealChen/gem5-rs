@@ -195,7 +195,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 sc,
-                Action::Respond(ResponseResult::ReadData(expected.to_le_bytes().into()))
+                Action::HitRespond(ResponseResult::ReadData(expected.to_le_bytes().into()))
             );
         }
     }

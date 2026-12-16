@@ -92,9 +92,9 @@ fn replacement_waits_for_the_reserved_way_or_writeback_without_reprobing() {
 
 #[test]
 fn same_tick_data_ports_preserve_the_order_of_a_queued_and_an_immediate_hit() {
-    for (first, second, read_id, expected) in [
-        (write(11, 0, 65), read(11, 0), 2, 65),
-        (read(11, 0), write(11, 0, 65), 1, 0),
+    for (first, second, read_id, expected, write_expected) in [
+        (write(11, 0, 65), read(11, 0), 2, 65, 12),
+        (read(11, 0), write(11, 0, 65), 1, 0, 14),
     ] {
         let board = cache_traffic(
             vec![read(0, 0), first, second, read(20, 0)],
@@ -102,13 +102,14 @@ fn same_tick_data_ports_preserve_the_order_of_a_queued_and_an_immediate_hit() {
                    "data_ports":{"ports":2,"issue_interval":3}}),
         );
         let result = run_board(&board, 100);
-        let txs = &result["transactions"];
-        for id in [1, 2] {
-            assert_eq!(txs[id]["id"], id);
-            assert_eq!(txs[id]["completed_at"], 14);
-        }
-        assert_eq!(txs[read_id]["data"], json!([expected]));
-        assert_eq!(txs[3]["data"], json!([65]));
+        let write_id = if read_id == 2 { 1 } else { 2 };
+        assert_eq!(
+            transaction(&result, write_id)["completed_at"],
+            write_expected
+        );
+        assert_eq!(transaction(&result, read_id)["completed_at"], 14);
+        assert_eq!(transaction(&result, read_id)["data"], json!([expected]));
+        assert_eq!(transaction(&result, 3)["data"], json!([65]));
         assert_eq!(result["drain_complete"], true);
     }
 }
@@ -156,7 +157,7 @@ fn pending_data_access_pins_way_and_store_is_visible_in_order() {
         "tag_ports":{"ports":2,"issue_interval":1},"data_ports":{"ports":1,"issue_interval":3},"observe":[0]}),
     );
     let result = run_board(&board, 500);
-    assert_eq!(result["transactions"][1]["completed_at"], 35);
+    assert_eq!(transaction(&result, 1)["completed_at"], 31);
     let read_back = transaction(&result, 3);
     assert_eq!(read_back["data"], json!([77]));
     assert_eq!(result["observations"]["cache"], json!([[0, 77, 77]]));
