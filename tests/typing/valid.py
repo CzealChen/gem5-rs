@@ -14,7 +14,10 @@ from gem5rs import (
     CpuStatistics,
     DifftestStatistics,
     DmaHandle,
+    DramAddressMapping,
     DramControllerConfig,
+    DramPagePolicy,
+    DramSchedulerPolicy,
     DramStatistics,
     DualBankRam,
     Exit,
@@ -128,7 +131,11 @@ def native_dram_assembly() -> None:
                 max_parent_requests=192,
                 frontend_latency=Tick(10_000),
                 backend_latency=Tick(10_000),
+                scheduler=DramSchedulerPolicy.FCFS,
             ),
+            page_policy=DramPagePolicy.CLOSE_ADAPTIVE,
+            max_accesses_per_row=2,
+            address_mapping=DramAddressMapping.RO_CO_RA_BA_CH,
         )
     )
     assert_type(dram, TargetHandle)

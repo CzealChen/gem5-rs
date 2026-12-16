@@ -313,6 +313,7 @@ fn snapshot_expands_effective_controller_defaults_and_scales_latency() {
     assert_eq!(controller["min_reads_per_switch"], 16);
     assert_eq!(controller["min_writes_per_switch"], 16);
     assert_eq!(controller["max_parent_requests"], 192);
+    assert_eq!(controller["scheduler"], "frfcfs");
     assert_eq!(controller["frontend_latency"], 10_000);
     assert_eq!(controller["backend_latency"], 10_000);
     assert_eq!(

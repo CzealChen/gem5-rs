@@ -147,6 +147,9 @@ def _node(model: _Model) -> dict[str, object]:
                 "kind": "native_dram",
                 "size_bytes": size_bytes,
                 "ticks_per_second": ticks_per_second,
+                "page_policy": model.page_policy.value,
+                "max_accesses_per_row": model.max_accesses_per_row,
+                "address_mapping": model.address_mapping.value,
                 **(
                     {"controller": asdict(model.controller)}
                     if model.controller is not None

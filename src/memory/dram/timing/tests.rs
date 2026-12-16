@@ -1744,3 +1744,143 @@ fn prepare_selected_write_to_conflicting_row_precharges_then_activates_and_write
         })
     );
 }
+
+#[test]
+fn close_page_policy_plans_trailing_precharge_and_closes_the_row() {
+    let config = Config::ddr4_2400_8x8(
+        PhysicalAddress(0)..PhysicalAddress(1 << 20),
+        1_000_000_000_000,
+    )
+    .unwrap()
+    .with_page_policy(PagePolicy::Close, 0);
+    let mut device = Device::new(&config);
+    device
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    let read = Burst {
+        bank: Bank(0),
+        row: Row(0),
+        direction: Direction::Read,
+    };
+    assert!(device.auto_precharge_after(read, false, false).unwrap());
+    let plan = device
+        .prepare_burst_with(read, Tick(20_000), Tick(20_000), true)
+        .unwrap();
+    assert_eq!(
+        plan.commands().collect::<Vec<_>>(),
+        vec![
+            PreparedCommand {
+                command: Command::Read {
+                    bank: Bank(0),
+                    row: Row(0),
+                },
+                issue_at: Tick(20_000),
+            },
+            PreparedCommand {
+                command: Command::Precharge { bank: Bank(0) },
+                issue_at: Tick(32_000),
+            },
+        ]
+    );
+    assert_eq!(plan.completion_at(), Tick(37_492));
+    plan.commit();
+    assert_eq!(
+        device.earliest(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(1),
+            },
+            Tick(0),
+        ),
+        Ok(Tick(46_160))
+    );
+}
+
+#[test]
+fn max_accesses_per_row_and_adaptive_policies_select_auto_precharge() {
+    let config = Config::ddr4_2400_8x8(
+        PhysicalAddress(0)..PhysicalAddress(1 << 20),
+        1_000_000_000_000,
+    )
+    .unwrap();
+    let read = Burst {
+        bank: Bank(0),
+        row: Row(0),
+        direction: Direction::Read,
+    };
+    let mut limited = Device::new(&config.clone().with_page_policy(PagePolicy::Open, 2));
+    limited
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    assert!(!limited.auto_precharge_after(read, false, false).unwrap());
+    limited
+        .commit(
+            Command::Read {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(16_000),
+        )
+        .unwrap();
+    assert!(limited.auto_precharge_after(read, false, false).unwrap());
+
+    let mut open_adaptive =
+        Device::new(&config.clone().with_page_policy(PagePolicy::OpenAdaptive, 0));
+    open_adaptive
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    assert!(
+        !open_adaptive
+            .auto_precharge_after(read, false, false)
+            .unwrap()
+    );
+    assert!(
+        open_adaptive
+            .auto_precharge_after(read, false, true)
+            .unwrap()
+    );
+    assert!(
+        !open_adaptive
+            .auto_precharge_after(read, true, true)
+            .unwrap()
+    );
+
+    let mut close_adaptive = Device::new(&config.with_page_policy(PagePolicy::CloseAdaptive, 0));
+    close_adaptive
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    assert!(
+        !close_adaptive
+            .auto_precharge_after(read, true, false)
+            .unwrap()
+    );
+    assert!(
+        close_adaptive
+            .auto_precharge_after(read, false, false)
+            .unwrap()
+    );
+}

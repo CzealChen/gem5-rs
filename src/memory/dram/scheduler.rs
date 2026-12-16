@@ -2,6 +2,34 @@ use super::config::BANKS_PER_RANK;
 use super::timing::{Burst, Device, TimingError};
 use crate::clock::Tick;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SchedulerPolicy {
+    Fcfs,
+    #[default]
+    Frfcfs,
+}
+
+pub(crate) fn choose_with_policy(
+    device: &Device,
+    now: Tick,
+    min_column: Tick,
+    candidates: impl IntoIterator<Item = Burst>,
+    policy: SchedulerPolicy,
+) -> Result<Option<usize>, TimingError> {
+    match policy {
+        SchedulerPolicy::Frfcfs => choose(device, now, min_column, candidates),
+        SchedulerPolicy::Fcfs => {
+            let mut candidates = candidates.into_iter();
+            let Some(burst) = candidates.next() else {
+                return Ok(None);
+            };
+            device.row_hit_at(burst)?;
+            Ok(Some(0))
+        }
+    }
+}
+
 pub(crate) fn choose(
     device: &Device,
     now: Tick,

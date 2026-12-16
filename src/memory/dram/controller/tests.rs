@@ -2,7 +2,7 @@ use super::*;
 use crate::address::PhysicalAddress;
 use crate::clock::Tick;
 use crate::memory::dram::timing::{Burst, Command, Direction, PreparedCommand, TimingError};
-use crate::memory::dram::{Bank, Config, Row};
+use crate::memory::dram::{Bank, Config, PagePolicy, Row};
 use crate::memory::{ResponseResult, TargetRequestId};
 use std::num::NonZeroUsize;
 
@@ -27,9 +27,96 @@ fn settings() -> ControllerSettings {
         min_reads_per_switch: 1,
         min_writes_per_switch: 2,
         max_parent_requests: NonZeroUsize::new(4).unwrap(),
+        scheduler: Default::default(),
         frontend_latency: Tick(10_000),
         backend_latency: Tick(10_000),
     }
+}
+
+#[test]
+fn fcfs_controller_policy_keeps_the_oldest_read_instead_of_a_row_hit() {
+    let mut controller = Controller::<u8>::new(config(), settings(), Tick(0)).unwrap();
+    controller
+        .admit_read(Tick(0), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    controller.advance(Tick(70_000)).unwrap();
+
+    let mut fcfs = Controller::<u8>::new(
+        config(),
+        ControllerSettings {
+            scheduler: SchedulerPolicy::Fcfs,
+            ..settings()
+        },
+        Tick(0),
+    )
+    .unwrap();
+    fcfs.admit_read(Tick(0), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    fcfs.advance(Tick(70_000)).unwrap();
+
+    fcfs.admit_read(Tick(1_000_000), PhysicalAddress(0x20000), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(1), 0);
+    fcfs.admit_read(Tick(1_000_000), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(2), 0);
+    let advance = fcfs.advance(Tick(1_000_000)).unwrap();
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Precharge { bank: Bank(0) })
+    );
+
+    let mut frfcfs = Controller::<u8>::new(config(), settings(), Tick(0)).unwrap();
+    frfcfs
+        .admit_read(Tick(0), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    frfcfs.advance(Tick(70_000)).unwrap();
+    frfcfs
+        .admit_read(Tick(1_000_000), PhysicalAddress(0x20000), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(1), 0);
+    frfcfs
+        .admit_read(Tick(1_000_000), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(2), 0);
+    let advance = frfcfs.advance(Tick(1_000_000)).unwrap();
+    assert_eq!(
+        advance.commands.first().map(|command| command.command),
+        Some(Command::Read {
+            bank: Bank(0),
+            row: Row(0),
+        })
+    );
+}
+
+#[test]
+fn close_page_policy_controller_adds_auto_precharge_to_the_burst_plan() {
+    let mut controller = Controller::<u8>::new(
+        config().with_page_policy(PagePolicy::Close, 0),
+        settings(),
+        Tick(0),
+    )
+    .unwrap();
+    controller
+        .admit_read(Tick(0), PhysicalAddress(0), 8)
+        .unwrap()
+        .unwrap()
+        .commit(TargetRequestId(0), 0);
+    let advance = controller.advance(Tick(0)).unwrap();
+    assert_eq!(
+        advance.commands.last().map(|command| command.command),
+        Some(Command::Precharge { bank: Bank(0) })
+    );
 }
 
 #[test]
@@ -161,6 +248,7 @@ fn write_admission_overflow_leaves_queue_and_response_unchanged() {
             min_reads_per_switch: 1,
             min_writes_per_switch: 1,
             max_parent_requests: NonZeroUsize::new(1).unwrap(),
+            scheduler: Default::default(),
             frontend_latency: Tick(10_000),
             backend_latency: Tick(10_000),
         },
@@ -364,6 +452,7 @@ fn read_buffer_one_refills_after_first_burst_retires() {
             min_reads_per_switch: 1,
             min_writes_per_switch: 2,
             max_parent_requests: NonZeroUsize::new(2).unwrap(),
+            scheduler: Default::default(),
             frontend_latency: Tick(10_000),
             backend_latency: Tick(10_000),
         },
@@ -502,6 +591,7 @@ fn retry_waits_for_free_parent_slot_after_read_burst_retires() {
             min_reads_per_switch: 1,
             min_writes_per_switch: 2,
             max_parent_requests: NonZeroUsize::new(1).unwrap(),
+            scheduler: Default::default(),
             frontend_latency: Tick(10_000),
             backend_latency: Tick(10_000),
         },
@@ -611,6 +701,7 @@ fn cross_burst_read_aggregates_into_single_parent_delivery() {
             min_reads_per_switch: 1,
             min_writes_per_switch: 2,
             max_parent_requests: NonZeroUsize::new(2).unwrap(),
+            scheduler: Default::default(),
             frontend_latency: Tick(10_000),
             backend_latency: Tick(10_000),
         },
@@ -640,6 +731,7 @@ fn cross_burst_read_aggregates_into_single_parent_delivery() {
             min_reads_per_switch: 1,
             min_writes_per_switch: 2,
             max_parent_requests: NonZeroUsize::new(2).unwrap(),
+            scheduler: Default::default(),
             frontend_latency: Tick(10_000),
             backend_latency: Tick(10_000),
         },

@@ -171,3 +171,32 @@ fn wrapped_queue_selection_uses_logical_order_and_validates_late_candidates() {
     queue[2] = read(16, 0);
     assert!(choose(&device, Tick(20_000), Tick(20_000), queue.iter().copied()).is_err());
 }
+
+#[test]
+fn fcfs_keeps_queue_order_when_a_later_row_hit_is_seamless() {
+    let mut device = device();
+    device
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    let candidates = [read(0, 1), read(0, 0)];
+    assert_eq!(
+        choose(&device, Tick(20_000), Tick(20_000), candidates),
+        Ok(Some(1))
+    );
+    assert_eq!(
+        choose_with_policy(
+            &device,
+            Tick(20_000),
+            Tick(20_000),
+            candidates,
+            SchedulerPolicy::Fcfs,
+        ),
+        Ok(Some(0))
+    );
+}

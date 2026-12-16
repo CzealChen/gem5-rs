@@ -3,7 +3,10 @@ from gem5rs import (
     AddressRange,
     Board,
     ConfigurationError,
+    DramAddressMapping,
     DramControllerConfig,
+    DramPagePolicy,
+    DramSchedulerPolicy,
     Interconnect,
     NativeDram,
     Paused,
@@ -136,6 +139,7 @@ def snapshot_controllers() -> None:
         "max_parent_requests": 192,
         "frontend_latency": 10_000,
         "backend_latency": 10_000,
+        "scheduler": "frfcfs",
     }
     custom = DramControllerConfig(
         read_buffer=3,
@@ -147,6 +151,7 @@ def snapshot_controllers() -> None:
         max_parent_requests=11,
         frontend_latency=Tick(1_000),
         backend_latency=Tick(2_000),
+        scheduler=DramSchedulerPolicy.FCFS,
     )
     assert controller_snapshot(TICKS_PER_SECOND, custom) == {
         "read_buffer": 3,
@@ -158,6 +163,7 @@ def snapshot_controllers() -> None:
         "max_parent_requests": 11,
         "frontend_latency": 1_000,
         "backend_latency": 2_000,
+        "scheduler": "fcfs",
     }
     scaled = controller_snapshot(2 * TICKS_PER_SECOND)
     assert scaled["frontend_latency"] == 20_000
@@ -219,6 +225,31 @@ def malformed_controller() -> None:
         raise AssertionError("Expected a named controller threshold error")
 
 
+def page_policy_snapshot() -> None:
+    board = Board()
+    source = board.add(Traffic([]))
+    ram = board.add(
+        NativeDram(
+            size_bytes=64,
+            ticks_per_second=TICKS_PER_SECOND,
+            page_policy=DramPagePolicy.CLOSE_ADAPTIVE,
+            max_accesses_per_row=2,
+            address_mapping=DramAddressMapping.RO_CO_RA_BA_CH,
+        ),
+        name="memory",
+    )
+    board.connect(source.requests, ram.input)
+    instances = board.build().snapshot()["instances"]
+    assert isinstance(instances, dict)
+    memory = instances["memory"]
+    assert isinstance(memory, dict)
+    device = memory["device"]
+    assert isinstance(device, dict)
+    assert device["page_policy"] == "close_adaptive"
+    assert device["max_accesses_per_row"] == 2
+    assert device["address_mapping"] == "RoCoRaBaCh"
+
+
 def oversized_write_faults() -> None:
     controller = DramControllerConfig(
         read_buffer=2,
@@ -253,6 +284,7 @@ if __name__ == "__main__":
     high_address_router()
     small_controller_retries_then_drains()
     snapshot_controllers()
+    page_policy_snapshot()
     repeated_runs()
     malformed_controller()
     oversized_write_faults()

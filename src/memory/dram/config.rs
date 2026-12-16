@@ -46,6 +46,27 @@ pub struct Geometry {
     pub capacity_bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PagePolicy {
+    #[default]
+    Open,
+    OpenAdaptive,
+    Close,
+    CloseAdaptive,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AddressMapping {
+    #[default]
+    #[serde(rename = "RoRaBaCoCh")]
+    RoRaBaCoCh,
+    #[serde(rename = "RoRaBaChCo")]
+    RoRaBaChCo,
+    #[serde(rename = "RoCoRaBaCh")]
+    RoCoRaBaCh,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bank(pub u32);
 
@@ -75,6 +96,9 @@ pub struct Snapshot {
     pub ticks_per_second: u64,
     pub timing: Timing,
     pub geometry: Geometry,
+    pub page_policy: PagePolicy,
+    pub max_accesses_per_row: u32,
+    pub address_mapping: AddressMapping,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,7 +229,21 @@ impl Config {
             ticks_per_second,
             timing,
             geometry,
+            page_policy: PagePolicy::Open,
+            max_accesses_per_row: 0,
+            address_mapping: AddressMapping::RoRaBaCoCh,
         })))
+    }
+
+    pub fn with_address_mapping(mut self, address_mapping: AddressMapping) -> Self {
+        self.0.address_mapping = address_mapping;
+        self
+    }
+
+    pub fn with_page_policy(mut self, page_policy: PagePolicy, max_accesses_per_row: u32) -> Self {
+        self.0.page_policy = page_policy;
+        self.0.max_accesses_per_row = max_accesses_per_row;
+        self
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -221,10 +259,25 @@ impl Config {
         let byte_in_burst = offset % config.geometry.burst_bytes;
         let burst_index = offset / config.geometry.burst_bytes;
         let columns_per_row = config.geometry.row_buffer_bytes / config.geometry.burst_bytes;
-        let column = burst_index % columns_per_row;
-        let bank_index = burst_index / columns_per_row;
-        let bank = bank_index % u64::from(config.geometry.banks_per_rank);
-        let row = bank_index / u64::from(config.geometry.banks_per_rank);
+        let banks = u64::from(config.geometry.banks_per_rank);
+        let (column, bank, row) = match config.address_mapping {
+            AddressMapping::RoRaBaCoCh | AddressMapping::RoRaBaChCo => {
+                let bank_index = burst_index / columns_per_row;
+                (
+                    burst_index % columns_per_row,
+                    bank_index % banks,
+                    bank_index / banks,
+                )
+            }
+            AddressMapping::RoCoRaBaCh => {
+                let after_bank = burst_index / banks;
+                (
+                    after_bank % columns_per_row,
+                    burst_index % banks,
+                    after_bank / columns_per_row,
+                )
+            }
+        };
         let bank_group = bank % u64::from(config.geometry.bank_groups_per_rank);
         let to_u32 = |value: u64| u32::try_from(value).map_err(|_| Fault::AddressOverflow);
         Ok(DecodedAddress {

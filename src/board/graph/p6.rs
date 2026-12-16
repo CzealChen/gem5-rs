@@ -66,6 +66,9 @@ impl Graph {
                     size_bytes,
                     ticks_per_second: memory.ticks_per_second.get(),
                     controller,
+                    page_policy: Default::default(),
+                    max_accesses_per_row: 0,
+                    address_mapping: Default::default(),
                 },
             },
         });

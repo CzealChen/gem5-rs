@@ -2,7 +2,8 @@ use gem5rs::address::PhysicalAddress;
 use gem5rs::clock::Tick;
 use gem5rs::memory::Fault;
 use gem5rs::memory::dram::{
-    Bank, BankGroup, BurstColumn, Config, ConfigError, DecodedAddress, Row,
+    AddressMapping, Bank, BankGroup, BurstColumn, Config, ConfigError, DecodedAddress, PagePolicy,
+    Row,
 };
 
 const GIB: u64 = 1 << 30;
@@ -172,6 +173,91 @@ fn rorabacoch_decodes_relative_offset_into_typed_bank_row_and_column() {
             byte_in_burst: 0,
         }
     );
+}
+
+#[test]
+fn rocora_ba_ch_places_bank_bits_below_column_bits() {
+    let base = 1u64 << 48;
+    let config = build(base, base + APERTURE, 1_000_000_000_000)
+        .unwrap()
+        .with_address_mapping(AddressMapping::RoCoRaBaCh);
+    assert_eq!(
+        config.decode(PhysicalAddress(base + 64)).unwrap(),
+        DecodedAddress {
+            bank: Bank(1),
+            bank_group: BankGroup(1),
+            row: Row(0),
+            column: BurstColumn(0),
+            burst: PhysicalAddress(base + 64),
+            byte_in_burst: 0,
+        }
+    );
+    assert_eq!(
+        config.decode(PhysicalAddress(base + 1024)).unwrap(),
+        DecodedAddress {
+            bank: Bank(0),
+            bank_group: BankGroup(0),
+            row: Row(0),
+            column: BurstColumn(1),
+            burst: PhysicalAddress(base + 1024),
+            byte_in_burst: 0,
+        }
+    );
+    assert_eq!(
+        config.decode(PhysicalAddress(base + 131_072)).unwrap(),
+        DecodedAddress {
+            bank: Bank(0),
+            bank_group: BankGroup(0),
+            row: Row(1),
+            column: BurstColumn(0),
+            burst: PhysicalAddress(base + 131_072),
+            byte_in_burst: 0,
+        }
+    );
+}
+
+#[test]
+fn ddr4_2400_8x8_preset_matches_the_fixed_gem5_configuration() {
+    let snapshot = build(0, APERTURE, 1_000_000_000_000).unwrap().snapshot();
+    let timing = snapshot.timing;
+    assert_eq!(timing.tck, Tick(833));
+    assert_eq!(timing.t_burst, Tick(3_332));
+    assert_eq!(timing.t_burst_min, Tick(3_332));
+    assert_eq!(timing.t_burst_max, Tick(3_332));
+    assert_eq!(timing.t_ccd_l, Tick(5_000));
+    assert_eq!(timing.t_ccd_l_wr, Tick(5_000));
+    assert_eq!(timing.t_rcd, Tick(14_160));
+    assert_eq!(timing.t_rcd_wr, Tick(14_160));
+    assert_eq!(timing.t_cl, Tick(14_160));
+    assert_eq!(timing.t_cwl, Tick(14_160));
+    assert_eq!(timing.t_rp, Tick(14_160));
+    assert_eq!(timing.t_ras, Tick(32_000));
+    assert_eq!(timing.t_rrd, Tick(3_332));
+    assert_eq!(timing.t_rrd_l, Tick(4_900));
+    assert_eq!(timing.t_xaw, Tick(21_000));
+    assert_eq!(timing.activation_limit, 4);
+    assert_eq!(timing.t_rfc, Tick(350_000));
+    assert_eq!(timing.t_refi, Tick(7_800_000));
+    assert_eq!(timing.t_wr, Tick(15_000));
+    assert_eq!(timing.t_wtr, Tick(5_000));
+    assert_eq!(timing.t_wtr_l, Tick(5_000));
+    assert_eq!(timing.t_rtp, Tick(7_500));
+    assert_eq!(timing.t_rtw, Tick(1_666));
+    assert_eq!(timing.t_cs, Tick(1_666));
+    assert_eq!(timing.t_ppd, Tick(0));
+    assert_eq!(timing.t_aad, Tick(833));
+    assert_eq!(timing.command_window, Tick(10_000));
+    assert_eq!(snapshot.geometry.channels, 1);
+    assert_eq!(snapshot.geometry.ranks_per_channel, 1);
+    assert_eq!(snapshot.geometry.bank_groups_per_rank, 4);
+    assert_eq!(snapshot.geometry.banks_per_rank, 16);
+    assert_eq!(snapshot.geometry.rows_per_bank, 65_536);
+    assert_eq!(snapshot.geometry.burst_bytes, 64);
+    assert_eq!(snapshot.geometry.row_buffer_bytes, 8_192);
+    assert_eq!(snapshot.geometry.capacity_bytes, 8 * GIB);
+    assert_eq!(snapshot.page_policy, PagePolicy::Open);
+    assert_eq!(snapshot.max_accesses_per_row, 0);
+    assert_eq!(snapshot.address_mapping, AddressMapping::RoRaBaCoCh);
 }
 
 #[test]

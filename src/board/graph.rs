@@ -87,6 +87,12 @@ enum Model {
         ticks_per_second: u64,
         #[serde(default)]
         controller: Option<memory::dram::ControllerSettings>,
+        #[serde(default)]
+        page_policy: memory::dram::PagePolicy,
+        #[serde(default)]
+        max_accesses_per_row: u32,
+        #[serde(default)]
+        address_mapping: memory::dram::AddressMapping,
     },
     DualBankRam {
         size_bytes: u64,
@@ -1435,6 +1441,9 @@ impl Node {
                 size_bytes,
                 ticks_per_second,
                 controller,
+                page_policy,
+                max_accesses_per_row,
+                address_mapping,
             } => {
                 let size = ram_size(size_bytes)?;
                 let settings = match controller {
@@ -1451,7 +1460,9 @@ impl Node {
                         ..crate::address::PhysicalAddress(end),
                     ticks_per_second,
                 )
-                .map_err(|error| err(error.to_string()))?;
+                .map_err(|error| err(error.to_string()))?
+                .with_page_policy(page_policy, max_accesses_per_row)
+                .with_address_mapping(address_mapping);
                 (
                     router_base,
                     size_bytes,

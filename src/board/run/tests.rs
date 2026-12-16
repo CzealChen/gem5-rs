@@ -35,6 +35,7 @@ fn native_system(ports: Vec<usize>) -> System<'static> {
                 min_reads_per_switch: 1,
                 min_writes_per_switch: 1,
                 max_parent_requests: NonZeroUsize::new(8).unwrap(),
+                scheduler: Default::default(),
                 frontend_latency: Tick(10_000),
                 backend_latency: Tick(10_000),
             },

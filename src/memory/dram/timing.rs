@@ -1,4 +1,4 @@
-use super::config::{Bank, Config, Row, Timing};
+use super::config::{Bank, Config, PagePolicy, Row, Timing};
 use crate::clock::Tick;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -50,7 +50,7 @@ pub(crate) struct BankPreparation {
 
 pub(crate) struct PreparedCommands<'a> {
     origin: &'a mut Device,
-    commands: [Option<PreparedCommand>; 3],
+    commands: [Option<PreparedCommand>; 4],
     completion_at: Tick,
     state: Device,
 }
@@ -95,6 +95,9 @@ pub(crate) enum TimingError {
         earliest: Tick,
     },
     TickOverflow,
+    AccessCountOverflow {
+        bank: Bank,
+    },
 }
 
 fn checked_add(base: Tick, interval: Tick) -> Result<Tick, TimingError> {
@@ -111,6 +114,7 @@ struct BankState {
     pre_allowed_at: Tick,
     rd_allowed_at: Tick,
     wr_allowed_at: Tick,
+    row_accesses: u64,
 }
 
 impl BankState {
@@ -127,6 +131,7 @@ impl BankState {
         pre_allowed_at: Tick(0),
         rd_allowed_at: Tick(0),
         wr_allowed_at: Tick(0),
+        row_accesses: 0,
     };
 }
 
@@ -136,6 +141,8 @@ pub(crate) struct Device {
     bank_groups_per_rank: u32,
     rows_per_bank: u64,
     commands_per_window: usize,
+    page_policy: PagePolicy,
+    max_accesses_per_row: u32,
     banks: Vec<BankState>,
     act_window: VecDeque<Tick>,
     command_windows: BTreeMap<Tick, usize>,
@@ -150,6 +157,8 @@ impl Device {
             || self.bank_groups_per_rank != state.bank_groups_per_rank
             || self.rows_per_bank != state.rows_per_bank
             || self.commands_per_window != state.commands_per_window
+            || self.page_policy != state.page_policy
+            || self.max_accesses_per_row != state.max_accesses_per_row
             || self.banks.len() != state.banks.len()
             || state
                 .banks
@@ -174,6 +183,8 @@ impl Device {
             bank_groups_per_rank: snapshot.geometry.bank_groups_per_rank,
             rows_per_bank: snapshot.geometry.rows_per_bank,
             commands_per_window,
+            page_policy: snapshot.page_policy,
+            max_accesses_per_row: snapshot.max_accesses_per_row,
             banks: vec![BankState::CLOSED; snapshot.geometry.banks_per_rank as usize],
             act_window: VecDeque::new(),
             command_windows: BTreeMap::new(),
@@ -206,6 +217,28 @@ impl Device {
         Ok((state.open_row == Some(row)).then_some(state.column_allowed_at(direction)))
     }
 
+    pub(crate) fn auto_precharge_after(
+        &self,
+        burst: Burst,
+        got_more_hits: bool,
+        got_bank_conflict: bool,
+    ) -> Result<bool, TimingError> {
+        let state = self.bank(burst.bank)?;
+        let next_accesses = state
+            .row_accesses
+            .checked_add(1)
+            .ok_or(TimingError::AccessCountOverflow { bank: burst.bank })?;
+        let policy = match self.page_policy {
+            PagePolicy::Open => false,
+            PagePolicy::OpenAdaptive => !got_more_hits && got_bank_conflict,
+            PagePolicy::Close => true,
+            PagePolicy::CloseAdaptive => !got_more_hits,
+        };
+        let limit_reached =
+            self.max_accesses_per_row != 0 && next_accesses == u64::from(self.max_accesses_per_row);
+        Ok(policy || limit_reached)
+    }
+
     pub(crate) fn bank_preparation(
         &self,
         burst: Burst,
@@ -229,15 +262,26 @@ impl Device {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_burst(
         &mut self,
         burst: Burst,
         now: Tick,
         min_column: Tick,
     ) -> Result<PreparedCommands<'_>, TimingError> {
+        self.prepare_burst_with(burst, now, min_column, false)
+    }
+
+    pub(crate) fn prepare_burst_with(
+        &mut self,
+        burst: Burst,
+        now: Tick,
+        min_column: Tick,
+        auto_precharge: bool,
+    ) -> Result<PreparedCommands<'_>, TimingError> {
         let mut preview = self.clone();
         preview.advance(now);
-        let mut commands: [Option<PreparedCommand>; 3] = [None; 3];
+        let mut commands: [Option<PreparedCommand>; 4] = [None; 4];
         let mut next = 0;
 
         if let Some(open) = preview.bank(burst.bank)?.open_row
@@ -277,6 +321,20 @@ impl Device {
             _ => unreachable!(),
         };
         commands[next] = Some(PreparedCommand { command, issue_at });
+        if auto_precharge {
+            let state = preview.bank(burst.bank)?;
+            let precharge_at = state.pre_allowed_at.max(now);
+            let precharge_done_at = checked_add(precharge_at, preview.timing.t_rp)?;
+            let state = preview.bank_mut(burst.bank)?;
+            state.open_row = None;
+            state.act_allowed_at = Tick(state.act_allowed_at.0.max(precharge_done_at.0));
+            state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(precharge_at.0));
+            preview.refresh_ready_at = Tick(preview.refresh_ready_at.0.max(precharge_done_at.0));
+            commands[next + 1] = Some(PreparedCommand {
+                command: Command::Precharge { bank: burst.bank },
+                issue_at: precharge_at,
+            });
+        }
 
         Ok(PreparedCommands {
             origin: self,
@@ -292,7 +350,7 @@ impl Device {
     ) -> Result<PreparedCommands<'_>, TimingError> {
         let mut preview = self.clone();
         preview.advance(now);
-        let mut commands: [Option<PreparedCommand>; 3] = [None; 3];
+        let mut commands: [Option<PreparedCommand>; 4] = [None; 4];
         let mut next = 0;
 
         let refresh_at = match preview.earliest(Command::Refresh, now) {
@@ -517,6 +575,7 @@ impl Device {
                 let accessed_group = bank.0 % groups;
                 let state = self.bank_mut(bank)?;
                 state.open_row = Some(row);
+                state.row_accesses = 0;
                 state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(pre_allowed_at.0));
                 state.rd_allowed_at = Tick(state.rd_allowed_at.0.max(rd_allowed_at.0));
                 state.wr_allowed_at = Tick(state.wr_allowed_at.0.max(wr_allowed_at.0));
@@ -559,21 +618,33 @@ impl Device {
                 CommandOutcome::PrechargeAllDone(pre_done_at)
             }
             Command::Read { bank, .. } => {
+                let row_accesses = self
+                    .bank(bank)?
+                    .row_accesses
+                    .checked_add(1)
+                    .ok_or(TimingError::AccessCountOverflow { bank })?;
                 let data_end =
                     checked_add(checked_add(tick, self.timing.t_cl)?, self.timing.t_burst)?;
                 let pre_allowed_at = checked_add(tick, self.timing.t_rtp)?;
                 self.apply_column(bank, true, tick)?;
                 let state = self.bank_mut(bank)?;
+                state.row_accesses = row_accesses;
                 state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(pre_allowed_at.0));
                 self.refresh_ready_at = Tick(self.refresh_ready_at.0.max(data_end.0));
                 CommandOutcome::ReadReadyAt(data_end)
             }
             Command::Write { bank, .. } => {
+                let row_accesses = self
+                    .bank(bank)?
+                    .row_accesses
+                    .checked_add(1)
+                    .ok_or(TimingError::AccessCountOverflow { bank })?;
                 let data_end =
                     checked_add(checked_add(tick, self.timing.t_cwl)?, self.timing.t_burst)?;
                 let pre_allowed_at = checked_add(data_end, self.timing.t_wr)?;
                 self.apply_column(bank, false, tick)?;
                 let state = self.bank_mut(bank)?;
+                state.row_accesses = row_accesses;
                 state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(pre_allowed_at.0));
                 self.refresh_ready_at = Tick(self.refresh_ready_at.0.max(data_end.0));
                 CommandOutcome::WriteDataEnd(data_end)

@@ -329,6 +329,7 @@ mod tests {
             min_reads_per_switch: 1,
             min_writes_per_switch: 2,
             max_parent_requests: NonZeroUsize::new(4).unwrap(),
+            scheduler: Default::default(),
             frontend_latency: Tick(10_000),
             backend_latency: Tick(10_000),
         }
@@ -357,6 +358,7 @@ mod tests {
             min_reads_per_switch: 1,
             min_writes_per_switch: 1,
             max_parent_requests: NonZeroUsize::new(8).unwrap(),
+            scheduler: Default::default(),
             frontend_latency: Tick(10_000),
             backend_latency: Tick(10_000),
         }

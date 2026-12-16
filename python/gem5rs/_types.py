@@ -51,6 +51,24 @@ class RamulatorPreset(StrEnum):
     DDR4_2400R_1CH = "ddr4_2400r_1ch"
 
 
+class DramSchedulerPolicy(StrEnum):
+    FRFCFS = "frfcfs"
+    FCFS = "fcfs"
+
+
+class DramPagePolicy(StrEnum):
+    OPEN = "open"
+    OPEN_ADAPTIVE = "open_adaptive"
+    CLOSE = "close"
+    CLOSE_ADAPTIVE = "close_adaptive"
+
+
+class DramAddressMapping(StrEnum):
+    RO_RA_BA_CO_CH = "RoRaBaCoCh"
+    RO_RA_BA_CH_CO = "RoRaBaChCo"
+    RO_CO_RA_BA_CH = "RoCoRaBaCh"
+
+
 @dataclass(frozen=True, slots=True)
 class RamulatorRam:
     size_bytes: int
@@ -69,6 +87,7 @@ class DramControllerConfig:
     max_parent_requests: int
     frontend_latency: Tick
     backend_latency: Tick
+    scheduler: DramSchedulerPolicy = DramSchedulerPolicy.FRFCFS
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +95,11 @@ class NativeDram:
     size_bytes: int
     ticks_per_second: int
     controller: DramControllerConfig | None = field(default=None, kw_only=True)
+    page_policy: DramPagePolicy = field(default=DramPagePolicy.OPEN, kw_only=True)
+    max_accesses_per_row: int = field(default=0, kw_only=True)
+    address_mapping: DramAddressMapping = field(
+        default=DramAddressMapping.RO_RA_BA_CO_CH, kw_only=True
+    )
 
 
 @dataclass(frozen=True, slots=True)

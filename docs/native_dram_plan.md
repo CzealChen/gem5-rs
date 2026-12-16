@@ -23,7 +23,7 @@
 首版范围：
 
 - 单通道、单 rank DDR4；以 `DDR4_2400_8x8` 为参数来源，参考机与 Rust 配置的 rank 数均显式设为一，不能沿用预设继承的双 rank 默认值。
-- RoRaBaCoCh 地址映射、open-page 策略、FR-FCFS 调度；读写队列、写排空阈值及切换参数显式固定，不依赖参考机隐式默认值。
+- 支持 `RoRaBaCoCh`/`RoRaBaChCo`/`RoCoRaBaCh` 地址映射；页面策略支持 `open`/`open_adaptive`/`close`/`close_adaptive`，调度策略支持 `frfcfs`/`fcfs`；参考对照显式使用 `open`、`frfcfs`、`RoRaBaCoCh` 与 `max_accesses_per_row = 0`，不依赖参考机隐式默认值。
 - 包含 bank group 时序、读写总线竞争、写合并、读前递、部分 burst、跨 burst 聚合和周期性 all-bank refresh；两个请求方产生实际竞争。
 - 用受限配置显式关闭低功耗和自刷新。当前范围不含功耗统计、QoS 优先级、多 rank、多通道、DDR5/HBM 和 Ruby。原生 DRAM 支持[已排空边界的存档和恢复](checkpoint.md)。
 - FixedRam 保留作快速基线；原生 DRAM 验收完成前不替换默认后端，也不删除 Ramulator。mapped aperture 可小于物理容量，允许高物理基址，解码使用相对 offset。
@@ -116,9 +116,11 @@ flowchart LR
 ## 配置、地址与诊断
 
 - 强类型配置以 `Config::ddr4_2400_8x8` 为唯一运行时预设源，`snapshot()` 为唯一报告源，Python 默认值从此派生。几何（物理容量）与映射 aperture 分离：aperture 非空、对齐、`<= capacity`，允许高物理基址。
-- **地址映射**：固定 RoRaBaCoCh（高→低 Row/Rank/Bank/Column/Channel）；单通道单 rank 下有效位为相对 offset 内的 burst offset、column、bank、row，bank-group = bank % groups。映射只有一处实现，控制器调度与诊断复用解码结果；文档不复制数值时序表。
+- **调度策略**：`ControllerSettings.scheduler` 显式选择 `frfcfs`（默认）或 `fcfs`，对应固定版本 `MemCtrl.mem_sched_policy`；FCFS 按队列顺序选择首个可用候选，不按行命中重排。见[调度器用例](../src/memory/dram/scheduler/tests.rs)与[控制器用例](../src/memory/dram/controller/tests.rs)。
+- **地址映射**：`Config` 显式选择 gem5 `AddrMap` 的 `RoRaBaCoCh`、`RoRaBaChCo` 或 `RoCoRaBaCh`，Python 通过 `DramAddressMapping` 与 `NativeDram.address_mapping` 配置；单通道单 rank 下 `RoRaBaCoCh`/`RoRaBaChCo` 的有效位为相对 offset 内的 burst offset、column、bank、row，`RoCoRaBaCh` 将 bank 位放在 column 位之前。映射只有一处实现，控制器调度与诊断复用解码结果；文档不复制数值时序表。
 - **参考 aperture 约束**：固定版本 `DRAMInterface` 按映射长度向上取二次幂后推导有效 `rowsPerBank`，不直接使用设备物理容量。D0 参考负载使用双方相同的二次幂 aperture，至少覆盖每个 bank 的一行且不超过设备容量；分别报告物理行数和参考有效行数。逐地址验证该 aperture 内可达行的解码一致，不要求不可达行上界相等，也不修改设备大小来消除上游容量警告。极小或非二次幂 aperture 先作为宿主配置能力测试，不进入首版参考集合。
 - 控制器策略、队列阈值等字段仅在真正实现时加入配置，不预建巨型配置类型。可选诊断可从固定 gem5 实际运行导出 `config.ini` fixture，并区分“运行生成 fixture”与“源码数值”；不一致或 scope 不同即硬失败。
+- **页面策略**：`Config` 提供 `page_policy` 与 `max_accesses_per_row`；列访问后按 gem5 `pageMgmt` 与每行访问次数决定自动预充电，计划末尾追加 PRE 并关闭该行，自适应策略依据同方向队列中同 bank 行命中/冲突前瞻决定。Python 通过 `DramPagePolicy` 与 `NativeDram.page_policy`/`max_accesses_per_row` 配置。见[页面策略设备用例](../src/memory/dram/timing/tests.rs)与[控制器用例](../src/memory/dram/controller/tests.rs)。
 - 诊断是只读、可选、有界 sink 加类型化计数；生产接口无 test-only 可变入口；测试验证 accepted/completed/pending、burst/字节守恒。
 
 ## D4 独立验收与可选参考差分
@@ -166,7 +168,7 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 
 - **机制用例**：顺序行命中、交替冲突、bank 并行、同/异 bank group、连续激活、读写切换、队列满、写合并、精确片段前递、跨 burst、刷新阻塞与排空。预期值来自独立机制/性质推导或声明配置计算，不从待测实现回算，也不依赖 gem5 fixture。
 - **调度输入**：冻结到达时间、身份、地址、尺寸、方向、请求方；背压保留原请求仅按 retry 重试；同时保存计划到达与实际受理。gem5 现有 trace 仅作可选诊断；需要补充时仅加只读观测，补丁入 `vendor/gem5/` 并 Nix 声明。
-- **配置来源**：运行时参数以 [Config::ddr4_2400_8x8](../src/memory/dram/config.rs) 为唯一预设源；固定 gem5 导出 fixture 仅记录 revision、覆盖项与摘要作可选诊断，不引入其 Python 运行时。
+- **配置来源**：运行时参数以 [Config::ddr4_2400_8x8](../src/memory/dram/config.rs) 为唯一预设源；固定 gem5 导出 fixture 仅记录 revision、覆盖项与摘要作可选诊断，不引入其 Python 运行时。DDR4-2400 8x8 的时序、几何、页面策略、访问次数上限与地址映射默认值另由[固定预设回归](../tests/native_dram.rs)逐项核对。
 - **宿主功能**：复用原子、可见性与事务测试；功能采样与 gem5 的差异用明确负载和宿主契约测试隔离，不污染时序结论。
 - **可选交叉检查**：Ramulator 与 gem5 均为可选交叉检查，仅作合法时序/趋势/功能诊断，不要求逐周期相等；独立原生机制/性质/时序用例才是验收依据，任一交叉检查都不替代它。
 - [NativeDramStatistics](../python/gem5rs/_types.py) 以目标名索引。请求按受理和主机完成计数，拒收按尝试计数。burst 按计划提交计数，前递和合并单列。等待时间从受理到列命令，服务时间从列命令到数据就绪或写结束，刷新时间覆盖准备至完成。显式停止时分层快照冻结在测量边界，已确认的写可能仍需后台排空。

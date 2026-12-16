@@ -1,6 +1,6 @@
 use super::config::{Config, DecodedAddress};
 use super::refresh::Refresh;
-use super::scheduler::choose;
+use super::scheduler::{SchedulerPolicy, choose_with_policy};
 #[cfg(test)]
 use super::timing::PreparedCommand;
 use super::timing::{Burst, Command, Device, Direction};
@@ -21,6 +21,8 @@ pub struct ControllerSettings {
     pub min_reads_per_switch: usize,
     pub min_writes_per_switch: usize,
     pub max_parent_requests: NonZeroUsize,
+    #[serde(default)]
+    pub scheduler: SchedulerPolicy,
     pub frontend_latency: Tick,
     pub backend_latency: Tick,
 }
@@ -48,6 +50,7 @@ impl ControllerSettings {
             min_writes_per_switch: 16,
             max_parent_requests: NonZeroUsize::new(READ_BUFFER_SIZE + WRITE_BUFFER_SIZE)
                 .expect("preset parent bound"),
+            scheduler: SchedulerPolicy::Frfcfs,
             frontend_latency: latency("frontend")?,
             backend_latency: latency("backend")?,
         };
@@ -787,13 +790,14 @@ impl<Payload> Controller<Payload> {
                 );
 
                 let selected_index = match direction {
-                    Direction::Read => choose(
+                    Direction::Read => choose_with_policy(
                         &self.device,
                         tick,
                         selection_min,
                         self.state.read_queue.iter().map(|entry| entry.burst),
+                        self.settings.scheduler,
                     ),
-                    Direction::Write => choose(
+                    Direction::Write => choose_with_policy(
                         &self.device,
                         tick,
                         selection_min,
@@ -801,6 +805,7 @@ impl<Payload> Controller<Payload> {
                             .write_queue
                             .iter()
                             .map(|fragment| fragment.burst(direction)),
+                        self.settings.scheduler,
                     ),
                 }
                 .map_err(|error| format!("DRAM burst scheduling failed: {error:?}"))?
@@ -816,9 +821,46 @@ impl<Payload> Controller<Payload> {
                     }
                 };
                 let burst_min_column = Tick(self.next_burst_at.0.max(tick.0));
+                let (got_more_hits, got_bank_conflict) = match direction {
+                    Direction::Read => {
+                        let mut hits = false;
+                        let mut conflict = false;
+                        for (index, entry) in self.state.read_queue.iter().enumerate() {
+                            if index == selected_index || entry.burst.bank != burst.bank {
+                                continue;
+                            }
+                            if entry.burst.row == burst.row {
+                                hits = true;
+                                break;
+                            }
+                            conflict = true;
+                        }
+                        (hits, conflict)
+                    }
+                    Direction::Write => {
+                        let mut hits = false;
+                        let mut conflict = false;
+                        for (index, fragment) in self.state.write_queue.iter().enumerate() {
+                            let candidate = fragment.burst(direction);
+                            if index == selected_index || candidate.bank != burst.bank {
+                                continue;
+                            }
+                            if candidate.row == burst.row {
+                                hits = true;
+                                break;
+                            }
+                            conflict = true;
+                        }
+                        (hits, conflict)
+                    }
+                };
+                let auto_precharge = self
+                    .device
+                    .auto_precharge_after(burst, got_more_hits, got_bank_conflict)
+                    .map_err(|error| format!("DRAM page policy failed: {error:?}"))?;
                 let plan = self
                     .device
-                    .prepare_burst(burst, tick, burst_min_column)
+                    .prepare_burst_with(burst, tick, burst_min_column, auto_precharge)
                     .map_err(|error| format!("DRAM burst preparation failed: {error:?}"))?;
                 let column_issue = plan
                     .commands()
