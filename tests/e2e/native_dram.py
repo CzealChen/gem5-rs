@@ -6,7 +6,9 @@ from gem5rs import (
     DramAddressMapping,
     DramControllerConfig,
     DramPagePolicy,
+    DramPreset,
     DramSchedulerPolicy,
+    FixedPriorityQosPolicy,
     Interconnect,
     NativeDram,
     Paused,
@@ -27,7 +29,7 @@ def controller_snapshot(
     ticks_per_second: int, controller: DramControllerConfig | None = None
 ) -> dict[str, object]:
     board = Board()
-    source = board.add(Traffic([]))
+    source = board.add(Traffic([]), name="traffic")
     ram = board.add(
         NativeDram(
             size_bytes=64,
@@ -227,7 +229,7 @@ def malformed_controller() -> None:
 
 def page_policy_snapshot() -> None:
     board = Board()
-    source = board.add(Traffic([]))
+    source = board.add(Traffic([]), name="traffic")
     ram = board.add(
         NativeDram(
             size_bytes=64,
@@ -235,6 +237,12 @@ def page_policy_snapshot() -> None:
             page_policy=DramPagePolicy.CLOSE_ADAPTIVE,
             max_accesses_per_row=2,
             address_mapping=DramAddressMapping.RO_CO_RA_BA_CH,
+            preset=DramPreset.DDR5_4400_4X8,
+            ranks_per_channel=2,
+            channels=2,
+            enable_dram_powerdown=True,
+            qos_priorities=2,
+            qos_policy=FixedPriorityQosPolicy({"traffic": 1}),
         ),
         name="memory",
     )
@@ -248,6 +256,43 @@ def page_policy_snapshot() -> None:
     assert device["page_policy"] == "close_adaptive"
     assert device["max_accesses_per_row"] == 2
     assert device["address_mapping"] == "RoCoRaBaCh"
+    assert device["preset"] == "DDR5_4400_4x8"
+    geometry = device["geometry"]
+    assert isinstance(geometry, dict)
+    assert geometry["ranks_per_channel"] == 2
+    assert geometry["channels"] == 2
+    assert device["enable_dram_powerdown"] is True
+    assert device["qos_priorities"] == 2
+    qos_policy = device["qos_policy"]
+    assert isinstance(qos_policy, dict)
+    assert qos_policy["kind"] == "fixed_priority"
+    assert qos_policy["default_priority"] == 0
+
+
+def hbm_preset_snapshot() -> None:
+    board = Board()
+    source = board.add(Traffic([]))
+    ram = board.add(
+        NativeDram(
+            size_bytes=64,
+            ticks_per_second=TICKS_PER_SECOND,
+            preset=DramPreset.HBM_1000_4H_1X128,
+        ),
+        name="memory",
+    )
+    board.connect(source.requests, ram.input)
+    instances = board.build().snapshot()["instances"]
+    assert isinstance(instances, dict)
+    memory = instances["memory"]
+    assert isinstance(memory, dict)
+    device = memory["device"]
+    assert isinstance(device, dict)
+    assert device["preset"] == "HBM_1000_4H_1x128"
+    geometry = device["geometry"]
+    assert isinstance(geometry, dict)
+    assert geometry["bank_groups_per_rank"] == 0
+    assert geometry["banks_per_rank"] == 8
+    assert geometry["burst_bytes"] == 64
 
 
 def oversized_write_faults() -> None:
@@ -285,6 +330,7 @@ if __name__ == "__main__":
     small_controller_retries_then_drains()
     snapshot_controllers()
     page_policy_snapshot()
+    hbm_preset_snapshot()
     repeated_runs()
     malformed_controller()
     oversized_write_faults()

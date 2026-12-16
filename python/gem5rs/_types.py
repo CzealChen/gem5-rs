@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal, NewType
@@ -30,6 +30,7 @@ class Write:
 @dataclass(frozen=True, slots=True)
 class Traffic:
     operations: Sequence[Read | Write]
+    priority: int = field(default=0, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +70,18 @@ class DramAddressMapping(StrEnum):
     RO_CO_RA_BA_CH = "RoCoRaBaCh"
 
 
+class DramPreset(StrEnum):
+    DDR4_2400_8X8 = "DDR4_2400_8x8"
+    DDR5_4400_4X8 = "DDR5_4400_4x8"
+    DDR5_6400_4X8 = "DDR5_6400_4x8"
+    DDR5_8400_4X8 = "DDR5_8400_4x8"
+    HBM_1000_4H_1X128 = "HBM_1000_4H_1x128"
+    HBM_1000_4H_1X64 = "HBM_1000_4H_1x64"
+    HBM_2000_4H_1X64 = "HBM_2000_4H_1x64"
+    HBM_6400_8H_1X64 = "HBM_6400_8H_1x64"
+    HBM_9600_8H_1X64 = "HBM_9600_8H_1x64"
+
+
 @dataclass(frozen=True, slots=True)
 class RamulatorRam:
     size_bytes: int
@@ -91,14 +104,34 @@ class DramControllerConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class FixedPriorityQosPolicy:
+    requestor_priorities: Mapping[str, int] = field(default_factory=dict)
+    default_priority: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ProportionalFairQosPolicy:
+    requestor_scores: Mapping[str, float] = field(default_factory=dict)
+    weight: float = 0.5
+
+
+@dataclass(frozen=True, slots=True)
 class NativeDram:
     size_bytes: int
     ticks_per_second: int
     controller: DramControllerConfig | None = field(default=None, kw_only=True)
+    preset: DramPreset = field(default=DramPreset.DDR4_2400_8X8, kw_only=True)
+    ranks_per_channel: int = field(default=1, kw_only=True)
+    channels: int = field(default=1, kw_only=True)
     page_policy: DramPagePolicy = field(default=DramPagePolicy.OPEN, kw_only=True)
     max_accesses_per_row: int = field(default=0, kw_only=True)
     address_mapping: DramAddressMapping = field(
         default=DramAddressMapping.RO_RA_BA_CO_CH, kw_only=True
+    )
+    enable_dram_powerdown: bool = field(default=False, kw_only=True)
+    qos_priorities: int = field(default=1, kw_only=True)
+    qos_policy: FixedPriorityQosPolicy | ProportionalFairQosPolicy | None = field(
+        default=None, kw_only=True
     )
 
 
@@ -673,8 +706,23 @@ class NativeDramStatistics:
     switches: int
     refreshes: int
     refresh_ticks: Tick
+    active_powerdown_ticks: Tick
+    precharge_powerdown_ticks: Tick
+    self_refresh_ticks: Tick
     wait_ticks: Tick
     service_ticks: Tick
+    activations: int
+    precharges: int
+    active_ticks: Tick
+    precharge_ticks: Tick
+    activation_energy_pj: int
+    precharge_energy_pj: int
+    read_energy_pj: int
+    write_energy_pj: int
+    refresh_energy_pj: int
+    background_energy_pj: int
+    energy_pj: int
+    average_power_uw: int
 
 
 @dataclass(frozen=True, slots=True)

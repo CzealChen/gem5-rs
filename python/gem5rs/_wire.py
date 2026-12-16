@@ -438,8 +438,23 @@ def _layers(value: object) -> LayerStatistics:
                 switches=stats["switches"],
                 refreshes=stats["refreshes"],
                 refresh_ticks=Tick(stats["refresh_ticks"]),
+                active_powerdown_ticks=Tick(stats["active_powerdown_ticks"]),
+                precharge_powerdown_ticks=Tick(stats["precharge_powerdown_ticks"]),
+                self_refresh_ticks=Tick(stats["self_refresh_ticks"]),
                 wait_ticks=Tick(stats["wait_ticks"]),
                 service_ticks=Tick(stats["service_ticks"]),
+                activations=stats["activations"],
+                precharges=stats["precharges"],
+                active_ticks=Tick(stats["active_ticks"]),
+                precharge_ticks=Tick(stats["precharge_ticks"]),
+                activation_energy_pj=stats["activation_energy_pj"],
+                precharge_energy_pj=stats["precharge_energy_pj"],
+                read_energy_pj=stats["read_energy_pj"],
+                write_energy_pj=stats["write_energy_pj"],
+                refresh_energy_pj=stats["refresh_energy_pj"],
+                background_energy_pj=stats["background_energy_pj"],
+                energy_pj=stats["energy_pj"],
+                average_power_uw=stats["average_power_uw"],
             )
         elif kind == "dram":
             layers.drams[name] = DramStatistics(**stats)

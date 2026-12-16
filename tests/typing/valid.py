@@ -17,12 +17,14 @@ from gem5rs import (
     DramAddressMapping,
     DramControllerConfig,
     DramPagePolicy,
+    DramPreset,
     DramSchedulerPolicy,
     DramStatistics,
     DualBankRam,
     Exit,
     Fault,
     FiveStageCore,
+    FixedPriorityQosPolicy,
     FixedRam,
     Interconnect,
     InterconnectHandle,
@@ -98,7 +100,9 @@ def dma_assembly(elf: bytes) -> None:
 
 def ramulator_assembly() -> None:
     board = Board()
-    source = board.add(Traffic([Read(Tick(0), Address(0), 1)]))
+    source = board.add(
+        Traffic([Read(Tick(0), Address(0), 1)], priority=1), name="traffic"
+    )
     ram = board.add(RamulatorRam(64, 1_000_000_000_000), name="dram")
     assert_type(ram, TargetHandle)
     board.connect(source.requests, ram.input)
@@ -136,6 +140,12 @@ def native_dram_assembly() -> None:
             page_policy=DramPagePolicy.CLOSE_ADAPTIVE,
             max_accesses_per_row=2,
             address_mapping=DramAddressMapping.RO_CO_RA_BA_CH,
+            preset=DramPreset.DDR5_4400_4X8,
+            ranks_per_channel=2,
+            channels=2,
+            enable_dram_powerdown=True,
+            qos_priorities=2,
+            qos_policy=FixedPriorityQosPolicy({"traffic": 1}),
         )
     )
     assert_type(dram, TargetHandle)

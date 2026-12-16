@@ -18,6 +18,7 @@ from ._types import (
     DualBankRam,
     Exit,
     FiveStageCore,
+    FixedPriorityQosPolicy,
     FixedRam,
     Interconnect,
     InterconnectHandle,
@@ -26,6 +27,7 @@ from ._types import (
     MachineTimer,
     MemoryMover,
     NativeDram,
+    ProportionalFairQosPolicy,
     RamulatorRam,
     Read,
     RequestorHandle,
@@ -88,6 +90,26 @@ def _operation(operation: Read | Write) -> dict[str, object]:
     }
 
 
+def _qos_policy(
+    policy: FixedPriorityQosPolicy | ProportionalFairQosPolicy | None,
+) -> dict[str, object] | None:
+    if policy is None:
+        return None
+    if isinstance(policy, FixedPriorityQosPolicy):
+        return {
+            "kind": "fixed_priority",
+            "requestor_priorities": [
+                list(item) for item in policy.requestor_priorities.items()
+            ],
+            "default_priority": policy.default_priority,
+        }
+    return {
+        "kind": "proportional_fair",
+        "requestor_scores": [list(item) for item in policy.requestor_scores.items()],
+        "weight": policy.weight,
+    }
+
+
 def _node(model: _Model) -> dict[str, object]:
     match model:
         case Cache():
@@ -123,6 +145,7 @@ def _node(model: _Model) -> dict[str, object]:
             return {
                 "kind": "traffic",
                 "operations": [_operation(op) for op in operations],
+                "priority": model.priority,
             }
         case FixedRam(size_bytes, latency, capacity):
             return {
@@ -147,9 +170,19 @@ def _node(model: _Model) -> dict[str, object]:
                 "kind": "native_dram",
                 "size_bytes": size_bytes,
                 "ticks_per_second": ticks_per_second,
+                "preset": model.preset.value,
+                "ranks_per_channel": model.ranks_per_channel,
+                "channels": model.channels,
                 "page_policy": model.page_policy.value,
                 "max_accesses_per_row": model.max_accesses_per_row,
                 "address_mapping": model.address_mapping.value,
+                "enable_dram_powerdown": model.enable_dram_powerdown,
+                "qos_priorities": model.qos_priorities,
+                **(
+                    {"qos_policy": _qos_policy(model.qos_policy)}
+                    if model.qos_policy is not None
+                    else {}
+                ),
                 **(
                     {"controller": asdict(model.controller)}
                     if model.controller is not None
