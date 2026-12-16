@@ -186,11 +186,16 @@ impl Engine {
     }
 
     pub fn reset(&mut self) {
-        if self.status() == Status::Busy {
-            self.abort(Status::Reset, Error::None);
-        } else {
-            self.phase = Phase::Idle;
-            self.written.clear();
+        match self.phase {
+            Phase::Copying | Phase::Draining(..) => {
+                self.phase = Phase::Draining(Status::Reset, Error::None);
+                self.cancel_pending = !self.pending.is_empty();
+                self.settle();
+            }
+            _ => {
+                self.phase = Phase::Idle;
+                self.written.clear();
+            }
         }
     }
 
@@ -310,5 +315,47 @@ impl Engine {
         }
         self.settle();
         actions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_during_error_drain_finishes_with_reset_status() {
+        let mut engine = Engine::new(0..64, NonZeroUsize::new(2).unwrap());
+        engine.start(0, 32, 16);
+        let actions = engine.advance(0, None);
+        let [
+            SourceAction::Send { id: first, .. },
+            SourceAction::Send { id: second, .. },
+        ] = actions.as_slice()
+        else {
+            panic!("expected two reads");
+        };
+        engine.advance(
+            1,
+            Some(Response {
+                source: 0,
+                id: *first,
+                result: ResponseResult::Fault(crate::memory::Fault::Unmapped),
+            }),
+        );
+        assert_eq!(engine.status(), Status::Busy);
+        engine.reset();
+        assert_eq!(engine.status(), Status::Busy);
+        engine.advance(
+            2,
+            Some(Response {
+                source: 0,
+                id: *second,
+                result: ResponseResult::ReadData(vec![0; 8].into()),
+            }),
+        );
+        assert_eq!(
+            (engine.status() as u64, engine.error() as u64),
+            (Status::Reset as u64, Error::None as u64)
+        );
     }
 }
