@@ -2,7 +2,7 @@
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-out=$(realpath -m "${1:-$root/target/linux/reference}")
+out=$(python -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "${1:-$root/target/linux/reference}")
 qemu=qemu-system-riscv64
 "$qemu" --version | grep -F 'QEMU emulator version 8.2.2 '
 mkdir -p "$out"

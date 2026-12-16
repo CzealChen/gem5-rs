@@ -2,7 +2,7 @@
 set -euo pipefail
 
 src=$(cd "$(dirname "$0")" && pwd)
-out=$(realpath -m "${1:?expected output directory}")
+out=$(python -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "${1:?expected output directory}")
 cpu=${2:?expected Zig CPU target}
 build=${LINUX_USER_BUILD:-"${XDG_CACHE_HOME:-$HOME/.cache}/gem5rs/linux/user"}
 zig=${ZIG:-zig}

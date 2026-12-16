@@ -2,8 +2,8 @@
 set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd -P)
-out=$(realpath -m "${1:?expected an output directory}")
-cache=$(realpath -m "${LINUX_BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/gem5rs/linux}")
+out=$(python -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "${1:?expected an output directory}")
+cache=$(python -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "${LINUX_BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/gem5rs/linux}")
 mkdir -p "$cache/downloads" "$out"
 exec 9>"$cache/build.lock"
 flock 9
