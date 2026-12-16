@@ -499,6 +499,7 @@ impl Device {
                 };
                 let xaw_allowed_at = if post_len == limit && limit > 0 {
                     post_oldest
+                        .filter(|oldest| oldest.0 != 0)
                         .map(|oldest| checked_add(oldest, self.timing.t_xaw))
                         .transpose()?
                 } else {
@@ -537,6 +538,10 @@ impl Device {
             }
             Command::Precharge { bank } => {
                 let act_allowed_at = checked_add(tick, self.timing.t_rp)?;
+                let pre_allowed_at = checked_add(tick, self.timing.t_ppd)?;
+                for state in &mut self.banks {
+                    state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(pre_allowed_at.0));
+                }
                 let state = self.bank_mut(bank)?;
                 state.open_row = None;
                 state.act_allowed_at = Tick(state.act_allowed_at.0.max(act_allowed_at.0));

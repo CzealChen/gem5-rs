@@ -528,7 +528,7 @@ fn activate_defers_other_banks_via_trrd_and_trrd_l() {
 }
 
 #[test]
-fn activation_window_defers_fifth_activation_via_txaw() {
+fn activation_window_zero_tick_oldest_matches_gem5_sentinel() {
     let mut device = device();
     for (bank, tick) in [(0, 0), (1, 3_332), (2, 6_664), (3, 9_996)] {
         assert_eq!(
@@ -547,19 +547,62 @@ fn activation_window_defers_fifth_activation_via_txaw() {
         bank: Bank(4),
         row: Row(0),
     };
-    assert_eq!(device.earliest(fifth, Tick(0)), Ok(Tick(21_000)));
+    assert_eq!(device.earliest(fifth, Tick(0)), Ok(Tick(13_328)));
     assert_eq!(
-        device.commit(fifth, Tick(20_999)),
+        device.commit(fifth, Tick(13_327)),
         Err(TimingError::NotYetAllowed {
-            earliest: Tick(21_000)
+            earliest: Tick(13_328)
         })
     );
     assert_eq!(
-        device.commit(fifth, Tick(21_000)),
+        device.commit(fifth, Tick(13_328)),
         Ok(CommandOutcome::Activated)
     );
 }
 
+#[test]
+fn explicit_precharge_enforces_tppd_across_banks() {
+    let mut device = device();
+    device.timing.t_ppd = Tick(5_000);
+    device
+        .commit(
+            Command::Activate {
+                bank: Bank(0),
+                row: Row(0),
+            },
+            Tick(0),
+        )
+        .unwrap();
+    device
+        .commit(
+            Command::Activate {
+                bank: Bank(1),
+                row: Row(0),
+            },
+            Tick(3_332),
+        )
+        .unwrap();
+    let first = Command::Precharge { bank: Bank(0) };
+    assert_eq!(device.earliest(first, Tick(0)), Ok(Tick(32_000)));
+    device.commit(first, Tick(32_000)).unwrap();
+
+    let second = Command::Precharge { bank: Bank(1) };
+    assert_eq!(device.earliest(second, Tick(0)), Ok(Tick(37_000)));
+    assert_eq!(
+        device.commit(second, Tick(36_999)),
+        Err(TimingError::NotYetAllowed {
+            earliest: Tick(37_000)
+        })
+    );
+    assert_eq!(
+        device.earliest(Command::PrechargeAll, Tick(0)),
+        Ok(Tick(37_000))
+    );
+    assert_eq!(
+        device.commit(second, Tick(37_000)),
+        Ok(CommandOutcome::Precharged)
+    );
+}
 #[test]
 fn activation_window_boundary_uses_first_activation_tick() {
     let mut device = device();
@@ -664,15 +707,15 @@ fn activate_overflow_leaves_banks_and_activation_window_unchanged() {
         device.commit(fifth, Tick(u64::MAX)),
         Err(TimingError::TickOverflow)
     );
-    assert_eq!(device.earliest(fifth, Tick(0)), Ok(Tick(21_000)));
+    assert_eq!(device.earliest(fifth, Tick(0)), Ok(Tick(13_328)));
 
     let sixth = Command::Activate {
         bank: Bank(5),
         row: Row(0),
     };
-    assert_eq!(device.earliest(sixth, Tick(0)), Ok(Tick(21_000)));
+    assert_eq!(device.earliest(sixth, Tick(0)), Ok(Tick(13_328)));
     assert_eq!(
-        device.commit(fifth, Tick(21_000)),
+        device.commit(fifth, Tick(13_328)),
         Ok(CommandOutcome::Activated)
     );
     assert_eq!(device.earliest(sixth, Tick(0)), Ok(Tick(24_332)));
