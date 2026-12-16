@@ -1081,3 +1081,166 @@ fn rejected_multiburst_write_unblocks_its_dependent_read_before_input_finishes()
         );
     }
 }
+
+#[test]
+fn mixed_atomics_reads_and_writes_preserve_data_across_retries_and_refresh() {
+    const ATOMIC_COUNT: usize = 32;
+    const WORD_COUNT: usize = 16;
+    const ATOMIC_ADDRESS: u64 = BASE + 0x10000;
+    const WORD_BASE: u64 = BASE + 0x20000;
+    const WORD_SIZE: usize = 64;
+    const READ_AT: u64 = 200_000_000;
+    const FINAL_AT: u64 = 400_000_000;
+
+    let mut actions = Vec::new();
+    for id in 0..ATOMIC_COUNT as u64 {
+        actions.push(SourceAction::Send {
+            at: 0,
+            id,
+            address: PhysicalAddress(ATOMIC_ADDRESS),
+            operation: Operation::Atomic {
+                kind: AtomicKind::Add,
+                width: AtomicWidth::Double,
+                operand: 1,
+            },
+        });
+    }
+    for index in 0..WORD_COUNT as u64 {
+        let address = WORD_BASE + index * 128;
+        actions.push(SourceAction::Send {
+            at: 0,
+            id: 100 + index,
+            address: PhysicalAddress(address),
+            operation: Operation::Write {
+                data: vec![index as u8; WORD_SIZE],
+            },
+        });
+        actions.push(SourceAction::Send {
+            at: READ_AT,
+            id: 200 + index,
+            address: PhysicalAddress(address),
+            operation: Operation::Read { size: WORD_SIZE },
+        });
+    }
+    actions.push(SourceAction::Send {
+        at: FINAL_AT,
+        id: 999,
+        address: PhysicalAddress(ATOMIC_ADDRESS),
+        operation: Operation::Read { size: 8 },
+    });
+    let mut source = ScriptSource {
+        actions,
+        ..ScriptSource::default()
+    };
+    let mut system = System::new(vec![0]).unwrap();
+    system
+        .mount(MemoryConfig::NativeDram {
+            config: config(),
+            settings: ControllerSettings {
+                read_buffer: NonZeroUsize::new(2).unwrap(),
+                write_buffer: NonZeroUsize::new(2).unwrap(),
+                write_low_threshold: NonZeroUsize::MIN,
+                write_high_threshold: NonZeroUsize::MIN,
+                max_parent_requests: NonZeroUsize::new(8).unwrap(),
+                ..settings()
+            },
+        })
+        .unwrap();
+    let initial = 0x10u64;
+    system
+        .load_ram(ATOMIC_ADDRESS, &initial.to_le_bytes())
+        .unwrap();
+    system.add_source(0, 0, &mut source).unwrap();
+
+    let run = system
+        .run(RunLimits {
+            events: 500_000,
+            ticks: 1_000_000_000,
+        })
+        .unwrap();
+    assert_eq!(run.stop, StopReason::Idle);
+    assert!(run.drain_complete);
+    assert_eq!(run.outstanding, 0);
+    assert!(
+        run.stats.rejected > 0 && run.stats.retries > 0,
+        "mixed traffic must exercise backpressure"
+    );
+    assert_eq!(
+        run.stats.accepted,
+        (ATOMIC_COUNT + 2 * WORD_COUNT + 1) as u64
+    );
+    assert_eq!(source.received.len(), ATOMIC_COUNT + 2 * WORD_COUNT + 1);
+    assert_eq!(
+        source
+            .received
+            .iter()
+            .map(|(_, id, _)| *id)
+            .collect::<BTreeSet<_>>(),
+        (0..ATOMIC_COUNT as u64)
+            .chain(100..116)
+            .chain(200..216)
+            .chain(std::iter::once(999))
+            .collect()
+    );
+    for &(at, id, _) in &source.received {
+        if (200..=215).contains(&id) {
+            assert!(at >= READ_AT, "read {id} arrived before its schedule");
+        }
+        if id == 999 {
+            assert!(at >= FINAL_AT, "final read arrived before its schedule");
+        }
+    }
+    let stats = &run.layers[&format!("native_dram/{BASE:#x}")];
+    assert_eq!(stats["reads"], (WORD_COUNT + 1) as u64);
+    assert_eq!(stats["writes"], (ATOMIC_COUNT + WORD_COUNT) as u64);
+    assert_eq!(
+        stats["completed"],
+        ATOMIC_COUNT as u64 + 2 * WORD_COUNT as u64 + 1
+    );
+    assert_eq!(
+        stats["read_rejections"] + stats["write_rejections"],
+        run.stats.rejected
+    );
+    assert!(
+        stats["refreshes"] > 1,
+        "long timeline must include periodic refreshes"
+    );
+    assert!(
+        stats["row_hits"] + stats["row_conflicts"] + stats["row_misses"]
+            == stats["read_bursts"] + stats["write_bursts"]
+    );
+    assert!(stats["merged"] > 0 && stats["switches"] > 0);
+
+    let mut old_values = BTreeSet::new();
+    for (_, id, result) in &source.received {
+        match *id {
+            id if id < ATOMIC_COUNT as u64 => {
+                let ResponseResult::ReadData(bytes) = result else {
+                    panic!("atomic {id} returned {result:?}");
+                };
+                let value = u64::from_le_bytes(bytes.as_slice().try_into().unwrap());
+                assert!(
+                    old_values.insert(value),
+                    "duplicate atomic old value {value}"
+                );
+            }
+            100..=115 => assert_eq!(result, &ResponseResult::WriteAck),
+            id @ 200..=215 => {
+                let index = (id - 200) as u8;
+                assert_eq!(
+                    result,
+                    &ResponseResult::ReadData(vec![index; WORD_SIZE].into())
+                );
+            }
+            999 => assert_eq!(
+                result,
+                &ResponseResult::ReadData((initial + ATOMIC_COUNT as u64).to_le_bytes().into())
+            ),
+            id => panic!("unexpected response id {id}"),
+        }
+    }
+    assert_eq!(
+        old_values,
+        (initial..initial + ATOMIC_COUNT as u64).collect()
+    );
+}
