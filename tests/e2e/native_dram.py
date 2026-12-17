@@ -267,6 +267,7 @@ def page_policy_snapshot() -> None:
     assert isinstance(qos_policy, dict)
     assert qos_policy["kind"] == "fixed_priority"
     assert qos_policy["default_priority"] == 0
+    assert qos_policy["requestor_priorities"] == [[0, 1]]
 
 
 def hbm_preset_snapshot() -> None:
@@ -288,6 +289,8 @@ def hbm_preset_snapshot() -> None:
     device = memory["device"]
     assert isinstance(device, dict)
     assert device["preset"] == "HBM_1000_4H_1x128"
+    assert device["page_policy"] == "open_adaptive"
+    assert device["max_accesses_per_row"] == 16
     geometry = device["geometry"]
     assert isinstance(geometry, dict)
     assert geometry["bank_groups_per_rank"] == 0

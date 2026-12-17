@@ -35,7 +35,6 @@ pub struct Timing {
     pub t_xp: Tick,
     pub t_xs: Tick,
     pub two_cycle_activate: bool,
-    pub data_clock_sync: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -58,12 +57,26 @@ pub enum QosPolicyConfig {
     #[default]
     RequestPriority,
     FixedPriority {
-        default_priority: u8,
-        requestor_priorities: Vec<(u64, u8)>,
+        default_priority: QosPriority,
+        requestor_priorities: Vec<(RequestorId, QosPriority)>,
     },
     ProportionalFair {
         weight: f64,
-        requestor_scores: Vec<(u64, f64)>,
+        requestor_scores: Vec<(RequestorId, f64)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum QosPolicyState {
+    RequestPriority,
+    FixedPriority {
+        default_priority: QosPriority,
+        requestor_priorities: Vec<(RequestorId, QosPriority)>,
+    },
+    ProportionalFair {
+        weight: f64,
+        requestor_scores: Vec<(RequestorId, f64)>,
     },
 }
 
@@ -119,7 +132,28 @@ pub enum Preset {
 pub struct Bank(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rank(pub u32);
+pub struct LocalRank(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RankSlot(pub u32);
+
+impl RankSlot {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct RequestorId(pub u64);
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct QosPriority(pub u8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Channel(pub u32);
@@ -135,7 +169,7 @@ pub struct BurstColumn(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodedAddress {
-    pub rank: Rank,
+    pub rank: LocalRank,
     pub channel: Channel,
     pub bank: Bank,
     pub bank_group: BankGroup,
@@ -247,10 +281,10 @@ fn validate_qos_policy(policy: &QosPolicyConfig, qos_priorities: u32) -> Result<
             default_priority,
             requestor_priorities,
         } => {
-            if *default_priority > max_priority
+            if default_priority.0 > max_priority
                 || requestor_priorities
                     .iter()
-                    .any(|(_, priority)| *priority > max_priority)
+                    .any(|(_, priority)| priority.0 > max_priority)
             {
                 return Err(invalid("priority exceeds qos_priorities"));
             }
@@ -277,10 +311,8 @@ fn validate_qos_policy(policy: &QosPolicyConfig, qos_priorities: u32) -> Result<
 #[derive(Clone, Debug)]
 pub struct Config(Box<Snapshot>);
 
-fn geometry(params: GeometryParams) -> Geometry {
+fn geometry(params: GeometryParams, ranks_per_channel: u32, channels: u32) -> Geometry {
     let GeometryParams {
-        channels,
-        ranks_per_channel,
         bank_groups_per_rank,
         banks_per_rank,
         devices_per_rank,
@@ -307,9 +339,8 @@ fn geometry(params: GeometryParams) -> Geometry {
     }
 }
 
+#[derive(Clone, Copy)]
 struct GeometryParams {
-    channels: u32,
-    ranks_per_channel: u32,
     bank_groups_per_rank: u32,
     banks_per_rank: u32,
     devices_per_rank: u64,
@@ -317,153 +348,6 @@ struct GeometryParams {
     burst_length: u64,
     device_row_buffer_bytes: u64,
     device_size_bytes: u64,
-}
-
-impl Preset {
-    fn geometry(self, ranks_per_channel: u32, channels: u32) -> Geometry {
-        match self {
-            Self::DDR4_2400_8x8 => geometry(GeometryParams {
-                channels,
-                ranks_per_channel,
-                bank_groups_per_rank: 4,
-                banks_per_rank: 16,
-                devices_per_rank: 8,
-                device_bus_width_bits: 8,
-                burst_length: 8,
-                device_row_buffer_bytes: 1 << 10,
-                device_size_bytes: 1 << 30,
-            }),
-            Self::DDR5_4400_4x8 | Self::DDR5_6400_4x8 | Self::DDR5_8400_4x8 => {
-                geometry(GeometryParams {
-                    channels,
-                    ranks_per_channel,
-                    bank_groups_per_rank: 8,
-                    banks_per_rank: 32,
-                    devices_per_rank: 4,
-                    device_bus_width_bits: 8,
-                    burst_length: 16,
-                    device_row_buffer_bytes: 256,
-                    device_size_bytes: 512 << 20,
-                })
-            }
-            Self::HBM_1000_4H_1x128 => geometry(GeometryParams {
-                channels,
-                ranks_per_channel,
-                bank_groups_per_rank: 0,
-                banks_per_rank: 8,
-                devices_per_rank: 1,
-                device_bus_width_bits: 128,
-                burst_length: 4,
-                device_row_buffer_bytes: 2048,
-                device_size_bytes: 128 << 20,
-            }),
-            Self::HBM_1000_4H_1x64 => geometry(GeometryParams {
-                channels,
-                ranks_per_channel,
-                bank_groups_per_rank: 0,
-                banks_per_rank: 16,
-                devices_per_rank: 1,
-                device_bus_width_bits: 64,
-                burst_length: 4,
-                device_row_buffer_bytes: 1024,
-                device_size_bytes: 256 << 20,
-            }),
-            Self::HBM_2000_4H_1x64 => geometry(GeometryParams {
-                channels,
-                ranks_per_channel,
-                bank_groups_per_rank: 4,
-                banks_per_rank: 16,
-                devices_per_rank: 1,
-                device_bus_width_bits: 64,
-                burst_length: 4,
-                device_row_buffer_bytes: 1024,
-                device_size_bytes: 256 << 20,
-            }),
-            Self::HBM_6400_8H_1x64 | Self::HBM_9600_8H_1x64 => geometry(GeometryParams {
-                channels,
-                ranks_per_channel,
-                bank_groups_per_rank: 4,
-                banks_per_rank: 16,
-                devices_per_rank: 1,
-                device_bus_width_bits: 64,
-                burst_length: 8,
-                device_row_buffer_bytes: 1024,
-                device_size_bytes: 512 << 20,
-            }),
-        }
-    }
-
-    fn page_policy(self) -> PagePolicy {
-        match self {
-            Self::DDR4_2400_8x8 => PagePolicy::Open,
-            Self::HBM_1000_4H_1x128 | Self::HBM_1000_4H_1x64 => PagePolicy::OpenAdaptive,
-            Self::DDR5_4400_4x8
-            | Self::DDR5_6400_4x8
-            | Self::DDR5_8400_4x8
-            | Self::HBM_2000_4H_1x64
-            | Self::HBM_6400_8H_1x64
-            | Self::HBM_9600_8H_1x64 => PagePolicy::CloseAdaptive,
-        }
-    }
-
-    fn max_accesses_per_row(self) -> u32 {
-        match self {
-            Self::DDR4_2400_8x8 => 0,
-            Self::DDR5_4400_4x8
-            | Self::DDR5_6400_4x8
-            | Self::DDR5_8400_4x8
-            | Self::HBM_1000_4H_1x128
-            | Self::HBM_1000_4H_1x64
-            | Self::HBM_2000_4H_1x64
-            | Self::HBM_6400_8H_1x64
-            | Self::HBM_9600_8H_1x64 => 16,
-        }
-    }
-
-    fn power(self) -> PowerSpec {
-        match self {
-            Self::DDR4_2400_8x8 => PowerSpec {
-                voltage_mv: [1200, 2500],
-                idd0_ma: [43, 3],
-                idd2n_ma: [34, 0],
-                idd3n_ma: [38, 3],
-                idd4r_ma: [110, 0],
-                idd4w_ma: [103, 0],
-                idd5_ma: [250, 0],
-                idd6_ma: [30, 0],
-                idd2p_ma: [25, 0],
-                idd3p_ma: [32, 0],
-            },
-            Self::DDR5_4400_4x8 | Self::DDR5_6400_4x8 | Self::DDR5_8400_4x8 => PowerSpec {
-                voltage_mv: [1100, 0],
-                idd0_ma: [122, 0],
-                idd2n_ma: [92, 0],
-                idd3n_ma: [142, 0],
-                idd4r_ma: [530, 0],
-                idd4w_ma: [479, 0],
-                idd5_ma: [277, 0],
-                idd6_ma: [102, 0],
-                idd2p_ma: [88, 0],
-                idd3p_ma: [140, 0],
-            },
-            Self::HBM_1000_4H_1x128
-            | Self::HBM_1000_4H_1x64
-            | Self::HBM_2000_4H_1x64
-            | Self::HBM_6400_8H_1x64
-            | Self::HBM_9600_8H_1x64 => PowerSpec {
-                voltage_mv: [0, 0],
-                idd0_ma: [0, 0],
-                idd2n_ma: [0, 0],
-                idd3n_ma: [0, 0],
-                idd4r_ma: [0, 0],
-                idd4w_ma: [0, 0],
-                idd5_ma: [0, 0],
-                idd6_ma: [0, 0],
-                idd2p_ma: [0, 0],
-                idd3p_ma: [0, 0],
-            },
-        }
-    }
 }
 
 impl Config {
@@ -479,7 +363,8 @@ impl Config {
         aperture: Range<PhysicalAddress>,
         ticks_per_second: u64,
     ) -> Result<Self, ConfigError> {
-        let geometry = preset.geometry(1, 1);
+        let spec = preset.spec();
+        let geometry = spec.geometry(1, 1);
         let bytes = aperture
             .end
             .0
@@ -506,17 +391,17 @@ impl Config {
                 capacity: geometry.capacity_bytes,
             });
         }
-        let timing = preset.timing(ticks_per_second)?;
+        let timing = spec.timing(ticks_per_second)?;
         Ok(Self(Box::new(Snapshot {
             aperture_start: aperture.start,
             aperture_end: aperture.end,
             ticks_per_second,
             preset,
             timing,
-            power: preset.power(),
+            power: spec.power,
             geometry,
-            page_policy: preset.page_policy(),
-            max_accesses_per_row: preset.max_accesses_per_row(),
+            page_policy: spec.page_policy,
+            max_accesses_per_row: spec.max_accesses_per_row,
             address_mapping: AddressMapping::RoRaBaCoCh,
             enable_dram_powerdown: false,
             qos_priorities: 1,
@@ -524,15 +409,15 @@ impl Config {
         })))
     }
 
-    pub fn preset(&self) -> Preset {
-        self.0.preset
-    }
-
     pub fn with_ranks(mut self, ranks: u32) -> Result<Self, ConfigError> {
         if ranks == 0 || !ranks.is_power_of_two() {
             return Err(ConfigError::InvalidRanks { ranks });
         }
-        let geometry = self.0.preset.geometry(ranks, self.0.geometry.channels);
+        let geometry = self
+            .0
+            .preset
+            .spec()
+            .geometry(ranks, self.0.geometry.channels);
         let bytes = self.0.aperture_end.0 - self.0.aperture_start.0;
         if bytes > geometry.capacity_bytes {
             return Err(ConfigError::ApertureExceedsCapacity {
@@ -550,6 +435,7 @@ impl Config {
         let geometry = self
             .0
             .preset
+            .spec()
             .geometry(self.0.geometry.ranks_per_channel, channels);
         let bytes = self.0.aperture_end.0 - self.0.aperture_start.0;
         if bytes > geometry.capacity_bytes {
@@ -636,7 +522,7 @@ impl Config {
         let bank = (channel * ranks + rank) * banks + bank;
         let to_u32 = |value: u64| u32::try_from(value).map_err(|_| Fault::AddressOverflow);
         Ok(DecodedAddress {
-            rank: Rank(to_u32(rank)?),
+            rank: LocalRank(to_u32(rank)?),
             channel: Channel(to_u32(channel)?),
             bank: Bank(to_u32(bank)?),
             bank_group: BankGroup(to_u32(bank_group)?),
@@ -677,283 +563,438 @@ struct TimingPicos {
     t_xp: u64,
     t_xs: u64,
     two_cycle_activate: bool,
-    data_clock_sync: bool,
+}
+
+const DDR4_GEOMETRY: GeometryParams = GeometryParams {
+    bank_groups_per_rank: 4,
+    banks_per_rank: 16,
+    devices_per_rank: 8,
+    device_bus_width_bits: 8,
+    burst_length: 8,
+    device_row_buffer_bytes: 1 << 10,
+    device_size_bytes: 1 << 30,
+};
+const DDR5_GEOMETRY: GeometryParams = GeometryParams {
+    bank_groups_per_rank: 8,
+    banks_per_rank: 32,
+    devices_per_rank: 4,
+    device_bus_width_bits: 8,
+    burst_length: 16,
+    device_row_buffer_bytes: 256,
+    device_size_bytes: 512 << 20,
+};
+const HBM_1000_4H_1X128_GEOMETRY: GeometryParams = GeometryParams {
+    bank_groups_per_rank: 0,
+    banks_per_rank: 8,
+    devices_per_rank: 1,
+    device_bus_width_bits: 128,
+    burst_length: 4,
+    device_row_buffer_bytes: 2048,
+    device_size_bytes: 128 << 20,
+};
+const HBM_1000_4H_1X64_GEOMETRY: GeometryParams = GeometryParams {
+    bank_groups_per_rank: 0,
+    banks_per_rank: 16,
+    devices_per_rank: 1,
+    device_bus_width_bits: 64,
+    burst_length: 4,
+    device_row_buffer_bytes: 1024,
+    device_size_bytes: 256 << 20,
+};
+const HBM_2000_4H_1X64_GEOMETRY: GeometryParams = GeometryParams {
+    bank_groups_per_rank: 4,
+    banks_per_rank: 16,
+    devices_per_rank: 1,
+    device_bus_width_bits: 64,
+    burst_length: 4,
+    device_row_buffer_bytes: 1024,
+    device_size_bytes: 256 << 20,
+};
+const HBM_8H_1X64_GEOMETRY: GeometryParams = GeometryParams {
+    bank_groups_per_rank: 4,
+    banks_per_rank: 16,
+    devices_per_rank: 1,
+    device_bus_width_bits: 64,
+    burst_length: 8,
+    device_row_buffer_bytes: 1024,
+    device_size_bytes: 512 << 20,
+};
+
+const DDR4_POWER: PowerSpec = PowerSpec {
+    voltage_mv: [1200, 2500],
+    idd0_ma: [43, 3],
+    idd2n_ma: [34, 0],
+    idd3n_ma: [38, 3],
+    idd4r_ma: [110, 0],
+    idd4w_ma: [103, 0],
+    idd5_ma: [250, 0],
+    idd6_ma: [30, 0],
+    idd2p_ma: [25, 0],
+    idd3p_ma: [32, 0],
+};
+const DDR5_POWER: PowerSpec = PowerSpec {
+    voltage_mv: [1100, 0],
+    idd0_ma: [122, 0],
+    idd2n_ma: [92, 0],
+    idd3n_ma: [142, 0],
+    idd4r_ma: [530, 0],
+    idd4w_ma: [479, 0],
+    idd5_ma: [277, 0],
+    idd6_ma: [102, 0],
+    idd2p_ma: [88, 0],
+    idd3p_ma: [140, 0],
+};
+const HBM_POWER: PowerSpec = PowerSpec {
+    voltage_mv: [0, 0],
+    idd0_ma: [0, 0],
+    idd2n_ma: [0, 0],
+    idd3n_ma: [0, 0],
+    idd4r_ma: [0, 0],
+    idd4w_ma: [0, 0],
+    idd5_ma: [0, 0],
+    idd6_ma: [0, 0],
+    idd2p_ma: [0, 0],
+    idd3p_ma: [0, 0],
+};
+
+#[derive(Clone, Copy)]
+struct PresetSpec {
+    geometry: GeometryParams,
+    page_policy: PagePolicy,
+    max_accesses_per_row: u32,
+    power: PowerSpec,
+    timing: TimingPicos,
 }
 
 impl Preset {
+    fn spec(self) -> PresetSpec {
+        match self {
+            Self::DDR4_2400_8x8 => PresetSpec {
+                geometry: DDR4_GEOMETRY,
+                page_policy: PagePolicy::Open,
+                max_accesses_per_row: 0,
+                power: DDR4_POWER,
+                timing: TimingPicos {
+                    tck: 833,
+                    t_burst: 3332,
+                    t_ccd_l: 5000,
+                    t_rcd: 14_160,
+                    t_rcd_wr: 14_160,
+                    t_cl: 14_160,
+                    t_cwl: 14_160,
+                    t_rp: 14_160,
+                    t_ras: 32_000,
+                    t_rrd: 3332,
+                    t_rrd_l: 4900,
+                    t_xaw: 21_000,
+                    activation_limit: 4,
+                    t_rfc: 350_000,
+                    t_refi: 7_800_000,
+                    t_wr: 15_000,
+                    t_wtr: 5000,
+                    t_wtr_l: 5000,
+                    t_rtp: 7500,
+                    t_rtw: 1666,
+                    t_cs: 1666,
+                    t_ppd: 0,
+                    t_aad: 833,
+                    command_window: 10_000,
+                    t_xp: 6000,
+                    t_xs: 340_000,
+                    two_cycle_activate: false,
+                },
+            },
+            Self::DDR5_4400_4x8 => PresetSpec {
+                geometry: DDR5_GEOMETRY,
+                page_policy: PagePolicy::CloseAdaptive,
+                max_accesses_per_row: 16,
+                power: DDR5_POWER,
+                timing: TimingPicos {
+                    tck: 454,
+                    t_burst: 3632,
+                    t_ccd_l: 5000,
+                    t_rcd: 14_545,
+                    t_rcd_wr: 14_545,
+                    t_cl: 14_545,
+                    t_cwl: 13_637,
+                    t_rp: 14_545,
+                    t_ras: 32_000,
+                    t_rrd: 3632,
+                    t_rrd_l: 5000,
+                    t_xaw: 14_545,
+                    activation_limit: 4,
+                    t_rfc: 295_000,
+                    t_refi: 3_900_000,
+                    t_wr: 30_000,
+                    t_wtr: 16_137,
+                    t_wtr_l: 23_637,
+                    t_rtp: 7500,
+                    t_rtw: 2497,
+                    t_cs: 1000,
+                    t_ppd: 908,
+                    t_aad: 454,
+                    command_window: 10_000,
+                    t_xp: 7500,
+                    t_xs: 295_000,
+                    two_cycle_activate: false,
+                },
+            },
+            Self::DDR5_6400_4x8 => PresetSpec {
+                geometry: DDR5_GEOMETRY,
+                page_policy: PagePolicy::CloseAdaptive,
+                max_accesses_per_row: 16,
+                power: DDR5_POWER,
+                timing: TimingPicos {
+                    tck: 312,
+                    t_burst: 2496,
+                    t_ccd_l: 5000,
+                    t_rcd: 14_375,
+                    t_rcd_wr: 14_375,
+                    t_cl: 14_375,
+                    t_cwl: 13_751,
+                    t_rp: 14_375,
+                    t_ras: 32_000,
+                    t_rrd: 2496,
+                    t_rrd_l: 5000,
+                    t_xaw: 10_000,
+                    activation_limit: 4,
+                    t_rfc: 295_000,
+                    t_refi: 3_900_000,
+                    t_wr: 30_000,
+                    t_wtr: 16_251,
+                    t_wtr_l: 23_751,
+                    t_rtp: 7500,
+                    t_rtw: 1716,
+                    t_cs: 1000,
+                    t_ppd: 908,
+                    t_aad: 312,
+                    command_window: 10_000,
+                    t_xp: 7500,
+                    t_xs: 295_000,
+                    two_cycle_activate: false,
+                },
+            },
+            Self::DDR5_8400_4x8 => PresetSpec {
+                geometry: DDR5_GEOMETRY,
+                page_policy: PagePolicy::CloseAdaptive,
+                max_accesses_per_row: 16,
+                power: DDR5_POWER,
+                timing: TimingPicos {
+                    tck: 238,
+                    t_burst: 1904,
+                    t_ccd_l: 5000,
+                    t_rcd: 14_285,
+                    t_rcd_wr: 14_285,
+                    t_cl: 14_285,
+                    t_cwl: 13_809,
+                    t_rp: 14_285,
+                    t_ras: 32_000,
+                    t_rrd: 1904,
+                    t_rrd_l: 5000,
+                    t_xaw: 10_000,
+                    activation_limit: 4,
+                    t_rfc: 295_000,
+                    t_refi: 3_900_000,
+                    t_wr: 30_000,
+                    t_wtr: 16_309,
+                    t_wtr_l: 23_809,
+                    t_rtp: 7500,
+                    t_rtw: 1309,
+                    t_cs: 1000,
+                    t_ppd: 908,
+                    t_aad: 238,
+                    command_window: 10_000,
+                    t_xp: 7500,
+                    t_xs: 295_000,
+                    two_cycle_activate: false,
+                },
+            },
+            Self::HBM_1000_4H_1x128 => PresetSpec {
+                geometry: HBM_1000_4H_1X128_GEOMETRY,
+                page_policy: PagePolicy::OpenAdaptive,
+                max_accesses_per_row: 16,
+                power: HBM_POWER,
+                timing: TimingPicos {
+                    tck: 2000,
+                    t_burst: 4000,
+                    t_ccd_l: 0,
+                    t_rcd: 15_000,
+                    t_rcd_wr: 15_000,
+                    t_cl: 15_000,
+                    t_cwl: 15_000,
+                    t_rp: 15_000,
+                    t_ras: 33_000,
+                    t_rrd: 4000,
+                    t_rrd_l: 0,
+                    t_xaw: 30_000,
+                    activation_limit: 4,
+                    t_rfc: 160_000,
+                    t_refi: 3_900_000,
+                    t_wr: 18_000,
+                    t_wtr: 10_000,
+                    t_wtr_l: 10_000,
+                    t_rtp: 7500,
+                    t_rtw: 4000,
+                    t_cs: 0,
+                    t_ppd: 0,
+                    t_aad: 2000,
+                    command_window: 10_000,
+                    t_xp: 8000,
+                    t_xs: 168_000,
+                    two_cycle_activate: false,
+                },
+            },
+            Self::HBM_1000_4H_1x64 => PresetSpec {
+                geometry: HBM_1000_4H_1X64_GEOMETRY,
+                page_policy: PagePolicy::OpenAdaptive,
+                max_accesses_per_row: 16,
+                power: HBM_POWER,
+                timing: TimingPicos {
+                    tck: 2000,
+                    t_burst: 4000,
+                    t_ccd_l: 0,
+                    t_rcd: 15_000,
+                    t_rcd_wr: 15_000,
+                    t_cl: 15_000,
+                    t_cwl: 15_000,
+                    t_rp: 15_000,
+                    t_ras: 33_000,
+                    t_rrd: 4000,
+                    t_rrd_l: 0,
+                    t_xaw: 30_000,
+                    activation_limit: 4,
+                    t_rfc: 260_000,
+                    t_refi: 3_900_000,
+                    t_wr: 18_000,
+                    t_wtr: 10_000,
+                    t_wtr_l: 10_000,
+                    t_rtp: 7500,
+                    t_rtw: 4000,
+                    t_cs: 2000,
+                    t_ppd: 0,
+                    t_aad: 2000,
+                    command_window: 10_000,
+                    t_xp: 10_000,
+                    t_xs: 65_000,
+                    two_cycle_activate: false,
+                },
+            },
+            Self::HBM_2000_4H_1x64 => PresetSpec {
+                geometry: HBM_2000_4H_1X64_GEOMETRY,
+                page_policy: PagePolicy::CloseAdaptive,
+                max_accesses_per_row: 16,
+                power: HBM_POWER,
+                timing: TimingPicos {
+                    tck: 1000,
+                    t_burst: 2000,
+                    t_ccd_l: 3000,
+                    t_rcd: 12_000,
+                    t_rcd_wr: 6000,
+                    t_cl: 18_000,
+                    t_cwl: 7000,
+                    t_rp: 14_000,
+                    t_ras: 28_000,
+                    t_rrd: 4000,
+                    t_rrd_l: 6000,
+                    t_xaw: 16_000,
+                    activation_limit: 4,
+                    t_rfc: 220_000,
+                    t_refi: 3_900_000,
+                    t_wr: 14_000,
+                    t_wtr: 4000,
+                    t_wtr_l: 9000,
+                    t_rtp: 5000,
+                    t_rtw: 18_000,
+                    t_cs: 0,
+                    t_ppd: 0,
+                    t_aad: 1000,
+                    command_window: 10_000,
+                    t_xp: 8000,
+                    t_xs: 216_000,
+                    two_cycle_activate: true,
+                },
+            },
+            Self::HBM_6400_8H_1x64 => PresetSpec {
+                geometry: HBM_8H_1X64_GEOMETRY,
+                page_policy: PagePolicy::CloseAdaptive,
+                max_accesses_per_row: 16,
+                power: HBM_POWER,
+                timing: TimingPicos {
+                    tck: 625,
+                    t_burst: 2500,
+                    t_ccd_l: 2500,
+                    t_rcd: 14_000,
+                    t_rcd_wr: 8000,
+                    t_cl: 18_000,
+                    t_cwl: 8000,
+                    t_rp: 14_000,
+                    t_ras: 29_000,
+                    t_rrd: 3000,
+                    t_rrd_l: 4000,
+                    t_xaw: 12_000,
+                    activation_limit: 4,
+                    t_rfc: 350_000,
+                    t_refi: 3_900_000,
+                    t_wr: 14_000,
+                    t_wtr: 4000,
+                    t_wtr_l: 9000,
+                    t_rtp: 7500,
+                    t_rtw: 18_000,
+                    t_cs: 0,
+                    t_ppd: 0,
+                    t_aad: 1000,
+                    command_window: 10_000,
+                    t_xp: 4000,
+                    t_xs: 360_000,
+                    two_cycle_activate: true,
+                },
+            },
+            Self::HBM_9600_8H_1x64 => PresetSpec {
+                geometry: HBM_8H_1X64_GEOMETRY,
+                page_policy: PagePolicy::CloseAdaptive,
+                max_accesses_per_row: 16,
+                power: HBM_POWER,
+                timing: TimingPicos {
+                    tck: 417,
+                    t_burst: 1670,
+                    t_ccd_l: 2500,
+                    t_rcd: 14_000,
+                    t_rcd_wr: 8000,
+                    t_cl: 18_000,
+                    t_cwl: 8000,
+                    t_rp: 14_000,
+                    t_ras: 29_000,
+                    t_rrd: 3000,
+                    t_rrd_l: 4000,
+                    t_xaw: 12_000,
+                    activation_limit: 4,
+                    t_rfc: 350_000,
+                    t_refi: 3_900_000,
+                    t_wr: 14_000,
+                    t_wtr: 4000,
+                    t_wtr_l: 9000,
+                    t_rtp: 7500,
+                    t_rtw: 18_000,
+                    t_cs: 0,
+                    t_ppd: 0,
+                    t_aad: 1000,
+                    command_window: 10_000,
+                    t_xp: 3000,
+                    t_xs: 360_000,
+                    two_cycle_activate: true,
+                },
+            },
+        }
+    }
+}
+
+impl PresetSpec {
+    fn geometry(&self, ranks_per_channel: u32, channels: u32) -> Geometry {
+        geometry(self.geometry, ranks_per_channel, channels)
+    }
+
     fn timing(self, ticks_per_second: u64) -> Result<Timing, ConfigError> {
-        let picos = match self {
-            Self::DDR4_2400_8x8 => TimingPicos {
-                tck: 833,
-                t_burst: 3332,
-                t_ccd_l: 5000,
-                t_rcd: 14_160,
-                t_rcd_wr: 14_160,
-                t_cl: 14_160,
-                t_cwl: 14_160,
-                t_rp: 14_160,
-                t_ras: 32_000,
-                t_rrd: 3332,
-                t_rrd_l: 4900,
-                t_xaw: 21_000,
-                activation_limit: 4,
-                t_rfc: 350_000,
-                t_refi: 7_800_000,
-                t_wr: 15_000,
-                t_wtr: 5000,
-                t_wtr_l: 5000,
-                t_rtp: 7500,
-                t_rtw: 1666,
-                t_cs: 1666,
-                t_ppd: 0,
-                t_aad: 833,
-                command_window: 10_000,
-                t_xp: 6000,
-                t_xs: 340_000,
-                two_cycle_activate: false,
-                data_clock_sync: false,
-            },
-            Self::DDR5_4400_4x8 => TimingPicos {
-                tck: 454,
-                t_burst: 3632,
-                t_ccd_l: 5000,
-                t_rcd: 14_545,
-                t_rcd_wr: 14_545,
-                t_cl: 14_545,
-                t_cwl: 13_637,
-                t_rp: 14_545,
-                t_ras: 32_000,
-                t_rrd: 3632,
-                t_rrd_l: 5000,
-                t_xaw: 14_545,
-                activation_limit: 4,
-                t_rfc: 295_000,
-                t_refi: 3_900_000,
-                t_wr: 30_000,
-                t_wtr: 16_137,
-                t_wtr_l: 23_637,
-                t_rtp: 7500,
-                t_rtw: 2497,
-                t_cs: 1000,
-                t_ppd: 908,
-                t_aad: 454,
-                command_window: 10_000,
-                t_xp: 7500,
-                t_xs: 295_000,
-                two_cycle_activate: false,
-                data_clock_sync: false,
-            },
-            Self::DDR5_6400_4x8 => TimingPicos {
-                tck: 312,
-                t_burst: 2496,
-                t_ccd_l: 5000,
-                t_rcd: 14_375,
-                t_rcd_wr: 14_375,
-                t_cl: 14_375,
-                t_cwl: 13_751,
-                t_rp: 14_375,
-                t_ras: 32_000,
-                t_rrd: 2496,
-                t_rrd_l: 5000,
-                t_xaw: 10_000,
-                activation_limit: 4,
-                t_rfc: 295_000,
-                t_refi: 3_900_000,
-                t_wr: 30_000,
-                t_wtr: 16_251,
-                t_wtr_l: 23_751,
-                t_rtp: 7500,
-                t_rtw: 1716,
-                t_cs: 1000,
-                t_ppd: 908,
-                t_aad: 312,
-                command_window: 10_000,
-                t_xp: 7500,
-                t_xs: 295_000,
-                two_cycle_activate: false,
-                data_clock_sync: false,
-            },
-            Self::DDR5_8400_4x8 => TimingPicos {
-                tck: 238,
-                t_burst: 1904,
-                t_ccd_l: 5000,
-                t_rcd: 14_285,
-                t_rcd_wr: 14_285,
-                t_cl: 14_285,
-                t_cwl: 13_809,
-                t_rp: 14_285,
-                t_ras: 32_000,
-                t_rrd: 1904,
-                t_rrd_l: 5000,
-                t_xaw: 10_000,
-                activation_limit: 4,
-                t_rfc: 295_000,
-                t_refi: 3_900_000,
-                t_wr: 30_000,
-                t_wtr: 16_309,
-                t_wtr_l: 23_809,
-                t_rtp: 7500,
-                t_rtw: 1309,
-                t_cs: 1000,
-                t_ppd: 908,
-                t_aad: 238,
-                command_window: 10_000,
-                t_xp: 7500,
-                t_xs: 295_000,
-                two_cycle_activate: false,
-                data_clock_sync: false,
-            },
-            Self::HBM_1000_4H_1x128 => TimingPicos {
-                tck: 2000,
-                t_burst: 4000,
-                t_ccd_l: 0,
-                t_rcd: 15_000,
-                t_rcd_wr: 15_000,
-                t_cl: 15_000,
-                t_cwl: 15_000,
-                t_rp: 15_000,
-                t_ras: 33_000,
-                t_rrd: 4000,
-                t_rrd_l: 0,
-                t_xaw: 30_000,
-                activation_limit: 4,
-                t_rfc: 160_000,
-                t_refi: 3_900_000,
-                t_wr: 18_000,
-                t_wtr: 10_000,
-                t_wtr_l: 10_000,
-                t_rtp: 7500,
-                t_rtw: 4000,
-                t_cs: 0,
-                t_ppd: 0,
-                t_aad: 2000,
-                command_window: 10_000,
-                t_xp: 8000,
-                t_xs: 168_000,
-                two_cycle_activate: false,
-                data_clock_sync: false,
-            },
-            Self::HBM_1000_4H_1x64 => TimingPicos {
-                tck: 2000,
-                t_burst: 4000,
-                t_ccd_l: 0,
-                t_rcd: 15_000,
-                t_rcd_wr: 15_000,
-                t_cl: 15_000,
-                t_cwl: 15_000,
-                t_rp: 15_000,
-                t_ras: 33_000,
-                t_rrd: 4000,
-                t_rrd_l: 0,
-                t_xaw: 30_000,
-                activation_limit: 4,
-                t_rfc: 260_000,
-                t_refi: 3_900_000,
-                t_wr: 18_000,
-                t_wtr: 10_000,
-                t_wtr_l: 10_000,
-                t_rtp: 7500,
-                t_rtw: 4000,
-                t_cs: 2000,
-                t_ppd: 0,
-                t_aad: 2000,
-                command_window: 10_000,
-                t_xp: 10_000,
-                t_xs: 65_000,
-                two_cycle_activate: false,
-                data_clock_sync: false,
-            },
-            Self::HBM_2000_4H_1x64 => TimingPicos {
-                tck: 1000,
-                t_burst: 2000,
-                t_ccd_l: 3000,
-                t_rcd: 12_000,
-                t_rcd_wr: 6000,
-                t_cl: 18_000,
-                t_cwl: 7000,
-                t_rp: 14_000,
-                t_ras: 28_000,
-                t_rrd: 4000,
-                t_rrd_l: 6000,
-                t_xaw: 16_000,
-                activation_limit: 4,
-                t_rfc: 220_000,
-                t_refi: 3_900_000,
-                t_wr: 14_000,
-                t_wtr: 4000,
-                t_wtr_l: 9000,
-                t_rtp: 5000,
-                t_rtw: 18_000,
-                t_cs: 0,
-                t_ppd: 0,
-                t_aad: 1000,
-                command_window: 10_000,
-                t_xp: 8000,
-                t_xs: 216_000,
-                two_cycle_activate: true,
-                data_clock_sync: false,
-            },
-            Self::HBM_6400_8H_1x64 => TimingPicos {
-                tck: 625,
-                t_burst: 2500,
-                t_ccd_l: 2500,
-                t_rcd: 14_000,
-                t_rcd_wr: 8000,
-                t_cl: 18_000,
-                t_cwl: 8000,
-                t_rp: 14_000,
-                t_ras: 29_000,
-                t_rrd: 3000,
-                t_rrd_l: 4000,
-                t_xaw: 12_000,
-                activation_limit: 4,
-                t_rfc: 350_000,
-                t_refi: 3_900_000,
-                t_wr: 14_000,
-                t_wtr: 4000,
-                t_wtr_l: 9000,
-                t_rtp: 7500,
-                t_rtw: 18_000,
-                t_cs: 0,
-                t_ppd: 0,
-                t_aad: 1000,
-                command_window: 10_000,
-                t_xp: 4000,
-                t_xs: 360_000,
-                two_cycle_activate: true,
-                data_clock_sync: false,
-            },
-            Self::HBM_9600_8H_1x64 => TimingPicos {
-                tck: 417,
-                t_burst: 1670,
-                t_ccd_l: 2500,
-                t_rcd: 14_000,
-                t_rcd_wr: 8000,
-                t_cl: 18_000,
-                t_cwl: 8000,
-                t_rp: 14_000,
-                t_ras: 29_000,
-                t_rrd: 3000,
-                t_rrd_l: 4000,
-                t_xaw: 12_000,
-                activation_limit: 4,
-                t_rfc: 350_000,
-                t_refi: 3_900_000,
-                t_wr: 14_000,
-                t_wtr: 4000,
-                t_wtr_l: 9000,
-                t_rtp: 7500,
-                t_rtw: 18_000,
-                t_cs: 0,
-                t_ppd: 0,
-                t_aad: 1000,
-                command_window: 10_000,
-                t_xp: 3000,
-                t_xs: 360_000,
-                two_cycle_activate: true,
-                data_clock_sync: false,
-            },
-        };
+        let picos = self.timing;
         let convert = |name: &'static str, picoseconds: u64| {
             ticks_from_picoseconds(picoseconds, ticks_per_second).map_err(|error| match error {
                 PicosecondTickError::ZeroTicksPerSecond => ConfigError::ZeroTicksPerSecond,
@@ -997,7 +1038,6 @@ impl Preset {
             t_xp: convert("tXP", picos.t_xp)?,
             t_xs: convert("tXS", picos.t_xs)?,
             two_cycle_activate: picos.two_cycle_activate,
-            data_clock_sync: picos.data_clock_sync,
         };
         if timing.commands_per_window() == 0 {
             return Err(ConfigError::CommandWindowHasNoSlots {
@@ -1008,7 +1048,6 @@ impl Preset {
         Ok(timing)
     }
 }
-
 impl Timing {
     pub(crate) fn commands_per_window(&self) -> u64 {
         self.command_window.0 / self.tck.0

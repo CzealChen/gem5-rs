@@ -219,7 +219,7 @@ fn jump_ahead_matches_next_event_across_refreshes_and_explicit_drain() {
         .commands
         .iter()
         .filter_map(|command| match command.command {
-            Command::Refresh => Some(command.issue_at),
+            Command::Refresh { rank: RankSlot(0) } => Some(command.issue_at),
             _ => None,
         })
         .collect();
@@ -333,13 +333,13 @@ fn mixed_rows_obey_bank_and_rank_deadlines_across_refresh() {
                 assert!(at >= since + timing.t_ras.0);
                 next_activate[bank.0 as usize] = at + timing.t_rp.0;
             }
-            Command::PrechargeAll | Command::PrechargeAllRank { .. } => {
+            Command::PrechargeAll { .. } => {
                 for (bank, (_, since)) in std::mem::take(&mut open) {
                     assert!(at >= since + timing.t_ras.0);
                     next_activate[bank as usize] = at + timing.t_rp.0;
                 }
             }
-            Command::Refresh | Command::RefreshRank { .. } => {
+            Command::Refresh { .. } => {
                 assert!(open.is_empty());
                 assert!(next_activate.iter().all(|ready| at >= *ready));
                 available = at + timing.t_rfc.0;

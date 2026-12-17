@@ -1,4 +1,5 @@
-use super::config::{Bank, Config, PagePolicy, Rank, Row, Timing};
+use super::config::{Bank, Config, PagePolicy, RankSlot, Row, Timing};
+use super::power::PowerUsage;
 use crate::clock::Tick;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -6,12 +7,10 @@ use std::collections::{BTreeMap, VecDeque};
 pub(crate) enum Command {
     Activate { bank: Bank, row: Row },
     Precharge { bank: Bank },
-    PrechargeAll,
-    PrechargeAllRank { rank: Rank },
+    PrechargeAll { rank: RankSlot },
     Read { bank: Bank, row: Row },
     Write { bank: Bank, row: Row },
-    Refresh,
-    RefreshRank { rank: Rank },
+    Refresh { rank: RankSlot },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,15 +139,53 @@ impl BankState {
     };
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PauseEvent {
+    #[default]
+    None,
+    Pause,
+    Resume,
+}
+
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct EnergyEvent {
     bank_delta: i32,
-    pause: i8,
+    pause: PauseEvent,
     activations: u32,
     precharges: u32,
     reads: u32,
     writes: u32,
     refreshes: u32,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct RankState {
+    act_window: VecDeque<Tick>,
+    refresh_ready_at: Tick,
+    refresh_done_at: Tick,
+    energy_events: BTreeMap<Tick, EnergyEvent>,
+    active_banks: u32,
+    energy_tick: Tick,
+    active_ticks: u64,
+    precharge_ticks: u64,
+    energy_paused: bool,
+}
+
+impl RankState {
+    fn new() -> Self {
+        Self {
+            act_window: VecDeque::new(),
+            refresh_ready_at: Tick(0),
+            refresh_done_at: Tick(0),
+            energy_events: BTreeMap::new(),
+            active_banks: 0,
+            energy_tick: Tick(0),
+            active_ticks: 0,
+            precharge_ticks: 0,
+            energy_paused: false,
+        }
+    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -163,17 +200,9 @@ pub(crate) struct Device {
     page_policy: PagePolicy,
     max_accesses_per_row: u32,
     banks: Vec<BankState>,
-    act_window: Vec<VecDeque<Tick>>,
+    ranks: Vec<RankState>,
     command_windows: Vec<BTreeMap<Tick, usize>>,
     advanced_to: Tick,
-    refresh_ready_at: Vec<Tick>,
-    refresh_done_at: Vec<Tick>,
-    energy_events: Vec<BTreeMap<Tick, EnergyEvent>>,
-    active_banks: Vec<u32>,
-    energy_tick: Vec<Tick>,
-    active_ticks: Vec<u64>,
-    precharge_ticks: Vec<u64>,
-    energy_paused: Vec<bool>,
     activations: u64,
     precharges: u64,
     reads: u64,
@@ -197,19 +226,11 @@ impl Device {
                 .banks
                 .iter()
                 .any(|b| b.open_row.is_some_and(|row| row.0 >= self.rows_per_bank))
-            || state.act_window.len() != (self.ranks_per_channel * self.channels) as usize
-            || state
-                .act_window
-                .iter()
-                .any(|window| window.len() > self.timing.activation_limit as usize)
-            || state.refresh_ready_at.len() != (self.ranks_per_channel * self.channels) as usize
-            || state.refresh_done_at.len() != (self.ranks_per_channel * self.channels) as usize
-            || state.energy_events.len() != (self.ranks_per_channel * self.channels) as usize
-            || state.active_banks.len() != (self.ranks_per_channel * self.channels) as usize
-            || state.energy_tick.len() != (self.ranks_per_channel * self.channels) as usize
-            || state.active_ticks.len() != (self.ranks_per_channel * self.channels) as usize
-            || state.precharge_ticks.len() != (self.ranks_per_channel * self.channels) as usize
-            || state.energy_paused.len() != (self.ranks_per_channel * self.channels) as usize
+            || state.ranks.len() != (self.ranks_per_channel * self.channels) as usize
+            || state.ranks.iter().any(|rank| {
+                rank.act_window.len() > self.timing.activation_limit as usize
+                    || rank.active_banks > self.banks_per_rank
+            })
             || state.command_windows.len() != self.channels as usize
             || state.command_windows.iter().any(|windows| {
                 windows
@@ -241,53 +262,12 @@ impl Device {
                     * snapshot.geometry.ranks_per_channel
                     * snapshot.geometry.channels) as usize
             ],
-            act_window: vec![
-                VecDeque::new();
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
+            ranks: vec![
+                RankState::new();
+                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels) as usize
             ],
             command_windows: vec![BTreeMap::new(); snapshot.geometry.channels as usize],
             advanced_to: Tick(0),
-            refresh_ready_at: vec![
-                Tick(0);
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
-            refresh_done_at: vec![
-                Tick(0);
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
-            energy_events: vec![
-                BTreeMap::new();
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
-            active_banks: vec![
-                0;
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
-            energy_tick: vec![
-                Tick(0);
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
-            active_ticks: vec![
-                0;
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
-            precharge_ticks: vec![
-                0;
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
-            energy_paused: vec![
-                false;
-                (snapshot.geometry.ranks_per_channel * snapshot.geometry.channels)
-                    as usize
-            ],
             activations: 0,
             precharges: 0,
             reads: 0,
@@ -309,28 +289,26 @@ impl Device {
     }
 
     fn advance_energy(&mut self, now: Tick) {
-        for rank in 0..self.energy_tick.len() {
-            while let Some((&tick, event)) = self.energy_events[rank].first_key_value() {
+        for rank in &mut self.ranks {
+            while let Some((&tick, event)) = rank.energy_events.first_key_value() {
                 if tick.0 > now.0 {
                     break;
                 }
                 let event = *event;
-                self.energy_events[rank].pop_first();
-                if tick.0 > self.energy_tick[rank].0 {
-                    let duration = tick.0 - self.energy_tick[rank].0;
-                    if !self.energy_paused[rank] {
-                        if self.active_banks[rank] > 0 {
-                            self.active_ticks[rank] =
-                                self.active_ticks[rank].saturating_add(duration);
+                rank.energy_events.pop_first();
+                if tick.0 > rank.energy_tick.0 {
+                    let duration = tick.0 - rank.energy_tick.0;
+                    if !rank.energy_paused {
+                        if rank.active_banks > 0 {
+                            rank.active_ticks = rank.active_ticks.saturating_add(duration);
                         } else {
-                            self.precharge_ticks[rank] =
-                                self.precharge_ticks[rank].saturating_add(duration);
+                            rank.precharge_ticks = rank.precharge_ticks.saturating_add(duration);
                         }
                     }
-                    self.energy_tick[rank] = tick;
+                    rank.energy_tick = tick;
                 }
-                let active = i64::from(self.active_banks[rank]) + i64::from(event.bank_delta);
-                self.active_banks[rank] =
+                let active = i64::from(rank.active_banks) + i64::from(event.bank_delta);
+                rank.active_banks =
                     u32::try_from(active).expect("DRAM active bank count underflow");
                 self.activations = self
                     .activations
@@ -339,23 +317,22 @@ impl Device {
                 self.reads = self.reads.saturating_add(u64::from(event.reads));
                 self.writes = self.writes.saturating_add(u64::from(event.writes));
                 self.refreshes = self.refreshes.saturating_add(u64::from(event.refreshes));
-                if event.pause == 1 {
-                    self.energy_paused[rank] = true;
-                } else if event.pause == -1 {
-                    self.energy_paused[rank] = false;
+                match event.pause {
+                    PauseEvent::None => {}
+                    PauseEvent::Pause => rank.energy_paused = true,
+                    PauseEvent::Resume => rank.energy_paused = false,
                 }
             }
-            if now.0 > self.energy_tick[rank].0 {
-                let duration = now.0 - self.energy_tick[rank].0;
-                if !self.energy_paused[rank] {
-                    if self.active_banks[rank] > 0 {
-                        self.active_ticks[rank] = self.active_ticks[rank].saturating_add(duration);
+            if now.0 > rank.energy_tick.0 {
+                let duration = now.0 - rank.energy_tick.0;
+                if !rank.energy_paused {
+                    if rank.active_banks > 0 {
+                        rank.active_ticks = rank.active_ticks.saturating_add(duration);
                     } else {
-                        self.precharge_ticks[rank] =
-                            self.precharge_ticks[rank].saturating_add(duration);
+                        rank.precharge_ticks = rank.precharge_ticks.saturating_add(duration);
                     }
                 }
-                self.energy_tick[rank] = now;
+                rank.energy_tick = now;
             }
         }
     }
@@ -377,16 +354,16 @@ impl Device {
         self.banks.len()
     }
 
-    pub(crate) fn rank_of(&self, bank: Bank) -> usize {
-        (bank.0 / self.banks_per_rank) as usize
+    pub(crate) fn rank_of(&self, bank: Bank) -> RankSlot {
+        RankSlot(bank.0 / self.banks_per_rank)
     }
 
-    pub(crate) fn channel_of_rank(&self, rank: u32) -> usize {
-        (rank / self.ranks_per_channel) as usize
+    pub(crate) fn channel_of_rank(&self, rank: RankSlot) -> usize {
+        (rank.0 / self.ranks_per_channel) as usize
     }
 
     pub(crate) fn channel_of_bank(&self, bank: Bank) -> usize {
-        self.channel_of_rank(self.rank_of(bank) as u32)
+        self.channel_of_rank(self.rank_of(bank))
     }
 
     fn command_channel(&self, command: Command) -> usize {
@@ -395,85 +372,88 @@ impl Device {
             | Command::Precharge { bank }
             | Command::Read { bank, .. }
             | Command::Write { bank, .. } => self.channel_of_bank(bank),
-            Command::PrechargeAllRank { rank } | Command::RefreshRank { rank } => {
-                self.channel_of_rank(rank.0)
+            Command::PrechargeAll { rank } | Command::Refresh { rank } => {
+                self.channel_of_rank(rank)
             }
-            Command::PrechargeAll | Command::Refresh => 0,
         }
     }
 
     pub(crate) fn start_energy(&mut self, tick: Tick) {
-        self.energy_tick.fill(tick);
+        for rank in &mut self.ranks {
+            rank.energy_tick = tick;
+        }
     }
 
-    pub(crate) fn pause_energy_rank(&mut self, rank: u32, tick: Tick) {
-        self.record_power_event(rank as usize, tick, 1);
+    pub(crate) fn pause_energy_rank(&mut self, rank: RankSlot, tick: Tick) {
+        self.record_power_event(rank.index(), tick, PauseEvent::Pause);
     }
 
-    pub(crate) fn resume_energy_rank(&mut self, rank: u32, tick: Tick) {
-        self.record_power_event(rank as usize, tick, -1);
+    pub(crate) fn resume_energy_rank(&mut self, rank: RankSlot, tick: Tick) {
+        self.record_power_event(rank.index(), tick, PauseEvent::Resume);
     }
 
-    pub(crate) fn activations(&self) -> u64 {
-        self.activations
-    }
-
-    pub(crate) fn precharges(&self) -> u64 {
-        self.precharges
-    }
-
-    pub(crate) fn reads(&self) -> u64 {
-        self.reads
-    }
-
-    pub(crate) fn writes(&self) -> u64 {
-        self.writes
-    }
-
-    pub(crate) fn refreshes(&self) -> u64 {
-        self.refreshes
-    }
-
-    pub(crate) fn active_ticks(&self) -> u64 {
-        self.active_ticks
-            .iter()
-            .copied()
-            .fold(0, u64::saturating_add)
-    }
-
-    pub(crate) fn precharge_ticks(&self) -> u64 {
-        self.precharge_ticks
-            .iter()
-            .copied()
-            .fold(0, u64::saturating_add)
+    pub(crate) fn power_usage(&self) -> PowerUsage {
+        PowerUsage {
+            activations: self.activations,
+            precharges: self.precharges,
+            active_ticks: self
+                .ranks
+                .iter()
+                .map(|rank| rank.active_ticks)
+                .fold(0, u64::saturating_add),
+            precharge_ticks: self
+                .ranks
+                .iter()
+                .map(|rank| rank.precharge_ticks)
+                .fold(0, u64::saturating_add),
+            reads: self.reads,
+            writes: self.writes,
+            refreshes: self.refreshes,
+        }
     }
 
     fn record_activation(&mut self, rank: usize, tick: Tick) {
-        let event = self.energy_events[rank].entry(tick).or_default();
+        let event = self.ranks[rank].energy_events.entry(tick).or_default();
         event.bank_delta += 1;
         event.activations += 1;
     }
 
     fn record_precharge(&mut self, rank: usize, tick: Tick, count: u32) {
-        let event = self.energy_events[rank].entry(tick).or_default();
+        let event = self.ranks[rank].energy_events.entry(tick).or_default();
         event.bank_delta -= i32::try_from(count).unwrap_or(i32::MAX);
         event.precharges = event.precharges.saturating_add(count);
     }
 
     fn record_read(&mut self, rank: usize, tick: Tick) {
-        self.energy_events[rank].entry(tick).or_default().reads += 1;
+        self.ranks[rank]
+            .energy_events
+            .entry(tick)
+            .or_default()
+            .reads += 1;
     }
 
     fn record_write(&mut self, rank: usize, tick: Tick) {
-        self.energy_events[rank].entry(tick).or_default().writes += 1;
+        self.ranks[rank]
+            .energy_events
+            .entry(tick)
+            .or_default()
+            .writes += 1;
     }
 
     fn record_refresh(&mut self, rank: usize, tick: Tick) {
-        self.energy_events[rank].entry(tick).or_default().refreshes += 1;
+        self.ranks[rank]
+            .energy_events
+            .entry(tick)
+            .or_default()
+            .refreshes += 1;
     }
 
-    fn record_power_event(&mut self, rank: usize, tick: Tick, pause: i8) {
-        self.energy_events[rank].entry(tick).or_default().pause = pause;
+    fn record_power_event(&mut self, rank: usize, tick: Tick, pause: PauseEvent) {
+        self.ranks[rank]
+            .energy_events
+            .entry(tick)
+            .or_default()
+            .pause = pause;
     }
 
     pub(crate) fn auto_precharge_after(
@@ -589,9 +569,13 @@ impl Device {
             state.act_allowed_at = Tick(state.act_allowed_at.0.max(precharge_done_at.0));
             state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(precharge_at.0));
             let rank = preview.rank_of(burst.bank);
-            preview.refresh_ready_at[rank] =
-                Tick(preview.refresh_ready_at[rank].0.max(precharge_done_at.0));
-            preview.record_precharge(rank, precharge_at, 1);
+            preview.ranks[rank.index()].refresh_ready_at = Tick(
+                preview.ranks[rank.index()]
+                    .refresh_ready_at
+                    .0
+                    .max(precharge_done_at.0),
+            );
+            preview.record_precharge(rank.index(), precharge_at, 1);
             commands[next + 1] = Some(PreparedCommand {
                 command: Command::Precharge { bank: burst.bank },
                 issue_at: precharge_at,
@@ -606,27 +590,13 @@ impl Device {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn prepare_refresh(
-        &mut self,
-        now: Tick,
-    ) -> Result<PreparedCommands<'_>, TimingError> {
-        self.prepare_refresh_rank(now, Rank(0))
-    }
-
     pub(crate) fn prepare_refresh_rank(
         &mut self,
         now: Tick,
-        rank: Rank,
+        rank: RankSlot,
     ) -> Result<PreparedCommands<'_>, TimingError> {
-        let (precharge_all, refresh) = if rank.0 == 0 {
-            (Command::PrechargeAll, Command::Refresh)
-        } else {
-            (
-                Command::PrechargeAllRank { rank },
-                Command::RefreshRank { rank },
-            )
-        };
+        let precharge_all = Command::PrechargeAll { rank };
+        let refresh = Command::Refresh { rank };
         let mut preview = self.clone();
         preview.advance(now);
         let mut commands: [Option<PreparedCommand>; 4] = [None; 4];
@@ -692,18 +662,18 @@ impl Device {
         }
     }
 
-    fn rank_banks(&self, rank: u32) -> Result<std::ops::Range<usize>, TimingError> {
-        let start = rank as usize * self.banks_per_rank as usize;
+    fn rank_banks(&self, rank: RankSlot) -> Result<std::ops::Range<usize>, TimingError> {
+        let start = rank.index() * self.banks_per_rank as usize;
         let end = start + self.banks_per_rank as usize;
         if end > self.banks.len() {
             return Err(TimingError::BankOutOfRange {
-                bank: Bank(rank * self.banks_per_rank),
+                bank: Bank(rank.0 * self.banks_per_rank),
             });
         }
         Ok(start..end)
     }
 
-    pub(crate) fn rank_has_open_bank(&self, rank: u32) -> Result<bool, TimingError> {
+    pub(crate) fn rank_has_open_bank(&self, rank: RankSlot) -> Result<bool, TimingError> {
         let banks = self.rank_banks(rank)?;
         Ok(self.banks[banks]
             .iter()
@@ -712,7 +682,7 @@ impl Device {
 
     pub(crate) fn wake_rank(
         &mut self,
-        rank: u32,
+        rank: RankSlot,
         tick: Tick,
         delay: Tick,
     ) -> Result<Tick, TimingError> {
@@ -724,23 +694,23 @@ impl Device {
             state.rd_allowed_at = Tick(state.rd_allowed_at.0.max(ready.0));
             state.wr_allowed_at = Tick(state.wr_allowed_at.0.max(ready.0));
         }
-        self.refresh_ready_at[rank as usize] =
-            Tick(self.refresh_ready_at[rank as usize].0.max(ready.0));
-        self.refresh_done_at[rank as usize] =
-            Tick(self.refresh_done_at[rank as usize].0.max(ready.0));
+        self.ranks[rank.index()].refresh_ready_at =
+            Tick(self.ranks[rank.index()].refresh_ready_at.0.max(ready.0));
+        self.ranks[rank.index()].refresh_done_at =
+            Tick(self.ranks[rank.index()].refresh_done_at.0.max(ready.0));
         Ok(ready)
     }
 
-    fn precharge_all_floor(&self, rank: u32) -> Result<Tick, TimingError> {
+    fn precharge_all_floor(&self, rank: RankSlot) -> Result<Tick, TimingError> {
         let banks = self.rank_banks(rank)?;
-        let mut legal = self.refresh_done_at[rank as usize];
+        let mut legal = self.ranks[rank.index()].refresh_done_at;
         for state in &self.banks[banks] {
             legal = Tick(legal.0.max(state.pre_allowed_at.0));
         }
         Ok(legal)
     }
 
-    fn refresh_floor(&self, rank: u32) -> Result<Tick, TimingError> {
+    fn refresh_floor(&self, rank: RankSlot) -> Result<Tick, TimingError> {
         let banks = self.rank_banks(rank)?;
         for (offset, state) in self.banks[banks.clone()].iter().enumerate() {
             if let Some(row) = state.open_row {
@@ -751,16 +721,17 @@ impl Device {
             }
         }
         Ok(Tick(
-            self.refresh_ready_at[rank as usize]
+            self.ranks[rank.index()]
+                .refresh_ready_at
                 .0
-                .max(self.refresh_done_at[rank as usize].0),
+                .max(self.ranks[rank.index()].refresh_done_at.0),
         ))
     }
 
     fn commit_precharge_all(
         &mut self,
         tick: Tick,
-        rank: u32,
+        rank: RankSlot,
     ) -> Result<CommandOutcome, TimingError> {
         let banks = self.rank_banks(rank)?;
         let pre_done_at = checked_add(tick, self.timing.t_rp)?;
@@ -773,19 +744,31 @@ impl Device {
             state.act_allowed_at = Tick(state.act_allowed_at.0.max(pre_done_at.0));
             state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(tick.0));
         }
-        self.refresh_ready_at[rank as usize] =
-            Tick(self.refresh_ready_at[rank as usize].0.max(pre_done_at.0));
+        self.ranks[rank.index()].refresh_ready_at = Tick(
+            self.ranks[rank.index()]
+                .refresh_ready_at
+                .0
+                .max(pre_done_at.0),
+        );
         if closed > 0 {
-            self.record_precharge(rank as usize, tick, closed as u32);
+            self.record_precharge(rank.index(), tick, closed as u32);
         }
         Ok(CommandOutcome::PrechargeAllDone(pre_done_at))
     }
 
-    fn commit_refresh(&mut self, tick: Tick, rank: u32) -> Result<CommandOutcome, TimingError> {
+    fn commit_refresh(
+        &mut self,
+        tick: Tick,
+        rank: RankSlot,
+    ) -> Result<CommandOutcome, TimingError> {
         let ref_done_at = checked_add(tick, self.timing.t_rfc)?;
-        self.refresh_done_at[rank as usize] =
-            Tick(self.refresh_done_at[rank as usize].0.max(ref_done_at.0));
-        self.record_refresh(rank as usize, tick);
+        self.ranks[rank.index()].refresh_done_at = Tick(
+            self.ranks[rank.index()]
+                .refresh_done_at
+                .0
+                .max(ref_done_at.0),
+        );
+        self.record_refresh(rank.index(), tick);
         Ok(CommandOutcome::RefreshedUntil(ref_done_at))
     }
 
@@ -910,7 +893,7 @@ impl Device {
             if (index_rank as u32 / ranks_per_channel) as usize != channel {
                 continue;
             }
-            let (rd_at, wr_at) = if index_rank != rank {
+            let (rd_at, wr_at) = if index_rank != rank.index() {
                 (rank_to_rank_at, rank_to_rank_at)
             } else if groups != 0 && (index as u32 % self.banks_per_rank) % groups == accessed_group
             {
@@ -937,7 +920,7 @@ impl Device {
                         state
                             .act_allowed_at
                             .0
-                            .max(self.refresh_done_at[self.rank_of(bank)].0),
+                            .max(self.ranks[self.rank_of(bank).index()].refresh_done_at.0),
                     ),
                 }
             }
@@ -948,21 +931,16 @@ impl Device {
                 }
                 state.pre_allowed_at
             }
-            Command::PrechargeAll => self.precharge_all_floor(0)?,
-            Command::PrechargeAllRank { rank } => self.precharge_all_floor(rank.0)?,
+            Command::PrechargeAll { rank } => self.precharge_all_floor(rank)?,
             Command::Read { bank, row } => self.open_bank(bank, row)?.rd_allowed_at,
             Command::Write { bank, row } => self.open_bank(bank, row)?.wr_allowed_at,
-            Command::Refresh => self.refresh_floor(0)?,
-            Command::RefreshRank { rank } => self.refresh_floor(rank.0)?,
+            Command::Refresh { rank } => self.refresh_floor(rank)?,
         };
         let floor = Tick(legal.0.max(not_before.0).max(self.advanced_to.0));
         let channel = self.command_channel(command);
         if matches!(
             command,
-            Command::PrechargeAll
-                | Command::PrechargeAllRank { .. }
-                | Command::Refresh
-                | Command::RefreshRank { .. }
+            Command::PrechargeAll { .. } | Command::Refresh { .. }
         ) {
             Ok(floor)
         } else if matches!(command, Command::Activate { .. }) && self.timing.two_cycle_activate {
@@ -1002,10 +980,10 @@ impl Device {
                 let act_same_group = checked_add(tick, self.timing.t_rrd_l)?;
 
                 let rank = self.rank_of(bank);
-                let bank_range = self.rank_banks(rank as u32)?;
+                let bank_range = self.rank_banks(rank)?;
                 let limit = self.timing.activation_limit as usize;
                 let xaw_allowed_at = {
-                    let window = &mut self.act_window[rank];
+                    let window = &mut self.ranks[rank.index()].act_window;
                     let len = window.len();
                     let (post_len, post_oldest) = if limit == 0 {
                         (0, None)
@@ -1064,27 +1042,30 @@ impl Device {
                     }
                     state.act_allowed_at = Tick(allowed);
                 }
-                self.record_activation(rank, tick);
+                self.record_activation(rank.index(), tick);
                 CommandOutcome::Activated
             }
             Command::Precharge { bank } => {
                 let act_allowed_at = checked_add(tick, self.timing.t_rp)?;
                 let pre_allowed_at = checked_add(tick, self.timing.t_ppd)?;
                 let rank = self.rank_of(bank);
-                let bank_range = self.rank_banks(rank as u32)?;
+                let bank_range = self.rank_banks(rank)?;
                 for state in &mut self.banks[bank_range] {
                     state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(pre_allowed_at.0));
                 }
                 let state = self.bank_mut(bank)?;
                 state.open_row = None;
                 state.act_allowed_at = Tick(state.act_allowed_at.0.max(act_allowed_at.0));
-                self.refresh_ready_at[rank] =
-                    Tick(self.refresh_ready_at[rank].0.max(act_allowed_at.0));
-                self.record_precharge(rank, tick, 1);
+                self.ranks[rank.index()].refresh_ready_at = Tick(
+                    self.ranks[rank.index()]
+                        .refresh_ready_at
+                        .0
+                        .max(act_allowed_at.0),
+                );
+                self.record_precharge(rank.index(), tick, 1);
                 CommandOutcome::Precharged
             }
-            Command::PrechargeAll => self.commit_precharge_all(tick, 0)?,
-            Command::PrechargeAllRank { rank } => self.commit_precharge_all(tick, rank.0)?,
+            Command::PrechargeAll { rank } => self.commit_precharge_all(tick, rank)?,
             Command::Read { bank, .. } => {
                 let row_accesses = self
                     .bank(bank)?
@@ -1099,8 +1080,9 @@ impl Device {
                 state.row_accesses = row_accesses;
                 state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(pre_allowed_at.0));
                 let rank = self.rank_of(bank);
-                self.refresh_ready_at[rank] = Tick(self.refresh_ready_at[rank].0.max(data_end.0));
-                self.record_read(rank, tick);
+                self.ranks[rank.index()].refresh_ready_at =
+                    Tick(self.ranks[rank.index()].refresh_ready_at.0.max(data_end.0));
+                self.record_read(rank.index(), tick);
                 CommandOutcome::ReadReadyAt(data_end)
             }
             Command::Write { bank, .. } => {
@@ -1117,19 +1099,16 @@ impl Device {
                 state.row_accesses = row_accesses;
                 state.pre_allowed_at = Tick(state.pre_allowed_at.0.max(pre_allowed_at.0));
                 let rank = self.rank_of(bank);
-                self.refresh_ready_at[rank] = Tick(self.refresh_ready_at[rank].0.max(data_end.0));
-                self.record_write(rank, tick);
+                self.ranks[rank.index()].refresh_ready_at =
+                    Tick(self.ranks[rank.index()].refresh_ready_at.0.max(data_end.0));
+                self.record_write(rank.index(), tick);
                 CommandOutcome::WriteDataEnd(data_end)
             }
-            Command::Refresh => self.commit_refresh(tick, 0)?,
-            Command::RefreshRank { rank } => self.commit_refresh(tick, rank.0)?,
+            Command::Refresh { rank } => self.commit_refresh(tick, rank)?,
         };
         if !matches!(
             command,
-            Command::PrechargeAll
-                | Command::PrechargeAllRank { .. }
-                | Command::Refresh
-                | Command::RefreshRank { .. }
+            Command::PrechargeAll { .. } | Command::Refresh { .. }
         ) {
             if let Some((_, first_cmd_tick, burst_tick)) = multi_window {
                 for start in [first_cmd_tick, burst_tick] {

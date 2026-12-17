@@ -1,14 +1,14 @@
 use super::config::Timing;
 use crate::clock::Tick;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Phase {
     Idle { next_prepare: Tick },
     Preparing { due: Tick },
     Running { next_prepare: Tick, done_at: Tick },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Refresh {
     t_refi: Tick,
     t_rp: Tick,

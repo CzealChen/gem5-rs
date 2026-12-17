@@ -1,6 +1,8 @@
 use super::*;
 use crate::address::PhysicalAddress;
 
+mod topology;
+
 fn device() -> Device {
     let config = Config::ddr4_2400_8x8(
         PhysicalAddress(0)..PhysicalAddress(1 << 20),
@@ -595,7 +597,7 @@ fn explicit_precharge_enforces_tppd_across_banks() {
         })
     );
     assert_eq!(
-        device.earliest(Command::PrechargeAll, Tick(0)),
+        device.earliest(Command::PrechargeAll { rank: RankSlot(0) }, Tick(0)),
         Ok(Tick(37_000))
     );
     assert_eq!(
@@ -1109,7 +1111,7 @@ fn precharge_all_waits_for_tras_and_reports_trp_completion() {
         )
         .unwrap();
 
-    let precharge_all = Command::PrechargeAll;
+    let precharge_all = Command::PrechargeAll { rank: RankSlot(0) };
     assert_eq!(device.earliest(precharge_all, Tick(0)), Ok(Tick(32_000)));
     assert_eq!(
         device.commit(precharge_all, Tick(31_999)),
@@ -1147,7 +1149,7 @@ fn precharge_all_closes_every_bank() {
         .unwrap();
 
     assert_eq!(
-        device.commit(Command::PrechargeAll, Tick(35_332)),
+        device.commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(35_332)),
         Ok(CommandOutcome::PrechargeAllDone(Tick(49_492)))
     );
 
@@ -1185,17 +1187,22 @@ fn refresh_waits_for_precharge_all_completion() {
             Tick(0),
         )
         .unwrap();
-    device.commit(Command::PrechargeAll, Tick(32_000)).unwrap();
+    device
+        .commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(32_000))
+        .unwrap();
 
-    assert_eq!(device.earliest(Command::Refresh, Tick(0)), Ok(Tick(46_160)));
     assert_eq!(
-        device.commit(Command::Refresh, Tick(46_159)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
+        Ok(Tick(46_160))
+    );
+    assert_eq!(
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(46_159)),
         Err(TimingError::NotYetAllowed {
             earliest: Tick(46_160)
         })
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(46_160)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(46_160)),
         Ok(CommandOutcome::RefreshedUntil(Tick(396_160)))
     );
 }
@@ -1212,8 +1219,12 @@ fn refresh_blocks_activation_until_trfc_completes() {
             Tick(0),
         )
         .unwrap();
-    device.commit(Command::PrechargeAll, Tick(32_000)).unwrap();
-    device.commit(Command::Refresh, Tick(46_160)).unwrap();
+    device
+        .commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(32_000))
+        .unwrap();
+    device
+        .commit(Command::Refresh { rank: RankSlot(0) }, Tick(46_160))
+        .unwrap();
 
     let activate = Command::Activate {
         bank: Bank(0),
@@ -1235,17 +1246,20 @@ fn refresh_blocks_activation_until_trfc_completes() {
 #[test]
 fn refresh_on_closed_banks_uses_the_caller_bound() {
     let mut device = device();
-    assert_eq!(device.earliest(Command::Refresh, Tick(0)), Ok(Tick(0)));
     assert_eq!(
-        device.commit(Command::Refresh, Tick(0)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
+        Ok(Tick(0))
+    );
+    assert_eq!(
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
         Ok(CommandOutcome::RefreshedUntil(Tick(350_000)))
     );
     assert_eq!(
-        device.earliest(Command::Refresh, Tick(0)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
         Ok(Tick(350_000))
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(349_999)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(349_999)),
         Err(TimingError::NotYetAllowed {
             earliest: Tick(350_000)
         })
@@ -1269,17 +1283,17 @@ fn refresh_waits_for_a_prior_single_precharge_completion() {
         .unwrap();
 
     assert_eq!(
-        device.earliest(Command::Refresh, Tick(400_000)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(400_000)),
         Ok(Tick(414_160))
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(400_000)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(400_000)),
         Err(TimingError::NotYetAllowed {
             earliest: Tick(414_160)
         })
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(414_160)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(414_160)),
         Ok(CommandOutcome::RefreshedUntil(Tick(764_160)))
     );
 }
@@ -1298,21 +1312,21 @@ fn refresh_rejects_open_banks_without_mutation() {
         .unwrap();
 
     assert_eq!(
-        device.earliest(Command::Refresh, Tick(0)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
         Err(TimingError::BankOpen {
             bank: Bank(0),
             row: Row(0)
         })
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(0)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
         Err(TimingError::BankOpen {
             bank: Bank(0),
             row: Row(0)
         })
     );
     assert_eq!(
-        device.earliest(Command::Refresh, Tick(0)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
         Err(TimingError::BankOpen {
             bank: Bank(0),
             row: Row(0)
@@ -1324,7 +1338,7 @@ fn refresh_rejects_open_banks_without_mutation() {
         Ok(CommandOutcome::Precharged)
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(46_160)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(46_160)),
         Ok(CommandOutcome::RefreshedUntil(Tick(396_160)))
     );
 }
@@ -1352,19 +1366,22 @@ fn refresh_waits_for_a_late_read_and_precharge_all() {
         Ok(CommandOutcome::ReadReadyAt(Tick(57_492)))
     );
     assert_eq!(
-        device.commit(Command::PrechargeAll, Tick(47_500)),
+        device.commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(47_500)),
         Ok(CommandOutcome::PrechargeAllDone(Tick(61_660)))
     );
 
-    assert_eq!(device.earliest(Command::Refresh, Tick(0)), Ok(Tick(61_660)));
     assert_eq!(
-        device.commit(Command::Refresh, Tick(57_491)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
+        Ok(Tick(61_660))
+    );
+    assert_eq!(
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(57_491)),
         Err(TimingError::NotYetAllowed {
             earliest: Tick(61_660)
         })
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(61_660)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(61_660)),
         Ok(CommandOutcome::RefreshedUntil(Tick(411_660)))
     );
 }
@@ -1393,17 +1410,17 @@ fn precharge_all_waits_for_write_recovery() {
     );
 
     assert_eq!(
-        device.earliest(Command::PrechargeAll, Tick(0)),
+        device.earliest(Command::PrechargeAll { rank: RankSlot(0) }, Tick(0)),
         Ok(Tick(46_652))
     );
     assert_eq!(
-        device.commit(Command::PrechargeAll, Tick(46_651)),
+        device.commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(46_651)),
         Err(TimingError::NotYetAllowed {
             earliest: Tick(46_652)
         })
     );
     assert_eq!(
-        device.commit(Command::PrechargeAll, Tick(46_652)),
+        device.commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(46_652)),
         Ok(CommandOutcome::PrechargeAllDone(Tick(60_812)))
     );
 }
@@ -1429,19 +1446,19 @@ fn precharge_all_bypasses_the_command_window() {
     }
 
     assert_eq!(
-        device.earliest(Command::PrechargeAll, Tick(400_000)),
+        device.earliest(Command::PrechargeAll { rank: RankSlot(0) }, Tick(400_000)),
         Ok(Tick(400_000))
     );
     assert_eq!(
-        device.commit(Command::PrechargeAll, Tick(400_000)),
+        device.commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(400_000)),
         Ok(CommandOutcome::PrechargeAllDone(Tick(414_160)))
     );
     assert_eq!(
-        device.earliest(Command::Refresh, Tick(0)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
         Ok(Tick(414_160))
     );
     assert_eq!(
-        device.commit(Command::Refresh, Tick(414_160)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(414_160)),
         Ok(CommandOutcome::RefreshedUntil(Tick(764_160)))
     );
 }
@@ -1460,11 +1477,11 @@ fn precharge_all_overflow_leaves_bank_state_unchanged() {
         .unwrap();
 
     assert_eq!(
-        device.commit(Command::PrechargeAll, Tick(u64::MAX)),
+        device.commit(Command::PrechargeAll { rank: RankSlot(0) }, Tick(u64::MAX)),
         Err(TimingError::TickOverflow)
     );
     assert_eq!(
-        device.earliest(Command::PrechargeAll, Tick(0)),
+        device.earliest(Command::PrechargeAll { rank: RankSlot(0) }, Tick(0)),
         Ok(Tick(32_000))
     );
     assert_eq!(
@@ -1477,12 +1494,15 @@ fn precharge_all_overflow_leaves_bank_state_unchanged() {
 fn refresh_overflow_leaves_refresh_state_unchanged() {
     let mut device = device();
     assert_eq!(
-        device.commit(Command::Refresh, Tick(u64::MAX)),
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(u64::MAX)),
         Err(TimingError::TickOverflow)
     );
-    assert_eq!(device.earliest(Command::Refresh, Tick(0)), Ok(Tick(0)));
     assert_eq!(
-        device.commit(Command::Refresh, Tick(0)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
+        Ok(Tick(0))
+    );
+    assert_eq!(
+        device.commit(Command::Refresh { rank: RankSlot(0) }, Tick(0)),
         Ok(CommandOutcome::RefreshedUntil(Tick(350_000)))
     );
 }
@@ -1490,9 +1510,9 @@ fn refresh_overflow_leaves_refresh_state_unchanged() {
 #[test]
 fn prepare_refresh_on_closed_banks_plans_refresh_and_commit_advances_legality() {
     let mut device = device();
-    let refresh = Command::Refresh;
+    let refresh = Command::Refresh { rank: RankSlot(0) };
 
-    let plan = device.prepare_refresh(Tick(0)).unwrap();
+    let plan = device.prepare_refresh_rank(Tick(0), RankSlot(0)).unwrap();
     assert_eq!(
         plan.commands().collect::<Vec<PreparedCommand>>(),
         vec![PreparedCommand {
@@ -1505,7 +1525,7 @@ fn prepare_refresh_on_closed_banks_plans_refresh_and_commit_advances_legality() 
 
     assert_eq!(device.earliest(refresh, Tick(0)), Ok(Tick(0)));
 
-    let plan = device.prepare_refresh(Tick(0)).unwrap();
+    let plan = device.prepare_refresh_rank(Tick(0), RankSlot(0)).unwrap();
     plan.commit();
     assert_eq!(device.earliest(refresh, Tick(0)), Ok(Tick(350_000)));
 }
@@ -1528,16 +1548,18 @@ fn prepare_refresh_on_open_bank_plans_precharge_all_then_refresh() {
         direction: Direction::Read,
     };
 
-    let plan = device.prepare_refresh(Tick(40_000)).unwrap();
+    let plan = device
+        .prepare_refresh_rank(Tick(40_000), RankSlot(0))
+        .unwrap();
     assert_eq!(
         plan.commands().collect::<Vec<PreparedCommand>>(),
         vec![
             PreparedCommand {
-                command: Command::PrechargeAll,
+                command: Command::PrechargeAll { rank: RankSlot(0) },
                 issue_at: Tick(40_000),
             },
             PreparedCommand {
-                command: Command::Refresh,
+                command: Command::Refresh { rank: RankSlot(0) },
                 issue_at: Tick(54_160),
             },
         ]
@@ -1547,17 +1569,19 @@ fn prepare_refresh_on_open_bank_plans_precharge_all_then_refresh() {
 
     assert!(device.row_hit_at(burst).unwrap().is_some());
     assert_eq!(
-        device.earliest(Command::Refresh, Tick(40_000)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(40_000)),
         Err(TimingError::BankOpen {
             bank: Bank(0),
             row: Row(0),
         })
     );
 
-    let plan = device.prepare_refresh(Tick(40_000)).unwrap();
+    let plan = device
+        .prepare_refresh_rank(Tick(40_000), RankSlot(0))
+        .unwrap();
     plan.commit();
     assert_eq!(
-        device.earliest(Command::Refresh, Tick(40_000)),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, Tick(40_000)),
         Ok(Tick(404_160))
     );
     assert_eq!(
@@ -1595,7 +1619,7 @@ fn prepare_refresh_overflow_after_precharge_leaves_device_open() {
     let before_preparation = device.bank_preparation(burst, tick, tick).unwrap();
 
     assert_eq!(
-        device.prepare_refresh(tick).err(),
+        device.prepare_refresh_rank(tick, RankSlot(0)).err(),
         Some(TimingError::TickOverflow)
     );
 
@@ -1605,7 +1629,7 @@ fn prepare_refresh_overflow_after_precharge_leaves_device_open() {
     );
     assert_eq!(device.row_hit_at(burst).unwrap(), before);
     assert_eq!(
-        device.earliest(Command::Refresh, tick),
+        device.earliest(Command::Refresh { rank: RankSlot(0) }, tick),
         Err(TimingError::BankOpen {
             bank: Bank(0),
             row: Row(0),
@@ -1882,145 +1906,5 @@ fn max_accesses_per_row_and_adaptive_policies_select_auto_precharge() {
         close_adaptive
             .auto_precharge_after(read, false, false)
             .unwrap()
-    );
-}
-
-#[test]
-fn two_cycle_activate_reserves_two_command_window_slots() {
-    let config = Config::from_preset(
-        crate::memory::dram::Preset::HBM_2000_4H_1x64,
-        PhysicalAddress(0)..PhysicalAddress(1 << 20),
-        1_000_000_000_000,
-    )
-    .unwrap();
-    let mut device = Device::new(&config);
-    device
-        .commit(
-            Command::Activate {
-                bank: Bank(0),
-                row: Row(0),
-            },
-            Tick(0),
-        )
-        .unwrap();
-    assert_eq!(device.command_windows[0].get(&Tick(0)), Some(&2));
-}
-
-#[test]
-fn ranks_track_rrd_windows_and_rank_to_rank_column_delays() {
-    let config = Config::ddr4_2400_8x8(
-        PhysicalAddress(0)..PhysicalAddress(1 << 20),
-        1_000_000_000_000,
-    )
-    .unwrap()
-    .with_ranks(2)
-    .unwrap();
-    let mut device = Device::new(&config);
-    for bank in [0, 16] {
-        device
-            .commit(
-                Command::Activate {
-                    bank: Bank(bank),
-                    row: Row(0),
-                },
-                Tick(0),
-            )
-            .unwrap();
-    }
-    for bank in [1, 17] {
-        assert_eq!(
-            device.earliest(
-                Command::Activate {
-                    bank: Bank(bank),
-                    row: Row(0),
-                },
-                Tick(0),
-            ),
-            Ok(Tick(3_332))
-        );
-    }
-    device
-        .commit(
-            Command::Read {
-                bank: Bank(0),
-                row: Row(0),
-            },
-            Tick(14_160),
-        )
-        .unwrap();
-    assert_eq!(
-        device.earliest(
-            Command::Read {
-                bank: Bank(16),
-                row: Row(0),
-            },
-            Tick(0),
-        ),
-        Ok(Tick(19_158))
-    );
-
-    let plan = device
-        .prepare_refresh_rank(Tick(0), crate::memory::dram::Rank(1))
-        .unwrap();
-    assert_eq!(
-        plan.commands().collect::<Vec<_>>(),
-        vec![
-            PreparedCommand {
-                command: Command::PrechargeAllRank {
-                    rank: crate::memory::dram::Rank(1),
-                },
-                issue_at: Tick(32_000),
-            },
-            PreparedCommand {
-                command: Command::RefreshRank {
-                    rank: crate::memory::dram::Rank(1),
-                },
-                issue_at: Tick(46_160),
-            },
-        ]
-    );
-}
-
-#[test]
-fn channels_use_independent_command_windows_and_bank_timing() {
-    let config = Config::ddr4_2400_8x8(
-        PhysicalAddress(0)..PhysicalAddress(1 << 20),
-        1_000_000_000_000,
-    )
-    .unwrap()
-    .with_channels(2)
-    .unwrap();
-    let mut device = Device::new(&config);
-    for bank in [0, 16] {
-        device
-            .commit(
-                Command::Activate {
-                    bank: Bank(bank),
-                    row: Row(0),
-                },
-                Tick(0),
-            )
-            .unwrap();
-    }
-    assert_eq!(device.command_windows[0].get(&Tick(0)), Some(&1));
-    assert_eq!(device.command_windows[1].get(&Tick(0)), Some(&1));
-    device
-        .commit(
-            Command::Read {
-                bank: Bank(0),
-                row: Row(0),
-            },
-            Tick(14_160),
-        )
-        .unwrap();
-    assert_eq!(
-        device.earliest(
-            Command::Read {
-                bank: Bank(16),
-                row: Row(0),
-            },
-            Tick(0),
-        ),
-        Ok(Tick(14_160))
     );
 }

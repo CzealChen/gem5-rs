@@ -243,8 +243,33 @@ def main() -> None:
         .replace('disk="root.ext4"', 'disk=Path("root.ext4")'),
     )
 
+    snippet = (
+        "from gem5rs import FixedPriorityQosPolicy, NativeDram\n"
+        "\n"
+        "def assemble() -> None:\n"
+        "    NativeDram(\n"
+        "        size_bytes=64,\n"
+        "        ticks_per_second=1_000_000_000_000,\n"
+        '        qos_policy=FixedPriorityQosPolicy({"traffic": "high"}),\n'
+        "    )\n"
+    )
+    qos_policy_diagnostics = (
+        re.compile(
+            r".*qos_policy\.py:7: error: Dict entry 0 has incompatible type "
+            r'"str": "str"; expected "str": "int"  \[dict-item\]'
+        ),
+    )
+    _check_diagnostics(
+        mypy,
+        interpreter,
+        "qos_policy.py",
+        snippet,
+        qos_policy_diagnostics,
+        snippet.replace('"high"', "1"),
+    )
+
     print(
-        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(p6_diagnostics)} diagnostics, and corrected assembly"
+        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(p6_diagnostics) + len(qos_policy_diagnostics)} diagnostics, and corrected assembly"
     )
 
 

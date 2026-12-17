@@ -1,87 +1,19 @@
-use super::config::{Config, DecodedAddress, QosPolicyConfig, Rank};
-use super::qos::{QosPolicy, build_policy};
+use super::config::{Config, DecodedAddress, QosPolicyState, QosPriority, RankSlot, RequestorId};
+use super::power::PowerModel;
+use super::qos::{QosPolicy, build_policy, restore_policy};
 use super::refresh::Refresh;
-use super::scheduler::{SchedulerPolicy, choose_with_policy};
+use super::scheduler::choose_with_policy;
+mod settings;
 #[cfg(test)]
 use super::timing::PreparedCommand;
 use super::timing::{Burst, Command, Device, Direction};
 use crate::address::PhysicalAddress;
-use crate::clock::{Tick, ticks_from_picoseconds};
+use crate::clock::Tick;
 use crate::memory::{Fault, TargetRequestId};
+pub use settings::ControllerSettings;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, VecDeque};
 use std::num::NonZeroUsize;
-
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ControllerSettings {
-    pub read_buffer: NonZeroUsize,
-    pub write_buffer: NonZeroUsize,
-    pub write_low_threshold: NonZeroUsize,
-    pub write_high_threshold: NonZeroUsize,
-    pub min_reads_per_switch: usize,
-    pub min_writes_per_switch: usize,
-    pub max_parent_requests: NonZeroUsize,
-    #[serde(default)]
-    pub scheduler: SchedulerPolicy,
-    pub frontend_latency: Tick,
-    pub backend_latency: Tick,
-}
-
-impl ControllerSettings {
-    pub fn ddr4_2400_8x8(ticks_per_second: u64) -> Result<Self, String> {
-        const READ_BUFFER_SIZE: usize = 64;
-        const WRITE_BUFFER_SIZE: usize = 128;
-        const WRITE_LOW_THRESHOLD: usize = WRITE_BUFFER_SIZE * 50 / 100;
-        const WRITE_HIGH_THRESHOLD: usize = WRITE_BUFFER_SIZE * 85 / 100;
-
-        let latency = |name: &str| {
-            ticks_from_picoseconds(10_000, ticks_per_second).map_err(|error| {
-                format!("DRAM {name} latency at {ticks_per_second} ticks/s: {error:?}")
-            })
-        };
-        let settings = Self {
-            read_buffer: NonZeroUsize::new(READ_BUFFER_SIZE).expect("preset read buffer"),
-            write_buffer: NonZeroUsize::new(WRITE_BUFFER_SIZE).expect("preset write buffer"),
-            write_low_threshold: NonZeroUsize::new(WRITE_LOW_THRESHOLD)
-                .expect("preset write low threshold"),
-            write_high_threshold: NonZeroUsize::new(WRITE_HIGH_THRESHOLD)
-                .expect("preset write high threshold"),
-            min_reads_per_switch: 16,
-            min_writes_per_switch: 16,
-            max_parent_requests: NonZeroUsize::new(READ_BUFFER_SIZE + WRITE_BUFFER_SIZE)
-                .expect("preset parent bound"),
-            scheduler: SchedulerPolicy::Frfcfs,
-            frontend_latency: latency("frontend")?,
-            backend_latency: latency("backend")?,
-        };
-        settings.validate()?;
-        Ok(settings)
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        if self.write_low_threshold.get() >= self.write_buffer.get() {
-            return Err(format!(
-                "DRAM write low threshold {} must be below write buffer {}",
-                self.write_low_threshold, self.write_buffer
-            ));
-        }
-        if self.write_high_threshold.get() < self.write_low_threshold.get() {
-            return Err(format!(
-                "DRAM write high threshold {} must not be below low threshold {}",
-                self.write_high_threshold, self.write_low_threshold
-            ));
-        }
-        if self.write_high_threshold.get() > self.write_buffer.get() {
-            return Err(format!(
-                "DRAM write high threshold {} must not exceed write buffer {}",
-                self.write_high_threshold, self.write_buffer
-            ));
-        }
-        ResponseLatency::new(self)?;
-        Ok(())
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdmissionError {
@@ -133,7 +65,7 @@ struct Fragment {
     start: PhysicalAddress,
     end: PhysicalAddress,
     decoded: DecodedAddress,
-    priority: u8,
+    priority: QosPriority,
 }
 
 impl Fragment {
@@ -151,7 +83,7 @@ struct QueuedRead {
     parent: usize,
     burst: Burst,
     accepted: Tick,
-    priority: u8,
+    priority: QosPriority,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -249,19 +181,80 @@ pub struct Statistics {
     pub service_ticks: u64,
 }
 
-struct ControllerState<Payload> {
-    stats: Statistics,
-    last_direction: Option<Direction>,
-    device_ready: BinaryHeap<Reverse<Scheduled<usize>>>,
-    host_due: BinaryHeap<Reverse<Scheduled<usize>>>,
+#[derive(Clone, Debug)]
+struct ChannelState {
     read_queue: VecDeque<QueuedRead>,
     write_queue: VecDeque<Fragment>,
+    last_direction: Option<Direction>,
+    request_event: Option<Tick>,
+    next_burst_at: Tick,
+    bus_state: Direction,
+    bus_next: Direction,
+    reads_this_time: usize,
+    writes_this_time: usize,
+}
+
+impl ChannelState {
+    fn new(next_burst_at: Tick) -> Self {
+        Self {
+            read_queue: VecDeque::new(),
+            write_queue: VecDeque::new(),
+            last_direction: None,
+            request_event: None,
+            next_burst_at,
+            bus_state: Direction::Read,
+            bus_next: Direction::Read,
+            reads_this_time: 0,
+            writes_this_time: 0,
+        }
+    }
+
+    fn from_checkpoint(checkpoint: ChannelCheckpoint) -> Self {
+        Self {
+            read_queue: VecDeque::new(),
+            write_queue: VecDeque::new(),
+            last_direction: checkpoint.last_direction,
+            request_event: None,
+            next_burst_at: checkpoint.next_burst_at,
+            bus_state: checkpoint.bus_state,
+            bus_next: checkpoint.bus_next,
+            reads_this_time: checkpoint.reads_this_time,
+            writes_this_time: checkpoint.writes_this_time,
+        }
+    }
+
+    fn checkpoint(&self) -> ChannelCheckpoint {
+        ChannelCheckpoint {
+            last_direction: self.last_direction,
+            next_burst_at: self.next_burst_at,
+            bus_state: self.bus_state,
+            bus_next: self.bus_next,
+            reads_this_time: self.reads_this_time,
+            writes_this_time: self.writes_this_time,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+struct ChannelCheckpoint {
+    last_direction: Option<Direction>,
+    next_burst_at: Tick,
+    bus_state: Direction,
+    bus_next: Direction,
+    reads_this_time: usize,
+    writes_this_time: usize,
+}
+
+struct ControllerState<Payload> {
+    stats: Statistics,
+    device_ready: BinaryHeap<Reverse<Scheduled<usize>>>,
+    host_due: BinaryHeap<Reverse<Scheduled<usize>>>,
+    channels: Vec<ChannelState>,
     write_data_end: BinaryHeap<Reverse<Tick>>,
     parent_slots: Vec<Option<Parent<Payload>>>,
     parent_count: usize,
     read_bursts: usize,
     next_seq: u64,
-    request_event: Option<Tick>,
     read_retry: Option<RetryWait>,
     write_retry: Option<RetryWait>,
     draining: bool,
@@ -271,17 +264,14 @@ impl<Payload> Default for ControllerState<Payload> {
     fn default() -> Self {
         Self {
             stats: Statistics::default(),
-            last_direction: None,
             device_ready: BinaryHeap::new(),
             host_due: BinaryHeap::new(),
-            read_queue: VecDeque::new(),
-            write_queue: VecDeque::new(),
+            channels: Vec::new(),
             write_data_end: BinaryHeap::new(),
             parent_slots: Vec::new(),
             parent_count: 0,
             read_bursts: 0,
             next_seq: 0,
-            request_event: None,
             read_retry: None,
             write_retry: None,
             draining: false,
@@ -290,6 +280,27 @@ impl<Payload> Default for ControllerState<Payload> {
 }
 
 impl<Payload> ControllerState<Payload> {
+    fn read_queue_len(&self) -> usize {
+        self.channels
+            .iter()
+            .map(|channel| channel.read_queue.len())
+            .sum()
+    }
+
+    fn write_queue_len(&self) -> usize {
+        self.channels
+            .iter()
+            .map(|channel| channel.write_queue.len())
+            .sum()
+    }
+
+    fn next_request_event(&self) -> Option<Tick> {
+        self.channels
+            .iter()
+            .filter_map(|channel| channel.request_event)
+            .min()
+    }
+
     fn insert_parent(&mut self, parent: Parent<Payload>) -> usize {
         let slot = self
             .parent_slots
@@ -335,8 +346,7 @@ pub(crate) struct Controller<Payload> {
     response: ResponseLatency,
     read_device_latency: Tick,
     state: ControllerState<Payload>,
-    refreshes: Vec<Refresh>,
-    next_burst_at: Tick,
+    ranks: Vec<ControllerRankState>,
     command_offset: Tick,
     t_burst: Tick,
     read_to_write_gap: Tick,
@@ -347,12 +357,7 @@ pub(crate) struct Controller<Payload> {
     powerdown: bool,
     qos_priorities: usize,
     qos_policy: Box<dyn QosPolicy>,
-    power_states: Vec<PowerState>,
-    power_state_ticks: Vec<Tick>,
-    bus_state: Direction,
-    bus_next: Direction,
-    reads_this_time: usize,
-    writes_this_time: usize,
+    power: PowerModel,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -364,22 +369,21 @@ enum PowerState {
     SelfRefresh,
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct ControllerRankState {
+    refresh: Refresh,
+    power: PowerState,
+    power_tick: Tick,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ControllerCheckpoint {
     device: Device,
     stats: Statistics,
-    last_direction: Option<Direction>,
     next_seq: u64,
-    request_event: Option<Tick>,
-    next_refresh: Vec<Tick>,
-    next_burst_at: Tick,
-    bus_state: Direction,
-    bus_next: Direction,
-    reads_this_time: usize,
-    writes_this_time: usize,
-    power_states: Vec<PowerState>,
-    power_state_ticks: Vec<Tick>,
-    qos_policy: QosPolicyConfig,
+    ranks: Vec<ControllerRankState>,
+    channels: Vec<ChannelCheckpoint>,
+    qos_policy: QosPolicyState,
 }
 
 impl<Payload> Controller<Payload> {
@@ -387,7 +391,10 @@ impl<Payload> Controller<Payload> {
         let state = &self.state;
         if self.pending() != 0
             || state.draining
-            || !state.read_queue.is_empty()
+            || state
+                .channels
+                .iter()
+                .any(|channel| !channel.read_queue.is_empty() || !channel.write_queue.is_empty())
             || state.read_bursts != 0
             || !state.device_ready.is_empty()
             || !state.host_due.is_empty()
@@ -405,22 +412,13 @@ impl<Payload> Controller<Payload> {
         Ok(ControllerCheckpoint {
             device: self.device.clone(),
             stats: state.stats.clone(),
-            last_direction: state.last_direction,
             next_seq: state.next_seq,
-            request_event: state.request_event,
-            next_refresh: self
-                .refreshes
+            ranks: self.ranks.clone(),
+            channels: state
+                .channels
                 .iter()
-                .map(Refresh::event_at)
-                .collect::<Option<Vec<_>>>()
-                .ok_or("DRAM refresh in progress")?,
-            next_burst_at: self.next_burst_at,
-            bus_state: self.bus_state,
-            bus_next: self.bus_next,
-            reads_this_time: self.reads_this_time,
-            writes_this_time: self.writes_this_time,
-            power_states: self.power_states.clone(),
-            power_state_ticks: self.power_state_ticks.clone(),
+                .map(ChannelState::checkpoint)
+                .collect(),
             qos_policy: self.qos_policy.state(),
         })
     }
@@ -456,34 +454,26 @@ impl<Payload> Controller<Payload> {
             return Err("invalid drained DRAM controller accounting".into());
         }
         self.device.validate_checkpoint(&saved.device)?;
-        if saved.next_refresh.len() != self.refreshes.len() {
-            return Err("DRAM refresh state rank count mismatch".into());
+        if saved.ranks.len() != self.ranks.len() {
+            return Err("DRAM rank state count mismatch".into());
         }
-        if saved.power_states.len() != self.power_states.len()
-            || saved.power_state_ticks.len() != self.power_state_ticks.len()
-        {
-            return Err("DRAM power state rank count mismatch".into());
+        if saved.channels.len() != self.state.channels.len() {
+            return Err("DRAM channel state count mismatch".into());
         }
         restore_contents()?;
         self.device = saved.device;
         self.state = ControllerState {
             stats: saved.stats,
-            last_direction: saved.last_direction,
             next_seq: saved.next_seq,
-            request_event: saved.request_event,
+            channels: saved
+                .channels
+                .into_iter()
+                .map(ChannelState::from_checkpoint)
+                .collect(),
             ..ControllerState::default()
         };
-        for (refresh, next_prepare) in self.refreshes.iter_mut().zip(saved.next_refresh) {
-            refresh.restore_idle(next_prepare);
-        }
-        self.next_burst_at = saved.next_burst_at;
-        self.bus_state = saved.bus_state;
-        self.bus_next = saved.bus_next;
-        self.reads_this_time = saved.reads_this_time;
-        self.writes_this_time = saved.writes_this_time;
-        self.power_states = saved.power_states;
-        self.power_state_ticks = saved.power_state_ticks;
-        self.qos_policy = build_policy(&saved.qos_policy, self.qos_priorities);
+        self.ranks = saved.ranks;
+        self.qos_policy = restore_policy(&saved.qos_policy, self.qos_priorities);
         Ok(())
     }
 
@@ -505,18 +495,30 @@ impl<Payload> Controller<Payload> {
         let mut device = Device::new(&config);
         device.start_energy(start_tick);
         let total_ranks = snapshot.geometry.ranks_per_channel * snapshot.geometry.channels;
-        let refreshes = (0..total_ranks)
-            .map(|_| Refresh::new(start_tick, &timing))
-            .collect::<Result<Vec<_>, _>>()?;
+        let ranks = (0..total_ranks)
+            .map(|_| {
+                Ok(ControllerRankState {
+                    refresh: Refresh::new(start_tick, &timing)?,
+                    power: PowerState::Awake,
+                    power_tick: Tick(0),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let state = ControllerState {
+            channels: (0..snapshot.geometry.channels)
+                .map(|_| ChannelState::new(next_burst_at))
+                .collect(),
+            ..ControllerState::default()
+        };
+        let power = PowerModel::new(snapshot.power, timing, snapshot.ticks_per_second);
         Ok(Self {
             config,
             device,
             settings,
             response,
             read_device_latency,
-            state: ControllerState::default(),
-            refreshes,
-            next_burst_at,
+            state,
+            ranks,
             command_offset,
             t_burst: timing.t_burst,
             read_to_write_gap: timing.t_rtw.min(timing.t_cs),
@@ -527,12 +529,7 @@ impl<Payload> Controller<Payload> {
             powerdown: snapshot.enable_dram_powerdown,
             qos_priorities: snapshot.qos_priorities as usize,
             qos_policy: build_policy(&snapshot.qos_policy, snapshot.qos_priorities as usize),
-            power_states: vec![PowerState::Awake; total_ranks as usize],
-            power_state_ticks: vec![Tick(0); total_ranks as usize],
-            bus_state: Direction::Read,
-            bus_next: Direction::Read,
-            reads_this_time: 0,
-            writes_this_time: 0,
+            power,
         })
     }
 
@@ -543,18 +540,7 @@ impl<Payload> Controller<Payload> {
         address: PhysicalAddress,
         size: usize,
     ) -> Result<Option<Admission<'_, Payload>>, AdmissionError> {
-        self.admit_read_with_priority(now, address, size, 0)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn admit_read_with_priority(
-        &mut self,
-        now: Tick,
-        address: PhysicalAddress,
-        size: usize,
-        priority: u8,
-    ) -> Result<Option<Admission<'_, Payload>>, AdmissionError> {
-        self.admit_read_with_requestor(now, address, size, priority, 0)
+        self.admit_read_with_requestor(now, address, size, QosPriority(0), RequestorId(0))
     }
 
     pub(crate) fn admit_read_with_requestor(
@@ -562,11 +548,11 @@ impl<Payload> Controller<Payload> {
         now: Tick,
         address: PhysicalAddress,
         size: usize,
-        priority: u8,
-        requestor: u64,
+        priority: QosPriority,
+        requestor: RequestorId,
     ) -> Result<Option<Admission<'_, Payload>>, AdmissionError> {
         let capacity = self.settings.read_buffer.get();
-        let fragments = split_fragments(&self.config, address, size, capacity, now, 0)?;
+        let fragments = split_fragments(&self.config, address, size, capacity, now)?;
         let remaining = capacity.checked_sub(self.state.read_bursts).ok_or(
             AdmissionError::RequestExceedsBuffer {
                 at_least_bursts: self.state.read_bursts,
@@ -587,11 +573,16 @@ impl<Payload> Controller<Payload> {
             fragment.priority = self.clamp_priority(scheduled);
         }
         pending.retain(|fragment| {
-            !self.state.write_queue.iter().any(|write| {
-                write.decoded.burst == fragment.decoded.burst
-                    && write.start.0 <= fragment.start.0
-                    && fragment.end.0 <= write.end.0
-            })
+            !self
+                .state
+                .channels
+                .iter()
+                .flat_map(|channel| channel.write_queue.iter())
+                .any(|write| {
+                    write.decoded.burst == fragment.decoded.burst
+                        && write.start.0 <= fragment.start.0
+                        && fragment.end.0 <= write.end.0
+                })
         });
         let reply = if pending.is_empty() {
             let at = self
@@ -625,18 +616,7 @@ impl<Payload> Controller<Payload> {
         address: PhysicalAddress,
         size: usize,
     ) -> Result<Option<WriteAdmission<'_, Payload>>, AdmissionError> {
-        self.admit_write_with_priority(now, address, size, 0)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn admit_write_with_priority(
-        &mut self,
-        now: Tick,
-        address: PhysicalAddress,
-        size: usize,
-        priority: u8,
-    ) -> Result<Option<WriteAdmission<'_, Payload>>, AdmissionError> {
-        self.admit_write_with_requestor(now, address, size, priority, 0)
+        self.admit_write_with_requestor(now, address, size, QosPriority(0), RequestorId(0))
     }
 
     pub(crate) fn admit_write_with_requestor(
@@ -644,22 +624,26 @@ impl<Payload> Controller<Payload> {
         now: Tick,
         address: PhysicalAddress,
         size: usize,
-        priority: u8,
-        requestor: u64,
+        priority: QosPriority,
+        requestor: RequestorId,
     ) -> Result<Option<WriteAdmission<'_, Payload>>, AdmissionError> {
         let capacity = self.settings.write_buffer.get();
-        let fragments = split_fragments(&self.config, address, size, capacity, now, 0)?;
-        let remaining = capacity.checked_sub(self.state.write_queue.len()).ok_or(
+        let fragments = split_fragments(&self.config, address, size, capacity, now)?;
+        let remaining = capacity.checked_sub(self.state.write_queue_len()).ok_or(
             AdmissionError::RequestExceedsBuffer {
-                at_least_bursts: self.state.write_queue.len(),
+                at_least_bursts: self.state.write_queue_len(),
                 capacity,
             },
         )?;
         let parent_blocked = self.state.parent_count >= self.settings.max_parent_requests.get();
         if parent_blocked || fragments.len() > remaining {
-            if !parent_blocked && self.state.request_event.is_none() {
+            if !parent_blocked {
                 let next = now.0.checked_add(1).ok_or(AdmissionError::Overflow)?;
-                self.state.request_event = Some(Tick(next));
+                for channel in &mut self.state.channels {
+                    if channel.request_event.is_none() {
+                        channel.request_event = Some(Tick(next));
+                    }
+                }
             }
             self.state.stats.write_rejections += 1;
             self.state.write_retry = Some(RetryWait { parent_blocked });
@@ -691,62 +675,74 @@ impl<Payload> Controller<Payload> {
 
     pub(crate) fn begin_drain(&mut self, now: Tick) -> Result<(), String> {
         self.state.draining = true;
-        if self.state.request_event.is_none()
-            && (self.arbitration_pending()
-                || self
-                    .power_states
-                    .iter()
-                    .any(|&state| state != PowerState::Awake))
-        {
-            self.state.request_event = Some(now);
+        let power_pending = self
+            .ranks
+            .iter()
+            .any(|rank| rank.power != PowerState::Awake);
+        for index in 0..self.state.channels.len() {
+            if self.state.channels[index].request_event.is_none()
+                && (power_pending || self.channel_arbitration_pending(index))
+            {
+                self.state.channels[index].request_event = Some(now);
+            }
         }
         Ok(())
     }
 
-    fn writes_ready(&self) -> bool {
-        !self.state.write_queue.is_empty()
+    fn writes_ready(&self, channel_index: usize) -> bool {
+        let channel = &self.state.channels[channel_index];
+        !channel.write_queue.is_empty()
             && (self.state.draining
                 || self
                     .state
                     .write_retry
                     .is_some_and(|wait| !wait.parent_blocked)
-                || self.state.write_queue.len() > self.settings.write_low_threshold.get())
+                || channel.write_queue.len() > self.settings.write_low_threshold.get())
     }
 
-    fn clamp_priority(&self, priority: u8) -> u8 {
-        priority.min(u8::try_from(self.qos_priorities.saturating_sub(1)).unwrap_or(u8::MAX))
+    fn clamp_priority(&self, priority: QosPriority) -> QosPriority {
+        QosPriority(
+            priority
+                .0
+                .min(u8::try_from(self.qos_priorities.saturating_sub(1)).unwrap_or(u8::MAX)),
+        )
     }
 
-    fn arbitration_pending(&self) -> bool {
-        !self.state.read_queue.is_empty()
-            || self.writes_ready()
-            || (self.bus_state == Direction::Write && !self.state.write_queue.is_empty())
+    fn channel_arbitration_pending(&self, channel_index: usize) -> bool {
+        let channel = &self.state.channels[channel_index];
+        !channel.read_queue.is_empty()
+            || self.writes_ready(channel_index)
+            || (channel.bus_state == Direction::Write && !channel.write_queue.is_empty())
     }
 
     fn select_burst(
         &self,
+        channel_index: usize,
         direction: Direction,
         tick: Tick,
         selection_min: Tick,
     ) -> Result<Option<usize>, String> {
-        let candidates: Vec<(usize, Burst, u8)> = match direction {
-            Direction::Read => self
-                .state
+        let channel = &self.state.channels[channel_index];
+        let candidates: Vec<(usize, Burst, QosPriority)> = match direction {
+            Direction::Read => channel
                 .read_queue
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| {
-                    self.refreshes[self.device.rank_of(entry.burst.bank)].is_idle()
+                    self.ranks[self.device.rank_of(entry.burst.bank).index()]
+                        .refresh
+                        .is_idle()
                 })
                 .map(|(index, entry)| (index, entry.burst, entry.priority))
                 .collect(),
-            Direction::Write => self
-                .state
+            Direction::Write => channel
                 .write_queue
                 .iter()
                 .enumerate()
                 .filter(|(_, fragment)| {
-                    self.refreshes[self.device.rank_of(fragment.decoded.bank)].is_idle()
+                    self.ranks[self.device.rank_of(fragment.decoded.bank).index()]
+                        .refresh
+                        .is_idle()
                 })
                 .map(|(index, fragment)| (index, fragment.burst(direction), fragment.priority))
                 .collect(),
@@ -759,7 +755,7 @@ impl<Payload> Controller<Payload> {
             .map(|(_, _, priority)| *priority)
             .max()
             .expect("candidates are nonempty");
-        let candidates: Vec<(usize, Burst, u8)> = candidates
+        let candidates: Vec<(usize, Burst, QosPriority)> = candidates
             .into_iter()
             .filter(|(_, _, priority)| *priority == max_priority)
             .collect();
@@ -775,19 +771,20 @@ impl<Payload> Controller<Payload> {
     }
 
     fn rank_has_queued_work(&self, rank: usize) -> bool {
-        self.state
+        let channel = self.device.channel_of_rank(RankSlot(rank as u32));
+        let queues = &self.state.channels[channel];
+        queues
             .read_queue
             .iter()
-            .any(|entry| self.device.rank_of(entry.burst.bank) == rank)
-            || self
-                .state
+            .any(|entry| self.device.rank_of(entry.burst.bank).index() == rank)
+            || queues
                 .write_queue
                 .iter()
-                .any(|fragment| self.device.rank_of(fragment.decoded.bank) == rank)
+                .any(|fragment| self.device.rank_of(fragment.decoded.bank).index() == rank)
     }
 
     fn wake_rank(&mut self, rank: usize, tick: Tick) -> Result<(), String> {
-        let state = self.power_states[rank];
+        let state = self.ranks[rank].power;
         if state == PowerState::Awake {
             return Ok(());
         }
@@ -796,15 +793,15 @@ impl<Payload> Controller<Payload> {
         } else {
             self.t_xp
         };
-        let wake_allowed = checked_add(self.power_state_ticks[rank], self.tck)
+        let wake_allowed = checked_add(self.ranks[rank].power_tick, self.tck)
             .ok_or_else(|| format!("DRAM wake-up tick overflow at rank {rank}"))?;
         let wake_tick = Tick(tick.0.max(wake_allowed.0));
         self.device
-            .wake_rank(rank as u32, wake_tick, delay)
+            .wake_rank(RankSlot(rank as u32), wake_tick, delay)
             .map_err(|error| format!("DRAM wake timing failed: {error:?}"))?;
         let elapsed = wake_tick
             .0
-            .checked_sub(self.power_state_ticks[rank].0)
+            .checked_sub(self.ranks[rank].power_tick.0)
             .ok_or_else(|| format!("DRAM low-power duration underflow at rank {rank}"))?;
         match state {
             PowerState::Awake => unreachable!(),
@@ -814,12 +811,13 @@ impl<Payload> Controller<Payload> {
             }
             PowerState::SelfRefresh => {
                 self.state.stats.self_refresh_ticks += elapsed;
-                self.refreshes[rank].restore_idle(wake_tick);
+                self.ranks[rank].refresh.restore_idle(wake_tick);
             }
         }
-        self.power_states[rank] = PowerState::Awake;
-        self.power_state_ticks[rank] = wake_tick;
-        self.device.resume_energy_rank(rank as u32, wake_tick);
+        self.ranks[rank].power = PowerState::Awake;
+        self.ranks[rank].power_tick = wake_tick;
+        self.device
+            .resume_energy_rank(RankSlot(rank as u32), wake_tick);
         Ok(())
     }
 
@@ -827,21 +825,21 @@ impl<Payload> Controller<Payload> {
         if !self.powerdown || self.state.draining {
             return Ok(());
         }
-        for rank in 0..self.power_states.len() {
-            if self.power_states[rank] != PowerState::Awake {
+        for rank in 0..self.ranks.len() {
+            if self.ranks[rank].power != PowerState::Awake {
                 continue;
             }
             let open = self
                 .device
-                .rank_has_open_bank(rank as u32)
+                .rank_has_open_bank(RankSlot(rank as u32))
                 .map_err(|error| format!("DRAM power state rank lookup failed: {error:?}"))?;
-            self.power_states[rank] = if open {
+            self.ranks[rank].power = if open {
                 PowerState::ActivePowerdown
             } else {
                 PowerState::PrechargePowerdown
             };
-            self.power_state_ticks[rank] = tick;
-            self.device.pause_energy_rank(rank as u32, tick);
+            self.ranks[rank].power_tick = tick;
+            self.device.pause_energy_rank(RankSlot(rank as u32), tick);
         }
         Ok(())
     }
@@ -974,45 +972,47 @@ impl<Payload> Controller<Payload> {
             }
 
             let global_idle = self.state.parent_count == 0
-                && self.state.read_queue.is_empty()
-                && self.state.write_queue.is_empty()
+                && self.state.read_queue_len() == 0
+                && self.state.write_queue_len() == 0
                 && self.state.device_ready.is_empty()
                 && self.state.write_data_end.is_empty()
-                && self.state.request_event.is_none()
+                && self.state.next_request_event().is_none()
                 && !self.state.draining;
             if self.powerdown {
-                for rank in 0..self.power_states.len() {
-                    if self.power_states[rank] != PowerState::Awake
+                for rank in 0..self.ranks.len() {
+                    if self.ranks[rank].power != PowerState::Awake
                         && (self.state.draining || self.rank_has_queued_work(rank))
                     {
                         self.wake_rank(rank, tick)?;
                     }
                 }
                 if global_idle {
-                    for rank in 0..self.power_states.len() {
-                        if self.power_states[rank] == PowerState::PrechargePowerdown
-                            && self.refreshes[rank].is_idle()
-                            && self.refreshes[rank]
+                    for rank in 0..self.ranks.len() {
+                        if self.ranks[rank].power == PowerState::PrechargePowerdown
+                            && self.ranks[rank].refresh.is_idle()
+                            && self.ranks[rank]
+                                .refresh
                                 .event_at()
                                 .is_some_and(|at| at.0 <= tick.0)
                         {
                             let elapsed = tick
                                 .0
-                                .checked_sub(self.power_state_ticks[rank].0)
+                                .checked_sub(self.ranks[rank].power_tick.0)
                                 .ok_or_else(|| {
                                     format!("DRAM low-power duration underflow at rank {rank}")
                                 })?;
                             self.state.stats.precharge_powerdown_ticks += elapsed;
-                            self.power_states[rank] = PowerState::SelfRefresh;
-                            self.power_state_ticks[rank] = tick;
+                            self.ranks[rank].power = PowerState::SelfRefresh;
+                            self.ranks[rank].power_tick = tick;
                         }
                     }
                 }
-                for rank in 0..self.power_states.len() {
+                for rank in 0..self.ranks.len() {
                     if !matches!(
-                        self.power_states[rank],
+                        self.ranks[rank].power,
                         PowerState::Awake | PowerState::SelfRefresh
-                    ) && self.refreshes[rank]
+                    ) && self.ranks[rank]
+                        .refresh
                         .event_at()
                         .is_some_and(|at| at.0 <= tick.0)
                     {
@@ -1020,285 +1020,51 @@ impl<Payload> Controller<Payload> {
                     }
                 }
             }
-            for rank in 0..self.refreshes.len() {
-                if self.power_states[rank] != PowerState::SelfRefresh {
-                    self.refreshes[rank].prepare_if_due(tick);
+            for rank in 0..self.ranks.len() {
+                if self.ranks[rank].power != PowerState::SelfRefresh {
+                    self.ranks[rank].refresh.prepare_if_due(tick);
                 }
             }
-            for rank in 0..self.refreshes.len() {
-                if let Some(due) = self.refreshes[rank].waiting_to_start() {
+            for rank in 0..self.ranks.len() {
+                if let Some(due) = self.ranks[rank].refresh.waiting_to_start() {
                     let plan = self
                         .device
-                        .prepare_refresh_rank(tick, Rank(rank as u32))
+                        .prepare_refresh_rank(tick, RankSlot(rank as u32))
                         .map_err(|error| format!("DRAM refresh preparation failed: {error:?}"))?;
-                    let next_refresh = self.refreshes[rank].started(due, plan.completion_at())?;
+                    let next_refresh = self.ranks[rank]
+                        .refresh
+                        .started(due, plan.completion_at())?;
                     self.state.stats.refreshes += 1;
                     self.state.stats.refresh_ticks += plan.completion_at().0 - due.0;
                     #[cfg(test)]
                     commands.extend(plan.commands());
                     plan.commit();
-                    self.refreshes[rank] = next_refresh;
-                } else if self.refreshes[rank].finish_if_done(tick)
-                    && self.state.request_event.is_none()
-                    && self.arbitration_pending()
-                {
-                    self.state.request_event = Some(tick);
+                    self.ranks[rank].refresh = next_refresh;
+                } else if self.ranks[rank].refresh.finish_if_done(tick) {
+                    let channel = self.device.channel_of_rank(RankSlot(rank as u32));
+                    if self.state.channels[channel].request_event.is_none()
+                        && self.channel_arbitration_pending(channel)
+                    {
+                        self.state.channels[channel].request_event = Some(tick);
+                    }
                 }
             }
 
-            while self.state.request_event == Some(tick) {
-                let switched = self.bus_state != self.bus_next;
-                let (mut reads_this_time, mut writes_this_time) =
-                    (self.reads_this_time, self.writes_this_time);
-                if switched {
-                    match self.bus_state {
-                        Direction::Read => reads_this_time = 0,
-                        Direction::Write => writes_this_time = 0,
-                    }
-                }
-                let mut direction = self.bus_next;
-
-                if direction == Direction::Read
-                    && self.state.read_queue.is_empty()
-                    && self.writes_ready()
+            for channel in 0..self.state.channels.len() {
+                if self.state.channels[channel].request_event == Some(tick)
+                    && self.schedule_channel(
+                        channel,
+                        tick,
+                        #[cfg(test)]
+                        &mut commands,
+                    )?
                 {
-                    direction = Direction::Write;
-                    reads_this_time = 0;
+                    write_buffer_released = true;
                 }
-                let empty = match direction {
-                    Direction::Read => self.state.read_queue.is_empty(),
-                    Direction::Write => self.state.write_queue.is_empty(),
-                };
-                if empty {
-                    self.bus_state = direction;
-                    self.reads_this_time = reads_this_time;
-                    self.writes_this_time = writes_this_time;
-                    self.state.request_event = None;
-                    break;
-                }
-
-                let turning = switched || self.bus_state != direction;
-                let gap = if turning {
-                    match direction {
-                        Direction::Read => self.write_to_read_gap.0,
-                        Direction::Write => self.read_to_write_gap.0,
-                    }
-                } else {
-                    0
-                };
-                let selection_min = Tick(
-                    self.next_burst_at
-                        .0
-                        .checked_add(gap)
-                        .ok_or_else(|| {
-                            format!("DRAM selection tick overflow at {}", self.next_burst_at.0)
-                        })?
-                        .max(tick.0),
-                );
-
-                let Some(selected_index) = self.select_burst(direction, tick, selection_min)?
-                else {
-                    self.state.request_event = None;
-                    break;
-                };
-                let (burst, accepted) = match direction {
-                    Direction::Read => {
-                        let entry = self.state.read_queue[selected_index];
-                        (entry.burst, entry.accepted)
-                    }
-                    Direction::Write => {
-                        let fragment = &self.state.write_queue[selected_index];
-                        (fragment.burst(direction), fragment.accepted)
-                    }
-                };
-                let burst_min_column = Tick(self.next_burst_at.0.max(tick.0));
-                let (got_more_hits, got_bank_conflict) = match direction {
-                    Direction::Read => {
-                        let mut hits = false;
-                        let mut conflict = false;
-                        for (index, entry) in self.state.read_queue.iter().enumerate() {
-                            if index == selected_index || entry.burst.bank != burst.bank {
-                                continue;
-                            }
-                            if entry.burst.row == burst.row {
-                                hits = true;
-                                break;
-                            }
-                            conflict = true;
-                        }
-                        (hits, conflict)
-                    }
-                    Direction::Write => {
-                        let mut hits = false;
-                        let mut conflict = false;
-                        for (index, fragment) in self.state.write_queue.iter().enumerate() {
-                            let candidate = fragment.burst(direction);
-                            if index == selected_index || candidate.bank != burst.bank {
-                                continue;
-                            }
-                            if candidate.row == burst.row {
-                                hits = true;
-                                break;
-                            }
-                            conflict = true;
-                        }
-                        (hits, conflict)
-                    }
-                };
-                let auto_precharge = self
-                    .device
-                    .auto_precharge_after(burst, got_more_hits, got_bank_conflict)
-                    .map_err(|error| format!("DRAM page policy failed: {error:?}"))?;
-                let plan = self
-                    .device
-                    .prepare_burst_with(burst, tick, burst_min_column, auto_precharge)
-                    .map_err(|error| format!("DRAM burst preparation failed: {error:?}"))?;
-                let column_issue = plan
-                    .commands()
-                    .rev()
-                    .find_map(|command| match command.command {
-                        Command::Read { .. } | Command::Write { .. } => Some(command.issue_at),
-                        _ => None,
-                    })
-                    .ok_or_else(|| "DRAM burst plan contains no column command".to_string())?;
-                let data_ready_at = plan.completion_at();
-                if direction == Direction::Read {
-                    self.response.read_at(data_ready_at).ok_or_else(|| {
-                        format!(
-                            "DRAM read response tick overflow at device ready {}",
-                            data_ready_at.0
-                        )
-                    })?;
-                }
-                let next_burst_at =
-                    Tick(column_issue.0.checked_add(self.t_burst.0).ok_or_else(|| {
-                        format!("DRAM next burst tick overflow at {}", column_issue.0)
-                    })?);
-                let next_request = Tick(
-                    next_burst_at
-                        .0
-                        .checked_sub(self.command_offset.0)
-                        .ok_or_else(|| {
-                            format!("DRAM next request tick underflow at {}", next_burst_at.0)
-                        })?
-                        .max(tick.0),
-                );
-                let ready_seq = self.state.next_seq;
-                let next_sequence = match direction {
-                    Direction::Read => Some(
-                        ready_seq
-                            .checked_add(1)
-                            .ok_or_else(|| "DRAM event sequence exhausted".to_string())?,
-                    ),
-                    Direction::Write => None,
-                };
-
-                let mut next_bus_next = direction;
-                match direction {
-                    Direction::Read => {
-                        let next_reads = reads_this_time
-                            .checked_add(1)
-                            .ok_or_else(|| "DRAM read batch counter overflow".to_string())?;
-                        let read_queue_after =
-                            self.state.read_queue.len().checked_sub(1).ok_or_else(|| {
-                                "DRAM read queue accounting underflow".to_string()
-                            })?;
-                        let switch_to_writes = self.state.write_queue.len()
-                            > self.settings.write_high_threshold.get()
-                            && (next_reads >= self.settings.min_reads_per_switch
-                                || read_queue_after == 0);
-                        reads_this_time = next_reads;
-                        if switch_to_writes {
-                            next_bus_next = Direction::Write;
-                        }
-                    }
-                    Direction::Write => {
-                        let next_writes = writes_this_time
-                            .checked_add(1)
-                            .ok_or_else(|| "DRAM write batch counter overflow".to_string())?;
-                        let write_queue_after =
-                            self.state.write_queue.len().checked_sub(1).ok_or_else(|| {
-                                "DRAM write queue accounting underflow".to_string()
-                            })?;
-                        let below_threshold = write_queue_after
-                            < self
-                                .settings
-                                .write_low_threshold
-                                .get()
-                                .saturating_sub(self.settings.min_writes_per_switch);
-                        let switch_to_reads = write_queue_after == 0
-                            || (below_threshold && !self.state.draining)
-                            || (!self.state.read_queue.is_empty()
-                                && next_writes >= self.settings.min_writes_per_switch);
-                        writes_this_time = next_writes;
-                        if switch_to_reads {
-                            next_bus_next = Direction::Read;
-                        }
-                    }
-                }
-
-                let stats = &mut self.state.stats;
-                let wait_ticks = stats
-                    .wait_ticks
-                    .checked_add(column_issue.0 - accepted.0)
-                    .ok_or("DRAM wait tick counter overflow")?;
-                let service_ticks = stats
-                    .service_ticks
-                    .checked_add(data_ready_at.0 - column_issue.0)
-                    .ok_or("DRAM service tick counter overflow")?;
-                #[cfg(test)]
-                commands.extend(plan.commands());
-                match plan.commands().next().map(|c| c.command) {
-                    Some(Command::Precharge { .. }) => stats.row_conflicts += 1,
-                    Some(Command::Activate { .. }) => stats.row_misses += 1,
-                    _ => stats.row_hits += 1,
-                }
-                stats.switches += u64::from(
-                    self.state
-                        .last_direction
-                        .replace(direction)
-                        .is_some_and(|previous| previous != direction),
-                );
-                match direction {
-                    Direction::Read => stats.read_bursts += 1,
-                    Direction::Write => stats.write_bursts += 1,
-                }
-                stats.wait_ticks = wait_ticks;
-                stats.service_ticks = service_ticks;
-                plan.commit();
-                self.next_burst_at = next_burst_at;
-                self.bus_state = direction;
-                self.bus_next = next_bus_next;
-                self.reads_this_time = reads_this_time;
-                self.writes_this_time = writes_this_time;
-                match direction {
-                    Direction::Read => {
-                        let entry = self
-                            .state
-                            .read_queue
-                            .remove(selected_index)
-                            .expect("selected read candidate is in the read queue");
-                        self.state.device_ready.push(Reverse(Scheduled {
-                            at: data_ready_at,
-                            seq: ready_seq,
-                            value: entry.parent,
-                        }));
-                        self.state.next_seq = next_sequence.expect("read sequence staged");
-                    }
-                    Direction::Write => {
-                        self.state
-                            .write_queue
-                            .remove(selected_index)
-                            .expect("selected write candidate is in the write queue");
-                        self.state.write_data_end.push(Reverse(data_ready_at));
-                        write_buffer_released = true;
-                    }
-                }
-                self.state.request_event = Some(next_request);
             }
 
             let read_slot_free = self.state.read_bursts < self.settings.read_buffer.get();
-            let write_slot_free = self.state.write_queue.len() < self.settings.write_buffer.get();
+            let write_slot_free = self.state.write_queue_len() < self.settings.write_buffer.get();
             let parent_slot_free =
                 self.state.parent_count < self.settings.max_parent_requests.get();
             for (pending, released, available) in [
@@ -1325,11 +1091,11 @@ impl<Payload> Controller<Payload> {
             }
         }
 
-        if self.state.request_event.is_none()
+        if self.state.next_request_event().is_none()
             && self.pending() == 0
             && self.state.parent_count == 0
-            && self.state.read_queue.is_empty()
-            && self.state.write_queue.is_empty()
+            && self.state.read_queue_len() == 0
+            && self.state.write_queue_len() == 0
             && self.state.device_ready.is_empty()
             && self.state.write_data_end.is_empty()
             && !self.state.draining
@@ -1347,135 +1113,289 @@ impl<Payload> Controller<Payload> {
         })
     }
 
-    fn update_power_statistics(&mut self) {
-        let snapshot = self.config.snapshot();
-        let timing = snapshot.timing;
-        let power = snapshot.power;
-        let ticks_per_second = snapshot.ticks_per_second;
-        let activations = self.device.activations();
-        let precharges = self.device.precharges();
-        let active_ticks = self.device.active_ticks();
-        let precharge_ticks = self.device.precharge_ticks();
-        let read_bursts = self.device.reads();
-        let write_bursts = self.device.writes();
-        let refreshes = self.device.refreshes();
-        let (active_powerdown_ticks, precharge_powerdown_ticks, self_refresh_ticks) = {
-            let stats = &self.state.stats;
-            (
-                stats.active_powerdown_ticks,
-                stats.precharge_powerdown_ticks,
-                stats.self_refresh_ticks,
-            )
-        };
-        let activation_energy_pj = domain_energy_pj(
-            [
-                power.idd0_ma[0].saturating_sub(power.idd3n_ma[0]),
-                power.idd0_ma[1].saturating_sub(power.idd3n_ma[1]),
-            ],
-            power.voltage_mv,
-            u128::from(timing.t_ras.0) * u128::from(activations),
-            ticks_per_second,
-        );
-        let precharge_energy_pj = domain_energy_pj(
-            [
-                power.idd0_ma[0].saturating_sub(power.idd2n_ma[0]),
-                power.idd0_ma[1].saturating_sub(power.idd2n_ma[1]),
-            ],
-            power.voltage_mv,
-            u128::from(timing.t_rp.0) * u128::from(precharges),
-            ticks_per_second,
-        );
-        let read_energy_pj = domain_energy_pj(
-            [
-                power.idd4r_ma[0].saturating_sub(power.idd3n_ma[0]),
-                power.idd4r_ma[1].saturating_sub(power.idd3n_ma[1]),
-            ],
-            power.voltage_mv,
-            u128::from(timing.t_burst.0) * u128::from(read_bursts),
-            ticks_per_second,
-        );
-        let write_energy_pj = domain_energy_pj(
-            [
-                power.idd4w_ma[0].saturating_sub(power.idd3n_ma[0]),
-                power.idd4w_ma[1].saturating_sub(power.idd3n_ma[1]),
-            ],
-            power.voltage_mv,
-            u128::from(timing.t_burst.0) * u128::from(write_bursts),
-            ticks_per_second,
-        );
-        let refresh_energy_pj = domain_energy_pj(
-            [
-                power.idd5_ma[0].saturating_sub(power.idd3n_ma[0]),
-                power.idd5_ma[1].saturating_sub(power.idd3n_ma[1]),
-            ],
-            power.voltage_mv,
-            u128::from(timing.t_rfc.0) * u128::from(refreshes),
-            ticks_per_second,
-        );
-        let background_energy_pj = [
-            (power.idd3n_ma, active_ticks),
-            (power.idd2n_ma, precharge_ticks),
-            (power.idd3p_ma, active_powerdown_ticks),
-            (power.idd2p_ma, precharge_powerdown_ticks),
-            (power.idd6_ma, self_refresh_ticks),
-        ]
-        .into_iter()
-        .map(|(current, ticks)| {
-            domain_energy_pj(
-                current,
-                power.voltage_mv,
-                u128::from(ticks),
-                ticks_per_second,
-            )
-        })
-        .fold(0u64, u64::saturating_add);
-        let energy_pj = [
-            activation_energy_pj,
-            precharge_energy_pj,
-            read_energy_pj,
-            write_energy_pj,
-            refresh_energy_pj,
-            background_energy_pj,
-        ]
-        .into_iter()
-        .fold(0u64, u64::saturating_add);
-        let total_ticks = [
-            active_ticks,
-            precharge_ticks,
-            active_powerdown_ticks,
-            precharge_powerdown_ticks,
-            self_refresh_ticks,
-        ]
-        .into_iter()
-        .fold(0u64, u64::saturating_add);
-        let average_power_uw = if total_ticks == 0 {
-            0
-        } else {
-            let numerator = u128::from(energy_pj) * u128::from(ticks_per_second);
-            let denominator = u128::from(total_ticks) * 1_000_000;
-            u64::try_from(numerator / denominator).unwrap_or(u64::MAX)
-        };
-        let stats = &mut self.state.stats;
-        stats.activations = activations;
-        stats.precharges = precharges;
-        stats.active_ticks = active_ticks;
-        stats.precharge_ticks = precharge_ticks;
-        stats.activation_energy_pj = activation_energy_pj;
-        stats.precharge_energy_pj = precharge_energy_pj;
-        stats.read_energy_pj = read_energy_pj;
-        stats.write_energy_pj = write_energy_pj;
-        stats.refresh_energy_pj = refresh_energy_pj;
-        stats.background_energy_pj = background_energy_pj;
-        stats.energy_pj = energy_pj;
-        stats.average_power_uw = average_power_uw;
+    fn schedule_channel(
+        &mut self,
+        channel_index: usize,
+        tick: Tick,
+        #[cfg(test)] commands: &mut Vec<PreparedCommand>,
+    ) -> Result<bool, String> {
+        let mut released_write = false;
+        while self.state.channels[channel_index].request_event == Some(tick) {
+            let switched = {
+                let channel = &self.state.channels[channel_index];
+                channel.bus_state != channel.bus_next
+            };
+            let (mut reads_this_time, mut writes_this_time) = {
+                let channel = &self.state.channels[channel_index];
+                (channel.reads_this_time, channel.writes_this_time)
+            };
+            if switched {
+                match self.state.channels[channel_index].bus_state {
+                    Direction::Read => reads_this_time = 0,
+                    Direction::Write => writes_this_time = 0,
+                }
+            }
+            let mut direction = self.state.channels[channel_index].bus_next;
+            if direction == Direction::Read
+                && self.state.channels[channel_index].read_queue.is_empty()
+                && self.writes_ready(channel_index)
+            {
+                direction = Direction::Write;
+                reads_this_time = 0;
+            }
+            let empty = match direction {
+                Direction::Read => self.state.channels[channel_index].read_queue.is_empty(),
+                Direction::Write => self.state.channels[channel_index].write_queue.is_empty(),
+            };
+            if empty {
+                let channel = &mut self.state.channels[channel_index];
+                channel.bus_state = direction;
+                channel.reads_this_time = reads_this_time;
+                channel.writes_this_time = writes_this_time;
+                channel.request_event = None;
+                break;
+            }
+            let turning = switched || self.state.channels[channel_index].bus_state != direction;
+            let gap = if turning {
+                match direction {
+                    Direction::Read => self.write_to_read_gap.0,
+                    Direction::Write => self.read_to_write_gap.0,
+                }
+            } else {
+                0
+            };
+            let next_burst_at = self.state.channels[channel_index].next_burst_at;
+            let selection_min = Tick(
+                next_burst_at
+                    .0
+                    .checked_add(gap)
+                    .ok_or_else(|| format!("DRAM selection tick overflow at {}", next_burst_at.0))?
+                    .max(tick.0),
+            );
+            let Some(selected_index) =
+                self.select_burst(channel_index, direction, tick, selection_min)?
+            else {
+                self.state.channels[channel_index].request_event = None;
+                break;
+            };
+            let (burst, accepted) = match direction {
+                Direction::Read => {
+                    let entry = self.state.channels[channel_index].read_queue[selected_index];
+                    (entry.burst, entry.accepted)
+                }
+                Direction::Write => {
+                    let fragment = &self.state.channels[channel_index].write_queue[selected_index];
+                    (fragment.burst(direction), fragment.accepted)
+                }
+            };
+            let burst_min_column = Tick(next_burst_at.0.max(tick.0));
+            let (got_more_hits, got_bank_conflict) = match direction {
+                Direction::Read => {
+                    let mut hits = false;
+                    let mut conflict = false;
+                    for (index, entry) in self.state.channels[channel_index]
+                        .read_queue
+                        .iter()
+                        .enumerate()
+                    {
+                        if index == selected_index || entry.burst.bank != burst.bank {
+                            continue;
+                        }
+                        if entry.burst.row == burst.row {
+                            hits = true;
+                            break;
+                        }
+                        conflict = true;
+                    }
+                    (hits, conflict)
+                }
+                Direction::Write => {
+                    let mut hits = false;
+                    let mut conflict = false;
+                    for (index, fragment) in self.state.channels[channel_index]
+                        .write_queue
+                        .iter()
+                        .enumerate()
+                    {
+                        let candidate = fragment.burst(direction);
+                        if index == selected_index || candidate.bank != burst.bank {
+                            continue;
+                        }
+                        if candidate.row == burst.row {
+                            hits = true;
+                            break;
+                        }
+                        conflict = true;
+                    }
+                    (hits, conflict)
+                }
+            };
+            let auto_precharge = self
+                .device
+                .auto_precharge_after(burst, got_more_hits, got_bank_conflict)
+                .map_err(|error| format!("DRAM page policy failed: {error:?}"))?;
+            let plan = self
+                .device
+                .prepare_burst_with(burst, tick, burst_min_column, auto_precharge)
+                .map_err(|error| format!("DRAM burst preparation failed: {error:?}"))?;
+            let column_issue = plan
+                .commands()
+                .rev()
+                .find_map(|command| match command.command {
+                    Command::Read { .. } | Command::Write { .. } => Some(command.issue_at),
+                    _ => None,
+                })
+                .ok_or_else(|| "DRAM burst plan contains no column command".to_string())?;
+            let data_ready_at = plan.completion_at();
+            if direction == Direction::Read {
+                self.response.read_at(data_ready_at).ok_or_else(|| {
+                    format!(
+                        "DRAM read response tick overflow at device ready {}",
+                        data_ready_at.0
+                    )
+                })?;
+            }
+            let next_burst_at =
+                Tick(column_issue.0.checked_add(self.t_burst.0).ok_or_else(|| {
+                    format!("DRAM next burst tick overflow at {}", column_issue.0)
+                })?);
+            let next_request = Tick(
+                next_burst_at
+                    .0
+                    .checked_sub(self.command_offset.0)
+                    .ok_or_else(|| {
+                        format!("DRAM next request tick underflow at {}", next_burst_at.0)
+                    })?
+                    .max(tick.0),
+            );
+            let ready_seq = self.state.next_seq;
+            let next_sequence = match direction {
+                Direction::Read => Some(
+                    ready_seq
+                        .checked_add(1)
+                        .ok_or_else(|| "DRAM event sequence exhausted".to_string())?,
+                ),
+                Direction::Write => None,
+            };
+            let mut next_bus_next = direction;
+            match direction {
+                Direction::Read => {
+                    let next_reads = reads_this_time
+                        .checked_add(1)
+                        .ok_or_else(|| "DRAM read batch counter overflow".to_string())?;
+                    let read_queue_after = self.state.channels[channel_index]
+                        .read_queue
+                        .len()
+                        .checked_sub(1)
+                        .ok_or_else(|| "DRAM read queue accounting underflow".to_string())?;
+                    let switch_to_writes = self.state.channels[channel_index].write_queue.len()
+                        > self.settings.write_high_threshold.get()
+                        && (next_reads >= self.settings.min_reads_per_switch
+                            || read_queue_after == 0);
+                    reads_this_time = next_reads;
+                    if switch_to_writes {
+                        next_bus_next = Direction::Write;
+                    }
+                }
+                Direction::Write => {
+                    let next_writes = writes_this_time
+                        .checked_add(1)
+                        .ok_or_else(|| "DRAM write batch counter overflow".to_string())?;
+                    let write_queue_after = self.state.channels[channel_index]
+                        .write_queue
+                        .len()
+                        .checked_sub(1)
+                        .ok_or_else(|| "DRAM write queue accounting underflow".to_string())?;
+                    let below_threshold = write_queue_after
+                        < self
+                            .settings
+                            .write_low_threshold
+                            .get()
+                            .saturating_sub(self.settings.min_writes_per_switch);
+                    let switch_to_reads = write_queue_after == 0
+                        || (below_threshold && !self.state.draining)
+                        || (!self.state.channels[channel_index].read_queue.is_empty()
+                            && next_writes >= self.settings.min_writes_per_switch);
+                    writes_this_time = next_writes;
+                    if switch_to_reads {
+                        next_bus_next = Direction::Read;
+                    }
+                }
+            }
+            let stats = &mut self.state.stats;
+            let wait_ticks = stats
+                .wait_ticks
+                .checked_add(column_issue.0 - accepted.0)
+                .ok_or("DRAM wait tick counter overflow")?;
+            let service_ticks = stats
+                .service_ticks
+                .checked_add(data_ready_at.0 - column_issue.0)
+                .ok_or("DRAM service tick counter overflow")?;
+            #[cfg(test)]
+            commands.extend(plan.commands());
+            match plan.commands().next().map(|c| c.command) {
+                Some(Command::Precharge { .. }) => stats.row_conflicts += 1,
+                Some(Command::Activate { .. }) => stats.row_misses += 1,
+                _ => stats.row_hits += 1,
+            }
+            let previous = self.state.channels[channel_index]
+                .last_direction
+                .replace(direction);
+            stats.switches += u64::from(previous.is_some_and(|previous| previous != direction));
+            match direction {
+                Direction::Read => stats.read_bursts += 1,
+                Direction::Write => stats.write_bursts += 1,
+            }
+            stats.wait_ticks = wait_ticks;
+            stats.service_ticks = service_ticks;
+            plan.commit();
+            {
+                let channel = &mut self.state.channels[channel_index];
+                channel.next_burst_at = next_burst_at;
+                channel.bus_state = direction;
+                channel.bus_next = next_bus_next;
+                channel.reads_this_time = reads_this_time;
+                channel.writes_this_time = writes_this_time;
+            }
+            match direction {
+                Direction::Read => {
+                    let entry = self.state.channels[channel_index]
+                        .read_queue
+                        .remove(selected_index)
+                        .expect("selected read candidate is in the read queue");
+                    self.state.device_ready.push(Reverse(Scheduled {
+                        at: data_ready_at,
+                        seq: ready_seq,
+                        value: entry.parent,
+                    }));
+                    self.state.next_seq = next_sequence.expect("read sequence staged");
+                }
+                Direction::Write => {
+                    self.state.channels[channel_index]
+                        .write_queue
+                        .remove(selected_index)
+                        .expect("selected write candidate is in the write queue");
+                    self.state.write_data_end.push(Reverse(data_ready_at));
+                    released_write = true;
+                }
+            }
+            self.state.channels[channel_index].request_event = Some(next_request);
+        }
+        Ok(released_write)
     }
+
+    fn update_power_statistics(&mut self) {
+        let usage = self.device.power_usage();
+        self.power.update(&mut self.state.stats, usage);
+    }
+
     pub(crate) fn next_wake(&self) -> Option<Tick> {
-        let mut next = self.state.request_event;
-        for (rank, refresh) in self.refreshes.iter().enumerate() {
-            if self.power_states[rank] == PowerState::SelfRefresh {
+        let mut next = self.state.next_request_event();
+        for rank in &self.ranks {
+            if rank.power == PowerState::SelfRefresh {
                 continue;
             }
-            if let Some(at) = refresh.event_at() {
+            if let Some(at) = rank.refresh.event_at() {
                 next = Some(next.map_or(at, |tick| tick.min(at)));
             }
         }
@@ -1497,9 +1417,13 @@ impl<Payload> Controller<Payload> {
 
     pub(crate) fn pending(&self) -> usize {
         self.state.parent_count
-            + self.state.write_queue.len()
+            + self.state.write_queue_len()
             + self.state.write_data_end.len()
-            + self.refreshes.iter().map(Refresh::pending).sum::<usize>()
+            + self
+                .ranks
+                .iter()
+                .map(|rank| rank.refresh.pending())
+                .sum::<usize>()
     }
 }
 
@@ -1536,18 +1460,19 @@ impl<Payload> Admission<'_, Payload> {
         };
         let slot = state.insert_parent(parent);
         for fragment in fragments {
-            state.read_queue.push_back(QueuedRead {
+            let channel = fragment.decoded.channel.0 as usize;
+            state.channels[channel].read_queue.push_back(QueuedRead {
                 parent: slot,
                 burst: fragment.burst(Direction::Read),
                 accepted: fragment.accepted,
                 priority: fragment.priority,
             });
+            if state.channels[channel].request_event.is_none() {
+                state.channels[channel].request_event = Some(now);
+            }
         }
         state.read_bursts += burst_count;
         state.stats.peak_read_buffer = state.stats.peak_read_buffer.max(state.read_bursts as u64);
-        if state.request_event.is_none() {
-            state.request_event = Some(now);
-        }
     }
 }
 
@@ -1569,24 +1494,25 @@ impl<Payload> WriteAdmission<'_, Payload> {
         state.stats.writes += 1;
         state.schedule_ready_parent(id, payload, reply);
         for fragment in fragments {
-            if let Some(queued) = state
-                .write_queue
+            let channel = fragment.decoded.channel.0 as usize;
+            let queue = &mut state.channels[channel].write_queue;
+            if let Some(queued) = queue
                 .iter_mut()
                 .find(|queued| queued.decoded.burst == fragment.decoded.burst)
             {
                 queued.priority = queued.priority.max(fragment.priority);
                 state.stats.merged += 1;
             } else {
-                state.write_queue.push_back(fragment);
+                queue.push_back(fragment);
+            }
+            if state.channels[channel].request_event.is_none() {
+                state.channels[channel].request_event = Some(now);
             }
         }
         state.stats.peak_write_buffer = state
             .stats
             .peak_write_buffer
-            .max(state.write_queue.len() as u64);
-        if state.request_event.is_none() {
-            state.request_event = Some(now);
-        }
+            .max(state.write_queue_len() as u64);
     }
 }
 
@@ -1596,7 +1522,6 @@ fn split_fragments(
     size: usize,
     capacity: usize,
     accepted: Tick,
-    priority: u8,
 ) -> Result<Vec<Fragment>, AdmissionError> {
     if size == 0 {
         return Err(AdmissionError::Fault(Fault::ZeroSize));
@@ -1635,7 +1560,7 @@ fn split_fragments(
             start: PhysicalAddress(cursor),
             end: PhysicalAddress(fragment_end),
             decoded,
-            priority,
+            priority: QosPriority(0),
         });
         cursor = fragment_end;
     }
@@ -1644,28 +1569,6 @@ fn split_fragments(
 
 fn checked_add(base: Tick, delta: Tick) -> Option<Tick> {
     base.0.checked_add(delta.0).map(Tick)
-}
-
-fn energy_pj(current_ma: u64, voltage_mv: u64, ticks: u128, ticks_per_second: u64) -> u64 {
-    if current_ma == 0 || voltage_mv == 0 || ticks == 0 || ticks_per_second == 0 {
-        return 0;
-    }
-    let numerator = u128::from(current_ma) * u128::from(voltage_mv) * ticks * 1_000_000;
-    u64::try_from(numerator / u128::from(ticks_per_second)).unwrap_or(u64::MAX)
-}
-
-fn domain_energy_pj(
-    current_ma: [u64; 2],
-    voltage_mv: [u64; 2],
-    ticks: u128,
-    ticks_per_second: u64,
-) -> u64 {
-    energy_pj(current_ma[0], voltage_mv[0], ticks, ticks_per_second).saturating_add(energy_pj(
-        current_ma[1],
-        voltage_mv[1],
-        ticks,
-        ticks_per_second,
-    ))
 }
 
 #[cfg(test)]

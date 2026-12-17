@@ -3,7 +3,7 @@ use gem5rs::clock::Tick;
 use gem5rs::memory::Fault;
 use gem5rs::memory::dram::{
     AddressMapping, Bank, BankGroup, BurstColumn, Channel, Config, ConfigError, DecodedAddress,
-    PagePolicy, Preset, QosPolicyConfig, Rank, Row,
+    LocalRank, PagePolicy, Preset, QosPolicyConfig, QosPriority, RequestorId, Row,
 };
 
 const GIB: u64 = 1 << 30;
@@ -121,7 +121,7 @@ fn rorabacoch_decodes_relative_offset_into_typed_bank_row_and_column() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 63)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(0),
             bank_group: BankGroup(0),
@@ -134,7 +134,7 @@ fn rorabacoch_decodes_relative_offset_into_typed_bank_row_and_column() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 64)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(0),
             bank_group: BankGroup(0),
@@ -147,7 +147,7 @@ fn rorabacoch_decodes_relative_offset_into_typed_bank_row_and_column() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 8_192)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(1),
             bank_group: BankGroup(1),
@@ -160,7 +160,7 @@ fn rorabacoch_decodes_relative_offset_into_typed_bank_row_and_column() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 32_768)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(4),
             bank_group: BankGroup(0),
@@ -173,7 +173,7 @@ fn rorabacoch_decodes_relative_offset_into_typed_bank_row_and_column() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 131_072)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(0),
             bank_group: BankGroup(0),
@@ -194,7 +194,7 @@ fn rocora_ba_ch_places_bank_bits_below_column_bits() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 64)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(1),
             bank_group: BankGroup(1),
@@ -207,7 +207,7 @@ fn rocora_ba_ch_places_bank_bits_below_column_bits() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 1024)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(0),
             bank_group: BankGroup(0),
@@ -220,7 +220,7 @@ fn rocora_ba_ch_places_bank_bits_below_column_bits() {
     assert_eq!(
         config.decode(PhysicalAddress(base + 131_072)).unwrap(),
         DecodedAddress {
-            rank: Rank(0),
+            rank: LocalRank(0),
             channel: Channel(0),
             bank: Bank(0),
             bank_group: BankGroup(0),
@@ -278,7 +278,6 @@ fn ddr4_2400_8x8_preset_matches_the_fixed_gem5_configuration() {
     assert_eq!(timing.t_xp, Tick(6000));
     assert_eq!(timing.t_xs, Tick(340_000));
     assert!(!timing.two_cycle_activate);
-    assert!(!timing.data_clock_sync);
 }
 
 #[test]
@@ -317,7 +316,6 @@ fn ddr5_4400_preset_matches_the_fixed_gem5_configuration() {
     assert_eq!(timing.t_xp, Tick(7_500));
     assert_eq!(timing.t_xs, Tick(295_000));
     assert!(!timing.two_cycle_activate);
-    assert!(!timing.data_clock_sync);
     assert_eq!(snapshot.geometry.channels, 1);
     assert_eq!(snapshot.geometry.ranks_per_channel, 1);
     assert_eq!(snapshot.geometry.bank_groups_per_rank, 8);
@@ -450,19 +448,19 @@ fn ranks_decode_rank_bits_and_scale_capacity() {
     let offset = |burst: u64| PhysicalAddress(burst * snapshot.geometry.burst_bytes);
     let columns = snapshot.geometry.row_buffer_bytes / snapshot.geometry.burst_bytes;
     let rank1 = config.decode(offset(16 * columns)).unwrap();
-    assert_eq!(rank1.rank, Rank(1));
+    assert_eq!(rank1.rank, LocalRank(1));
     assert_eq!(rank1.bank, Bank(16));
     assert_eq!(rank1.bank_group, BankGroup(0));
     assert_eq!(rank1.row, Row(0));
     assert_eq!(rank1.column, BurstColumn(0));
 
     let rank1_bank1 = config.decode(offset(17 * columns)).unwrap();
-    assert_eq!(rank1_bank1.rank, Rank(1));
+    assert_eq!(rank1_bank1.rank, LocalRank(1));
     assert_eq!(rank1_bank1.bank, Bank(17));
     assert_eq!(rank1_bank1.bank_group, BankGroup(1));
 
     let row1 = config.decode(offset(32 * columns)).unwrap();
-    assert_eq!(row1.rank, Rank(0));
+    assert_eq!(row1.rank, LocalRank(0));
     assert_eq!(row1.bank, Bank(0));
     assert_eq!(row1.row, Row(1));
 
@@ -471,7 +469,7 @@ fn ranks_decode_rank_bits_and_scale_capacity() {
         .unwrap()
         .with_address_mapping(AddressMapping::RoCoRaBaCh);
     let roco_rank1 = roco.decode(offset(16)).unwrap();
-    assert_eq!(roco_rank1.rank, Rank(1));
+    assert_eq!(roco_rank1.rank, LocalRank(1));
     assert_eq!(roco_rank1.bank, Bank(16));
     assert_eq!(roco_rank1.row, Row(0));
     assert_eq!(roco_rank1.column, BurstColumn(0));
@@ -502,8 +500,8 @@ fn qos_policy_config_validates_priorities_weights_and_requestor_count() {
     let invalid_priority = base
         .clone()
         .with_qos_policy(QosPolicyConfig::FixedPriority {
-            default_priority: 0,
-            requestor_priorities: vec![(1, 2)],
+            default_priority: QosPriority(0),
+            requestor_priorities: vec![(RequestorId(1), QosPriority(2))],
         });
     assert!(matches!(
         invalid_priority,
@@ -513,7 +511,7 @@ fn qos_policy_config_validates_priorities_weights_and_requestor_count() {
         base.clone()
             .with_qos_policy(QosPolicyConfig::ProportionalFair {
                 weight: 1.5,
-                requestor_scores: vec![(0, 0.0)],
+                requestor_scores: vec![(RequestorId(0), 0.0)],
             }),
         Err(ConfigError::InvalidQosPolicy { .. })
     ));
@@ -521,13 +519,17 @@ fn qos_policy_config_validates_priorities_weights_and_requestor_count() {
         base.clone()
             .with_qos_policy(QosPolicyConfig::ProportionalFair {
                 weight: 0.5,
-                requestor_scores: vec![(0, 0.0), (1, 0.0), (2, 0.0)],
+                requestor_scores: vec![
+                    (RequestorId(0), 0.0),
+                    (RequestorId(1), 0.0),
+                    (RequestorId(2), 0.0),
+                ],
             }),
         Err(ConfigError::InvalidQosPolicy { .. })
     ));
     let policy = QosPolicyConfig::FixedPriority {
-        default_priority: 0,
-        requestor_priorities: vec![(1, 1)],
+        default_priority: QosPriority(0),
+        requestor_priorities: vec![(RequestorId(1), QosPriority(1))],
     };
     assert_eq!(
         base.with_qos_policy(policy.clone())
@@ -555,7 +557,7 @@ fn channels_decode_channel_bits_and_scale_capacity() {
     let offset = |burst: u64| PhysicalAddress(burst * snapshot.geometry.burst_bytes);
     let channel1 = config.decode(offset(16 * columns)).unwrap();
     assert_eq!(channel1.channel, Channel(1));
-    assert_eq!(channel1.rank, Rank(0));
+    assert_eq!(channel1.rank, LocalRank(0));
     assert_eq!(channel1.bank, Bank(16));
     assert_eq!(channel1.row, Row(0));
 

@@ -208,13 +208,15 @@ impl MemoryTarget for RamTarget {
                 }
                 let now = ctx.now();
                 let size = request.operation.size();
-                let requestor = request.initiator.unwrap_or(request.source) as u64;
+                let requestor = crate::memory::dram::RequestorId(
+                    request.initiator.unwrap_or(request.source) as u64,
+                );
                 let outcome = if request.operation.carries_write_data() {
                     match controller.admit_write_with_requestor(
                         now,
                         request.address,
                         size,
-                        request.priority,
+                        crate::memory::dram::QosPriority(request.priority),
                         requestor,
                     ) {
                         Ok(Some(admission)) => {
@@ -230,7 +232,7 @@ impl MemoryTarget for RamTarget {
                         now,
                         request.address,
                         size,
-                        request.priority,
+                        crate::memory::dram::QosPriority(request.priority),
                         requestor,
                     ) {
                         Ok(Some(admission)) => {

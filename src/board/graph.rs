@@ -96,9 +96,9 @@ enum Model {
         #[serde(default = "default_channels")]
         channels: u32,
         #[serde(default)]
-        page_policy: memory::dram::PagePolicy,
+        page_policy: Option<memory::dram::PagePolicy>,
         #[serde(default)]
-        max_accesses_per_row: u32,
+        max_accesses_per_row: Option<u32>,
         #[serde(default)]
         address_mapping: memory::dram::AddressMapping,
         #[serde(default)]
@@ -1224,7 +1224,7 @@ fn resolve_qos_policy(
         nodes
             .iter()
             .position(|node| node.name == name)
-            .map(|id| id as u64)
+            .map(|id| memory::dram::RequestorId(id as u64))
             .ok_or_else(|| format!("QoS policy references unknown requestor {name}"))
     };
     match policy {
@@ -1233,10 +1233,10 @@ fn resolve_qos_policy(
             default_priority,
             requestor_priorities,
         } => Ok(memory::dram::QosPolicyConfig::FixedPriority {
-            default_priority: *default_priority,
+            default_priority: memory::dram::QosPriority(*default_priority),
             requestor_priorities: requestor_priorities
                 .iter()
-                .map(|(name, priority)| Ok((resolve(name)?, *priority)))
+                .map(|(name, priority)| Ok((resolve(name)?, memory::dram::QosPriority(*priority))))
                 .collect::<Result<_, String>>()?,
         }),
         BoardQosPolicy::ProportionalFair {
@@ -1546,7 +1546,7 @@ impl Node {
                 let size = ram_size(size_bytes)?;
                 let settings = match controller {
                     Some(settings) => settings,
-                    None => memory::dram::ControllerSettings::ddr4_2400_8x8(ticks_per_second)
+                    None => memory::dram::ControllerSettings::gem5_defaults(ticks_per_second)
                         .map_err(err)?,
                 };
                 settings.validate().map_err(err)?;
@@ -1563,17 +1563,25 @@ impl Node {
                 .with_ranks(ranks_per_channel)
                 .map_err(|error| err(error.to_string()))?
                 .with_channels(channels)
-                .map_err(|error| err(error.to_string()))?
-                .with_page_policy(page_policy, max_accesses_per_row)
-                .with_address_mapping(address_mapping)
-                .with_powerdown(enable_dram_powerdown)
-                .with_qos_priorities(qos_priorities)
-                .map_err(|error| err(error.to_string()))?
-                .with_qos_policy(
-                    resolve_qos_policy(native_dram_qos_policy.expect("native DRAM policy"), nodes)
-                        .map_err(&err)?,
-                )
                 .map_err(|error| err(error.to_string()))?;
+                let defaults = config.snapshot();
+                let config = config
+                    .with_page_policy(
+                        page_policy.unwrap_or(defaults.page_policy),
+                        max_accesses_per_row.unwrap_or(defaults.max_accesses_per_row),
+                    )
+                    .with_address_mapping(address_mapping)
+                    .with_powerdown(enable_dram_powerdown)
+                    .with_qos_priorities(qos_priorities)
+                    .map_err(|error| err(error.to_string()))?
+                    .with_qos_policy(
+                        resolve_qos_policy(
+                            native_dram_qos_policy.expect("native DRAM policy"),
+                            nodes,
+                        )
+                        .map_err(&err)?,
+                    )
+                    .map_err(|error| err(error.to_string()))?;
                 (
                     router_base,
                     size_bytes,

@@ -84,7 +84,7 @@ fn busy_writes_straddle_first_refresh_and_pending_write_finishes_once_afterwards
     let refreshes: Vec<Tick> = commands
         .iter()
         .filter_map(|command| match command.command {
-            Command::Refresh => Some(command.issue_at),
+            Command::Refresh { rank: RankSlot(0) } => Some(command.issue_at),
             _ => None,
         })
         .collect();
@@ -97,7 +97,7 @@ fn busy_writes_straddle_first_refresh_and_pending_write_finishes_once_afterwards
     let precharges: Vec<Tick> = commands
         .iter()
         .filter_map(|command| match command.command {
-            Command::PrechargeAll => Some(command.issue_at),
+            Command::PrechargeAll { rank: RankSlot(0) } => Some(command.issue_at),
             _ => None,
         })
         .collect();

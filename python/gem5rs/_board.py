@@ -173,8 +173,16 @@ def _node(model: _Model) -> dict[str, object]:
                 "preset": model.preset.value,
                 "ranks_per_channel": model.ranks_per_channel,
                 "channels": model.channels,
-                "page_policy": model.page_policy.value,
-                "max_accesses_per_row": model.max_accesses_per_row,
+                **(
+                    {"page_policy": model.page_policy.value}
+                    if model.page_policy is not None
+                    else {}
+                ),
+                **(
+                    {"max_accesses_per_row": model.max_accesses_per_row}
+                    if model.max_accesses_per_row is not None
+                    else {}
+                ),
                 "address_mapping": model.address_mapping.value,
                 "enable_dram_powerdown": model.enable_dram_powerdown,
                 "qos_priorities": model.qos_priorities,

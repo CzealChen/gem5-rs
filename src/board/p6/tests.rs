@@ -250,7 +250,7 @@ fn memory_rejects_legacy_and_out_of_place_fields() {
 #[test]
 fn invalid_native_controller_is_rejected_by_the_shared_plan() {
     let (mut boot, image) = fixture(Memory::NativeDram { controller: None });
-    let mut controller = crate::memory::dram::ControllerSettings::ddr4_2400_8x8(
+    let mut controller = crate::memory::dram::ControllerSettings::gem5_defaults(
         super::super::performance::MEMORY.ticks_per_second.get(),
     )
     .unwrap();

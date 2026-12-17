@@ -312,7 +312,7 @@ fn queue_runs_on_simulator_ram_and_cannot_access_mmio() {
         }),
         MemoryConfig::NativeDram {
             config: Config::ddr4_2400_8x8(PhysicalAddress(0)..PhysicalAddress(16384), HZ).unwrap(),
-            settings: ControllerSettings::ddr4_2400_8x8(HZ).unwrap(),
+            settings: ControllerSettings::gem5_defaults(HZ).unwrap(),
         },
         #[cfg(feature = "ramulator")]
         MemoryConfig::Route(Route {

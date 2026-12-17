@@ -123,8 +123,8 @@ class NativeDram:
     preset: DramPreset = field(default=DramPreset.DDR4_2400_8X8, kw_only=True)
     ranks_per_channel: int = field(default=1, kw_only=True)
     channels: int = field(default=1, kw_only=True)
-    page_policy: DramPagePolicy = field(default=DramPagePolicy.OPEN, kw_only=True)
-    max_accesses_per_row: int = field(default=0, kw_only=True)
+    page_policy: DramPagePolicy | None = field(default=None, kw_only=True)
+    max_accesses_per_row: int | None = field(default=None, kw_only=True)
     address_mapping: DramAddressMapping = field(
         default=DramAddressMapping.RO_RA_BA_CO_CH, kw_only=True
     )
