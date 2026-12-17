@@ -372,12 +372,12 @@ def dcache_reuse() -> None:
     run = cache_probe([Read(Tick(0), Address(0), 1) for _ in range(3)]).run(LIMIT)
     assert [(t.accepted_at, t.completed_at) for t in run.transactions] == [
         (0, 11),
-        (11, 14),
-        (14, 17),
+        (11, 13),
+        (13, 15),
     ]
     stats = run.caches["data"]
     assert (stats.hits, stats.misses, stats.fill_bytes, stats.rejected) == (2, 1, 32, 2)
-    assert stats.accepted == 3 and stats.occupied_ticks == 17
+    assert stats.accepted == 3 and stats.occupied_ticks == 15
 
 
 def dcache_conflict() -> None:
