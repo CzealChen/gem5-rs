@@ -14,7 +14,12 @@ def render() -> str:
         if not isinstance(group, str) or not isinstance(values, dict):
             raise TypeError("configuration defaults must be named records")
         for name, value in sorted(values.items()):
-            if not isinstance(name, str) or type(value) not in (int, bool, type(None)):
+            if not isinstance(name, str) or type(value) not in (
+                int,
+                bool,
+                str,
+                type(None),
+            ):
                 raise TypeError("configuration defaults must be scalar values")
             identifier = f"{group}_{name}".upper()
             if not identifier.isidentifier():

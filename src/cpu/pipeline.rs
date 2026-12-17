@@ -9,6 +9,9 @@ mod predictor;
 mod stores;
 mod translation;
 use frontend::{Fetch, Frontend};
+pub(crate) use predictor::DirectionPredictorKind;
+#[cfg(test)]
+use predictor::PredictionContext;
 use predictor::{Prediction, Predictor};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -24,6 +27,7 @@ pub(crate) struct PipelineConfig {
     pub direction_entries: usize,
     pub return_stack_entries: usize,
     pub history_bits: u8,
+    pub direction_predictor: DirectionPredictorKind,
     pub lookup_cycles: u32,
     pub feedback_cycles: u32,
     pub lookup_interval: std::num::NonZeroU32,
@@ -40,6 +44,7 @@ impl Default for PipelineConfig {
             direction_entries: 0,
             return_stack_entries: 0,
             history_bits: 0,
+            direction_predictor: DirectionPredictorKind::Gshare,
             mem_load_bypass: true,
             store_capacity: 0,
             store_lookup_cycles: 0,
@@ -256,7 +261,8 @@ impl FiveStageCore {
             fetch_translations: Default::default(),
             stores: stores::Stores::default(),
             access: Default::default(),
-            predictor: Predictor::new(
+            predictor: Predictor::with_kind(
+                config.direction_predictor,
                 config.btb_entries,
                 config.direction_entries,
                 config.history_bits,
@@ -309,6 +315,7 @@ impl FiveStageCore {
     fn flush_for_trap(&mut self) {
         self.recovering = false;
         self.metrics.cancel_recoveries();
+        self.predictor.rollback_history();
         self.flush_to(self.arch.pc);
     }
 
@@ -361,6 +368,7 @@ impl FiveStageCore {
                 let (commit, sampled) = prepared.commit(machine, counters);
                 clock = sampled;
                 if refetch || commit.next_pc != commit.pc.wrapping_add(4) {
+                    self.predictor.rollback_history();
                     self.flush_to(commit.next_pc);
                 }
                 (commit, None, None, None, ValueKind::Alu)
@@ -459,12 +467,7 @@ impl FiveStageCore {
             Ok(Step::Commit(commit)) => {
                 if instruction.instruction_fence() {
                     self.flush_to(commit.next_pc);
-                    self.predictor = Predictor::new(
-                        self.config.btb_entries,
-                        self.config.direction_entries,
-                        self.config.history_bits,
-                        self.config.return_stack_entries,
-                    );
+                    self.predictor.reset();
                     self.timing.instruction_syncs += 1;
                     let id = self.requests.next_id;
                     actions.push(self.requests.synchronize_instructions());
@@ -494,6 +497,11 @@ impl FiveStageCore {
                         return_action: instruction.return_stack_action(),
                     }
                 });
+                if let Some(training) = &training
+                    && training.conditional
+                {
+                    self.predictor.speculate_history(training.taken);
+                }
                 self.resolve_prediction(at, prediction.next, commit.next_pc);
                 Mem::Ready(ResultSlot::Plain(commit, None, ValueKind::Alu, training))
             }
@@ -716,6 +724,7 @@ impl FiveStageCore {
                 return Ok(());
             }
             if self.arch.waiting_since.is_some() {
+                self.predictor.rollback_history();
                 self.flush_to(self.arch.pc);
                 self.stall = Stall::None;
                 actions.push(SourceAction::WaitForInterrupt);

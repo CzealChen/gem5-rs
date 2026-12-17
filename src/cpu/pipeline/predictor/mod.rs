@@ -1,0 +1,647 @@
+mod bimodal;
+mod gshare;
+mod tournament;
+
+use crate::riscv::ReturnStackAction;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::{BTreeMap, VecDeque};
+
+const WEAKLY_NOT_TAKEN: u8 = 1;
+
+pub(super) fn trained_counter(counter: u8, taken: bool) -> u8 {
+    if taken {
+        (counter + 1).min(3)
+    } else {
+        counter.saturating_sub(1)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DirectionPredictorKind {
+    Static,
+    Bimodal,
+    #[default]
+    Gshare,
+    Tournament,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub(super) enum PredictionContext {
+    #[default]
+    None,
+    Table {
+        index: Option<usize>,
+    },
+    Tournament {
+        bimodal: usize,
+        gshare: usize,
+        chooser: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(super) struct Prediction {
+    pub next: u64,
+    pub taken: bool,
+    pub hit: bool,
+    pub ras: bool,
+    #[serde(default)]
+    pub context: PredictionContext,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DirectionDecision {
+    pub taken: Option<bool>,
+    pub context: PredictionContext,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DirectionState {
+    Static,
+    Bimodal {
+        entries: usize,
+        counters: BTreeMap<usize, u8>,
+    },
+    Gshare {
+        entries: usize,
+        counters: BTreeMap<usize, u8>,
+    },
+    Tournament {
+        entries: usize,
+        bimodal: BTreeMap<usize, u8>,
+        gshare: BTreeMap<usize, u8>,
+        chooser: BTreeMap<usize, u8>,
+    },
+}
+
+pub(super) trait DirectionPredictor: Send {
+    fn predict(&self, pc: u64, history: u64) -> DirectionDecision;
+    fn train(&mut self, pc: u64, taken: bool, context: PredictionContext);
+    fn reset(&mut self);
+    fn state(&self) -> DirectionState;
+}
+
+fn build_direction(kind: DirectionPredictorKind, entries: usize) -> Box<dyn DirectionPredictor> {
+    match kind {
+        DirectionPredictorKind::Static => Box::new(StaticDirection),
+        DirectionPredictorKind::Bimodal => Box::new(bimodal::Bimodal::new(entries)),
+        DirectionPredictorKind::Gshare => Box::new(gshare::Gshare::new(entries)),
+        DirectionPredictorKind::Tournament => Box::new(tournament::Tournament::new(entries)),
+    }
+}
+
+fn restore_direction(state: DirectionState) -> Box<dyn DirectionPredictor> {
+    match state {
+        DirectionState::Static => Box::new(StaticDirection),
+        DirectionState::Bimodal { entries, counters } => {
+            Box::new(bimodal::Bimodal::from_state(entries, counters))
+        }
+        DirectionState::Gshare { entries, counters } => {
+            Box::new(gshare::Gshare::from_state(entries, counters))
+        }
+        DirectionState::Tournament {
+            entries,
+            bimodal,
+            gshare,
+            chooser,
+        } => Box::new(tournament::Tournament::from_state(
+            entries, bimodal, gshare, chooser,
+        )),
+    }
+}
+
+struct StaticDirection;
+
+impl DirectionPredictor for StaticDirection {
+    fn predict(&self, _: u64, _: u64) -> DirectionDecision {
+        DirectionDecision {
+            taken: Some(false),
+            context: PredictionContext::None,
+        }
+    }
+
+    fn train(&mut self, _: u64, _: bool, _: PredictionContext) {}
+
+    fn reset(&mut self) {}
+
+    fn state(&self) -> DirectionState {
+        DirectionState::Static
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Entry {
+    pc: u64,
+    target: u64,
+    counter: u8,
+    conditional: bool,
+    returning: bool,
+}
+
+#[derive(Serialize)]
+struct PredictorRef<'a> {
+    capacity: usize,
+    entries: &'a BTreeMap<usize, Entry>,
+    direction: DirectionState,
+    history: u64,
+    history_mask: u64,
+    return_stack_entries: usize,
+    return_stack: &'a VecDeque<u64>,
+    pending_history: &'a VecDeque<u64>,
+}
+
+#[derive(Deserialize)]
+struct PredictorSnapshot {
+    capacity: usize,
+    entries: BTreeMap<usize, Entry>,
+    direction: DirectionState,
+    history: u64,
+    history_mask: u64,
+    return_stack_entries: usize,
+    return_stack: VecDeque<u64>,
+    pending_history: VecDeque<u64>,
+}
+
+pub(super) struct Predictor {
+    capacity: usize,
+    entries: BTreeMap<usize, Entry>,
+    direction: Box<dyn DirectionPredictor>,
+    history: u64,
+    history_mask: u64,
+    return_stack_entries: usize,
+    return_stack: VecDeque<u64>,
+    pending_history: VecDeque<u64>,
+}
+
+fn history_mask(history_bits: u8) -> u64 {
+    if history_bits == 0 {
+        0
+    } else if history_bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << history_bits) - 1
+    }
+}
+
+impl Predictor {
+    #[cfg(test)]
+    pub(super) fn new(
+        btb_entries: usize,
+        direction_entries: usize,
+        history_bits: u8,
+        return_stack_entries: usize,
+    ) -> Self {
+        Self::with_kind(
+            DirectionPredictorKind::Gshare,
+            btb_entries,
+            direction_entries,
+            history_bits,
+            return_stack_entries,
+        )
+    }
+
+    pub(super) fn with_kind(
+        kind: DirectionPredictorKind,
+        btb_entries: usize,
+        direction_entries: usize,
+        history_bits: u8,
+        return_stack_entries: usize,
+    ) -> Self {
+        Self {
+            capacity: btb_entries,
+            entries: BTreeMap::new(),
+            direction: build_direction(kind, direction_entries),
+            history: 0,
+            history_mask: history_mask(history_bits),
+            return_stack_entries,
+            return_stack: VecDeque::new(),
+            pending_history: VecDeque::new(),
+        }
+    }
+
+    pub(super) fn lookup(&self, pc: u64) -> Prediction {
+        let entry = (pc >> 2)
+            .checked_rem(self.capacity as u64)
+            .and_then(|index| self.entries.get(&(index as usize)).copied())
+            .filter(|entry| entry.pc == pc);
+        let decision = self.direction.predict(pc, self.history);
+        let taken = entry
+            .filter(|entry| !entry.conditional || decision.taken.unwrap_or(entry.counter >= 2));
+        let returned = taken
+            .filter(|entry| entry.returning)
+            .and_then(|_| self.return_stack.back().copied());
+        Prediction {
+            next: returned
+                .unwrap_or_else(|| taken.map_or(pc.wrapping_add(4), |entry| entry.target)),
+            taken: taken.is_some(),
+            hit: entry.is_some(),
+            ras: returned.is_some(),
+            context: decision.context,
+        }
+    }
+
+    pub(super) fn train(
+        &mut self,
+        pc: u64,
+        taken: bool,
+        target: u64,
+        conditional: bool,
+        prediction: Prediction,
+        return_action: ReturnStackAction,
+    ) {
+        let returning = matches!(
+            return_action,
+            ReturnStackAction::Pop | ReturnStackAction::PopPush
+        );
+        if returning {
+            self.return_stack.pop_back();
+        }
+        if self.return_stack_entries != 0
+            && matches!(
+                return_action,
+                ReturnStackAction::Push | ReturnStackAction::PopPush
+            )
+        {
+            if self.return_stack.len() == self.return_stack_entries {
+                self.return_stack.pop_front();
+            }
+            self.return_stack.push_back(pc.wrapping_add(4));
+        }
+        if conditional {
+            self.direction.train(pc, taken, prediction.context);
+            if self.pending_history.pop_front().is_none() {
+                self.update_history(taken);
+            }
+        }
+        let Some(index) = (pc >> 2).checked_rem(self.capacity as u64) else {
+            return;
+        };
+        let index = index as usize;
+        let previous = self.entries.get_mut(&index).filter(|entry| entry.pc == pc);
+        if !taken {
+            if let Some(entry) = previous {
+                entry.counter = trained_counter(entry.counter, false);
+            }
+            return;
+        }
+        let counter = if conditional {
+            trained_counter(
+                previous.map_or(WEAKLY_NOT_TAKEN, |entry| entry.counter),
+                true,
+            )
+        } else {
+            3
+        };
+        self.entries.insert(
+            index,
+            Entry {
+                pc,
+                target,
+                counter,
+                conditional,
+                returning,
+            },
+        );
+    }
+
+    fn update_history(&mut self, taken: bool) {
+        self.history = ((self.history << 1) | u64::from(taken)) & self.history_mask;
+    }
+
+    pub(super) fn speculate_history(&mut self, taken: bool) {
+        self.pending_history.push_back(self.history);
+        self.update_history(taken);
+    }
+
+    pub(super) fn rollback_history(&mut self) {
+        if let Some(history) = self.pending_history.pop_front() {
+            self.history = history;
+        }
+        self.pending_history.clear();
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.entries.clear();
+        self.direction.reset();
+        self.history = 0;
+        self.return_stack.clear();
+        self.pending_history.clear();
+    }
+}
+
+impl Serialize for Predictor {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        PredictorRef {
+            capacity: self.capacity,
+            entries: &self.entries,
+            direction: self.direction.state(),
+            history: self.history,
+            history_mask: self.history_mask,
+            return_stack_entries: self.return_stack_entries,
+            return_stack: &self.return_stack,
+            pending_history: &self.pending_history,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Predictor {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let snapshot = PredictorSnapshot::deserialize(deserializer)?;
+        Ok(Self {
+            capacity: snapshot.capacity,
+            entries: snapshot.entries,
+            direction: restore_direction(snapshot.direction),
+            history: snapshot.history,
+            history_mask: snapshot.history_mask,
+            return_stack_entries: snapshot.return_stack_entries,
+            return_stack: snapshot.return_stack,
+            pending_history: snapshot.pending_history,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn return_stack_predicts_distinct_call_sites_and_only_updates_at_retirement() {
+        let mut predictor = Predictor::new(8, 0, 0, 4);
+        predictor.train(
+            0,
+            true,
+            64,
+            false,
+            predictor.lookup(0),
+            ReturnStackAction::Push,
+        );
+        predictor.train(
+            64,
+            true,
+            4,
+            false,
+            predictor.lookup(64),
+            ReturnStackAction::Pop,
+        );
+        predictor.train(
+            8,
+            true,
+            64,
+            false,
+            predictor.lookup(8),
+            ReturnStackAction::Push,
+        );
+        assert_eq!(predictor.lookup(64).next, 12);
+        assert_eq!(predictor.lookup(64).next, 12);
+    }
+
+    #[test]
+    fn delayed_training_uses_the_lookup_history_index() {
+        let mut predictor = Predictor::new(8, 4, 1, 0);
+        let older = predictor.lookup(0);
+        let younger = predictor.lookup(4);
+        predictor.train(0, true, 16, true, older, ReturnStackAction::None);
+        predictor.train(4, false, 20, true, younger, ReturnStackAction::None);
+        assert!(predictor.lookup(0).taken);
+    }
+
+    #[test]
+    fn global_history_learns_alternating_direction_without_future_outcomes() {
+        let mut predictor = Predictor::new(8, 4, 1, 0);
+        let mut errors = 0;
+        for iteration in 0..40 {
+            let prediction = predictor.lookup(0);
+            let taken = iteration % 2 == 0;
+            if iteration >= 8 {
+                errors += usize::from(prediction.taken != taken);
+            }
+            predictor.train(
+                0,
+                taken,
+                16,
+                true,
+                predictor.lookup(0),
+                ReturnStackAction::None,
+            );
+        }
+        assert_eq!(errors, 0);
+    }
+
+    #[test]
+    fn untaken_alias_does_not_replace_a_trained_target() {
+        for directions in [0, 4] {
+            let mut predictor = Predictor::new(2, directions, 0, 0);
+            predictor.train(
+                0,
+                true,
+                16,
+                false,
+                predictor.lookup(0),
+                ReturnStackAction::None,
+            );
+            predictor.train(
+                8,
+                false,
+                12,
+                true,
+                predictor.lookup(8),
+                ReturnStackAction::None,
+            );
+            assert!(!predictor.lookup(8).hit);
+            assert_eq!(predictor.lookup(0).next, 16);
+        }
+    }
+
+    #[test]
+    fn tagged_entries_train_on_retirement_and_saturate() {
+        let mut predictor = Predictor::new(2, 0, 0, 0);
+        let lookup = predictor.lookup(0);
+        assert_eq!(lookup.next, 4);
+        assert!(!lookup.hit);
+        for _ in 0..5 {
+            predictor.train(
+                0,
+                true,
+                16,
+                true,
+                predictor.lookup(0),
+                ReturnStackAction::None,
+            );
+        }
+        assert_eq!(predictor.lookup(0).next, 16);
+        predictor.train(
+            0,
+            false,
+            16,
+            true,
+            predictor.lookup(0),
+            ReturnStackAction::None,
+        );
+        assert_eq!(predictor.lookup(0).next, 16);
+        predictor.train(
+            0,
+            false,
+            16,
+            true,
+            predictor.lookup(0),
+            ReturnStackAction::None,
+        );
+        assert_eq!(predictor.lookup(0).next, 4);
+        assert!(!predictor.lookup(8).hit);
+        predictor.train(
+            8,
+            true,
+            64,
+            false,
+            predictor.lookup(8),
+            ReturnStackAction::None,
+        );
+        assert!(!predictor.lookup(0).hit);
+        assert_eq!(predictor.lookup(8).next, 64);
+        predictor.train(
+            8,
+            true,
+            72,
+            false,
+            predictor.lookup(8),
+            ReturnStackAction::None,
+        );
+        assert_eq!(predictor.lookup(8).next, 72);
+    }
+
+    #[test]
+    fn direction_predictor_kinds_learn_and_reset() {
+        for kind in [
+            DirectionPredictorKind::Bimodal,
+            DirectionPredictorKind::Gshare,
+            DirectionPredictorKind::Tournament,
+        ] {
+            let mut predictor = Predictor::with_kind(kind, 8, 4, 2, 0);
+            for _ in 0..6 {
+                predictor.train(
+                    0,
+                    true,
+                    16,
+                    true,
+                    predictor.lookup(0),
+                    ReturnStackAction::None,
+                );
+            }
+            assert!(predictor.lookup(0).taken, "{kind:?}");
+            predictor.reset();
+            assert!(!predictor.lookup(0).taken, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn predictor_state_round_trips_for_every_kind() {
+        for kind in [
+            DirectionPredictorKind::Static,
+            DirectionPredictorKind::Bimodal,
+            DirectionPredictorKind::Gshare,
+            DirectionPredictorKind::Tournament,
+        ] {
+            let mut predictor = Predictor::with_kind(kind, 8, 4, 2, 2);
+            predictor.train(
+                0,
+                true,
+                16,
+                true,
+                predictor.lookup(0),
+                ReturnStackAction::None,
+            );
+            predictor.train(
+                4,
+                false,
+                20,
+                true,
+                predictor.lookup(4),
+                ReturnStackAction::None,
+            );
+            let encoded = serde_json::to_string(&predictor).unwrap();
+            let restored: Predictor = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(restored.lookup(0).next, predictor.lookup(0).next);
+            assert_eq!(restored.lookup(4).taken, predictor.lookup(4).taken);
+            assert_eq!(restored.return_stack, predictor.return_stack);
+            assert_eq!(restored.history, predictor.history);
+        }
+    }
+
+    #[test]
+    fn tournament_uses_global_history_for_correlated_branches() {
+        let mut predictor = Predictor::with_kind(DirectionPredictorKind::Tournament, 8, 4, 1, 0);
+        let mut errors = 0;
+        for iteration in 0..40 {
+            let prediction = predictor.lookup(0);
+            let taken = iteration % 2 == 0;
+            if iteration >= 8 {
+                errors += usize::from(prediction.taken != taken);
+            }
+            predictor.train(0, taken, 16, true, prediction, ReturnStackAction::None);
+        }
+        assert_eq!(errors, 0);
+    }
+
+    #[test]
+    fn pipeline_config_selects_direction_predictor() {
+        let default = crate::cpu::PipelineConfig::default();
+        assert_eq!(default.direction_predictor, DirectionPredictorKind::Gshare);
+        let mut tournament = default;
+        tournament.direction_predictor = DirectionPredictorKind::Tournament;
+        let encoded = serde_json::to_string(&tournament).unwrap();
+        let decoded: crate::cpu::PipelineConfig = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            decoded.direction_predictor,
+            DirectionPredictorKind::Tournament
+        );
+        let legacy: crate::cpu::PipelineConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.direction_predictor, DirectionPredictorKind::Gshare);
+    }
+
+    #[test]
+    fn speculative_history_updates_before_retirement_and_rolls_back() {
+        let mut predictor = Predictor::new(8, 4, 2, 0);
+        let before = predictor.history;
+        let prediction = predictor.lookup(0);
+        predictor.speculate_history(true);
+        assert_ne!(predictor.history, before);
+        assert_eq!(predictor.pending_history.len(), 1);
+        predictor.rollback_history();
+        assert_eq!(predictor.history, before);
+        assert!(predictor.pending_history.is_empty());
+        predictor.speculate_history(true);
+        predictor.train(0, true, 16, true, prediction, ReturnStackAction::None);
+        assert_eq!(
+            predictor.history,
+            ((before << 1) | 1) & predictor.history_mask
+        );
+        assert!(predictor.pending_history.is_empty());
+    }
+
+    #[test]
+    fn rollback_restores_the_oldest_pending_history() {
+        let mut predictor = Predictor::new(8, 4, 2, 0);
+        let before = predictor.history;
+        predictor.speculate_history(true);
+        predictor.speculate_history(false);
+        predictor.rollback_history();
+        assert_eq!(predictor.history, before);
+        assert!(predictor.pending_history.is_empty());
+    }
+
+    #[test]
+    fn pending_speculative_history_round_trips_in_checkpoint() {
+        let mut predictor = Predictor::new(8, 4, 2, 2);
+        predictor.speculate_history(true);
+        let state = predictor.history;
+        let encoded = serde_json::to_string(&predictor).unwrap();
+        let mut restored: Predictor = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(restored.history, state);
+        assert_eq!(restored.pending_history, predictor.pending_history);
+        restored.rollback_history();
+        assert_eq!(restored.history, 0);
+    }
+}

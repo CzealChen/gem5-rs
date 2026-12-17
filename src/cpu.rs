@@ -30,7 +30,7 @@ pub struct Fault {
 mod arch;
 pub(crate) use arch::ArchState;
 mod pipeline;
-pub(crate) use pipeline::{FiveStageCore, PipelineConfig};
+pub(crate) use pipeline::{DirectionPredictorKind, FiveStageCore, PipelineConfig};
 
 enum Phase {
     Start,

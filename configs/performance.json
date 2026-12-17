@@ -75,6 +75,7 @@
     "alu_cycles": 1,
     "btb_entries": 64,
     "direction_entries": 1024,
+    "direction_predictor": "gshare",
     "divide_cycles": 16,
     "feedback_cycles": 0,
     "fetch_buffer_entries": 1,

@@ -74,7 +74,7 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 ## 预测与已提交写
 
-[目标表训练](../src/cpu/pipeline/predictor.rs)参考 gem5 `fed0e07` 的 `src/cpu/pred/bpred_unit.cc`，仅实际跳转分配目标。数据相关参考同版本 `src/cpu/minor/scoreboard.cc` 的生产者就绪约束，用[加载后分支和连续写者探针](../src/cpu/pipeline/performance_tests.rs)验证本项目五级核的停顿、前递与冲刷。
+[目标表训练](../src/cpu/pipeline/predictor/mod.rs)参考 gem5 `fed0e07` 的 `src/cpu/pred/bpred_unit.cc`，仅实际跳转分配目标。数据相关参考同版本 `src/cpu/minor/scoreboard.cc` 的生产者就绪约束，用[加载后分支和连续写者探针](../src/cpu/pipeline/performance_tests.rs)验证本项目五级核的停顿、前递与冲刷。
 
 每条在 EX 成功解析的控制流指令给 `predictions` 加一。方向错误率和 BTB 命中率以此为分母。`target_errors` 统计预测与实际都跳转而目标不同的次数；方向与目标错误互斥。冲刷由实际与预测 next PC 的比较决定，跳转到顺序地址时仍可出现方向错误。`wrong_path_fetches` 在重定向时累计失效的年轻取指请求，包含已返回和仍在途的请求。迟到响应的回收口径见阶段边沿采样。
 
@@ -112,4 +112,4 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 `store_forwarded` 包含来自已提交 FIFO 或 WB 老 store 的单条完整覆盖；`store_pending_forwarded` 是来源为 WB 老 store 的子集。部分覆盖等待，不合并多个 store 或缓存旧数据。
 
-`ras_predictions` 是成功到 EX 解析的控制流指令中，预测目标来自 RAS 的次数；`ras_errors` 记录其中预测 next PC 不同于实际 next PC 的次数。方向表的索引随取指记录传递，使用取指时的已提交历史；方向历史、BTB 和 RAS 在退休时更新，FENCE.I 重置。RAS 查找不投机 push/pop，因此无错误路径栈修改，但短调用或连续返回可能看到尚未更新的退休栈。参数与实现见 [PipelineConfig](../python/gem5rs/_types.py) 和 [预测器](../src/cpu/pipeline/predictor.rs)。
+`ras_predictions` 是成功到 EX 解析的控制流指令中，预测目标来自 RAS 的次数；`ras_errors` 记录其中预测 next PC 不同于实际 next PC 的次数。方向表的索引随取指记录传递，使用取指时的历史；条件分支在 EX 解析时投机更新方向历史并记录恢复快照，陷入、特权重定向等冲刷未退休分支时回滚，BTB、RAS 和方向表在退休时训练，FENCE.I 同时重置历史和快照。RAS 查找不投机 push/pop，因此无错误路径栈修改，但短调用或连续返回可能看到尚未更新的退休栈。参数与实现见 [PipelineConfig](../python/gem5rs/_types.py) 和 [预测器](../src/cpu/pipeline/predictor/mod.rs)。

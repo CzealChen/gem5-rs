@@ -13,6 +13,7 @@ from gem5rs import (
     CoreHandle,
     CpuStatistics,
     DifftestStatistics,
+    DirectionPredictor,
     DmaHandle,
     DramAddressMapping,
     DramControllerConfig,
@@ -222,7 +223,10 @@ def timer_assembly(elf: bytes, five_stage: bool) -> None:
             Address(0x80010000),
             machine_mode=True,
             pipeline=PipelineConfig(
-                multiply_cycles=3, divide_cycles=16, store_lookup_cycles=2
+                multiply_cycles=3,
+                divide_cycles=16,
+                store_lookup_cycles=2,
+                direction_predictor=DirectionPredictor.TOURNAMENT,
             ),
         )
         if five_stage

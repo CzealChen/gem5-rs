@@ -268,8 +268,30 @@ def main() -> None:
         snippet.replace('"high"', "1"),
     )
 
+    snippet = (
+        "from gem5rs import DirectionPredictor, PipelineConfig\n"
+        "\n"
+        "def config() -> None:\n"
+        '    PipelineConfig(direction_predictor="gshare")\n'
+    )
+    direction_predictor_diagnostics = (
+        re.compile(
+            r'.*direction_predictor\.py:4: error: Argument "direction_predictor" '
+            r'to "PipelineConfig" has incompatible type "str"; expected '
+            r'"DirectionPredictor"  \[arg-type\]'
+        ),
+    )
+    _check_diagnostics(
+        mypy,
+        interpreter,
+        "direction_predictor.py",
+        snippet,
+        direction_predictor_diagnostics,
+        snippet.replace('"gshare"', "DirectionPredictor.GSHARE"),
+    )
+
     print(
-        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(p6_diagnostics) + len(qos_policy_diagnostics)} diagnostics, and corrected assembly"
+        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(p6_diagnostics) + len(qos_policy_diagnostics) + len(direction_predictor_diagnostics)} diagnostics, and corrected assembly"
     )
 
 

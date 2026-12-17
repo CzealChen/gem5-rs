@@ -66,7 +66,7 @@
 | 事件队列 | `BinaryHeap::pop`、`schedule_phase` 出现在自采样热点；[队列](../../src/sim.rs) | 相同顺序键下优化条目布局或调度批次；需先测实际队列长度、同 tick 密度和事件变体分布，不能直接认定 calendar queue 更快 |
 | 短命容器 | [目标仲裁](../../src/memory/system.rs) 创建临时 ready/blocked/accepted 容器；[Source 接口](../../src/memory.rs) 每次回调返回动作 Vec | 容量复用或成熟小向量可能减少分配；需要测动作长度、重入和峰值，不能无证据地设固定上限 |
 | 固定结构查找 | [装配图](../../src/board/graph.rs)、[端口装配](../../src/board/run.rs) 已完成部分静态工作；运行时仍有 owner/port/route 查找 | 将剩余不可变关系预解析可能降低运行时成本；先识别已预计算项，禁止重复维护同一拓扑 |
-| 预测器表 | [Predictor](../../src/cpu/pipeline/predictor.rs) 使用 BTree 存储有界索引，查找出现在样本中 | 稠密布局可能改善局部性；配置上界、未初始化默认值、容量为零和重置行为必须保留 |
+| 预测器表 | [Predictor](../../src/cpu/pipeline/predictor/mod.rs) 使用 BTree 存储有界索引，查找出现在样本中 | 稠密布局可能改善局部性；配置上界、未初始化默认值、容量为零和重置行为必须保留 |
 
 这些是源码支持的候选，不是各自可回收的时间份额。`memmove` 包含容器移动和合法数据传输；总分配栈也跨越多个模块。应按调用路径归因，不能把栈的 inclusive 与 self 样本相加。
 

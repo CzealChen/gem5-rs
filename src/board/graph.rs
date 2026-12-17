@@ -885,6 +885,17 @@ impl Graph {
                         if pipeline_config.history_bits > 32 || (pipeline_config.direction_entries == 0 && pipeline_config.history_bits != 0) {
                             return Err(ConfigError::from(format!("{label}: history_bits must be at most 32 and requires a direction table")));
                         }
+                        if pipeline_config.history_bits != 0
+                            && matches!(
+                                pipeline_config.direction_predictor,
+                                crate::cpu::DirectionPredictorKind::Static
+                                    | crate::cpu::DirectionPredictorKind::Bimodal
+                            )
+                        {
+                            return Err(ConfigError::from(format!(
+                                "{label}: history_bits requires gshare or tournament"
+                            )));
+                        }
                         let cycle = crate::clock::CpuClock::new(crate::clock::Tick(*cycle)).ok_or_else(|| ConfigError::from(format!("{label}: cycle must be positive")))?;
                         if sv39.is_some() && !machine_mode {
                             return Err(ConfigError::from("Sv39 requires machine_mode"));

@@ -1,3 +1,5 @@
+#[cfg(test)]
+use super::PredictionContext;
 use super::{Fault, PipelineConfig, Prediction};
 use crate::clock::{CpuClock, Tick};
 use std::collections::{BTreeMap, VecDeque};
@@ -206,7 +208,7 @@ mod tests {
             taken: false,
             hit: false,
             ras: false,
-            direction_index: None,
+            context: PredictionContext::None,
         };
         frontend.push(
             7,
@@ -234,7 +236,7 @@ mod tests {
             taken: false,
             hit: false,
             ras: false,
-            direction_index: None,
+            context: PredictionContext::None,
         };
         f.push(1, 0, p, Tick(0), None);
         assert_eq!(f.redirect(), 0);

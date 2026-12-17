@@ -82,6 +82,13 @@ class DramPreset(StrEnum):
     HBM_9600_8H_1X64 = "HBM_9600_8H_1x64"
 
 
+class DirectionPredictor(StrEnum):
+    STATIC = "static"
+    BIMODAL = "bimodal"
+    GSHARE = "gshare"
+    TOURNAMENT = "tournament"
+
+
 @dataclass(frozen=True, slots=True)
 class RamulatorRam:
     size_bytes: int
@@ -227,6 +234,11 @@ class PipelineConfig:
     fetch_buffer_entries: int | None = _defaults.PIPELINE_FETCH_BUFFER_ENTRIES
     btb_entries: int = _defaults.PIPELINE_BTB_ENTRIES
     direction_entries: int = _defaults.PIPELINE_DIRECTION_ENTRIES
+    direction_predictor: DirectionPredictor = field(
+        default_factory=lambda: DirectionPredictor(
+            _defaults.PIPELINE_DIRECTION_PREDICTOR
+        )
+    )
     return_stack_entries: int = _defaults.PIPELINE_RETURN_STACK_ENTRIES
     history_bits: int = _defaults.PIPELINE_HISTORY_BITS
     lookup_cycles: int = _defaults.PIPELINE_LOOKUP_CYCLES
@@ -251,6 +263,9 @@ class PipelineConfig:
         return cls(
             btb_entries=_defaults.PERFORMANCE_PIPELINE_BTB_ENTRIES,
             direction_entries=_defaults.PERFORMANCE_PIPELINE_DIRECTION_ENTRIES,
+            direction_predictor=DirectionPredictor(
+                _defaults.PERFORMANCE_PIPELINE_DIRECTION_PREDICTOR
+            ),
             divide_cycles=_defaults.PERFORMANCE_PIPELINE_DIVIDE_CYCLES,
             fetch_buffer_entries=_defaults.PERFORMANCE_PIPELINE_FETCH_BUFFER_ENTRIES,
             fetch_depth=_defaults.PERFORMANCE_PIPELINE_FETCH_DEPTH,

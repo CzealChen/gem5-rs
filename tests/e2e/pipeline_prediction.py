@@ -7,7 +7,14 @@ from pathlib import Path
 from am_benchmark import ROOT, prepare_guest, validate
 from bare_metal import architectural_trace, build
 from check_am_baseline import record
-from gem5rs import ConfigurationError, PipelineConfig, RunLimit, Tick, am_test_platform
+from gem5rs import (
+    ConfigurationError,
+    DirectionPredictor,
+    PipelineConfig,
+    RunLimit,
+    Tick,
+    am_test_platform,
+)
 from memory_experiments import reference_models
 from pipeline_search import Search
 from spike_trace import compare_trace, run_spike
@@ -103,6 +110,7 @@ def check(directory: Path) -> None:
         replace(config, history_bits=33),
         replace(config, direction_entries=0),
         replace(config, return_stack_entries=-1),
+        replace(config, direction_predictor=DirectionPredictor.BIMODAL),
     ):
         try:
             build(
