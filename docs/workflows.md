@@ -47,6 +47,7 @@ with machine.start() as simulation:
 
 | 范围 | 检查入口 |
 | --- | --- |
+| 全量本地检查 | `just test`（依次执行 [check-all](../tools/check-all.sh)、[Spike](../tools/check-spike.sh)、[AM](../tools/check-am.sh)、[内存参数](../tools/check-memory-profiles.sh) 和 benchmark workflow；与 CI 的 `check` job 本地等价） |
 | Rust 格式与静态检查 | `cargo fmt --all -- --check`、`cargo clippy --locked --all-features --all-targets -- -D warnings` |
 | Python 格式与类型 | `ruff check`、`ruff format --check`、`mypy --strict`，显式传入改动范围。安装包用[构建脚本](../tools/install-wheel.sh)和[接线验收](../tests/typing/check.py) |
 | 事件与事务 | `cargo test --locked --lib sim::tests`、`cargo test --locked --test async_target_protocol --test memory_transactions`，含[原子操作](../tests/memory_transactions/atomic.rs) |
