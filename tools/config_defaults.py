@@ -24,7 +24,8 @@ def render() -> str:
             identifier = f"{group}_{name}".upper()
             if not identifier.isidentifier():
                 raise ValueError(f"invalid default name: {identifier}")
-            lines.append(f"{identifier} = {value!r}\n")
+            rendered = json.dumps(value) if isinstance(value, str) else repr(value)
+            lines.append(f"{identifier} = {rendered}\n")
     return "".join(lines)
 
 
