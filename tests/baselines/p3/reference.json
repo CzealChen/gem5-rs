@@ -297,7 +297,7 @@
           "dcache": {
             "accepted": 108719,
             "bypasses": 734,
-            "data_accesses": 114452,
+            "data_accesses": 71900,
             "data_wait_ticks": 1769000,
             "fill_bytes": 113216,
             "hits": 104447,
@@ -353,7 +353,7 @@
           "l2": {
             "accepted": 7107,
             "bypasses": 0,
-            "data_accesses": 9947,
+            "data_accesses": 8227,
             "data_wait_ticks": 0,
             "fill_bytes": 90880,
             "hits": 4267,
@@ -412,7 +412,7 @@
             "response_wait_ticks": 0,
             "responses": 7841,
             "retries": 0,
-            "round_trip_ticks": 254181000
+            "round_trip_ticks": 243861000
           },
           "memory_bus": {
             "accepted": 2840,
@@ -475,7 +475,7 @@
               "dcache": {
                 "accepted": 2671,
                 "bypasses": 0,
-                "data_accesses": 2676,
+                "data_accesses": 1615,
                 "data_wait_ticks": 2500,
                 "fill_bytes": 160,
                 "hits": 2666,
@@ -654,7 +654,7 @@
               "dcache": {
                 "accepted": 30116,
                 "bypasses": 0,
-                "data_accesses": 30119,
+                "data_accesses": 16093,
                 "data_wait_ticks": 1500,
                 "fill_bytes": 96,
                 "hits": 30113,
@@ -833,7 +833,7 @@
               "dcache": {
                 "accepted": 23320,
                 "bypasses": 0,
-                "data_accesses": 23396,
+                "data_accesses": 21750,
                 "data_wait_ticks": 19000,
                 "fill_bytes": 1216,
                 "hits": 23282,
@@ -889,7 +889,7 @@
               "l2": {
                 "accepted": 110,
                 "bypasses": 0,
-                "data_accesses": 156,
+                "data_accesses": 144,
                 "data_wait_ticks": 0,
                 "fill_bytes": 1472,
                 "hits": 64,
@@ -948,7 +948,7 @@
                 "response_wait_ticks": 0,
                 "responses": 110,
                 "retries": 0,
-                "round_trip_ticks": 4010000
+                "round_trip_ticks": 3938000
               },
               "memory_bus": {
                 "accepted": 46,
@@ -1012,7 +1012,7 @@
               "dcache": {
                 "accepted": 4476,
                 "bypasses": 0,
-                "data_accesses": 4476,
+                "data_accesses": 2323,
                 "data_wait_ticks": 0,
                 "fill_bytes": 0,
                 "hits": 4476,
@@ -1191,7 +1191,7 @@
               "dcache": {
                 "accepted": 490,
                 "bypasses": 0,
-                "data_accesses": 490,
+                "data_accesses": 350,
                 "data_wait_ticks": 0,
                 "fill_bytes": 0,
                 "hits": 490,
@@ -1370,7 +1370,7 @@
               "dcache": {
                 "accepted": 2651,
                 "bypasses": 0,
-                "data_accesses": 2667,
+                "data_accesses": 1723,
                 "data_wait_ticks": 4000,
                 "fill_bytes": 256,
                 "hits": 2643,
@@ -1426,7 +1426,7 @@
               "l2": {
                 "accepted": 153,
                 "bypasses": 0,
-                "data_accesses": 289,
+                "data_accesses": 287,
                 "data_wait_ticks": 0,
                 "fill_bytes": 4352,
                 "hits": 17,
@@ -1485,7 +1485,7 @@
                 "response_wait_ticks": 0,
                 "responses": 153,
                 "retries": 0,
-                "round_trip_ticks": 9786500
+                "round_trip_ticks": 9774500
               },
               "memory_bus": {
                 "accepted": 136,
@@ -1549,7 +1549,7 @@
               "dcache": {
                 "accepted": 4537,
                 "bypasses": 0,
-                "data_accesses": 4600,
+                "data_accesses": 3576,
                 "data_wait_ticks": 17500,
                 "fill_bytes": 1120,
                 "hits": 4502,
@@ -1728,7 +1728,7 @@
               "dcache": {
                 "accepted": 1704,
                 "bypasses": 0,
-                "data_accesses": 1955,
+                "data_accesses": 1004,
                 "data_wait_ticks": 66500,
                 "fill_bytes": 4256,
                 "hits": 1571,
@@ -1907,7 +1907,7 @@
               "dcache": {
                 "accepted": 6845,
                 "bypasses": 0,
-                "data_accesses": 6956,
+                "data_accesses": 4230,
                 "data_wait_ticks": 28500,
                 "fill_bytes": 1824,
                 "hits": 6788,
@@ -2086,7 +2086,7 @@
               "dcache": {
                 "accepted": 619,
                 "bypasses": 0,
-                "data_accesses": 651,
+                "data_accesses": 562,
                 "data_wait_ticks": 8000,
                 "fill_bytes": 512,
                 "hits": 603,
@@ -2142,7 +2142,7 @@
               "l2": {
                 "accepted": 57,
                 "bypasses": 0,
-                "data_accesses": 96,
+                "data_accesses": 81,
                 "data_wait_ticks": 0,
                 "fill_bytes": 1248,
                 "hits": 18,
@@ -2201,7 +2201,7 @@
                 "response_wait_ticks": 0,
                 "responses": 57,
                 "retries": 0,
-                "round_trip_ticks": 2978500
+                "round_trip_ticks": 2888500
               },
               "memory_bus": {
                 "accepted": 39,
@@ -2561,7 +2561,7 @@
           "dcache": {
             "accepted": 108719,
             "bypasses": 734,
-            "data_accesses": 114452,
+            "data_accesses": 71900,
             "data_wait_ticks": 1769000,
             "fill_bytes": 113216,
             "hits": 104447,
@@ -2617,7 +2617,7 @@
           "l2": {
             "accepted": 7107,
             "bypasses": 0,
-            "data_accesses": 9947,
+            "data_accesses": 8227,
             "data_wait_ticks": 0,
             "fill_bytes": 90880,
             "hits": 4267,
@@ -2676,7 +2676,7 @@
             "response_wait_ticks": 0,
             "responses": 7841,
             "retries": 0,
-            "round_trip_ticks": 254181000
+            "round_trip_ticks": 243861000
           },
           "memory_bus": {
             "accepted": 2840,
@@ -2739,7 +2739,7 @@
               "dcache": {
                 "accepted": 2671,
                 "bypasses": 0,
-                "data_accesses": 2676,
+                "data_accesses": 1615,
                 "data_wait_ticks": 2500,
                 "fill_bytes": 160,
                 "hits": 2666,
@@ -2918,7 +2918,7 @@
               "dcache": {
                 "accepted": 30116,
                 "bypasses": 0,
-                "data_accesses": 30119,
+                "data_accesses": 16093,
                 "data_wait_ticks": 1500,
                 "fill_bytes": 96,
                 "hits": 30113,
@@ -3097,7 +3097,7 @@
               "dcache": {
                 "accepted": 23320,
                 "bypasses": 0,
-                "data_accesses": 23396,
+                "data_accesses": 21750,
                 "data_wait_ticks": 19000,
                 "fill_bytes": 1216,
                 "hits": 23282,
@@ -3153,7 +3153,7 @@
               "l2": {
                 "accepted": 110,
                 "bypasses": 0,
-                "data_accesses": 156,
+                "data_accesses": 144,
                 "data_wait_ticks": 0,
                 "fill_bytes": 1472,
                 "hits": 64,
@@ -3212,7 +3212,7 @@
                 "response_wait_ticks": 0,
                 "responses": 110,
                 "retries": 0,
-                "round_trip_ticks": 4010000
+                "round_trip_ticks": 3938000
               },
               "memory_bus": {
                 "accepted": 46,
@@ -3276,7 +3276,7 @@
               "dcache": {
                 "accepted": 4476,
                 "bypasses": 0,
-                "data_accesses": 4476,
+                "data_accesses": 2323,
                 "data_wait_ticks": 0,
                 "fill_bytes": 0,
                 "hits": 4476,
@@ -3455,7 +3455,7 @@
               "dcache": {
                 "accepted": 490,
                 "bypasses": 0,
-                "data_accesses": 490,
+                "data_accesses": 350,
                 "data_wait_ticks": 0,
                 "fill_bytes": 0,
                 "hits": 490,
@@ -3634,7 +3634,7 @@
               "dcache": {
                 "accepted": 2651,
                 "bypasses": 0,
-                "data_accesses": 2667,
+                "data_accesses": 1723,
                 "data_wait_ticks": 4000,
                 "fill_bytes": 256,
                 "hits": 2643,
@@ -3690,7 +3690,7 @@
               "l2": {
                 "accepted": 153,
                 "bypasses": 0,
-                "data_accesses": 289,
+                "data_accesses": 287,
                 "data_wait_ticks": 0,
                 "fill_bytes": 4352,
                 "hits": 17,
@@ -3749,7 +3749,7 @@
                 "response_wait_ticks": 0,
                 "responses": 153,
                 "retries": 0,
-                "round_trip_ticks": 9786500
+                "round_trip_ticks": 9774500
               },
               "memory_bus": {
                 "accepted": 136,
@@ -3813,7 +3813,7 @@
               "dcache": {
                 "accepted": 4537,
                 "bypasses": 0,
-                "data_accesses": 4600,
+                "data_accesses": 3576,
                 "data_wait_ticks": 17500,
                 "fill_bytes": 1120,
                 "hits": 4502,
@@ -3992,7 +3992,7 @@
               "dcache": {
                 "accepted": 1704,
                 "bypasses": 0,
-                "data_accesses": 1955,
+                "data_accesses": 1004,
                 "data_wait_ticks": 66500,
                 "fill_bytes": 4256,
                 "hits": 1571,
@@ -4171,7 +4171,7 @@
               "dcache": {
                 "accepted": 6845,
                 "bypasses": 0,
-                "data_accesses": 6956,
+                "data_accesses": 4230,
                 "data_wait_ticks": 28500,
                 "fill_bytes": 1824,
                 "hits": 6788,
@@ -4350,7 +4350,7 @@
               "dcache": {
                 "accepted": 619,
                 "bypasses": 0,
-                "data_accesses": 651,
+                "data_accesses": 562,
                 "data_wait_ticks": 8000,
                 "fill_bytes": 512,
                 "hits": 603,
@@ -4406,7 +4406,7 @@
               "l2": {
                 "accepted": 57,
                 "bypasses": 0,
-                "data_accesses": 96,
+                "data_accesses": 81,
                 "data_wait_ticks": 0,
                 "fill_bytes": 1248,
                 "hits": 18,
@@ -4465,7 +4465,7 @@
                 "response_wait_ticks": 0,
                 "responses": 57,
                 "retries": 0,
-                "round_trip_ticks": 2978500
+                "round_trip_ticks": 2888500
               },
               "memory_bus": {
                 "accepted": 39,
@@ -4825,7 +4825,7 @@
           "dcache": {
             "accepted": 108719,
             "bypasses": 734,
-            "data_accesses": 114452,
+            "data_accesses": 71900,
             "data_wait_ticks": 1769000,
             "fill_bytes": 113216,
             "hits": 104447,
@@ -4881,7 +4881,7 @@
           "l2": {
             "accepted": 7121,
             "bypasses": 0,
-            "data_accesses": 9972,
+            "data_accesses": 8252,
             "data_wait_ticks": 0,
             "fill_bytes": 91232,
             "hits": 4270,
@@ -5157,7 +5157,7 @@
             "response_wait_ticks": 0,
             "responses": 7855,
             "retries": 0,
-            "round_trip_ticks": 255050000
+            "round_trip_ticks": 244730000
           },
           "memory_bus": {
             "accepted": 2851,
@@ -5220,7 +5220,7 @@
               "dcache": {
                 "accepted": 2671,
                 "bypasses": 0,
-                "data_accesses": 2676,
+                "data_accesses": 1615,
                 "data_wait_ticks": 2500,
                 "fill_bytes": 160,
                 "hits": 2666,
@@ -5616,7 +5616,7 @@
               "dcache": {
                 "accepted": 30116,
                 "bypasses": 0,
-                "data_accesses": 30119,
+                "data_accesses": 16093,
                 "data_wait_ticks": 1500,
                 "fill_bytes": 96,
                 "hits": 30113,
@@ -6012,7 +6012,7 @@
               "dcache": {
                 "accepted": 23320,
                 "bypasses": 0,
-                "data_accesses": 23396,
+                "data_accesses": 21750,
                 "data_wait_ticks": 19000,
                 "fill_bytes": 1216,
                 "hits": 23282,
@@ -6068,7 +6068,7 @@
               "l2": {
                 "accepted": 109,
                 "bypasses": 0,
-                "data_accesses": 154,
+                "data_accesses": 142,
                 "data_wait_ticks": 0,
                 "fill_bytes": 1440,
                 "hits": 64,
@@ -6344,7 +6344,7 @@
                 "response_wait_ticks": 0,
                 "responses": 109,
                 "retries": 0,
-                "round_trip_ticks": 3939500
+                "round_trip_ticks": 3867500
               },
               "memory_bus": {
                 "accepted": 45,
@@ -6408,7 +6408,7 @@
               "dcache": {
                 "accepted": 4476,
                 "bypasses": 0,
-                "data_accesses": 4476,
+                "data_accesses": 2323,
                 "data_wait_ticks": 0,
                 "fill_bytes": 0,
                 "hits": 4476,
@@ -6804,7 +6804,7 @@
               "dcache": {
                 "accepted": 490,
                 "bypasses": 0,
-                "data_accesses": 490,
+                "data_accesses": 350,
                 "data_wait_ticks": 0,
                 "fill_bytes": 0,
                 "hits": 490,
@@ -7200,7 +7200,7 @@
               "dcache": {
                 "accepted": 2651,
                 "bypasses": 0,
-                "data_accesses": 2667,
+                "data_accesses": 1723,
                 "data_wait_ticks": 4000,
                 "fill_bytes": 256,
                 "hits": 2643,
@@ -7256,7 +7256,7 @@
               "l2": {
                 "accepted": 158,
                 "bypasses": 0,
-                "data_accesses": 297,
+                "data_accesses": 295,
                 "data_wait_ticks": 0,
                 "fill_bytes": 4480,
                 "hits": 17,
@@ -7532,7 +7532,7 @@
                 "response_wait_ticks": 0,
                 "responses": 157,
                 "retries": 0,
-                "round_trip_ticks": 10070500
+                "round_trip_ticks": 10058500
               },
               "memory_bus": {
                 "accepted": 140,
@@ -7596,7 +7596,7 @@
               "dcache": {
                 "accepted": 4537,
                 "bypasses": 0,
-                "data_accesses": 4600,
+                "data_accesses": 3576,
                 "data_wait_ticks": 17500,
                 "fill_bytes": 1120,
                 "hits": 4502,
@@ -7992,7 +7992,7 @@
               "dcache": {
                 "accepted": 1704,
                 "bypasses": 0,
-                "data_accesses": 1955,
+                "data_accesses": 1004,
                 "data_wait_ticks": 66500,
                 "fill_bytes": 4256,
                 "hits": 1571,
@@ -8388,7 +8388,7 @@
               "dcache": {
                 "accepted": 6845,
                 "bypasses": 0,
-                "data_accesses": 6956,
+                "data_accesses": 4230,
                 "data_wait_ticks": 28500,
                 "fill_bytes": 1824,
                 "hits": 6788,
@@ -8784,7 +8784,7 @@
               "dcache": {
                 "accepted": 619,
                 "bypasses": 0,
-                "data_accesses": 651,
+                "data_accesses": 562,
                 "data_wait_ticks": 8000,
                 "fill_bytes": 512,
                 "hits": 603,
@@ -8840,7 +8840,7 @@
               "l2": {
                 "accepted": 58,
                 "bypasses": 0,
-                "data_accesses": 97,
+                "data_accesses": 82,
                 "data_wait_ticks": 0,
                 "fill_bytes": 1248,
                 "hits": 19,
@@ -9116,7 +9116,7 @@
                 "response_wait_ticks": 0,
                 "responses": 58,
                 "retries": 0,
-                "round_trip_ticks": 2989000
+                "round_trip_ticks": 2899000
               },
               "memory_bus": {
                 "accepted": 39,
