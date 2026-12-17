@@ -61,7 +61,7 @@ with machine.start() as simulation:
 ## 外部依赖与 CI
 
 - Ramulator 的[构建开关](../Cargo.toml)、[Nix 配方](../vendor/ramulator/default.nix)和[消费者检查](../vendor/ramulator/tests/default.nix)分别控制链接、打包和独立使用。仓库根目录运行 `devenv build outputs.ramulator-consumer-test`。无 FFI 构建用 `devenv shell -- cargo check --locked --no-default-features --lib`。
-- [常规 CI](../.github/workflows/check.yml)维护运行矩阵与产物路径。[gem5 手工对照](../.github/workflows/gem5-diff.yml)使用 `gem5` profile，探针见[参考工具](../tools/reference)，可比较范围见[独立验收与可选差分](native_dram_plan.md#d4-独立验收与可选参考差分)。
+- [常规 CI](../.github/workflows/check.yml)维护运行矩阵与产物路径。gem5 对照只在本地使用 `gem5` profile 通过[资源对照](../tools/check-memory-resources.sh)运行，探针见[参考工具](../tools/reference)，可比较范围见[独立验收与可选差分](native_dram_plan.md#d4-独立验收与可选参考差分)。
 - `target/` 是可清理目录，包含编译产物、生成镜像和运行报告。需要留存的实测结果应先归档到[观测目录](observations/)，保留当时的版本、输入与配置。
 
 ## AM 单核对照
