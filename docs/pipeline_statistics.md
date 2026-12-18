@@ -6,7 +6,7 @@
 
 每个尚未停止的 CPU 边沿采样一次，空闲挂起时按跨过的边沿数累计，包含启动与终止边沿；`edges` 是样本数，不等于 elapsed ticks / period，完整执行通常多出启动样本。非边沿响应和排空不补样本。边沿数使用 `u64`，含起始边沿的样本数超过上限时，[实时采样和空闲补计](../src/cpu/pipeline/metrics.rs)均报错。周期为 1 时，截止到倒数第二个 tick 可记录 `u64::MAX` 个样本，推进到最后一个 tick 会超限，见 [WFI 恢复对照](../src/board/tests/checkpoint.rs)。利用率分母统一使用 `edges`。
 
-WFI 等待期间仍按 CPU 周期计入边沿、各级状态和占用直方图。唤醒边沿只采样一次。等待时间 `wfi_wait_ticks` 按 tick 计，观测截止在两个边沿之间时只统计已到达的边沿。跨刷新与恢复的统计对照见[板级测试](../src/board/tests/checkpoint.rs)。
+WFI 等待期间仍按 CPU 周期计入边沿、各级状态和占用直方图。唤醒边沿只采样一次。等待时间 `wfi_wait_ticks` 按 tick 计，观测截止在两个边沿之间时只统计已到达的边沿。跨刷新与恢复的统计对照见[板级测试](../src/board/tests/checkpoint.rs)。WFI 或满写缓冲等待写响应时，`suspend_idle` 的空闲挂起按静止状态补计阶段、提交槽、存储占用与对应边沿计数，开关挂起不改变分层结果。
 
 空闲挂起不得推迟中断采样。取指等待期间的定时器边界与无中断源时的跳周期计数见[流水线对照测试](../src/cpu/pipeline/performance_tests.rs)，WFI 唤醒另见[设备测试](../src/devices/tests.rs)。
 
@@ -52,7 +52,7 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 
 `conditional_branches`、`jal`、`jalr` 在 EX 成功执行时分开计数。`conditional_redirects` 计条件分支实际 next PC 与预测 next PC 不同的次数。现有 `branches` 是上述三种指令的总和。
 
-五级核的 `redirects` 记录 EX 发现预测后继与实际后继不符时的重定向。代码页改映射后，旧 BTB 表项可能把普通指令预测为跳转。纠正该预测也计入重定向，普通指令不计入 `branches` 或 `predictions`。见[代码页改映射验收](p6_plan.md#翻译原子访问与内存时序)。
+五级核的 `redirects` 记录 EX 发现预测后继与实际后继不符时的重定向。操作数在 ID 就绪的条件分支可以提前启动正确路径取指，但仍由 EX 记录预测统计、恢复样本和重定向；ID 解析使用与 EX 相同的生产者年龄和 `mem_load_bypass` 约束，读取边沿开始时已退休的寄存器与已就绪的 MEM/WB 结果，不读取边沿开始时仍在 EX 的生产者；边沿内才在 MEM 完成并成为就绪的 load 结果仅在 `mem_load_bypass` 允许时通过显式 MEM→ID 旁路使用。较老控制流未决时不提前解析，提前取指在 EX 核查，陷入或后续冲刷会清除对应状态。代码页改映射后，旧 BTB 表项可能把普通指令预测为跳转。纠正该预测也计入重定向，普通指令不计入 `branches` 或 `predictions`。见[代码页改映射验收](p6_plan.md#翻译原子访问与内存时序)。
 
 每次预测纠正创建一个恢复样本，起点为 EX 解决时刻，终点为第一条正确路径指令的成功提交。按退休序号关联，支持嵌套的连续跳转和重复 PC。若首条指令发生同步异常，或提交前因中断进入处理程序，保留 `recovery_started`，取消待匹配的样本。陷入后停止累计原分支的 `control_stall_ticks`，处理程序的提交不会补记原分支的完成次数或恢复直方图。见[陷入与恢复验收](../src/cpu/pipeline/performance_tests.rs)。
 
@@ -76,7 +76,7 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 [目标表训练](../src/cpu/pipeline/predictor/mod.rs)参考 gem5 `fed0e07` 的 `src/cpu/pred/bpred_unit.cc`，仅实际跳转分配目标。数据相关参考同版本 `src/cpu/minor/scoreboard.cc` 的生产者就绪约束，用[加载后分支和连续写者探针](../src/cpu/pipeline/performance_tests.rs)验证本项目五级核的停顿、前递与冲刷。
 
-每条在 EX 成功解析的控制流指令给 `predictions` 加一。方向错误率和 BTB 命中率以此为分母。`target_errors` 统计预测与实际都跳转而目标不同的次数；方向与目标错误互斥。冲刷由实际与预测 next PC 的比较决定，跳转到顺序地址时仍可出现方向错误。`wrong_path_fetches` 在重定向时累计失效的年轻取指请求，包含已返回和仍在途的请求。迟到响应的回收口径见阶段边沿采样。
+每条在 EX 成功解析的控制流指令给 `predictions` 加一。方向错误率和 BTB 命中率以此为分母。`target_errors` 统计预测与实际都跳转而目标不同的次数；方向与目标错误互斥。冲刷由实际与预测 next PC 的比较决定，跳转到顺序地址时仍可出现方向错误。`wrong_path_fetches` 在 EX 重定向时累计失效的年轻取指请求，包含已返回和仍在途的请求；ID 提前重定向时按提前重定向时记录的请求数计入。迟到响应的回收口径见阶段边沿采样。
 
 `store_retired` 计进入 CPU FIFO 的已退休写，`store_completed` 计收到写确认的条目，`store_forwarded` 计由单条更老 store 完整前递的 load。`store_full_cycles` 计 WB 的 store 因 FIFO 已满而等待的边沿。来源见 [FiveStage 统计](../src/cpu/pipeline/metrics.rs)。
 
@@ -87,7 +87,7 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 `store_partial_wait_cycles` 计 load 因最新重叠 store 未完整覆盖而等待的 CPU 边沿，包含判定边沿、延迟查询与重试等待，每个边沿至多计一次；`store_order_wait_cycles` 计访存、屏障或退休因更老 buffered store 未完成而等待的边沿。它们与其他阶段阻塞计数可以重叠，不能相加为总执行时间。
 
-`store_occupancy` 在 CPU 边沿推进前采样 FIFO 条目数，桶为 0、1、2、3、4、≥5；桶总和等于 `edges`，挂起补样本归入零占用。它是边沿样本，不是按 tick 加权的时间分布。
+`store_occupancy` 在 CPU 边沿推进前采样 FIFO 条目数，桶为 0、1、2、3、4、≥5；桶总和等于 `edges`，挂起补样本按等待写响应期间保留的占用计入。它是边沿样本，不是按 tick 加权的时间分布。
 
 `store_completion_ticks` 为收到确认的 buffered store 从退休到确认的延迟总和；`store_completion` 按完成时刻累计同一延迟的周期直方图，非整数周期向上取整。尚未确认的写不进入完成分布，ROI 归属按完成时刻，起点可能在 ROI 之外。
 

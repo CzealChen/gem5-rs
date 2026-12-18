@@ -143,7 +143,7 @@ def steady_state(path: Path) -> None:
     for five_stage, btb, normal, slow in (
         (False, 0, (16, 16, 17, 17, 16), (16, 16, 19, 19, 16)),
         (True, 64, (8, 8, 8, 8, 8), (8, 8, 10, 10, 8)),
-        (True, 0, (11, 11, 11, 11, 14), (11, 11, 12, 12, 14)),
+        (True, 0, (11, 11, 11, 11, 12), (11, 11, 12, 12, 12)),
     ):
         for latency, data, expected in (
             (10, 0, normal),

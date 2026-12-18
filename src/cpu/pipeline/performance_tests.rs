@@ -58,8 +58,9 @@ fn store_lookup_latency_delays_forwarding_and_dependent_execution() {
         );
         assert_eq!(cpu.arch.registers[3], 256);
         assert_eq!(cpu.arch.registers[4], 257);
-        assert_eq!(cpu.arch.commits[1].at, 6 + u64::from(cycles));
-        assert_eq!(cpu.arch.commits[2].at, 7 + u64::from(cycles));
+        let delay = u64::from(cycles).max(1);
+        assert_eq!(cpu.arch.commits[1].at, 5 + delay);
+        assert_eq!(cpu.arch.commits[2].at, 6 + delay);
         assert!(
             !requests
                 .iter()
@@ -207,15 +208,15 @@ fn recovery_histogram_ends_at_first_correct_path_retirement() {
     let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.conditional_branches"], 1);
     assert_eq!(c["pipeline.conditional_redirects"], 1);
-    assert_eq!(c["pipeline.recovery.5_8"], 1);
-    assert_eq!(c["pipeline.recovery_cycles"], 5);
+    assert_eq!(c["pipeline.recovery.3"], 1);
+    assert_eq!(c["pipeline.recovery_cycles"], 3);
     assert_eq!(
         cpu.report()
             .commits
             .iter()
             .map(|c| c.at)
             .collect::<Vec<_>>(),
-        [5, 8]
+        [5, 6]
     );
 }
 
@@ -250,7 +251,10 @@ fn branch_patterns_and_consecutive_recoveries() {
         assert_eq!(c["pipeline.conditional_redirects"], expected);
         assert_eq!(c["pipeline.recovery_started"], expected);
         assert_eq!(c["pipeline.recovery_completed"], expected);
-        assert_eq!(c["pipeline.recovery.5_8"], expected);
+        assert_eq!(
+            c["pipeline.recovery.3"] + c["pipeline.recovery.4"] + c["pipeline.recovery.5_8"],
+            expected
+        );
         assert_eq!(cpu.arch.registers[1], 16 - expected);
     }
 }
@@ -286,11 +290,11 @@ fn late_fetch_recovery_latency_and_unfinished_recovery() {
         &[0x00000463, 0, 0x00100113, 0],
         u64::MAX,
         ResponseResult::WriteAck,
-        |address| if address == 4 { 12 } else { 1 },
+        |address| if address == 8 { 12 } else { 1 },
     );
     let c = cpu.cpu_counters(cpu.last_event).unwrap();
     assert_eq!(c["pipeline.recovery.9_16"], 1);
-    assert_eq!(c["pipeline.recovery_cycles"], 15);
+    assert_eq!(c["pipeline.recovery_cycles"], 14);
     assert_eq!(c["pipeline.recovery_completed"], 1);
     let (cpu, _) = drive(&[0x00000463, 0, 0], u64::MAX, ResponseResult::WriteAck);
     let c = cpu.cpu_counters(cpu.last_event).unwrap();
@@ -348,8 +352,8 @@ fn trap_handler_retirement_cannot_complete_an_interrupted_branch_recovery() {
         let counts = cpu.cpu_counters(cpu.last_event).unwrap();
         assert_eq!(counts["pipeline.recovery_started"], 2);
         assert_eq!(counts["pipeline.recovery_completed"], 1);
-        assert_eq!(counts["pipeline.recovery.5_8"], 1);
-        assert_eq!(counts["pipeline.recovery_cycles"], 5);
+        assert_eq!(counts["pipeline.recovery.4"], 1);
+        assert_eq!(counts["pipeline.recovery_cycles"], 4);
     }
 }
 
@@ -1146,7 +1150,7 @@ fn a_load_to_branch_waits_for_the_newest_writer_and_squashes_the_fallthrough() {
 }
 
 #[test]
-fn branch_and_fence_flush_returned_words_before_prediction_finishes() {
+fn early_branch_redirect_and_fence_handle_returned_words_before_prediction_finishes() {
     for first in [0x00000463u32, 0x0000100f] {
         for returned in [true, false] {
             let mut cpu = FiveStageCore::configured(
@@ -1183,8 +1187,13 @@ fn branch_and_fence_flush_returned_words_before_prediction_finishes() {
                 }
             }
             let c = cpu.cpu_counters(5).unwrap();
-            assert_eq!(c["pipeline.stage.if.flushed"], u64::from(returned));
-            assert_eq!(c["discarded_fetches"], u64::from(returned));
+            let flushed = if first == 0x00000463 {
+                0
+            } else {
+                u64::from(returned)
+            };
+            assert_eq!(c["pipeline.stage.if.flushed"], flushed);
+            assert_eq!(c["discarded_fetches"], flushed);
         }
     }
 }
@@ -1352,5 +1361,388 @@ fn stopped_fetch_releases_both_request_and_buffer_capacity() {
         }
         assert_eq!(cpu.cpu_counters(1).unwrap()["discarded_fetches"], 1);
         assert!(cpu.frontend.has_capacity(1, 1));
+    }
+}
+
+#[test]
+fn branch_in_id_uses_forwarded_alu_result() {
+    let (cpu, requests) = drive(
+        &[
+            0x00100093, 0x00000093, 0x00000463, 0x00100113, 0x00200193, 0,
+        ],
+        u64::MAX,
+        ResponseResult::WriteAck,
+    );
+    let fetches: Vec<_> = requests
+        .iter()
+        .filter(|(_, _, op)| matches!(op, Operation::Fetch { .. }))
+        .map(|(at, address, _)| (*at, *address))
+        .collect();
+    assert_eq!(&fetches[..4], &[(0, 0), (1, 4), (2, 8), (3, 16)]);
+    assert_eq!(
+        cpu.report()
+            .commits
+            .iter()
+            .map(|commit| commit.pc)
+            .collect::<Vec<_>>(),
+        [0, 4, 8, 16]
+    );
+    assert_eq!(cpu.arch.registers[3], 2);
+}
+
+#[test]
+fn branch_in_id_waits_for_the_execute_producer() {
+    let (cpu, requests) = drive(
+        &[
+            0x00100093, 0x00009663, 0x00100113, 0x00200193, 0x00300193, 0,
+        ],
+        u64::MAX,
+        ResponseResult::WriteAck,
+    );
+    let fetches: Vec<_> = requests
+        .iter()
+        .filter(|(_, _, op)| matches!(op, Operation::Fetch { .. }))
+        .map(|(at, address, _)| (*at, *address))
+        .collect();
+    assert_eq!(&fetches[..5], &[(0, 0), (1, 4), (2, 8), (3, 12), (4, 16)]);
+    assert_eq!(
+        cpu.report()
+            .commits
+            .iter()
+            .map(|commit| commit.pc)
+            .collect::<Vec<_>>(),
+        [0, 4, 16]
+    );
+    assert_eq!(cpu.arch.registers[3], 3);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
+    assert_eq!(c["pipeline.conditional_redirects"], 1);
+    assert_eq!(c["discarded_fetches"], 2);
+}
+
+#[test]
+fn branch_in_id_uses_the_explicit_memory_completion_bypass() {
+    for (bypass, target_at) in [(true, 7), (false, 8)] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            PipelineConfig {
+                store_capacity: 4,
+                store_lookup_cycles: 3,
+                mem_load_bypass: bypass,
+                ..Default::default()
+            },
+        )
+        .with_access(ram_access(256..272));
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[
+                0x00213023, 0x00013183, 0x00000013, 0x00019663, 0x00100213, 0x00200293, 0x00300193,
+                0,
+            ],
+            ResponseResult::WriteAck,
+            |_| 1,
+            |_| {},
+        );
+        let target: Vec<_> = requests
+            .iter()
+            .filter(|(_, address, op)| *address == 24 && matches!(op, Operation::Fetch { .. }))
+            .map(|(at, _, _)| *at)
+            .collect();
+        assert_eq!(target.first(), Some(&target_at), "bypass={bypass}");
+        assert_eq!(
+            cpu.report()
+                .commits
+                .iter()
+                .map(|commit| commit.pc)
+                .collect::<Vec<_>>(),
+            [0, 4, 8, 12, 24]
+        );
+        assert_eq!(cpu.arch.registers[3], 3);
+        assert_eq!(cpu.arch.registers[4], 0);
+        assert_eq!(cpu.arch.registers[5], 0);
+    }
+}
+
+#[test]
+fn branch_in_id_does_not_use_a_pending_service_result() {
+    let experiment = crate::experiment::Experiment::new(crate::experiment::Config {
+        tick_femtoseconds: 1000,
+        instruction_budget: u64::MAX,
+    })
+    .unwrap();
+    let mut arch = ArchState::new(0, 256).with_experiment(experiment);
+    arch.registers[10] = 7;
+    let cpu = FiveStageCore::new(
+        arch,
+        crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+    );
+    let (cpu, _) = super::tests::drive_core(
+        cpu,
+        &[
+            crate::m5::Operation::Rpns.instruction(),
+            0x00051663,
+            0x00100093,
+            0x00200113,
+            0x00300193,
+            0,
+        ],
+        ResponseResult::WriteAck,
+        |_| 1,
+        |_| {},
+    );
+    assert_eq!(
+        cpu.report()
+            .commits
+            .iter()
+            .map(|commit| commit.pc)
+            .collect::<Vec<_>>(),
+        [0, 4, 8, 12, 16]
+    );
+    assert_eq!(cpu.arch.registers[10], 0);
+    assert_eq!(cpu.arch.registers[1], 1);
+    assert_eq!(cpu.arch.registers[2], 2);
+    assert_eq!(cpu.arch.registers[3], 3);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
+    assert_eq!(c["pipeline.conditional_branches"], 1);
+    assert_eq!(c["pipeline.conditional_redirects"], 0);
+    assert_eq!(c["pipeline.recovery_started"], 0);
+}
+
+#[test]
+fn branch_in_id_forwards_writeback_result_without_waiting_for_retirement() {
+    let (cpu, requests) = drive(
+        &[
+            0x00100093, 0x00000013, 0x00000013, 0x00009663, 0x00100113, 0x00200193, 0x00300193, 0,
+        ],
+        u64::MAX,
+        ResponseResult::WriteAck,
+    );
+    let fetches: Vec<_> = requests
+        .iter()
+        .filter(|(_, _, op)| matches!(op, Operation::Fetch { .. }))
+        .map(|(at, address, _)| (*at, *address))
+        .collect();
+    assert_eq!(&fetches[..5], &[(0, 0), (1, 4), (2, 8), (3, 12), (4, 24)]);
+    assert_eq!(
+        cpu.report()
+            .commits
+            .iter()
+            .map(|commit| commit.pc)
+            .collect::<Vec<_>>(),
+        [0, 4, 8, 12, 24]
+    );
+    assert_eq!(cpu.arch.registers[3], 3);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
+    assert_eq!(c["pipeline.conditional_redirects"], 1);
+    assert_eq!(c["pipeline.recovery.3"], 1);
+}
+
+#[test]
+fn branch_in_id_respects_mem_load_bypass_for_load_operands() {
+    for (bypass, target_at) in [(true, 10), (false, 11)] {
+        let cpu = FiveStageCore::configured(
+            ArchState::new(0, 256),
+            crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
+            PipelineConfig {
+                mem_load_bypass: bypass,
+                ..Default::default()
+            },
+        );
+        let (cpu, requests) = super::tests::drive_core(
+            cpu,
+            &[
+                0x00013083, 0x00000013, 0x00009663, 0x00100113, 0x00200193, 0x00300193, 0,
+            ],
+            ResponseResult::ReadData(1u64.to_le_bytes().to_vec().into()),
+            |_| 1,
+            |_| {},
+        );
+        let target: Vec<_> = requests
+            .iter()
+            .filter(|(_, address, op)| *address == 20 && matches!(op, Operation::Fetch { .. }))
+            .map(|(at, _, _)| *at)
+            .collect();
+        assert_eq!(target.first(), Some(&target_at), "bypass={bypass}");
+        assert_eq!(cpu.arch.registers[3], 3);
+    }
+}
+
+#[test]
+fn branch_in_id_waits_for_an_older_unresolved_branch() {
+    let (cpu, requests) = drive(
+        &[
+            0x00013083, 0x00009863, 0x00000463, 0x00100113, 0x1f400193, 0x0c800213, 0,
+        ],
+        u64::MAX,
+        ResponseResult::ReadData(1u64.to_le_bytes().to_vec().into()),
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|(_, address, op)| *address == 16 && matches!(op, Operation::Fetch { .. }))
+    );
+    assert_eq!(
+        cpu.report()
+            .commits
+            .iter()
+            .map(|commit| commit.pc)
+            .collect::<Vec<_>>(),
+        [0, 4, 20]
+    );
+    assert_eq!(cpu.arch.registers[3], 0);
+    assert_eq!(cpu.arch.registers[4], 200);
+    let c = cpu.cpu_counters(cpu.last_event).unwrap();
+    assert_eq!(c["pipeline.conditional_branches"], 1);
+    assert_eq!(c["pipeline.conditional_redirects"], 1);
+}
+
+#[test]
+fn wfi_store_wait_idle_suspension_preserves_state_and_layers() {
+    use crate::clock::{CpuClock, Tick};
+    use crate::memory::{Route, RunLimits, StopReason, System, Target};
+    use std::{cell::RefCell, num::NonZeroU64, rc::Rc};
+
+    let program = [
+        0x08000093u32,
+        0x30409073,
+        0x30046073,
+        0x00113023,
+        0x10500073,
+        0x00200193,
+        0x00000013,
+    ];
+    let mut baseline = None;
+    for suspend_idle in [false, true] {
+        let mut arch = ArchState::new(0, 512);
+        arch.machine = Some(Default::default());
+        let mut timer = crate::timer::Timer::new(NonZeroU64::MIN);
+        timer.compare = 400;
+        arch.timer = Some(Rc::new(RefCell::new(timer)));
+        let mut cpu = FiveStageCore::configured(
+            arch,
+            CpuClock::new(Tick(1)).unwrap(),
+            PipelineConfig {
+                store_capacity: 1,
+                suspend_idle,
+                ..Default::default()
+            },
+        );
+        let mut bus = System::new(vec![0]).unwrap();
+        bus.mount(Route {
+            base: 0,
+            target: Target::FixedRam {
+                size_bytes: 4096,
+                latency: 30,
+                capacity: 1,
+                bandwidth: None,
+                issue_interval: Tick(0),
+            },
+        })
+        .unwrap();
+        bus.load_ram(
+            0,
+            &program
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        bus.add_cpu_source(0, 0, &mut cpu).unwrap();
+        let run = bus
+            .run(RunLimits {
+                events: 5000,
+                ticks: 250,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::TickLimit);
+        assert_eq!(cpu.report().committed, 5);
+        let commits: Vec<_> = cpu
+            .report()
+            .commits
+            .iter()
+            .map(|commit| (commit.at, commit.pc, commit.instruction))
+            .collect();
+        let observed = (run.tick, run.layers, commits);
+        if let Some((baseline_tick, baseline_layers, baseline_commits, awake_events)) =
+            baseline.as_ref()
+        {
+            assert_eq!(observed.0, *baseline_tick);
+            assert_eq!(observed.1, *baseline_layers);
+            assert_eq!(observed.2, *baseline_commits);
+            assert!(run.events < *awake_events);
+        } else {
+            baseline = Some((observed.0, observed.1, observed.2, run.events));
+        }
+    }
+}
+
+#[test]
+fn store_full_idle_suspension_preserves_state_and_layers() {
+    use crate::clock::{CpuClock, Tick};
+    use crate::memory::{Route, RunLimits, StopReason, System, Target};
+
+    let program = [
+        0x00100093u32,
+        0x00113023,
+        0x00113423,
+        0x00113823,
+        0x00000013,
+    ];
+    let mut baseline = None;
+    for suspend_idle in [false, true] {
+        let mut cpu = FiveStageCore::configured(
+            ArchState::new(0, 512),
+            CpuClock::new(Tick(1)).unwrap(),
+            PipelineConfig {
+                store_capacity: 1,
+                suspend_idle,
+                ..Default::default()
+            },
+        );
+        let mut bus = System::new(vec![0]).unwrap();
+        bus.mount(Route {
+            base: 0,
+            target: Target::FixedRam {
+                size_bytes: 4096,
+                latency: 30,
+                capacity: 1,
+                bandwidth: None,
+                issue_interval: Tick(0),
+            },
+        })
+        .unwrap();
+        bus.load_ram(
+            0,
+            &program
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        bus.add_cpu_source(0, 0, &mut cpu).unwrap();
+        let run = bus
+            .run(RunLimits {
+                events: 5000,
+                ticks: 100,
+            })
+            .unwrap();
+        assert_eq!(run.stop, StopReason::TickLimit);
+        let commits: Vec<_> = cpu
+            .report()
+            .commits
+            .iter()
+            .map(|commit| (commit.at, commit.pc, commit.instruction))
+            .collect();
+        let observed = (run.tick, run.layers, commits);
+        if let Some((baseline_tick, baseline_layers, baseline_commits, awake_events)) =
+            baseline.as_ref()
+        {
+            assert_eq!(observed.0, *baseline_tick);
+            assert_eq!(observed.1, *baseline_layers);
+            assert_eq!(observed.2, *baseline_commits);
+            assert!(run.events < *awake_events);
+        } else {
+            baseline = Some((observed.0, observed.1, observed.2, run.events));
+        }
     }
 }

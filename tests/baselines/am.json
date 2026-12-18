@@ -15,16 +15,16 @@
       "synced_console": 734
     },
     "five-stage-none": {
-      "final_tick": 1536943000,
-      "committed": 1131239,
-      "compared": 1130462,
+      "final_tick": 1350032000,
+      "committed": 1131209,
+      "compared": 1130432,
       "synced_m5": 43,
       "synced_console": 734
     },
     "five-stage-l1": {
-      "final_tick": 1473902000,
-      "committed": 1131203,
-      "compared": 1130426,
+      "final_tick": 1283006000,
+      "committed": 1131202,
+      "compared": 1130425,
       "synced_m5": 43,
       "synced_console": 734
     }

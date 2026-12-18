@@ -243,7 +243,11 @@ impl Metrics {
         self.sample_edges(span, total);
         self.commit_slots[span.commit_slot as usize] += edges;
         self.scalars.load_dependency_wait += u64::from(span.dependency) * edges;
-        self.occupancy[0] += edges;
+        self.scalars.execution_serialized_cycles += u64::from(span.execution_serialized) * edges;
+        self.scalars.store_full_cycles += u64::from(span.store_full) * edges;
+        self.scalars.store_order_wait_cycles += u64::from(span.store_order_wait) * edges;
+        self.scalars.load_ready_blocked += u64::from(span.load_ready_blocked) * edges;
+        self.occupancy[span.stores.min(5)] += edges;
         for (i, valid) in span.valid.into_iter().enumerate() {
             self.stages[i][usize::from(!valid)] += edges;
             if valid {

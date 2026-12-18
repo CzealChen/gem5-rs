@@ -173,7 +173,7 @@ m5 在 WB 执行，Exit MMIO 写的应答随对应 store 到达 WB 后产生退�
 
 ### 冻结 MicroBench test 验收
 
-[现行 AM 时序](../tests/baselines/am.json)取自 `820b7ce` 的模型与 Spike 协议 v7，沿用 [P2 冻结 ELF 和历史报告](../tests/baselines/p2/)的输入。下表保留 P2 当时的结果。用 `devenv shell -- bash tools/check-am.sh` 复验当前模型，[四组合验收](../tests/e2e/experiments.py)逐段核对原始 ROI 的编号与提交数，同时检查当前结束 tick、总提交数和 Spike 比较次数。
+[现行 AM 时序](../tests/baselines/am.json)由当前模型与 Spike 协议 v7 在冻结输入上重放生成，最近一次随五级核分支解析与写等待优化刷新；沿用 [P2 冻结 ELF 和历史报告](../tests/baselines/p2/)的输入。下表保留 P2 当时的结果。用 `devenv shell -- bash tools/check-am.sh` 复验当前模型，[四组合验收](../tests/e2e/experiments.py)逐段核对原始 ROI 的编号与提交数，同时检查当前结束 tick、总提交数和 Spike 比较次数。
 
 - 用同一 ELF 在 `68adab8` 和 `481fbe8` 上重放，两个无缓存组合不变。[脏行写回与回填独立推进](p3_plan.md)后，Blocking 和 FiveStage 的 L1 组合分别减少 5,755 和 5,724 个周期。两者均有 5,723 次脏写回，各自的十段 ROI 合计提交 711,905 条指令。Blocking 全程少提交 16 条，差异在 ROI 之外，客户程序打印的耗时也随之变化。
 - [OS 重放](../tests/e2e/frozen_am.py)沿用原始平台、预算、退出原因、串口内容和 ROI。从 `3e6de47` 到 `1667229`，阻塞核改为[达到指令预算时停止](../src/board/tests/access.rs)，yield-os 和 thread-os 各省去一次取指。`d10bf16` 到 `c96e07f` 的[中断采样调整](../tests/machine_timer.rs)又让 thread-os 省去四次取指。此配置下每次减少 5 个事件和 2,000 tick。thread-os 仍触发 15 次定时器中断，其中 11 次需要丢弃已发出的取指。

@@ -63,6 +63,94 @@ impl Decoded {
         }
     }
 
+    pub(crate) fn destination(&self) -> Option<usize> {
+        use Instruction::*;
+        let rd = match self.operation {
+            LUI { rd, .. }
+            | AUIPC { rd, .. }
+            | JAL { rd, .. }
+            | JALR { rd, .. }
+            | LB { rd, .. }
+            | LH { rd, .. }
+            | LW { rd, .. }
+            | LBU { rd, .. }
+            | LHU { rd, .. }
+            | LWU { rd, .. }
+            | LD { rd, .. }
+            | ADDI { rd, .. }
+            | SLTI { rd, .. }
+            | SLTIU { rd, .. }
+            | XORI { rd, .. }
+            | ORI { rd, .. }
+            | ANDI { rd, .. }
+            | SLLI { rd, .. }
+            | SRLI { rd, .. }
+            | SRAI { rd, .. }
+            | ADD { rd, .. }
+            | SUB { rd, .. }
+            | SLL { rd, .. }
+            | SLT { rd, .. }
+            | SLTU { rd, .. }
+            | XOR { rd, .. }
+            | SRL { rd, .. }
+            | SRA { rd, .. }
+            | OR { rd, .. }
+            | AND { rd, .. }
+            | ADDIW { rd, .. }
+            | SLLIW { rd, .. }
+            | SRLIW { rd, .. }
+            | SRAIW { rd, .. }
+            | ADDW { rd, .. }
+            | SUBW { rd, .. }
+            | SLLW { rd, .. }
+            | SRLW { rd, .. }
+            | SRAW { rd, .. }
+            | CSRRW { rd, .. }
+            | CSRRS { rd, .. }
+            | CSRRC { rd, .. }
+            | CSRRWI { rd, .. }
+            | CSRRSI { rd, .. }
+            | CSRRCI { rd, .. }
+            | MUL { rd, .. }
+            | MULH { rd, .. }
+            | MULHSU { rd, .. }
+            | MULHU { rd, .. }
+            | DIV { rd, .. }
+            | DIVU { rd, .. }
+            | REM { rd, .. }
+            | REMU { rd, .. }
+            | MULW { rd, .. }
+            | DIVW { rd, .. }
+            | DIVUW { rd, .. }
+            | REMW { rd, .. }
+            | REMUW { rd, .. }
+            | LR_W { rd, .. }
+            | SC_W { rd, .. }
+            | AMOSWAP_W { rd, .. }
+            | AMOADD_W { rd, .. }
+            | AMOXOR_W { rd, .. }
+            | AMOAND_W { rd, .. }
+            | AMOOR_W { rd, .. }
+            | AMOMIN_W { rd, .. }
+            | AMOMAX_W { rd, .. }
+            | AMOMINU_W { rd, .. }
+            | AMOMAXU_W { rd, .. }
+            | LR_D { rd, .. }
+            | SC_D { rd, .. }
+            | AMOSWAP_D { rd, .. }
+            | AMOADD_D { rd, .. }
+            | AMOXOR_D { rd, .. }
+            | AMOAND_D { rd, .. }
+            | AMOOR_D { rd, .. }
+            | AMOMIN_D { rd, .. }
+            | AMOMAX_D { rd, .. }
+            | AMOMINU_D { rd, .. }
+            | AMOMAXU_D { rd, .. } => rd,
+            _ => return None,
+        };
+        (rd != 0).then_some(rd as usize)
+    }
+
     pub(crate) fn new(word: u32) -> Self {
         use Instruction::*;
         let operation = decode_full(word, &super::isa::TARGET);

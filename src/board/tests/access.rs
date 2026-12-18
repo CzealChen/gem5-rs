@@ -74,7 +74,10 @@ fn store_lookup_observes_real_ram_and_keeps_captured_data_after_drain() {
                         let load = result["commits"].as_array().unwrap()[3]["at"]
                             .as_u64()
                             .unwrap();
-                        assert_eq!(load, *baseline_load.get_or_insert(load) + 2 * cycles);
+                        assert_eq!(
+                            load,
+                            *baseline_load.get_or_insert(load) + 2 * cycles.saturating_sub(1)
+                        );
                     }
                 }
             }

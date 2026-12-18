@@ -22,7 +22,7 @@ FENCE.I 同步或外部退出开始后，[下一行预取](../src/memory/system/
 
 同步写回确认只覆盖已发送的数据。若等待确认时同一行又被修改，缓存保留新数据的脏状态，完成同步前再次写回。对照见[写回期间的存储与失败测试](../src/memory/system/instructions.rs)。
 
-启用 `suspend_idle` 时，FiveStage 在 FENCE.I 等待同步响应期间可以跳过空闲边沿。扫描仍占用标签端口，等待时间和流水线计数按模拟时钟累计。扫描途中可以暂停继续，完成前不能保存整机快照。不同扫描长度与逐周期执行的对照见[板级同步验收](../src/board/tests/access.rs)。
+启用 `suspend_idle` 时，FiveStage 在 FENCE.I 等待同步响应期间，以及在 WFI 或满写缓冲阻塞等待写响应期间可以跳过空闲边沿。扫描仍占用标签端口，等待时间和流水线计数按模拟时钟累计；写响应或取指响应在时钟边沿唤醒。扫描途中可以暂停继续，完成前不能保存整机快照。不同扫描长度与逐周期执行的对照见[板级同步验收](../src/board/tests/access.rs)和[流水线写等待验收](../src/cpu/pipeline/performance_tests.rs)。
 
 该选择会影响后续缓存命中率，不等同于 gem5 一致性缓存的 FENCE.I 代价。同步接口将 CPU 与缓存维护实现分离，后续精细化无需让 CPU 了解拓扑。实现见 [内存指令同步](../src/memory/system/instructions.rs)、[Blocking](../src/cpu.rs) 和 [FiveStage](../src/cpu/pipeline.rs)。
 
@@ -32,7 +32,7 @@ MMIO 取指在设备副作用前拒绝；错误路径故障不触发架构异常
 
 统计定义唯一入口为 [性能观测口径](pipeline_statistics.md)。静态访问资格与地址翻译独立，翻译实现见 [Sv39](../src/machine/sv39.rs)。
 
-Store 查询采用 [gem5 源码研究](research/gem5-store-forwarding.md) 的单条完整覆盖规则，实现见 [Stores](../src/cpu/pipeline/stores.rs)。`PipelineConfig.store_lookup_cycles` 指定额外 CPU 查询周期，默认值由 [Rust 配置](../src/cpu/pipeline.rs) 派生；容量不自动决定延迟。当前顺序核只允许一个查询在途，查询结果在发起时捕获，期间 store 排空不改变已捕获的数据。无重叠时也须等待查询完成才能发出内存请求；空 buffer 不查询。逐周期契约见 [流水线探针](../src/cpu/pipeline/performance_tests.rs)，真实 RAM 与挂起等价性见 [板级测试](../src/board/tests/access.rs)。
+Store 查询采用 [gem5 源码研究](research/gem5-store-forwarding.md) 的单条完整覆盖规则，实现见 [Stores](../src/cpu/pipeline/stores.rs)。`PipelineConfig.store_lookup_cycles` 指定额外 CPU 查询周期，默认值由 [Rust 配置](../src/cpu/pipeline.rs) 派生；容量不自动决定延迟。当前顺序核只允许一个查询在途，查询结果在发起时捕获，期间 store 排空不改变已捕获的数据。查询完成的边沿即可将已就绪 load 移入 WB 并向 EX 前递，不额外增加一个 MEM 周期；同一边沿的 ID 分支解析可在 `mem_load_bypass` 允许时通过显式 MEM→ID 旁路使用该结果，否则不能提前解析。无重叠时也须等待查询完成才能发出内存请求；空 buffer 不查询。逐周期契约见 [流水线探针](../src/cpu/pipeline/performance_tests.rs)，真实 RAM 与挂起等价性见 [板级测试](../src/board/tests/access.rs)。
 
 LR、SC 与 AMO 复用同一数据端口。更老的 buffered store 尚未排空时，原子访问等待其完成后再发往内存，等待计入 `store_order_wait_cycles`；首版顺序核不并行发出原子访问，所有原子操作按数据端口串行执行。见[流水线探针](../src/cpu/pipeline/performance_tests.rs)。
 

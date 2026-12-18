@@ -124,13 +124,14 @@ impl FiveStageCore {
         at: u64,
         pending: Pending,
         ready: u64,
+        wb: Option<&ResultSlot>,
         actions: &mut Vec<SourceAction>,
     ) -> Mem {
         if at < ready {
             return Mem::Lookup(pending, ready);
         }
         let translation = self.arch.data_translation(&pending, at);
-        self.finish_data_lookup(at, pending, translation, actions)
+        self.finish_data_lookup(at, pending, translation, wb, actions)
     }
 
     fn finish_data_lookup(
@@ -138,10 +139,11 @@ impl FiveStageCore {
         at: u64,
         pending: Pending,
         translation: Translation,
+        wb: Option<&ResultSlot>,
         actions: &mut Vec<SourceAction>,
     ) -> Mem {
         match translation {
-            Translation::Physical(pa) => self.issue_memory(at, pending, pa, actions),
+            Translation::Physical(pa) => self.issue_memory(at, pending, pa, wb, actions),
             Translation::Walk(walk, pa, op) => {
                 let id = self.requests.next_id;
                 actions.push(self.requests.send(at, pa, op));
@@ -173,8 +175,9 @@ impl FiveStageCore {
             self.finish_fetch_lookup(at, token, translation, actions);
             return true;
         }
-        if matches!(self.memory, Some(Mem::Walk(expected, ..)) if expected == id) {
-            let Some(Mem::Walk(_, walk, pending)) = self.memory.take() else {
+        if matches!(self.stages.memory.current(), Some(Mem::Walk(expected, ..)) if *expected == id)
+        {
+            let Some(Mem::Walk(_, walk, pending)) = self.stages.memory.current_mut().take() else {
                 unreachable!()
             };
             let machine = self.arch.machine.as_mut().unwrap();
@@ -182,7 +185,10 @@ impl FiveStageCore {
                 && !self.stopped
             {
                 let translation = machine.resume_walk(walk, result, at);
-                self.memory = Some(self.finish_data_lookup(at, pending, translation, actions));
+                let wb = self.stages.wb.current_mut().take();
+                let next = self.finish_data_lookup(at, pending, translation, wb.as_ref(), actions);
+                *self.stages.wb.current_mut() = wb;
+                *self.stages.memory.current_mut() = Some(next);
             } else {
                 machine.cancel_walk(walk, response, at);
             }
@@ -261,7 +267,7 @@ mod tests {
             let mut cpu = fetching(0x4ffc, 0);
             cpu.on_event(0, SourceEvent::Wake);
             if redirect {
-                cpu.flush_to(0x4000);
+                cpu.flush_pipeline(0x4000);
             }
             cpu.on_event(1, SourceEvent::Wake);
             assert_eq!(cpu.fetch_translations.walks.len(), 2);
@@ -321,11 +327,9 @@ mod tests {
         let mut cpu = fetching(0x4000, 0);
         cpu.on_event(0, SourceEvent::Wake);
         cpu.on_event(1, SourceEvent::Wake);
-        cpu.execute = Some((
-            0x3ffc,
-            cpu.predictor.lookup(0x3ffc),
-            Ok(Decoded::new(0x00013083)),
-        ));
+        let prediction = cpu.predictor.lookup(0x3ffc);
+        *cpu.stages.execute.current_mut() =
+            Some((0x3ffc, prediction, Ok(Decoded::new(0x00013083))));
         cpu.arch.registers[2] = 0x40000000;
         let actions = cpu.on_event(2, SourceEvent::Wake);
         assert!(
@@ -364,11 +368,9 @@ mod tests {
                 arch,
                 crate::clock::CpuClock::new(crate::clock::Tick(7)).unwrap(),
             );
-            cpu.execute = Some((
-                0x4000,
-                cpu.predictor.lookup(0x4000),
-                Ok(Decoded::new(0x00013083)),
-            ));
+            let prediction = cpu.predictor.lookup(0x4000);
+            *cpu.stages.execute.current_mut() =
+                Some((0x4000, prediction, Ok(Decoded::new(0x00013083))));
             cpu.fetch_pc = 0x4004;
             let mut reads = Vec::new();
             for edge in 0..=4 {
@@ -427,7 +429,7 @@ mod tests {
             crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap(),
         );
         cpu.on_event(0, SourceEvent::Wake);
-        cpu.flush_to(0x5000);
+        cpu.flush_pipeline(0x5000);
         cpu.on_event(1, SourceEvent::Wake);
         assert_eq!(cpu.fetch_translations.lookups.len(), 1);
         let (_, pc, ready) = cpu.fetch_translations.lookups[0];
@@ -474,7 +476,7 @@ mod tests {
             waiting
         );
         assert_eq!(cpu.fetch_translations.lookups[0].1, 0x4008);
-        let (_, _, Err(first)) = cpu.decode.as_ref().unwrap() else {
+        let (_, _, Err(first)) = cpu.stages.decode.current().as_ref().unwrap() else {
             panic!()
         };
         assert_eq!((first.pc, first.addr), (0x4000, Some(0x4000)));
@@ -488,7 +490,7 @@ mod tests {
             }),
         );
         cpu.on_event(3, SourceEvent::Wake);
-        let (_, _, Err(second)) = cpu.decode.as_ref().unwrap() else {
+        let (_, _, Err(second)) = cpu.stages.decode.current().as_ref().unwrap() else {
             panic!()
         };
         assert_eq!((second.pc, second.addr), (0x4004, Some(0x4004)));
