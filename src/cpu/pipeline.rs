@@ -5,15 +5,14 @@ use riscv::{Class, Decoded};
 
 mod frontend;
 mod metrics;
-mod predictor;
 mod stages;
 mod stores;
 mod translation;
-use frontend::{Fetch, Frontend};
-pub(crate) use predictor::DirectionPredictorKind;
+pub(crate) use super::predictor::DirectionPredictorKind;
 #[cfg(test)]
-use predictor::PredictionContext;
-use predictor::{Prediction, Predictor};
+use super::predictor::PredictionContext;
+use super::predictor::{Prediction, Predictor};
+use frontend::{Fetch, Frontend};
 use stages::{Execute, StageSnapshot, Stages};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

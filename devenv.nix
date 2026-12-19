@@ -68,6 +68,8 @@ in
     channel = "stable";
   };
 
+  profiles.linux.module.packages = with pkgs; [ bc bison cpio dpkg e2fsprogs flex m4 ];
+
   profiles.pgo.module.env.LLVM_PROFDATA =
     "${config.languages.rust.toolchain.llvm-tools-preview}/lib/rustlib/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/bin/llvm-profdata";
 
