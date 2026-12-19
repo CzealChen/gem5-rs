@@ -125,6 +125,25 @@ struct BranchInputs<'a> {
     wb_blocks: bool,
 }
 
+#[derive(Clone, Copy)]
+struct BranchStageInputs<'a> {
+    execute: Option<&'a Execute>,
+    memory: Option<&'a Mem>,
+    wb: Option<&'a ResultSlot>,
+}
+
+#[derive(Clone, Copy)]
+struct BranchContext {
+    operands: BranchOperandSnapshot,
+    memory_completion: Option<Producer>,
+}
+
+struct FrontendBranchBypass<'a> {
+    fetch: &'a Fetch,
+    stage: BranchStageInputs<'a>,
+    context: BranchContext,
+}
+
 fn branch_operand(rd: usize, inputs: &BranchInputs<'_>) -> Option<u64> {
     if rd == 0 {
         return Some(0);
@@ -456,13 +475,11 @@ impl FiveStageCore {
 
     fn branch_inputs(
         &self,
-        execute: Option<&Execute>,
-        memory: Option<&Mem>,
-        wb: Option<&ResultSlot>,
+        stage: BranchStageInputs<'_>,
         operands: BranchOperandSnapshot,
         memory_completion: Option<Producer>,
     ) -> BranchInputs<'_> {
-        let (execute_blocks, execute_destination) = match execute {
+        let (execute_blocks, execute_destination) = match stage.execute {
             Some((_, _, Ok(decoded))) => (
                 decoded.class.control()
                     || (self.arch.experiment.is_some()
@@ -480,48 +497,43 @@ impl FiveStageCore {
             execute_destination,
             memory_completion,
             memory_blocks: matches!(
-                memory,
+                stage.memory,
                 Some(
                     Mem::Ready(
                         ResultSlot::Fault(_) | ResultSlot::Exit(..) | ResultSlot::Service(..)
                     ) | Mem::Synchronizing(..)
                 )
             ) || matches!(
-                memory,
+                stage.memory,
                 Some(Mem::Ready(ResultSlot::Privileged(p))) if p.effect.refetch()
             ),
             wb_blocks: matches!(
-                wb,
+                stage.wb,
                 Some(ResultSlot::Fault(_) | ResultSlot::Exit(..) | ResultSlot::Service(..))
             ) || matches!(
-                wb,
+                stage.wb,
                 Some(ResultSlot::Privileged(p))
                     if p.effect.refetch() || p.commit.instruction == 0x1050_0073
             ),
         }
     }
 
-    fn resolve_decode_branch(
+    fn resolve_branch(
         &mut self,
-        decode: Option<&Fetch>,
-        execute: Option<&Execute>,
-        memory: Option<&Mem>,
-        wb: Option<&ResultSlot>,
-        operands: BranchOperandSnapshot,
-        memory_completion: Option<Producer>,
+        decode: &Fetch,
+        stage: BranchStageInputs<'_>,
+        context: BranchContext,
     ) {
         if self.early_branch.is_some() {
             return;
         }
-        let Some((pc, prediction, word)) = decode else {
-            return;
-        };
+        let (pc, prediction, word) = decode;
         let Ok(word) = word else {
             return;
         };
         let (pc, prediction, word) = (*pc, *prediction, *word);
         let resolution = {
-            let inputs = self.branch_inputs(execute, memory, wb, operands, memory_completion);
+            let inputs = self.branch_inputs(stage, context.operands, context.memory_completion);
             decode_branch_resolution(pc, prediction, word, &inputs)
         };
         let Some((pc, target)) = resolution else {
@@ -530,6 +542,10 @@ impl FiveStageCore {
         let resolution = (pc, target, self.frontend.requests_on_path());
         self.early_branch = Some(resolution);
         self.redirect_frontend(resolution.1);
+    }
+
+    fn resolve_frontend_branch_bypass(&mut self, bypass: FrontendBranchBypass<'_>) {
+        self.resolve_branch(bypass.fetch, bypass.stage, bypass.context);
     }
 
     fn flush_for_trap(&mut self, decode: &mut Option<Fetch>, execute: &mut Option<Execute>) {
@@ -1174,6 +1190,10 @@ impl FiveStageCore {
         let memory_completion = branch_snapshot
             .pending_load
             .and_then(|rd| Self::memory_completion(next_memory.as_ref(), next_wb.as_ref(), rd));
+        let branch_context = BranchContext {
+            operands: branch_snapshot,
+            memory_completion,
+        };
         let ready_dependency = forwarding.mem.is_some_and(|producer| {
             producer.kind == ValueKind::Load
                 && Self::execute_depends(current_execute.as_ref(), Some(producer.rd))
@@ -1276,35 +1296,53 @@ impl FiveStageCore {
                     actions,
                 ));
             }
-            self.resolve_decode_branch(
-                current_decode.as_ref(),
-                current_execute.as_ref(),
-                next_memory.as_ref(),
-                next_wb.as_ref(),
-                branch_snapshot,
-                memory_completion,
-            );
+            if let Some(fetch) = current_decode.as_ref() {
+                self.resolve_branch(
+                    fetch,
+                    BranchStageInputs {
+                        execute: current_execute.as_ref(),
+                        memory: next_memory.as_ref(),
+                        wb: next_wb.as_ref(),
+                    },
+                    branch_context,
+                );
+            }
             if current_execute.is_none() {
                 self.metrics.advanced[1] = current_decode.is_some();
                 self.metrics.advanced[0] = self.frontend.ready(at);
                 let next_execute = current_decode
                     .take()
                     .map(|(pc, prediction, word)| (pc, prediction, word.map(Decoded::new)));
-                (self.frontend.pop(at), next_execute)
+                let next_decode = self.frontend.pop(at);
+                if let Some(fetch) = next_decode.as_ref() {
+                    self.resolve_frontend_branch_bypass(FrontendBranchBypass {
+                        fetch,
+                        stage: BranchStageInputs {
+                            execute: next_execute.as_ref(),
+                            memory: next_memory.as_ref(),
+                            wb: next_wb.as_ref(),
+                        },
+                        context: branch_context,
+                    });
+                }
+                (next_decode, next_execute)
             } else {
                 (current_decode.take(), current_execute.take())
             }
         } else {
+            if let Some(fetch) = current_decode.as_ref() {
+                self.resolve_branch(
+                    fetch,
+                    BranchStageInputs {
+                        execute: current_execute.as_ref(),
+                        memory: next_memory.as_ref(),
+                        wb: next_wb.as_ref(),
+                    },
+                    branch_context,
+                );
+            }
             (current_decode.take(), current_execute.take())
         };
-        self.resolve_decode_branch(
-            next_decode.as_ref(),
-            next_execute.as_ref(),
-            next_memory.as_ref(),
-            next_wb.as_ref(),
-            branch_snapshot,
-            memory_completion,
-        );
         let synchronizing = matches!(next_memory, Some(Mem::Synchronizing(..)));
         self.stages.commit(StageSnapshot {
             decode: next_decode,
