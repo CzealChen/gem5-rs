@@ -913,6 +913,33 @@ impl OutOfOrderCore {
     }
 }
 
+#[derive(serde::Serialize)]
+struct SnapshotRef<'a> {
+    arch: &'a ArchState,
+    cycle: crate::clock::CpuClock,
+    config: OutOfOrderConfig,
+    predictor: &'a Predictor,
+    timing: &'a Timing,
+    last_event: u64,
+    next_request: u64,
+    fetch_generation: u64,
+    roi_boundary: &'a Option<(bool, crate::memory::Counters)>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    arch: ArchState,
+    cycle: crate::clock::CpuClock,
+    config: OutOfOrderConfig,
+    predictor: Predictor,
+    timing: Timing,
+    last_event: u64,
+    next_request: u64,
+    fetch_generation: u64,
+    roi_boundary: Option<(bool, crate::memory::Counters)>,
+}
+
 enum SerializedOutcome {
     Pending,
     Ready,
@@ -926,11 +953,85 @@ impl CoreModel for OutOfOrderCore {
 
 impl crate::memory::CpuSource for OutOfOrderCore {
     fn checkpoint_ready(&self) -> bool {
-        false
+        !self.stopped
+            && self.exit.is_none()
+            && self.rob.is_empty()
+            && self.issue_queue.is_empty()
+            && self.fetch_queue.is_empty()
+            && self.fetch_requests.is_empty()
+            && self.fetch_request.is_none()
+            && self.pending_memory.is_none()
+            && self.pending_sync.is_none()
+            && !self.serial_pending
     }
 
     fn pause_fetch(&mut self, paused: bool) {
         self.fetch_paused = paused;
+    }
+
+    fn save_cpu(&self) -> Result<serde_json::Value, String> {
+        if !self.checkpoint_ready() {
+            return Err("out-of-order pipeline has outstanding work".into());
+        }
+        self.arch.check_checkpoint()?;
+        let snapshot = SnapshotRef {
+            arch: &self.arch,
+            cycle: self.cycle,
+            config: self.config,
+            predictor: &self.predictor,
+            timing: &self.timing,
+            last_event: self.last_event,
+            next_request: self.requests.next_id,
+            fetch_generation: self.fetch_generation,
+            roi_boundary: &self.roi_boundary,
+        };
+        serde_json::to_value(snapshot).map_err(|error| error.to_string())
+    }
+
+    fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
+        let mut saved: Snapshot =
+            serde_json::from_value(state).map_err(|error| error.to_string())?;
+        if saved.config != self.config || saved.cycle != self.cycle {
+            return Err("out-of-order configuration mismatch".into());
+        }
+        saved.arch.rebind(&mut self.arch, saved.last_event)?;
+        let physical = self.config.physical_registers.get();
+        let mut restored = Self {
+            arch: saved.arch,
+            cycle: self.cycle,
+            config: self.config,
+            requests: Requests {
+                next_id: saved.next_request,
+            },
+            timing: saved.timing,
+            last_event: saved.last_event,
+            predictor: saved.predictor,
+            stopped: false,
+            fetch_paused: false,
+            serial_pending: false,
+            fetch_pc: 0,
+            fetch_queue: VecDeque::new(),
+            fetch_generation: saved.fetch_generation,
+            fetch_request: None,
+            fetch_requests: BTreeMap::new(),
+            rename_map: [0; 32],
+            phys_values: vec![0; physical],
+            phys_ready: vec![false; physical],
+            phys_refs: vec![0; physical],
+            free_list: Vec::new(),
+            rob: BTreeMap::new(),
+            rob_order: VecDeque::new(),
+            next_seq: 0,
+            issue_queue: Vec::new(),
+            pending_memory: None,
+            pending_sync: None,
+            exit: None,
+            roi_boundary: saved.roi_boundary,
+        };
+        restored.reset_window();
+        restored.fetch_generation = saved.fetch_generation;
+        *self = restored;
+        Ok(())
     }
 
     fn next_interrupt_wake(&self, at: u64) -> Option<crate::memory::InterruptWake> {

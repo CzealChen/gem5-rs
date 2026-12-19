@@ -685,3 +685,41 @@ fn drain_continues_terminal_native_writes_with_the_remaining_event_budget() {
     ));
     assert!(matches!(session.drain(1000).unwrap(), Outcome::Finished(report) if report==limited));
 }
+
+#[test]
+fn restores_out_of_order_core_at_a_drained_boundary() {
+    let mut board = cpu_board(&[
+        0x00600193, 0xfff18193, 0xfe019ee3, 0x13000193, 0x05a00213, 0x0041b023, 0x0001b283,
+        0x20000193, 0x0051b023,
+    ]);
+    board["nodes"][0]["out_of_order"] = json!({
+        "rob_entries": 8, "issue_queue_entries": 8, "physical_registers": 40,
+        "issue_width": 2, "commit_width": 2, "btb_entries": 8,
+        "direction_entries": 8, "history_bits": 2
+    });
+    board["nodes"][2]["latency"] = json!(1);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let expected = config.run(2000).unwrap();
+    let result: Value = serde_json::from_str(&expected).unwrap();
+    assert_eq!(result["exit_code"], 90, "{result}");
+    let mut sim = config.start(true, 1000).unwrap();
+    let Outcome::Paused { .. } = sim.advance(8, Tick(u64::MAX)).unwrap() else {
+        panic!()
+    };
+    assert!(sim.checkpoint().is_err());
+    let Outcome::Paused { .. } = sim.drain(10000).unwrap() else {
+        panic!()
+    };
+    let bytes = sim.checkpoint().unwrap();
+    let mut restored = config.restore(&bytes).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), bytes);
+    let Outcome::Finished(actual) = restored.advance(2000, Tick(u64::MAX)).unwrap() else {
+        panic!()
+    };
+    let Outcome::Finished(continued) = sim.advance(2000, Tick(u64::MAX)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(actual, continued);
+    let result: Value = serde_json::from_str(&actual).unwrap();
+    assert_eq!(result["exit_code"], 90);
+}
