@@ -25,7 +25,6 @@ pub(crate) struct SystemState {
     queue: Queue<Wake>,
     interrupt_waiter: Option<SourceId>,
     cpu: serde_json::Value,
-    boot: Option<crate::boot_stats::State>,
     storage: atomic::Reservations,
     routes: BTreeMap<u64, RouteState>,
     caches: BTreeMap<SourceId, cache_port::PortState>,
@@ -181,7 +180,6 @@ impl System<'_> {
             queue,
             interrupt_waiter: self.interrupt_waiters.first().copied(),
             cpu,
-            boot: self.boot.as_ref().map(crate::boot_stats::BootStats::save),
             routes,
             caches: self
                 .caches
@@ -271,11 +269,6 @@ impl System<'_> {
             .as_cpu_mut()
             .unwrap()
             .restore_cpu(state.cpu)?;
-        match (&self.boot, state.boot) {
-            (Some(boot), Some(saved)) => boot.restore(saved)?,
-            (None, None) => (),
-            _ => return Err("checkpoint boot platform mismatch".into()),
-        }
         self.storage.restore(state.storage);
         for (cache, saved) in self.caches.values_mut().zip(state.caches.into_values()) {
             cache.restore(saved)?;

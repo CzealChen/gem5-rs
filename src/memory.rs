@@ -423,7 +423,6 @@ enum TargetContents {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum DeviceState {
-    VirtioBlock(Box<crate::devices::virtio::BlockState>),
     Platform(Box<crate::devices::PlatformState>),
     Dma(Box<crate::devices::dma::DmaState>),
     Timer { compare: u64, offset: u64 },

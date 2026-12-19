@@ -89,7 +89,7 @@ B 比 A 缩短 14.3%，C 比 A 缩短 46.7%。test 参与 PGO 训练。独立输
 
 ## NativeDram 下的流水线参数
 
-固定同一 PGO 扩展和 train ELF。归档 `search` 的键 `dN-sM` 对应[基准](../../tools/benchmark.py)参数 `--memory native_dram --input train --fetch-depth N --store-capacity M --warmups 0 --repeats 1`。独立进程并行搜索，只比较十个计量区间的模拟 tick。七组的逐项提交量相同，总计 316,163,296 条。其余参数取[均衡配置](../p5_balanced_results.md)。
+固定同一 PGO 扩展和 train ELF。归档 `search` 的键 `dN-sM` 对应[基准](../../tools/benchmark.py)参数 `--memory native_dram --input train --fetch-depth N --store-capacity M --warmups 0 --repeats 1`。独立进程并行搜索，只比较十个计量区间的模拟 tick。七组的逐项提交量相同，总计 316,163,296 条。其余参数取均衡配置。
 
 | 取指深度 | 写缓冲容量 | 模拟 ms |
 |---:|---:|---:|

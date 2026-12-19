@@ -4,27 +4,21 @@
 
 ## 日常运行
 
-在仓库根目录运行。Linux 所需工具由 [linux profile](../devenv.nix) 提供。性能测量使用冻结的 MicroBench ELF，参数及输出以[测量入口](../tools/benchmark.py)为准。
+在仓库根目录运行。性能测量使用冻结的 MicroBench ELF，参数及输出以[测量入口](../tools/benchmark.py)为准。
 
 | 任务 | 命令 |
 | --- | --- |
-| Linux 自检关机 | `devenv --profile linux shell -- just linux` |
-| 原生 DRAM 冷启动 | `devenv --profile linux shell -- just linux --memory native_dram` |
-| Ramulator 冷启动 | `devenv --profile linux shell -- just linux --ramulator ddr4_2400r_1ch` |
-| 实时串口交互 | `devenv --profile linux shell -- bash tools/run-linux.sh shell --live` |
 | 详细内存基准 | `devenv shell -- just benchmark --memory native_dram` · `devenv shell -- just benchmark --memory ramulator` |
 | [PGO 构建与验证](pgo.md) | `devenv --profile pgo shell -- just pgo` |
 | 基准测量 | `devenv shell -- just benchmark` |
 | 快速测量 | `devenv shell -- just benchmark --input test --warmups 0 --repeats 1` |
 | L2 下一行预取 | `devenv shell -- just benchmark --input test --l2-next-line-prefetch --output target/benchmark/prefetch.json` |
 
-Linux 先经[构建与镜像校验](../tools/run-linux.sh)，再由[运行器](../tools/linux.py)选择输出目录和执行验收。用 `--out` 指定独立目录。默认固定 RAM 可用 `tail -f target/linux/system/linux.serial.log` 查看串口。成功以进程状态及本次生成的 `summary.json` 为准。核对实测参数时读取同次报告的 `configuration`。
-
-[基准构建](../tools/run-benchmark.sh) · [客户程序构建](../workloads/README.md) · [AM 高级实验](../workloads/am/README.md) · [镜像和参考环境](p6_reference.md)
+[基准构建](../tools/run-benchmark.sh) · [客户程序构建](../workloads/README.md) · [AM 高级实验](../workloads/am/README.md)
 
 基准报告的 `run_limit` 保存运行预算。`result.measurement_end` 是计量结束时间，`result.final_tick` 包括停止后的排空；`result.drain` 和 `result.transport_totals` 采用 [AM 报告](../tools/am_benchmark.py)的格式。预热和正式测量都必须成功退出、完成排空，且完整运行结果与首轮一致。结果比较与报告序列化不计入宿主耗时。
 
-[内存单因素扫描](../tools/memory_experiments.py)和 FiveStage 基准共用 `l2-next-line-prefetch` 变体，仅开启二级缓存的下一行预取。基准采用 `PipelineConfig.performance()`，扫描使用五级核默认配置。应在同一入口内保持输入、流水线和内存后端一致，核对逐项 ROI 退休指令数，再比较周期、L2 填充字节与[预取效果](p3_plan.md#p33-参数与时序)。
+[内存单因素扫描](../tools/memory_experiments.py)和 FiveStage 基准共用 `l2-next-line-prefetch` 变体，仅开启二级缓存的下一行预取。基准采用 `PipelineConfig.performance()`，扫描使用五级核默认配置。应在同一入口内保持输入、流水线和内存后端一致，核对逐项 ROI 退休指令数，再比较周期、L2 填充字节与预取效果。
 
 ## 暂停与继续
 
@@ -52,12 +46,10 @@ with machine.start() as simulation:
 | Python 格式与类型 | `ruff check`、`ruff format --check`、`mypy --strict`，显式传入改动范围。安装包用[构建脚本](../tools/install-wheel.sh)和[接线验收](../tests/typing/check.py) |
 | 事件与事务 | `cargo test --locked --lib sim::tests`、`cargo test --locked --test async_target_protocol --test memory_transactions`，含[原子操作](../tests/memory_transactions/atomic.rs) |
 | 原生 DRAM | `cargo test --locked --no-default-features --lib memory::dram::`、`cargo test --locked --no-default-features --test native_dram --test native_dram_system`、[Python 装配](../tests/e2e/native_dram.py) |
-| Ramulator 与 DMA | `cargo test --locked --test ramulator_bridge --test async_target_protocol --test dma`、[裸机竞争](../tests/e2e/dma.py)、[交付证据](p7_plan.md#交付记录) |
+| Ramulator 与 DMA | `cargo test --locked --test ramulator_bridge --test async_target_protocol --test dma`、[裸机竞争](../tests/e2e/dma.py)、交付证据 |
 | CPU 与 ISA | [流水线时序](../tools/check-pipeline-timing.sh)、[预测器](../tools/check-pipeline-prediction.sh)、[特权核与翻译](../tools/check-privileged-core.sh)、[Spike 差分](../tools/check-spike.sh) |
 | 内存与性能 | [配置与 AM](../tools/check-am.sh)、[内存参数](../tools/check-memory-profiles.sh)、[资源对照](../tools/check-memory-resources.sh) |
-| Linux | `python -m tests.e2e.linux_acceptance`。加 `--cli` 使用真实 supervisor、release 二进制及[冻结镜像](../tools/check-linux-reference.sh)。另见[终端检查](../tools/check-linux-terminal.sh) |
-| Linux VirtIO | `devenv --profile linux shell -- just linux-block`，见[磁盘启动](p6_reference.md#virtio-磁盘启动输入) |
-| 日常入口验收 | [工作流测试](../tests/e2e/workflows.py)分别接受 `linux` 和 `benchmark` |
+| 日常入口验收 | [工作流测试](../tests/e2e/workflows.py)接受 `benchmark` |
 
 ## 外部依赖与 CI
 

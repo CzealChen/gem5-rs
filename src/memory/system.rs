@@ -195,7 +195,6 @@ enum Event {
 }
 
 pub struct System<'a> {
-    boot: Option<crate::boot_stats::BootStats>,
     storage: StorageDomain,
     queue: Queue<Event>,
     private: Vec<Box<dyn PrivateComponent + 'a>>,
@@ -280,7 +279,6 @@ impl<'a> System<'a> {
             completed_transfers: Vec::new(),
             drain_budget: 1_000_000,
             region_start: None,
-            boot: None,
             region_layers: Vec::new(),
             trace: true,
             next_tx: 0,
@@ -302,11 +300,6 @@ impl<'a> System<'a> {
     /// Response transit time across the board's shared router.
     pub fn with_response_latency(mut self, latency: Tick) -> Self {
         self.response_latency = latency.0;
-        self
-    }
-
-    pub fn with_boot_stats(mut self, stats: crate::boot_stats::BootStats) -> Self {
-        self.boot = Some(stats);
         self
     }
 
@@ -1139,11 +1132,6 @@ impl<'a> System<'a> {
             .map(|(id, tracked)| (id, tracked.record))
             .collect();
         transactions.sort_unstable_by_key(|(id, _)| *id);
-        if let Some(boot) = &self.boot
-            && !matches!(stop, StopReason::Exit(0))
-        {
-            boot.stopped_requests(transactions.iter().map(|(_, transaction)| transaction));
-        }
         Ok(RunResult {
             failure: self.failure,
             layers,
@@ -1265,11 +1253,6 @@ impl<'a> System<'a> {
             .unwrap()
             .as_source_mut()
             .on_event(self.queue.now().0, event);
-        if let Some(boot) = &self.boot
-            && boot.pending()
-        {
-            boot.capture(self.queue.now().0, &self.snapshot(self.queue.now().0)?);
-        }
         if let Some((begin, cpu)) = self
             .sources
             .get_mut(&id)

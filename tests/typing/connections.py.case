@@ -1,5 +1,4 @@
-from pathlib import Path
-from gem5rs import P6Boot, LinuxPayload, ArrayPorts, Bandwidth, Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, RamulatorRam, RamulatorPreset, FixedRam, MachineTimer, MemoryMover, WallTimerClock, SimpleUart, Tick, Traffic
+from gem5rs import ArrayPorts, Bandwidth, Cache, FiveStageCore, L1Cache, Interconnect, BlockingCore, Address, AddressRange, Board, DualBankRam, RamulatorRam, RamulatorPreset, FixedRam, MachineTimer, MemoryMover, WallTimerClock, SimpleUart, Tick, Traffic
 
 
 def assemble() -> None:
@@ -49,8 +48,3 @@ def assemble() -> None:
     Bandwidth(bytes_per_cycle=16, period=Address(1000))  # error: Argument "period" to "Bandwidth" has incompatible type "Address"; expected "Tick"  [arg-type]
 
     ArrayPorts(ports=1, issue_interval=Address(1000))  # error: Argument "issue_interval" to "ArrayPorts" has incompatible type "Address"; expected "Tick"  [arg-type]
-
-
-def boot_types(payload: LinuxPayload) -> None:
-    P6Boot(firmware=Path("fw"), dtb=Path("dtb"), payload=payload, ticks=Address(3), events=3, instructions=3)  # error: Argument "ticks" to "P6Boot" has incompatible type "Address"; expected "Tick"  [arg-type]
-    P6Boot(firmware=Path("fw"), dtb=Path("dtb"), payload=payload, ticks=Tick(3), events=3, instructions=3, memory="ddr4_2400r_1ch")  # error: Argument "memory" to "P6Boot" has incompatible type "str"; expected "P6FixedMemory | P6NativeMemory | RamulatorPreset"  [arg-type]

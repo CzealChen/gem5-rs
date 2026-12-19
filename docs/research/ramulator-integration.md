@@ -34,4 +34,4 @@
 
 当前 [MemoryTarget](../../src/memory.rs) 将接受与完成分离。宿主数据访问和回调交付见 [RamulatorTarget](../../src/memory/ramulator/target.rs)。
 
-实施范围、接口设计判据和验收要求统一见 [P7 计划](../p7_plan.md)。当前原生 gem5/本项目对照边界见 [已有核验笔记](memory-model-gem5-reference.md)。
+实施范围、接口设计判据和验收要求统一见 P7 计划。当前原生 gem5/本项目对照边界见 [已有核验笔记](memory-model-gem5-reference.md)。

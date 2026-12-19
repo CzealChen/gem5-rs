@@ -38,20 +38,7 @@
 
 [板级对照](../src/board/tests/checkpoint.rs)覆盖阻塞 CPU、五级流水线的锁存器和分支预测、固定延迟 RAM、原生 DRAM 的开放行与周期刷新、两级缓存的脏行、替换与端口时序、写后跨进程读取、LR/SC 与事件间暂停。保存要求系统已排空，CPU 有待处理的唤醒或正在等待中断。阻塞 CPU 可在取指前、取指完成后或 WFI 等待期间保存。排空时允许已锁存的指令完成，随后按 CPU 周期等待，不再发起新取指。恢复后从保存的 PC 和取指阶段继续。定时器与串口对照覆盖刷新前后的等待和输出。原生 DRAM 刷新期间不能保存。当刷新完成与定时器唤醒在同一 tick 时，排空可在刷新完成后、CPU 唤醒前结束。此时再次排空不消耗事件，恢复后仍须在原 tick 唤醒一次。[不满足边界](../src/memory/system/checkpoint.rs)时保存会失败，可以原地继续。
 
-[P6 启动对照](../src/board/p6/tests.rs)覆盖启动阶段、异常记录、指令预算和串口输入身份。恢复校验最近提交与陷入窗口长度及里程碑名称。使用 `P6Boot.start()` 或 `P6Boot.restore(data)` 获取会话。指令上限随机器生效，分段推进时由调用方给出本段事件预算和绝对 tick 上限，见[安装包跨进程对照](../tests/e2e/linux_loader.py)。
-
-启动因预算耗尽而停止时，`result.boot.stopped_hart.csrs` 提供[特权状态快照](../python/gem5rs/_types.py)。[固件复位检查](../tests/e2e/linux_loader.py)在固定 RAM、原生 DRAM 和 Ramulator 下读取 `mcountinhibit`、`menvcfg` 和 `senvcfg`，核对计数器启用状态与 Sv39 硬件 A/D 位更新配置。
-
-[终端检查](../tools/check-linux-terminal.sh)默认对照固定 RAM 和原生 DRAM 的固件阶段。加 `--linux-checkpoint` 使用[冻结镜像](p6_reference.md)验证固定 RAM，追加 `native_dram` 切换为原生 DRAM。保存点须在内核开始输出版本信息之后、用户态自检通过之前。原地继续与独立进程恢复须得到相同的完整关机报告。原生 DRAM 还须记录读写突发和刷新。
-
-```sh
-devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-checkpoint
-devenv --profile linux shell -- bash tools/check-linux-terminal.sh --linux-checkpoint native_dram
-```
-
-[P6 设备对照](../src/devices/tests.rs)覆盖 UART 在途字符和队列、PLIC 仲裁、CLINT 时基及中断线。PLIC 恢复拒绝越界优先级与阈值、保留源位及同时处于 pending 与 active 的源；UART 恢复拒绝寄存器保留位。实时串口不支持存档。
-
-[VirtIO 块设备](../src/devices/virtio/mmio.rs)保存队列、中断状态和已写扇区，基础镜像摘要参与机器身份。[磁盘镜像构建](p6_reference.md#virtio-磁盘启动输入)后运行 `python -m tests.e2e.p6_block target/linux/block --checkpoint`。验收点位于[直接写入同步和回读之间](../workloads/linux/user/block.c)，[独立进程](../tests/e2e/linux_loader.py)与原地继续须得到相同结果。
+[设备对照](../src/devices/tests.rs)覆盖 UART 在途字符和队列、PLIC 仲裁、CLINT 时基及中断线。PLIC 恢复拒绝越界优先级与阈值、保留源位及同时处于 pending 与 active 的源；UART 恢复拒绝寄存器保留位。实时串口不支持存档。
 
 [DMA 裸机验收](../tests/e2e/dma.py)覆盖首次传输、共享缓存上的 LR/SC 保留和 WFI 等待期间的排空请求。共享缓存用例在 DMA 写入保留区相邻字节后、CPU 发出 SC 前保存，恢复后 SC 必须成功。在途 DMA 阻止保存，逐事件排空与一次排空须到达相同的事件数和 tick，生成相同的存档。两种 CPU 分别搭配固定 RAM 和原生 DRAM，对照原地继续与独立进程重建机器并恢复后的完整结果。固定 RAM 用例在 DMA 响应交付后、下一个 CPU 边沿前保存，恢复后只唤醒一次。原生 DRAM 的后台写入可能将可保存边界推迟到唤醒之后。[中断线验收](../tests/dma.rs)覆盖恢复后确认中断。Ramulator 暂不支持存档。
 

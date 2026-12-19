@@ -122,7 +122,6 @@ pub struct BlockingCore {
 /// Architectural observations collected after component execution.
 #[derive(Default)]
 pub(crate) struct CoreReport<'a> {
-    pub hart: Option<crate::boot_stats::HartState>,
     pub commits: &'a [Commit],
     pub committed: u64,
     pub timer_interrupts: u64,

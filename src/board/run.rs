@@ -153,7 +153,6 @@ fn instantiate_core(
     timer: Option<&crate::timer::Line>,
     machine_external: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     reference: Option<&std::rc::Rc<RefCell<crate::difftest::Driver>>>,
-    boot: Option<(&super::p6::Boot, &crate::boot_stats::BootStats)>,
 ) -> Option<Box<dyn CoreModel>> {
     let Source::Core(core) = source else {
         return None;
@@ -184,10 +183,6 @@ fn instantiate_core(
             crate::machine::Machine::with_sv39,
         )
     });
-    if let Some((boot, stats)) = boot {
-        arch.boot = Some(stats.clone());
-        arch = arch.with_boot_arguments(boot.platform.hart, boot.dtb, boot.instructions.get());
-    }
     arch.timer = timer.cloned();
     arch.machine_external = machine_external;
     if *five_stage {
@@ -205,14 +200,12 @@ pub(super) fn run(
     ticks: u64,
     trace: bool,
     drain_events: u64,
-    execution: Option<super::p6::Execution<'_>>,
 ) -> Result<String, RunError> {
     execute(
         plan,
         memory::RunLimits { events, ticks },
         trace,
         drain_events,
-        execution,
         None,
         |_, _, _| Ok(None),
     )
@@ -223,7 +216,6 @@ pub(super) fn execute(
     limits: memory::RunLimits,
     trace: bool,
     drain_events: u64,
-    execution: Option<super::p6::Execution<'_>>,
     restored: Option<memory::SystemState>,
     pause: impl FnMut(
         u64,
@@ -231,47 +223,11 @@ pub(super) fn execute(
         &mut memory::System<'_>,
     ) -> Result<Option<memory::RunLimits>, String>,
 ) -> Result<String, RunError> {
-    let (boot, serial) = execution.map_or((None, None), |run| (Some(run.boot), run.serial));
     let driver = start_reference(plan)?;
-    let boot_stats =
-        boot.map(|b| crate::boot_stats::BootStats::new(b.platform.ram.start, b.payload_entry));
-    let platform = boot
-        .map(|b| {
-            let (rx, trigger) = if serial.is_some() {
-                (Vec::new(), Vec::new())
-            } else {
-                (b.rx.clone(), b.rx_after_tx.clone())
-            };
-            crate::devices::Platform::new(
-                crate::timer::ClockConfig::Simulated {
-                    tick_period: b.platform.timer_period,
-                },
-                b.platform.uart_source,
-                b.platform.plic_sources,
-                super::performance::MEMORY.ticks_per_second,
-                b.platform.uart_hz,
-                rx,
-                trigger,
-            )
-        })
-        .transpose()?;
-    if let Some(serial) = serial {
-        platform
-            .as_ref()
-            .expect("serial requires the P6 platform")
-            .attach_serial(serial.rx, serial.tx);
-    }
-    let timer = platform
-        .as_ref()
-        .map(crate::devices::Platform::timer)
-        .or_else(|| {
-            plan.routes.iter().find_map(|mount| match mount.target {
-                MountTarget::Timer { clock, .. } => {
-                    Some(std::rc::Rc::new(RefCell::new(clock.build())))
-                }
-                _ => None,
-            })
-        });
+    let timer = plan.routes.iter().find_map(|mount| match mount.target {
+        MountTarget::Timer { clock, .. } => Some(std::rc::Rc::new(RefCell::new(clock.build()))),
+        _ => None,
+    });
     let dmas = plan
         .sources
         .iter()
@@ -292,7 +248,6 @@ pub(super) fn execute(
                 .machine_external
                 .map(|id| dmas[&id].interrupt()),
             driver.as_ref(),
-            boot.zip(boot_stats.as_ref()),
         )
     });
     let console = RefCell::new(Vec::new());
@@ -301,50 +256,12 @@ pub(super) fn execute(
         .with_network(plan.network.clone())
         .with_drain_budget(drain_events)
         .with_trace(trace);
-    if let Some(stats) = &boot_stats {
-        machine = machine.with_boot_stats(stats.clone());
-    }
     for (port, (name, cfg)) in &plan.caches {
         let offers = plan.cache_offer_limits[port];
         machine.add_cache(*port, name.clone(), cfg.clone(), offers)?;
     }
     for mount in &plan.routes {
         let mounted = match &mount.target {
-            MountTarget::VirtioBlock { source } => {
-                let boot = boot.expect("P6 boot");
-                let irq = platform
-                    .as_ref()
-                    .unwrap()
-                    .plic_input(plan.interrupts.plic[source]);
-                let device = crate::devices::virtio::Mmio::new(
-                    boot.disk.as_ref().unwrap().clone(),
-                    irq,
-                    boot.pio_latency,
-                    boot.platform.ram.clone(),
-                )?;
-                memory::FixedTarget::new(&[1], device).and_then(|target| {
-                    machine.mount(memory::MemoryMount::device(
-                        PhysicalAddress(mount.range.start),
-                        (mount.range.end - mount.range.start) as usize,
-                        target,
-                    ))
-                })
-            }
-            MountTarget::PlatformDevice { device } => memory::FixedTarget::new(
-                &[1],
-                platform.as_ref().expect("platform device plan").target(
-                    *device,
-                    boot.expect("platform device plan").pio_latency,
-                    &console,
-                ),
-            )
-            .and_then(|target| {
-                machine.mount(memory::MemoryMount::device(
-                    PhysicalAddress(mount.range.start),
-                    (mount.range.end - mount.range.start) as usize,
-                    target,
-                ))
-            }),
             MountTarget::Timer { base, latency, .. } => memory::FixedTarget::new(
                 &[1],
                 crate::timer::Mmio {
@@ -361,9 +278,6 @@ pub(super) fn execute(
             }),
             MountTarget::Memory(config) => machine.mount(config.clone()),
             MountTarget::Dma { source, latency } => {
-                if let Some(&irq) = plan.interrupts.plic.get(source) {
-                    dmas[source].connect_plic(platform.as_ref().expect("P6 PLIC").plic_input(irq));
-                }
                 memory::FixedTarget::new(&[1], dmas[source].mmio(*source, *latency)).and_then(
                     |target| {
                         machine.mount(memory::MemoryMount::device(
@@ -478,9 +392,6 @@ pub(super) fn execute(
         .context(EngineSnafu {
             location: "event queue",
         })?;
-    if let Some(platform) = &platform {
-        platform.flush_console(result.tick, &console)?;
-    }
     let core = cpu.as_deref().map(CoreModel::report).unwrap_or_default();
     if let Some(error) = core.observation_error {
         return Err(error.to_owned().into());
@@ -514,27 +425,13 @@ pub(super) fn execute(
         &core,
         console.into_inner(),
         trace,
-        Diagnostics {
-            difftest,
-            boot: boot_stats.map(|b| {
-                let mut report = b.finish(result.measurement_end, &result.layers);
-                if !matches!(result.stop, memory::StopReason::Exit(0)) {
-                    report.stopped_hart = core.hart;
-                }
-                report
-            }),
-            initramfs: boot.and_then(|b| b.archive.clone()),
-        },
+        Diagnostics { difftest },
     )
 }
 
 #[derive(Serialize)]
 struct Diagnostics {
     difftest: Option<crate::difftest::Statistics>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    boot: Option<crate::boot_stats::BootReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    initramfs: Option<std::ops::Range<u64>>,
 }
 
 fn encode(
@@ -727,9 +624,7 @@ fn start_reference(
     };
     for mount in &plan.routes {
         match &mount.target {
-            MountTarget::PlatformDevice { .. }
-            | MountTarget::VirtioBlock { .. }
-            | MountTarget::Dma { .. } => {
+            MountTarget::Dma { .. } => {
                 return Err("Spike adapter does not expose the configured MMIO platform"
                     .to_string()
                     .into());

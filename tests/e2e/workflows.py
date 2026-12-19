@@ -3,26 +3,25 @@ import json
 import subprocess
 from pathlib import Path
 
-from tools.linux import count, record, validate
+
+def record(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
+        raise ValueError("expected a named report record")
+    return dict(value)
+
+
+def count(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"expected a counter, got {value!r}")
+    return value
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("case", choices=("linux", "benchmark"))
+    parser.add_argument("case", choices=("benchmark",))
     args = parser.parse_args()
     out = Path("target/workflow-checks") / args.case
-    if args.case == "linux":
-        subprocess.run(["just", "linux", "--out", str(out)], check=True)
-        report = record(json.loads((out / "linux.json").read_text()))
-        serial = (out / "linux.serial.log").read_bytes()
-        validate("linux", report, serial.decode(errors="replace"))
-        console = report["console"]
-        assert isinstance(console, list)
-        assert serial == bytes(count(record(event)["value"]) for event in console)
-        summary = record(json.loads((out / "summary.json").read_text()))
-        assert summary["measurement_end"] == report["measurement_end"]
-        assert not (out / "shell.json").exists()
-    else:
+    if args.case == "benchmark":
         path = out / "report.json"
         subprocess.run(
             [

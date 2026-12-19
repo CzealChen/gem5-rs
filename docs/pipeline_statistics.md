@@ -15,7 +15,7 @@ WFI 等待期间仍按 CPU 周期计入边沿、各级状态和占用直方图�
 | valid | 边沿推进前该级有指令或在途工作 |
 | idle | 推进前无工作，即使该边沿后来接入新工作仍记 idle |
 | advanced | 边沿开始时的工作成功交给下一级；WB 为成功提交 |
-| waiting | IF 等待取指响应或[队首预测结果](p4_plan.md#分支预测模块)，或 MEM 等待数据响应、地址翻译或 store 查询；仅当工作未推进/冲刷时计入 |
+| waiting | IF 等待取指响应或队首预测结果，或 MEM 等待数据响应、地址翻译或 store 查询；仅当工作未推进/冲刷时计入 |
 | blocked | 有工作但既未推进/冲刷，也非本级响应等待；包括下游占用、服务序列化与预算边界阻塞 |
 | flushed | 缓冲中的指令被重定向丢弃，或终止边沿未推进的工作被结束 |
 
@@ -52,13 +52,13 @@ ROI 在 WorkBegin/WorkEnd 提交时保存快照，先于同边沿年轻指令的
 
 `conditional_branches`、`jal`、`jalr` 在 EX 成功执行时分开计数。`conditional_redirects` 计条件分支实际 next PC 与预测 next PC 不同的次数。现有 `branches` 是上述三种指令的总和。
 
-五级核的 `redirects` 记录 EX 发现预测后继与实际后继不符时的重定向。操作数在 ID 就绪的条件分支可以提前启动正确路径取指，但仍由 EX 记录预测统计、恢复样本和重定向；ID 解析使用与 EX 相同的生产者年龄和 `mem_load_bypass` 约束，读取边沿开始时已退休的寄存器与已就绪的 MEM/WB 结果，不读取边沿开始时仍在 EX 的生产者；边沿内才在 MEM 完成并成为就绪的 load 结果仅在 `mem_load_bypass` 允许时通过显式 MEM→ID 旁路使用。新取自前端的指令可在进入 ID 的同一边沿经显式取指→ID 旁路解析条件分支，使用新取指与同边沿推进后的较老 EX/MEM/WB 状态。较老控制流未决时不提前解析，提前取指在 EX 核查，陷入或后续冲刷会清除对应状态。代码页改映射后，旧 BTB 表项可能把普通指令预测为跳转。纠正该预测也计入重定向，普通指令不计入 `branches` 或 `predictions`。见[代码页改映射验收](p6_plan.md#翻译原子访问与内存时序)。
+五级核的 `redirects` 记录 EX 发现预测后继与实际后继不符时的重定向。操作数在 ID 就绪的条件分支可以提前启动正确路径取指，但仍由 EX 记录预测统计、恢复样本和重定向；ID 解析使用与 EX 相同的生产者年龄和 `mem_load_bypass` 约束，读取边沿开始时已退休的寄存器与已就绪的 MEM/WB 结果，不读取边沿开始时仍在 EX 的生产者；边沿内才在 MEM 完成并成为就绪的 load 结果仅在 `mem_load_bypass` 允许时通过显式 MEM→ID 旁路使用。新取自前端的指令可在进入 ID 的同一边沿经显式取指→ID 旁路解析条件分支，使用新取指与同边沿推进后的较老 EX/MEM/WB 状态。较老控制流未决时不提前解析，提前取指在 EX 核查，陷入或后续冲刷会清除对应状态。代码页改映射后，旧 BTB 表项可能把普通指令预测为跳转。纠正该预测也计入重定向，普通指令不计入 `branches` 或 `predictions`。见代码页改映射验收。
 
 每次预测纠正创建一个恢复样本，起点为 EX 解决时刻，终点为第一条正确路径指令的成功提交。按退休序号关联，支持嵌套的连续跳转和重复 PC。若首条指令发生同步异常，或提交前因中断进入处理程序，保留 `recovery_started`，取消待匹配的样本。陷入后停止累计原分支的 `control_stall_ticks`，处理程序的提交不会补记原分支的完成次数或恢复直方图。见[陷入与恢复验收](../src/cpu/pipeline/performance_tests.rs)。
 
 直方图按完成时刻归属 ROI，起点可能在 ROI 之外。全程序的 `recovery_started - recovery_completed` 包含被陷入取消和测量结束时仍在途的样本，ROI 内还需考虑跨区间完成。未完成的样本不补零。恢复时间包含正确路径直到 WB 的流水深度与访存等待，可能互相重叠，不能把累计恢复周期当作独占停顿时间或预期优化收益。
 
-[特权探针](../workloads/p6_privilege.S)跳转到 `user_path` 后，首条指令在用户态读取 `mstatus`，触发非法指令异常。[安装包验收](../tests/e2e/privileged_core.py)核对无缓存和 L1 配置下五级核各有一次未完成的恢复，并用 Spike 对照架构状态。
+[特权探针](../workloads/privilege.S)跳转到 `user_path` 后，首条指令在用户态读取 `mstatus`，触发非法指令异常。[安装包验收](../tests/e2e/privileged_core.py)核对无缓存和 L1 配置下五级核各有一次未完成的恢复，并用 Spike 对照架构状态。
 
 ## 验证入口
 
@@ -83,7 +83,7 @@ Sv39 启动配置的 I/D TLB 分别统计命中、未命中和失效条目。遍
 
 ## Store buffer 等待与指令同步
 
-`store_lookup_started` 计查询发起次数，包含部分覆盖后的重试；`store_lookup_wait_cycles` 计边沿开始时查询在途的 CPU 边沿，包含完成边沿，不含发起边沿，零周期查询不增加该值。配置与时序契约见 [访问模型](p4_access_plan.md)。
+`store_lookup_started` 计查询发起次数，包含部分覆盖后的重试；`store_lookup_wait_cycles` 计边沿开始时查询在途的 CPU 边沿，包含完成边沿，不含发起边沿，零周期查询不增加该值。配置与时序契约见 访问模型。
 
 `store_partial_wait_cycles` 计 load 因最新重叠 store 未完整覆盖而等待的 CPU 边沿，包含判定边沿、延迟查询与重试等待，每个边沿至多计一次；`store_order_wait_cycles` 计访存、屏障或退休因更老 buffered store 未完成而等待的边沿。它们与其他阶段阻塞计数可以重叠，不能相加为总执行时间。
 

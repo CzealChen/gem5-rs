@@ -8,7 +8,7 @@
 
 另一类是 `tests/cpu-tests`：ysyx C4 从 `dummy` 开始用它验证指令和运行时；源码含 `add`、`bit`、`load-store`、`shift`、排序等小程序。它适合功能回归，不是微结构性能套件；其中 `wrong.c` 故意返回 1，不能要求所有文件都成功退出。[2][3]
 
-AM 专有名称 `microbench` 与本项目为依赖、缓存、分支等行为编写的定向 microbenchmarks 也要区分。后者的计划见 [P2 §8.3](p2_plan.md)，用于解释某项模型变化；AM 套件用于观察较完整算法的行为。
+AM 专有名称 `microbench` 与本项目为依赖、缓存、分支等行为编写的定向 microbenchmarks 也要区分。后者的计划见 P2 §8.3，用于解释某项模型变化；AM 套件用于观察较完整算法的行为。
 
 具体实施决策已收敛到 [AM benchmark 实施计划](am_benchmark_plan.md)：BareMetal + SimpleUart 输出子集 + 最小 m5ops，配套同一 ELF 的交互式 Spike 差分。本文保留来源与选型依据，实施范围及验收以该计划为准。
 

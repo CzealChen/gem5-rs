@@ -67,7 +67,6 @@ pub struct Configuration {
     plan: std::sync::Arc<Plan>,
     snapshot: String,
     identity: [u8; 32],
-    boot: Option<std::sync::Arc<p6::Boot>>,
 }
 
 impl Configuration {
@@ -76,7 +75,6 @@ impl Configuration {
         let plan = graph.plan()?;
         let snapshot = graph.snapshot(&plan)?;
         Ok(Self {
-            boot: None,
             plan: plan.into(),
             identity: graph.identity(&snapshot),
             snapshot,
@@ -103,16 +101,7 @@ impl Configuration {
         trace: bool,
         drain_events: u64,
     ) -> Result<String, RunError> {
-        run::run(
-            &self.plan,
-            events,
-            ticks,
-            trace,
-            drain_events,
-            self.boot
-                .as_deref()
-                .map(|boot| p6::Execution { boot, serial: None }),
-        )
+        run::run(&self.plan, events, ticks, trace, drain_events)
     }
 }
 
@@ -126,5 +115,3 @@ pub fn run(graph: &str, events: u64) -> Result<String, Box<dyn std::error::Error
 
 #[cfg(test)]
 mod tests;
-
-pub mod p6;

@@ -1,8 +1,5 @@
 mod block;
 mod image;
-mod mmio;
-pub use mmio::BlockState;
-pub(crate) use mmio::Mmio;
 mod queue;
 pub use image::CowImage;
 
@@ -11,7 +8,6 @@ use queue::Queue;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use virtio_bindings::{virtio_config::*, virtio_ids::VIRTIO_ID_BLOCK, virtio_mmio::*};
 
-pub(crate) const REGISTER_BYTES: u64 = VIRTIO_MMIO_CONFIG as u64 + 8;
 const SECTOR: u64 = 512;
 const FEATURES: u64 = 1 << VIRTIO_F_VERSION_1;
 const RUNNING: u32 = VIRTIO_CONFIG_S_ACKNOWLEDGE

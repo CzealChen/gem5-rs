@@ -67,7 +67,6 @@ impl Configuration {
                 .into());
         }
         let plan = self.plan.clone();
-        let boot = self.boot.clone();
         let (commands, requests) = mpsc::sync_channel::<Command>(0);
         let worker = Builder::new()
             .name("gem5rs".into())
@@ -81,8 +80,6 @@ impl Configuration {
                     first,
                     trace,
                     drain_events,
-                    boot.as_deref()
-                        .map(|boot| super::p6::Execution { boot, serial: None }),
                     restored,
                     |events, tick, machine| {
                         if let Some(end) = drain_end {

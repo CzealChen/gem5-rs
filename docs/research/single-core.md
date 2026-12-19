@@ -1,6 +1,6 @@
 # 单核时序与 AM MicroBench 对照
 
-[逐指令周期、缓存与停顿统计](../observations/single_core_2026-12-13.json.gz) · [统计口径](../pipeline_statistics.md) · [互连差异](../p3_gem5_alignment.md)
+[逐指令周期、缓存与停顿统计](../observations/single_core_2026-12-13.json.gz) · [统计口径](../pipeline_statistics.md) · 互连差异
 
 ## 对照边界
 
@@ -45,7 +45,7 @@
 | 额外一次固定跳转 | 16 | 8 | 8 | 14 | 13 | 20 |
 | 两种加载，D 命中 3 周期 | 19 | 11 | 10 | 12 | 11 | 18 |
 
-- Blocking 与 TimingSimple 每轮固定相差 8 周期，符合[阻塞核取指契约](../p2_contracts.md#时钟与兼容性)。两者对 D 命中延迟的增量相同。保留现有阻塞核的执行周期。
+- Blocking 与 TimingSimple 每轮固定相差 8 周期，符合阻塞核取指契约。两者对 D 命中延迟的增量相同。保留现有阻塞核的执行周期。
 - FiveStage 在 MEM 等待时[限制后续执行](../../src/cpu/pipeline.rs#L716-L754)。将加载结果的使用延后四条独立指令，周期数保持不变。这个窗口可以区分模型的停顿行为，无法单凭总周期判断是否前递正确。
 - 关闭 BTB 后，五级核在纯算术循环每轮多用 3 周期，在额外跳转循环多用 6 周期。额外跳转循环还跨越了缓存行，横比不同循环时需考虑取指布局。Minor 取指收窄在本组稳态探针中降低了吞吐，冷启动偏差缩小不足以支持修改默认取指宽度。
 
@@ -74,7 +74,7 @@
 
 ## 脏行写回与回填重叠
 
-[14 组运行归档](../observations/cache_overlap_2026-12-13.json.gz) · [调度与 gem5 的差异](../p3_gem5_alignment.md) · [容量与旧地址冲突测试](../../src/board/tests/arrays.rs)
+[14 组运行归档](../observations/cache_overlap_2026-12-13.json.gz) · 调度与 gem5 的差异 · [容量与旧地址冲突测试](../../src/board/tests/arrays.rs)
 
 Rust `481fbe8` 使用上节的 ELF 和装配重新运行十组配置，另四组复用上节 gem5 原始快照。各算法 ROI 的提交数与上节逐项一致。下表按 RAM 在途槽数列出十项合计的模拟周期，最后一列为相对 `50cca6c` 同容量配置减少的周期。
 
@@ -113,7 +113,7 @@ Rust `481fbe8` 使用上节的 ELF 和装配重新运行十组配置，另四组
 
 ## 分离 FiveStage 的预测反馈延迟
 
-[十四组运行归档](../observations/feedback_2026-12-13.json.gz) · [复现入口](../workflows.md#am-单核对照) · [取指时序](../p4_plan.md#3-装配与复验)
+[十四组运行归档](../observations/feedback_2026-12-13.json.gz) · [复现入口](../workflows.md#am-单核对照) · 取指时序
 
 在 `2654e56` 用同一 ELF 重新运行 FiveStage，复用上节六组 gem5 原始输出。每组十个 ROI 的指令数逐项一致，共 711,905 条。保留 64 项 BTB、两个取指槽，每周期可发起一次预测查询，只改变预测跳转目标到达取指端的延迟。
 

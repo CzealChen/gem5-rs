@@ -117,15 +117,11 @@ struct Registers {
     range_index: usize,
     engine: Engine,
     irq: Rc<Cell<bool>>,
-    plic: Option<super::PlicInput>,
 }
 
 impl Registers {
     fn set_irq(&self, high: bool) {
         self.irq.set(high);
-        if let Some(input) = &self.plic {
-            input.set(high);
-        }
     }
 
     fn publish(&self, before: Status) {
@@ -151,7 +147,6 @@ impl MemoryMover {
                 range_index: 0,
                 engine: Engine::new(config.shared()?, config.window),
                 irq: Rc::new(Cell::new(false)),
-                plic: None,
             })),
         })
     }
@@ -169,10 +164,6 @@ impl MemoryMover {
         Requestor {
             device: self.clone(),
         }
-    }
-
-    pub(crate) fn connect_plic(&self, input: super::PlicInput) {
-        self.state.borrow_mut().plic = Some(input);
     }
 
     pub(crate) fn interrupt(&self) -> Rc<Cell<bool>> {

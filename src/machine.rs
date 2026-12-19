@@ -353,10 +353,6 @@ impl Machine {
         self.software_pending | self.device_pending
     }
 
-    pub(crate) fn mode(&self) -> Privilege {
-        self.mode
-    }
-
     fn mcountinhibit(&self) -> u64 {
         u64::from(self.cycle.inhibited()) | (u64::from(self.instret.inhibited()) << 2)
     }

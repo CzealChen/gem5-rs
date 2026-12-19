@@ -1,10 +1,10 @@
 # 原生 Rust DRAM 实施计划
 
-[独立命令时序](../src/memory/dram/controller/tests/lifecycle.rs) · [混合流量与统计守恒](../tests/native_dram_system.rs) · [三后端 CPU/DMA 争用](../tests/e2e/dma.py) · [实测报告](observations/dma_2026-12-12.json.gz) · [Linux 冷启动历史记录](observations/native_dram_linux_2026-12-11.json.gz)
+[独立命令时序](../src/memory/dram/controller/tests/lifecycle.rs) · [混合流量与统计守恒](../tests/native_dram_system.rs) · [三后端 CPU/DMA 争用](../tests/e2e/dma.py) · [实测报告](observations/dma_2026-12-12.json.gz)
 
 [D4 与 D5](#实施阶段)分别核验机制与板级负载。冷启动证据限于归档版本，独立验收不证明与 gem5 整体时序等价。
 
-本页维护原生 DRAM 的范围、决策和验收判据。外部 Ramulator 与 DMA 见 [P7 交付记录](p7_plan.md#交付记录)。
+本页维护原生 DRAM 的范围、决策和验收判据。外部 Ramulator 与 DMA 的验收见[运行索引](workflows.md)。
 
 ## 参照与能力边界
 
@@ -98,7 +98,7 @@ flowchart LR
 - 显式 `PRE` 按固定版本 `prechargeBank` 更新所有 bank 的 precharge 可用时间到 `PRE + tPPD`；`PREA` 沿用它已有的银行约束，不额外施加本次 precharge 的 `tPPD`。见[显式 PRE 的 tPPD 用例](../src/memory/dram/timing/tests.rs)。
 - [调度边界探针](../src/memory/dram/scheduler/tests.rs)覆盖首次列访问早于一个 tRCD 的候选查询，以及末尾 tick 可完成的开行读取。参考上表 `DRAMInterface::chooseNextFRFCFS` 和 `minBankPrep`。直接查询调度器时，若首次列窗口早于 tRCD，按实际准备时间判断，不复现参考实现无符号减法的回绕。[控制器初始化](../src/memory/dram/controller.rs)已为首次列访问预留准备时间。
 - FR-FCFS 按固定版本：优先无缝行命中（`col_allowed_at <= min_col_at`，队列内先到先得）；否则 `minBankPrep` 处理可隐藏的 PRE/ACT 与闭合行；否则最早可执行。平局保持先遇到者。bank group、`tXAW`/`tRRD`、读写 turnaround、命令窗口均由设备负责。参考与原生均显式设置 `page_policy=open`、`max_accesses_per_row=0`，关闭自适应和访问次数触发的自动预充电；连续同行请求超过上游默认次数仍保持开行。依据见固定版本 `doBurstAccess` 的 `auto_precharge` 条件。
-- **公平边界（已定的原生资格限定）**：有限工作负载保证排空；任意对抗性无限 FR-FCFS 流**不承诺有界延迟**。这是对 [P7 前进性](p7_plan.md)的显式限定，不是待定 aging；若未来需要更强保证应单独立项，不在本计划暗加。读写 high/low 阈值与 `minReadsPerSwitch`/`minWritesPerSwitch` 只抑制持续读下的写饥饿，并报告每请求方/每 bank 等待、最大等待与占用。
+- **公平边界（已定的原生资格限定）**：有限工作负载保证排空；任意对抗性无限 FR-FCFS 流**不承诺有界延迟**。这是对前进性的显式限定，不是待定 aging；若未来需要更强保证应单独立项，不在本计划暗加。读写 high/low 阈值与 `minReadsPerSwitch`/`minWritesPerSwitch` 只抑制持续读下的写饥饿，并报告每请求方/每 bank 等待、最大等待与占用。
 
 ## 事件生命周期与刷新
 
@@ -161,7 +161,7 @@ flowchart LR
 
 | 阶段 | 交付 | 完成判据 |
 | --- | --- | --- |
-| D0：范围与语义定案 | 核验 P7 集成；定案上述语义并记录独立验收入口；固定版本重放器与配置导出保留为可选诊断 | 独立机制/性质/时序用例可重复运行；记录接受/拒收/调度/完成含义；明确一致项与刻意不同项；未跑参考机不影响原生验收，但不能据此声称 gem5 等价 |
+| D0：范围与语义定案 | 核验与现有内存系统的集成；定案上述语义并记录独立验收入口；固定版本重放器与配置导出保留为可选诊断 | 独立机制/性质/时序用例可重复运行；记录接受/拒收/调度/完成含义；明确一致项与刻意不同项；未跑参考机不影响原生验收，但不能据此声称 gem5 等价 |
 | D1：配置与设备时序 | 强类型配置、RoRaBaCoCh 相对解码、bank/rank/bank-group 状态与合法性 | 行命中/冲突、ACT/PRE/RD/WR、激活窗口、同/异 bank group、读写切换、非法配置；边界前一 tick 拒绝、边界 tick 可执行 |
 | D2：控制器闭环 | 有界读写队列、FR-FCFS、写排空、精确前递/合并、burst 拆分聚合；接入统一事务路径 | 两请求方无丢失/重复完成/丢 retry；拒收无副作用；容量不足不留部分请求；部分写与同地址读写 |
 | D3：刷新与事件生命周期 | all-bank refresh、`start`、最早事件唤醒、停止与排空 | 长空闲、刷新边界、刷新与写排空竞争；跳跃与逐事件推进一致；无同 tick 自旋或假排空 |
@@ -222,6 +222,6 @@ D1、D2 可按纵向切片交错，但无刷新模型不得标记为详细 DRAM 
 ## 未决操作前提
 
 - 可选参考诊断的 Nix 可用性与独立构建目录需监督确认；现有远程二进制 revision 未知，不能作 oracle。
-- 原生 CPU/DMA 争用复用 [P7.4 设备和客户程序](p7_plan.md#p74-dma-索引)。Linux 冷启动独立验收。
+- 原生 CPU/DMA 争用复用 [DMA 验收](../tests/e2e/dma.py)的设备和客户程序。Linux 冷启动独立验收。
 - 现有 gem5 trace 是否足以覆盖可选事件表诊断、避免新增只读补丁，按需在显式诊断时确认。
 - 固定版本兼容：`activateBank` 以 `actTicks.back()` 的真值判断窗口最旧项，tick 0 会被当作空哨兵而跳过 tXAW；原生激活窗口同步这一行为，以避免可选参考差分在零 tick 窗口上的来源偏差。见[零 tick 窗口用例](../src/memory/dram/timing/tests.rs)。

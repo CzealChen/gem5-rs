@@ -4,7 +4,7 @@
 >
 > 实施记录见[AM 进度](am_progress.md)。
 >
-> 关系：[P2](p2_plan.md) 定义时间、组件、事务及 CPU 演进契约；本文定义 AM 接入及差分交付。来源核对和候选 benchmark 见 [调研文档](microbenchmarks.md)。
+> 关系：P2 定义时间、组件、事务及 CPU 演进契约；本文定义 AM 接入及差分交付。来源核对和候选 benchmark 见 [调研文档](microbenchmarks.md)。
 
 ## 1. 架构目标与范围
 

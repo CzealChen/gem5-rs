@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-/bin/block-proof
-exec /sbin/check-user

@@ -19,6 +19,7 @@ RISC-V simple CPU 是第一个纵向验收里程碑，不是项目的最终范�
 
 [初始闭环](m0_m3.md)和 [MVP](MVP_PLAN.md)记录最初的接口设计。各阶段计划与实测资料由[文档索引](README.md#阶段设计与证据)组织。
 
-- 当前全系统边界见 [P6](p6_plan.md) 和 [P7](p7_plan.md#交付记录)。原生内存控制器的独立验收见[原生 DRAM](native_dram_plan.md)。
+- 原生内存控制器的独立验收见[原生 DRAM](native_dram_plan.md)。全系统与详细内存能力以对应代码和验收为准。
+- 乱序执行的范围、配置和验收按 [OOO 计划](ooo_plan.md)推进。
 - [后续路线](next_plan.md)维护运行生命周期、checkpoint、多核一致性及后续 CPU 模型的优先级。平台扩展由实际工作负载驱动。
 - PCI/PCIe 扩展应分别声明设备功能和链路保真度。配置空间、BAR、MMIO、DMA、中断与链路带宽、TLP、credit、交换机分开验收。系统调用仿真模式另行评估。

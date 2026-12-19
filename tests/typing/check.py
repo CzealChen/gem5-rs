@@ -98,10 +98,6 @@ def main() -> None:
                 f"Expected diagnostics on lines {list(expected)}:\n{run.stdout}{run.stderr}"
             )
 
-        source = source.replace("ticks=Address(3)", "ticks=Tick(3)")
-        source = source.replace(
-            'memory="ddr4_2400r_1ch"', "memory=RamulatorPreset.DDR4_2400R_1CH"
-        )
         source = source.replace("period=Address(1000)", "period=Tick(1000)")
         source = source.replace(
             "issue_interval=Address(1000)", "issue_interval=Tick(1000)"
@@ -193,57 +189,6 @@ def main() -> None:
     )
 
     snippet = (
-        "from pathlib import Path\n"
-        "\n"
-        "from gem5rs import LinuxPayload, NativeDram, P6Boot, P6FixedMemory, P6NativeMemory, Tick\n"
-        "\n"
-        "\n"
-        "def boot() -> None:\n"
-        "    P6Boot(\n"
-        '        firmware=Path("fw"),\n'
-        '        dtb=Path("dtb"),\n'
-        '        payload=LinuxPayload(Path("Image"), Path("initramfs")),\n'
-        "        events=1,\n"
-        "        ticks=Tick(1),\n"
-        "        instructions=1,\n"
-        "        memory=NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000),\n"
-        '        disk="root.ext4",\n'
-        "    )\n"
-        '    P6FixedMemory(latency=Path("x"))\n'
-    )
-    p6_diagnostics = (
-        re.compile(
-            r".*p6_memory\.py:14: error: Argument \"memory\" to \"P6Boot\" has "
-            r"incompatible type \"NativeDram\"; expected "
-            r"\"P6FixedMemory \| P6NativeMemory \| RamulatorPreset\"  \[arg-type\]"
-        ),
-        re.compile(
-            r".*p6_memory\.py:15: error: Argument \"disk\" to \"P6Boot\" has "
-            r"incompatible type \"str\"; expected \"Path \| None\"  \[arg-type\]"
-        ),
-        re.compile(
-            r".*p6_memory\.py:17: error: Argument \"latency\" to \"P6FixedMemory\" "
-            r"has incompatible type \"Path\"; expected \"Tick\"  \[arg-type\]"
-        ),
-    )
-    _check_diagnostics(
-        mypy,
-        interpreter,
-        "p6_memory.py",
-        snippet,
-        p6_diagnostics,
-        snippet.replace(
-            "memory=NativeDram(size_bytes=64, ticks_per_second=1_000_000_000_000),",
-            "memory=P6NativeMemory(),",
-        )
-        .replace(
-            'P6FixedMemory(latency=Path("x"))',
-            "P6FixedMemory(latency=Tick(1))",
-        )
-        .replace('disk="root.ext4"', 'disk=Path("root.ext4")'),
-    )
-
-    snippet = (
         "from gem5rs import FixedPriorityQosPolicy, NativeDram\n"
         "\n"
         "def assemble() -> None:\n"
@@ -291,7 +236,7 @@ def main() -> None:
     )
 
     print(
-        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(p6_diagnostics) + len(qos_policy_diagnostics) + len(direction_predictor_diagnostics)} diagnostics, and corrected assembly"
+        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(qos_policy_diagnostics) + len(direction_predictor_diagnostics)} diagnostics, and corrected assembly"
     )
 
 

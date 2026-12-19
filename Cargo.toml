@@ -13,7 +13,6 @@ python = ["dep:pyo3"]
 ramulator = ["dep:cc", "dep:pkg-config", "dep:serde_json"]
 
 [dependencies]
-device_tree = "1.1.0"
 foldhash = "0.2"
 memchr = "2"
 object = { version = "0.38", default-features = false, features = ["read_core", "elf", "std", "unaligned"] }

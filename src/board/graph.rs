@@ -63,12 +63,6 @@ enum Model {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sv39: Option<crate::machine::Sv39Config>,
     },
-    #[serde(skip_deserializing)]
-    VirtioBlock,
-    #[serde(skip_deserializing)]
-    PlatformDevice {
-        device: crate::devices::Kind,
-    },
     FixedRam {
         #[serde(default)]
         bandwidth: Option<memory::bandwidth::Bandwidth>,
@@ -203,7 +197,6 @@ type Port = (usize, u64);
 #[derive(Default)]
 pub(super) struct Interrupts {
     pub machine_external: Option<usize>,
-    pub plic: BTreeMap<usize, u32>,
 }
 
 pub(super) struct Plan {
@@ -262,12 +255,6 @@ pub(super) struct Mount {
 }
 
 pub(super) enum MountTarget {
-    VirtioBlock {
-        source: usize,
-    },
-    PlatformDevice {
-        device: crate::devices::Kind,
-    },
     Timer {
         base: u64,
         clock: crate::timer::ClockConfig,
@@ -289,11 +276,9 @@ impl MountTarget {
     pub(super) fn kind(&self) -> memory::MemoryKind {
         match self {
             Self::Memory(config) => config.kind(),
-            Self::Dma { .. }
-            | Self::VirtioBlock { .. }
-            | Self::PlatformDevice { .. }
-            | Self::Timer { .. }
-            | Self::Console { .. } => memory::MemoryKind::Device,
+            Self::Dma { .. } | Self::Timer { .. } | Self::Console { .. } => {
+                memory::MemoryKind::Device
+            }
         }
     }
 }
@@ -508,13 +493,10 @@ impl Graph {
     }
 
     pub fn plan(&self) -> Result<Plan, ConfigError> {
-        self.plan_with_image(None)
+        self.plan_inner()
     }
 
-    pub(super) fn plan_with_image(
-        &self,
-        mut boot_image: Option<elf::Image>,
-    ) -> Result<Plan, ConfigError> {
+    fn plan_inner(&self) -> Result<Plan, ConfigError> {
         let interrupts = self.check_interrupts()?;
         let mut outgoing = BTreeMap::new();
         let mut incoming = BTreeMap::new();
@@ -904,11 +886,11 @@ impl Graph {
                             sv39: *sv39,
                             five_stage: *five_stage,
                             pipeline_config: *pipeline_config,
-                            image: if let Some(image) = boot_image.take() { image } else { image(elf, *stack_pointer, *stack_bytes, &routes)
+                            image: image(elf, *stack_pointer, *stack_bytes, &routes)
                                 .map_err(Box::new)
                                 .with_context(|_| ContextSnafu {
                                     location: label.clone(),
-                                })? },
+                                })?,
                             machine_mode: *machine_mode,
                             stack_pointer: *stack_pointer,
                             cycle,
@@ -1171,25 +1153,6 @@ impl Graph {
                 }
             }
             let id = edge.source.node as usize;
-            if matches!(
-                self.nodes[edge.target.node as usize].model,
-                Model::PlatformDevice {
-                    device: crate::devices::Kind::Plic
-                }
-            ) {
-                let port = u32::try_from(edge.target.port).map_err(|_| "invalid PLIC source")?;
-                if edge.source.port != 0
-                    || !matches!(
-                        self.nodes[id].model,
-                        Model::MemoryMover { .. } | Model::VirtioBlock
-                    )
-                    || interrupts.plic.values().any(|&v| v == port)
-                    || interrupts.plic.insert(id, port).is_some()
-                {
-                    return Err("invalid or duplicate PLIC connection".into());
-                }
-                continue;
-            }
             if edge.source.port != 0
                 || !matches!(
                     self.nodes[edge.target.node as usize].model,
@@ -1443,20 +1406,6 @@ impl Node {
                 label,
             });
         }
-        if matches!(
-            self.model,
-            Model::PlatformDevice { .. } | Model::VirtioBlock
-        ) {
-            let (address, _) = window.ok_or("platform device requires an address window")?;
-            return Ok(Mount {
-                target: match self.model {
-                    Model::PlatformDevice { device } => MountTarget::PlatformDevice { device },
-                    _ => MountTarget::VirtioBlock { source: node_id },
-                },
-                range: address_range(address.start, address.size_bytes)?,
-                label,
-            });
-        }
         let native_dram_qos_policy = match &self.model {
             Model::NativeDram { qos_policy, .. } => Some(qos_policy),
             _ => None,
@@ -1690,5 +1639,3 @@ fn image(
         location: ram.label.clone(),
     })
 }
-
-mod p6;

@@ -742,7 +742,7 @@ mod tests {
         for (suspend_idle, mem_load_bypass) in
             [(false, true), (true, true), (false, false), (true, false)]
         {
-            let mut arch = ArchState::new(0x4000, 0).with_boot_arguments(0, 0, 6);
+            let mut arch = ArchState::new(0x4000, 0).with_budget(6);
             arch.machine = Some(supervisor(false));
             arch.registers[10] = 0x8000;
             arch.registers[15] = 1;
@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn translated_lr_and_sc_on_different_virtual_aliases_share_the_physical_reservation() {
         use crate::memory::{Route, RunLimits, System, Target};
-        let mut arch = ArchState::new(0x1000, 0x5000).with_boot_arguments(0, 0, 3);
+        let mut arch = ArchState::new(0x1000, 0x5000).with_budget(3);
         arch.machine = Some(supervisor(false));
         arch.registers[1] = 0x4000;
         arch.registers[4] = 77;

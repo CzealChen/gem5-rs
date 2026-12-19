@@ -104,19 +104,6 @@ fn build(py: Python<'_>, graph: &str) -> PyResult<Configuration> {
 }
 
 #[pyfunction]
-fn p6_configure(py: Python<'_>, config: &str) -> PyResult<Configuration> {
-    py.detach(|| board::p6::configure(config))
-        .map(|(machine, _)| Configuration(machine))
-        .map_err(|e| chain(py, e.as_ref(), ConfigurationError::new_err))
-}
-
-#[pyfunction]
-fn p6_boot(py: Python<'_>, config: &str) -> PyResult<String> {
-    py.detach(|| board::p6::run(config, None))
-        .map_err(|e| chain(py, e.as_ref(), SimulationError::new_err))
-}
-
-#[pyfunction]
 fn performance_profile() -> String {
     serde_json::to_string(&*board::performance::MEMORY).expect("serializable performance profile")
 }
@@ -124,7 +111,6 @@ fn performance_profile() -> String {
 #[pyfunction]
 fn configuration_defaults() -> String {
     serde_json::json!({
-        "boot": board::p6::configuration_defaults(),
         "cache": {"next_line_prefetch": crate::memory::cache::next_line_prefetch()},
         "performance_pipeline": board::performance::MEMORY.pipeline,
         "pipeline": crate::cpu::PipelineConfig::default(),
@@ -148,8 +134,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Configuration>()?;
     module.add_class::<Simulation>()?;
     module.add_function(wrap_pyfunction!(build, module)?)?;
-    module.add_function(wrap_pyfunction!(p6_boot, module)?)?;
-    module.add_function(wrap_pyfunction!(p6_configure, module)?)?;
     module.add_function(wrap_pyfunction!(configuration_defaults, module)?)?;
     module.add_function(wrap_pyfunction!(performance_profile, module)?)?;
     module.add_function(wrap_pyfunction!(dma_registers, module)?)?;

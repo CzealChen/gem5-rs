@@ -432,7 +432,7 @@ def build_guest(root: Path, elf: Path) -> bytes:
     subprocess.run(
         [
             "riscv64-none-elf-gcc",
-            f"-march={(root / 'workloads/linux/isa').read_text().strip()}",
+            f"-march={(root / 'workloads/isa').read_text().strip()}",
             "-mabi=lp64",
             "-mcmodel=medany",
             "-mno-relax",

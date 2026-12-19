@@ -2,8 +2,6 @@ use super::*;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ArchState {
-    #[serde(skip)]
-    pub(crate) boot: Option<crate::boot_stats::BootStats>,
     pub(crate) machine: Option<crate::machine::Machine>,
     #[serde(skip)]
     pub(crate) timer: Option<crate::timer::Line>,
@@ -65,7 +63,6 @@ impl ArchState {
         {
             return Err("invalid interrupt wait state".into());
         }
-        self.boot = previous.boot.take();
         self.timer = previous.timer.take();
         self.machine_external = previous.machine_external.take();
         Ok(())
@@ -75,7 +72,6 @@ impl ArchState {
         let mut registers = [0; 32];
         registers[2] = stack_pointer;
         Self {
-            boot: None,
             machine: None,
             timer: None,
             machine_external: None,
@@ -99,9 +95,8 @@ impl ArchState {
         }
     }
 
-    pub(crate) fn with_boot_arguments(mut self, hart: u64, dtb: u64, budget: u64) -> Self {
-        self.registers[10] = hart;
-        self.registers[11] = dtb;
+    #[cfg(test)]
+    pub(crate) fn with_budget(mut self, budget: u64) -> Self {
         self.retirement_budget = Some(budget);
         self
     }
@@ -143,13 +138,6 @@ impl ArchState {
 
     pub(super) fn report(&self) -> CoreReport<'_> {
         CoreReport {
-            hart: self.boot.as_ref().and(self.machine.as_ref()).map(|m| {
-                crate::boot_stats::HartState {
-                    pc: self.pc,
-                    registers: self.registers,
-                    csrs: m.snapshot(),
-                }
-            }),
             commits: &self.commits,
             committed: self.committed,
             timer_interrupts: self.timer_interrupts,
@@ -356,9 +344,6 @@ impl ArchState {
 
     fn enter_vector(&mut self, pc: u64, vector: u64) -> Result<(), Fault> {
         self.trap_reservation_clear = true;
-        if let Some(boot) = &self.boot {
-            boot.trapped(pc, vector, self.machine.as_ref().unwrap(), &self.registers);
-        }
         if let Some(observer) = &mut self.observer {
             let trap = crate::observation::Trap {
                 pc,
@@ -472,13 +457,6 @@ impl ArchState {
             architectural: None,
         })?;
         commit.apply(&mut self.pc, &mut self.registers);
-        if let Some(boot) = &self.boot {
-            boot.retired(
-                commit.pc,
-                commit.instruction,
-                self.machine.as_ref().unwrap().mode(),
-            );
-        }
         if self.retain_trace {
             self.commits.push(Commit {
                 at,

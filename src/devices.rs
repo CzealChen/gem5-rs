@@ -97,19 +97,6 @@ impl Signals {
     }
 }
 
-pub(crate) struct PlicInput {
-    signals: Rc<RefCell<Signals>>,
-    source: u32,
-}
-
-impl PlicInput {
-    pub(crate) fn set(&self, high: bool) {
-        let mut signals = self.signals.borrow_mut();
-        signals.plic.input(self.source, high);
-        signals.update_levels();
-    }
-}
-
 pub struct Platform {
     timer: Line,
     signals: Rc<RefCell<Signals>>,
@@ -149,13 +136,6 @@ impl Platform {
             signals,
         })
     }
-    pub(crate) fn plic_input(&self, source: u32) -> PlicInput {
-        PlicInput {
-            signals: self.signals.clone(),
-            source,
-        }
-    }
-
     pub fn timer(&self) -> Line {
         self.timer.clone()
     }

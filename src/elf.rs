@@ -76,10 +76,6 @@ pub(crate) fn load_at(
     load_segments(bytes, ram, Some(stack_bottom..stack_top))
 }
 
-pub(crate) fn load_without_stack(bytes: &[u8], ram: Range<u64>) -> Result<Image, ElfError> {
-    load_segments(bytes, ram, None)
-}
-
 fn load_segments(
     bytes: &[u8],
     ram: Range<u64>,

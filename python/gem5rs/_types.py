@@ -778,79 +778,6 @@ class Privilege(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class BootBoundary:
-    tick: Tick
-    retired: int
-    layers: LayerStatistics
-
-
-@dataclass(frozen=True, slots=True)
-class BootTrap:
-    pc: Address
-    handler: Address
-    from_mode: Privilege
-    to_mode: Privilege
-    cause: int
-    tval: int
-
-
-@dataclass(frozen=True, slots=True)
-class CsrSnapshot:
-    privilege: int
-    mstatus: int
-    mie: int
-    mip: int
-    mtvec: int
-    mscratch: int
-    mepc: int
-    mcause: int
-    mtval: int
-    medeleg: int
-    mideleg: int
-    stvec: int
-    sscratch: int
-    sepc: int
-    scause: int
-    stval: int
-    mcounteren: int
-    scounteren: int
-    satp: int
-    mcountinhibit: int
-    menvcfg: int
-    senvcfg: int
-
-
-@dataclass(frozen=True, slots=True)
-class HartSnapshot:
-    pc: Address
-    registers: tuple[int, ...]
-    csrs: CsrSnapshot
-
-
-@dataclass(frozen=True, slots=True)
-class BootRequest:
-    source: int
-    id: int
-    address: Address
-    state: TransactionState
-
-
-@dataclass(frozen=True, slots=True)
-class BootStatistics:
-    milestones: dict[str, BootBoundary]
-    retired: dict[Privilege, int]
-    traps: dict[Privilege, dict[int, int]]
-    returns: int
-    csr: int
-    csr_serialization_ticks: Tick
-    wfi: int
-    recent_instructions: tuple[tuple[Address, int], ...]
-    recent_traps: tuple[BootTrap, ...]
-    stopped_hart: HartSnapshot | None
-    in_flight: tuple[BootRequest, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class RunResult:
     stop_reason: StopReason
     final_tick: Tick
@@ -872,8 +799,6 @@ class RunResult:
     drain_complete: bool = True
     failure: RunFailure | None = None
     cache_transfers: tuple[Transaction, ...] = ()
-    boot: BootStatistics | None = None
-    initramfs: AddressRange | None = None
 
 
 @dataclass(frozen=True, slots=True)

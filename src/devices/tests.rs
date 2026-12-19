@@ -129,7 +129,7 @@ impl WfiCase {
         platform.timer().borrow_mut().compare = compare;
         let mut arch = ArchState::new(0, 4096);
         if let Some(budget) = budget {
-            arch = arch.with_boot_arguments(0, 0, budget);
+            arch = arch.with_budget(budget);
         }
         arch.machine = Some(Default::default());
         arch.timer = Some(platform.timer());

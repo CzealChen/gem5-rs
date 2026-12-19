@@ -5,7 +5,7 @@ pub(crate) fn is_csr(word: u32) -> bool {
     word & 0x7f == 0x73 && matches!(word >> 12 & 7, 1 | 2 | 3 | 5 | 6 | 7)
 }
 
-pub const ISA: &str = include_str!("../../workloads/linux/isa").trim_ascii_end();
+pub const ISA: &str = include_str!("../../workloads/isa").trim_ascii_end();
 
 pub(super) static TARGET: LazyLock<Target> = LazyLock::new(|| {
     let decoder_isa = ISA

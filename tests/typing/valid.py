@@ -1,4 +1,3 @@
-from pathlib import Path
 from typing import assert_type
 
 from gem5rs import (
@@ -31,18 +30,13 @@ from gem5rs import (
     InterconnectHandle,
     L1Cache,
     LayerStatistics,
-    LinuxPayload,
     MachineTimer,
     MemoryMover,
     NativeDram,
     NativeDramStatistics,
-    P6Boot,
-    P6FixedMemory,
-    P6NativeMemory,
     Paused,
     PipelineConfig,
     PipelineStatistics,
-    RamulatorPreset,
     RamulatorRam,
     Read,
     RequestorHandle,
@@ -54,7 +48,6 @@ from gem5rs import (
     StageStatistics,
     Statistics,
     StopReason,
-    Sv39Config,
     TargetHandle,
     TargetStatistics,
     Tick,
@@ -309,43 +302,3 @@ def cache_array_configuration() -> None:
         data_ports=ports,
         data_latency=Tick(1000),
     )
-
-
-def linux_boot(directory: Path) -> None:
-    config = P6Boot(
-        firmware=directory / "fw_jump.bin",
-        dtb=directory / "platform.dtb",
-        payload=LinuxPayload(directory / "Image", directory / "initramfs.cpio"),
-        ticks=Tick(1000),
-        events=2000,
-        instructions=100,
-        sv39=Sv39Config(walkers=1),
-        memory=RamulatorPreset.DDR4_2400R_1CH,
-    )
-    assert_type(config.memory, P6FixedMemory | P6NativeMemory | RamulatorPreset)
-    assert_type(config.configuration_json(), str)
-
-
-def linux_native_boot(directory: Path) -> None:
-    controller = DramControllerConfig(
-        read_buffer=64,
-        write_buffer=128,
-        write_low_threshold=64,
-        write_high_threshold=108,
-        min_reads_per_switch=16,
-        min_writes_per_switch=16,
-        max_parent_requests=192,
-        frontend_latency=Tick(10_000),
-        backend_latency=Tick(10_000),
-    )
-    config = P6Boot(
-        firmware=directory / "fw_jump.bin",
-        dtb=directory / "platform.dtb",
-        payload=LinuxPayload(directory / "Image", directory / "initramfs.cpio"),
-        ticks=Tick(1000),
-        events=2000,
-        instructions=100,
-        memory=P6NativeMemory(controller=controller),
-    )
-    assert_type(config.memory, P6FixedMemory | P6NativeMemory | RamulatorPreset)
-    assert_type(config.configuration_json(), str)

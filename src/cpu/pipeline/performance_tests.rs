@@ -318,7 +318,7 @@ fn trap_handler_retirement_cannot_complete_an_interrupted_branch_recovery() {
         words[16] = 0x341022f3;
         words[17] = 0x00000463;
         words[19] = 0x342023f3;
-        let mut arch = ArchState::new(0, 256).with_boot_arguments(0, 0, 9);
+        let mut arch = ArchState::new(0, 256).with_budget(9);
         arch.machine = Some(Default::default());
         let timer = Rc::new(RefCell::new(crate::timer::Timer::new(NonZeroU64::MIN)));
         arch.timer = Some(timer.clone());
@@ -1287,7 +1287,7 @@ fn precise_traps_flush_younger_work_once_even_when_return_also_redirects() {
         ]);
         words[16] = 0x341022f3;
         words[17] = 0x342023f3;
-        let mut arch = ArchState::new(0, 256).with_boot_arguments(0, 0, 8);
+        let mut arch = ArchState::new(0, 256).with_budget(8);
         arch.machine = Some(Default::default());
         let cpu = FiveStageCore::new(
             arch,

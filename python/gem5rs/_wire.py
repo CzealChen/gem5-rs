@@ -5,22 +5,15 @@ from typing import Literal, get_args
 from ._types import (
     AccessKind,
     Address,
-    AddressRange,
-    BootBoundary,
-    BootRequest,
-    BootStatistics,
-    BootTrap,
     CacheStatistics,
     Commit,
     CommitSlotName,
     ConsoleByte,
     CpuStatistics,
-    CsrSnapshot,
     CycleHistogram,
     DifftestStatistics,
     DramStatistics,
     Fault,
-    HartSnapshot,
     InterconnectCounters,
     InterconnectStatistics,
     LayerStatistics,
@@ -29,7 +22,6 @@ from ._types import (
     OccupancyBucket,
     OperandStatistics,
     PipelineStatistics,
-    Privilege,
     Region,
     RegisterWrite,
     RunFailure,
@@ -465,74 +457,6 @@ def _layers(value: object) -> LayerStatistics:
     return layers
 
 
-def _boot(value: object) -> BootStatistics | None:
-    if value is None:
-        return None
-    boot = _record(value)
-    milestones: dict[str, BootBoundary] = {}
-    for name, raw in _record(boot["milestones"]).items():
-        boundary = _record(raw)
-        milestones[_text(name)] = BootBoundary(
-            tick=Tick(_uint(boundary["tick"])),
-            retired=_uint(boundary["retired"]),
-            layers=_layers(boundary["layers"]),
-        )
-    recent_traps = tuple(
-        BootTrap(
-            pc=Address(_uint(t["pc"])),
-            handler=Address(_uint(t["handler"])),
-            from_mode=Privilege(_text(t["from"])),
-            to_mode=Privilege(_text(t["to"])),
-            cause=_uint(t["cause"]),
-            tval=_uint(t["tval"]),
-        )
-        for t in map(_record, _items(boot["recent_traps"]))
-    )
-    stopped_hart = None
-    if (raw_hart := boot.get("stopped_hart")) is not None:
-        hart = _record(raw_hart)
-        registers = tuple(_uint(word) for word in _items(hart["registers"]))
-        if len(registers) != 32:
-            raise ValueError("stopped hart must have 32 integer registers")
-        csrs = CsrSnapshot(
-            **{_text(k): _uint(v) for k, v in _record(hart["csrs"]).items()}
-        )
-        stopped_hart = HartSnapshot(
-            pc=Address(_uint(hart["pc"])), registers=registers, csrs=csrs
-        )
-    return BootStatistics(
-        milestones=milestones,
-        retired={
-            Privilege(_text(k)): _uint(v) for k, v in _record(boot["retired"]).items()
-        },
-        traps={
-            Privilege(_text(k)): {
-                int(_text(cause)): _uint(count) for cause, count in _record(v).items()
-            }
-            for k, v in _record(boot["traps"]).items()
-        },
-        returns=_uint(boot["returns"]),
-        csr=_uint(boot["csr"]),
-        csr_serialization_ticks=Tick(_uint(boot["csr_serialization_ticks"])),
-        wfi=_uint(boot["wfi"]),
-        recent_instructions=tuple(
-            (Address(_uint(pc)), _uint(word))
-            for pc, word in map(_items, _items(boot["recent_instructions"]))
-        ),
-        recent_traps=recent_traps,
-        stopped_hart=stopped_hart,
-        in_flight=tuple(
-            BootRequest(
-                source=_uint(r["source"]),
-                id=_uint(r["id"]),
-                address=Address(_uint(r["address"])),
-                state=TransactionState(_text(r["state"])),
-            )
-            for r in map(_record, _items(boot.get("in_flight", [])))
-        ),
-    )
-
-
 def decode_result(payload: str) -> RunResult:
     decoded: object = json.loads(payload)
     result = _record(decoded)
@@ -540,18 +464,7 @@ def decode_result(payload: str) -> RunResult:
     if not isinstance(drain_complete, bool):
         raise ValueError("drain_complete must be a boolean")
     exit_code = result["exit_code"]
-    archive = result.get("initramfs")
-    initramfs = None
-    if archive is not None:
-        span = _record(archive)
-        start = Address(_uint(span["start"]))
-        end = _uint(span["end"])
-        if end <= start:
-            raise ValueError("invalid initramfs range")
-        initramfs = AddressRange(start=start, size_bytes=end - start)
     return RunResult(
-        boot=_boot(result.get("boot")),
-        initramfs=initramfs,
         stop_reason=StopReason(_text(result["stop_reason"])),
         drain_complete=drain_complete,
         failure=_failure(result["failure"]),

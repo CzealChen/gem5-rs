@@ -99,10 +99,8 @@ Default CPU and memory parameters come from the [shared performance profile](../
 latencies and bandwidth clocks remain independently configured. These assumptions
 do not predict RTL timing.
 
-The [configuration index](../../docs/linux-memory.md) distinguishes default
-performance runs from frozen reference acceptance. Spike is opt-in through
-`--difftest`. Memory timing and gem5 comparison boundaries are documented in
-[the memory validation plan](../../docs/p3_plan.md).
+Default performance runs and frozen reference acceptance are distinguished by
+the selected profile. Spike is opt-in through `--difftest`.
 
 `--cache l1-l2` adds unified L2 behind the RAM output of `bus`; console and
 timer bypass it. `--interconnect-capacity` adds a bounded `memory_bus` between

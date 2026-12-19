@@ -29,7 +29,7 @@ PGO 只改变编译产物，模拟器源码与基线逐文件相同。训练和 
 
 通用 Rust 构建流程与工具链要求见[PGO 备选方案](../pgo.md)。
 
-优化 wheel 直接执行[安装包检查](../../tests/e2e/installed.py)、[类型化流量与多层互连检查](../../tests/e2e/traffic.py)、[流水线统计检查](../../tests/e2e/pipeline.py)，完整 Linux 自动自检与 UART 交互复用[系统验收契约](../../tools/linux.py)。Linux 的完整报告与基线比较；这些是功能验收，不是 Linux 性能对照。没有运行全量测试。
+优化 wheel 直接执行[安装包检查](../../tests/e2e/installed.py)、[类型化流量与多层互连检查](../../tests/e2e/traffic.py)、[流水线统计检查](../../tests/e2e/pipeline.py)。这些是功能验收，不是性能对照。没有运行全量测试。
 
 本地已构建包位于 `target/pgo-iteration/pgo/`。在仓库根目录可运行：
 
