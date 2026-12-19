@@ -608,14 +608,14 @@ impl OutOfOrderCore {
         }
         self.issue_queue = remaining;
         let mut removed = Vec::new();
-        while let Some(&front) = self.rob_order.front() {
-            if front <= seq {
+        while let Some(&back) = self.rob_order.back() {
+            if back <= seq {
                 break;
             }
-            self.rob_order.pop_front();
-            removed.push(front);
+            self.rob_order.pop_back();
+            removed.push(back);
         }
-        for victim in removed.into_iter().rev() {
+        for victim in removed {
             if let Some(entry) = self.rob.remove(&victim)
                 && let (Some(arch), Some(old_phys)) = (entry.rd_arch, entry.old_phys)
             {
@@ -720,10 +720,6 @@ impl OutOfOrderCore {
                 self.roi_boundary = Some((begin, counters));
             }
             committed += 1;
-            if serial {
-                self.reset_window();
-                break;
-            }
             if self.arch.waiting_since.is_some() {
                 self.reset_window();
                 actions.push(SourceAction::WaitForInterrupt);
@@ -733,6 +729,13 @@ impl OutOfOrderCore {
             if let Some(stop) = self.arch.retirement_stop(exit) {
                 self.stopped = true;
                 actions.push(stop);
+                if serial {
+                    self.reset_window();
+                }
+                break;
+            }
+            if serial {
+                self.reset_window();
                 break;
             }
         }
@@ -1134,6 +1137,17 @@ mod tests {
             [0, 8]
         );
         assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn dependent_branch_resolution_squashes_already_dispatched_younger_instructions() {
+        let (cpu, _) = drive(&[0x00013083, 0x00009463, 0x00900293, 0x00300293, 0], |_| {});
+        assert_eq!(cpu.arch.registers[5], 3);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 12]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 16);
     }
 
     #[test]
