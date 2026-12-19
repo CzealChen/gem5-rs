@@ -35,6 +35,8 @@ from gem5rs import (
     Machine,
     MachineTimer,
     NativeDram,
+    OutOfOrderConfig,
+    OutOfOrderCore,
     PipelineConfig,
     RamulatorRam,
     RunLimit,
@@ -334,6 +336,7 @@ def prepare_guest(
     l2: Cache | None = None,
     five_stage: bool = False,
     pipeline: PipelineConfig | None = None,
+    out_of_order: OutOfOrderConfig | None = None,
     trace: bool = False,
     difftest: DifftestConfig | None = None,
     machine_mode: bool = False,
@@ -344,27 +347,46 @@ def prepare_guest(
     if memory_bus_bandwidth is not None and interconnect_capacity is None:
         raise ValueError("memory bus bandwidth requires interconnect_capacity")
     board = Board()
-    config = (FiveStageCore if five_stage else BlockingCore)(
-        elf=elf,
-        stack_pointer=platform.stack_top,
-        cycle=platform.cpu_period,
-        stack_bytes=platform.stack_bytes,
-        difftest=difftest,
-        machine_mode=machine_mode,
-        sv39=sv39,
-        experiment=ExperimentConfig(
+    if out_of_order is not None and (five_stage or pipeline is not None):
+        raise ValueError("out-of-order configuration cannot be combined with pipeline")
+    experiment = (
+        ExperimentConfig(
             platform.tick_femtoseconds,
             platform.instruction_budget
             if platform.instruction_budget is not None
             else NATIVE_MAX,
         )
         if platform.m5_enabled
-        else None,
+        else None
     )
-    if pipeline is not None:
-        if not isinstance(config, FiveStageCore):
-            raise ValueError("pipeline configuration requires FiveStageCore")
-        config = replace(config, pipeline=pipeline)
+    if out_of_order is not None:
+        config: BlockingCore | FiveStageCore | OutOfOrderCore = OutOfOrderCore(
+            elf=elf,
+            stack_pointer=platform.stack_top,
+            cycle=platform.cpu_period,
+            stack_bytes=platform.stack_bytes,
+            difftest=difftest,
+            machine_mode=machine_mode,
+            sv39=sv39,
+            experiment=experiment,
+            out_of_order=out_of_order,
+        )
+    else:
+        base = (FiveStageCore if five_stage else BlockingCore)(
+            elf=elf,
+            stack_pointer=platform.stack_top,
+            cycle=platform.cpu_period,
+            stack_bytes=platform.stack_bytes,
+            difftest=difftest,
+            machine_mode=machine_mode,
+            sv39=sv39,
+            experiment=experiment,
+        )
+        if pipeline is not None:
+            if not isinstance(base, FiveStageCore):
+                raise ValueError("pipeline configuration requires FiveStageCore")
+            base = replace(base, pipeline=pipeline)
+        config = base
     core = board.add(config, name="cpu")
     size = platform.ram.size_bytes
     if memory == BenchmarkMemory.FIXED:
@@ -477,6 +499,7 @@ class GuestOptions(TypedDict, total=False):
     cache_line_bytes: int
     l1: bool
     five_stage: bool
+    out_of_order: OutOfOrderConfig | None
     trace: bool
     difftest: DifftestConfig | None
     machine_mode: bool
@@ -588,6 +611,7 @@ class ModelConfig:
     bus_bandwidth: Bandwidth | None = None
     memory_bus_bandwidth: Bandwidth | None = None
     pipeline: PipelineConfig | None = None
+    out_of_order: OutOfOrderConfig | None = None
 
 
 def cases(
@@ -1125,6 +1149,7 @@ def run_case(
             platform,
             five_stage=model.five_stage,
             pipeline=model.pipeline if model.five_stage else None,
+            out_of_order=model.out_of_order,
             l1=model.l1,
             l2=model.l2,
             interconnect_capacity=model.interconnect_capacity,

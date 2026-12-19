@@ -18,7 +18,12 @@ from am_benchmark import (
     prepare_guest,
     validate,
 )
-from gem5rs import PipelineConfig, RunResult, am_test_platform
+from gem5rs import (
+    OutOfOrderConfig,
+    PipelineConfig,
+    RunResult,
+    am_test_platform,
+)
 from memory_experiments import reference_models, sweep_models
 
 
@@ -38,6 +43,14 @@ def main() -> None:
         "--output", type=Path, default=ROOT / "target/benchmark/report.json"
     )
     parser.add_argument("--label", default="five-stage")
+    parser.add_argument(
+        "--core", choices=("five-stage", "out-of-order"), default="five-stage"
+    )
+    parser.add_argument("--rob-entries", type=int)
+    parser.add_argument("--issue-queue-entries", type=int)
+    parser.add_argument("--physical-registers", type=int)
+    parser.add_argument("--issue-width", type=int)
+    parser.add_argument("--commit-width", type=int)
     parser.add_argument("--fetch-depth", type=int, default=defaults.fetch_depth)
     parser.add_argument("--fetch-buffer-entries", type=int)
     parser.add_argument("--store-capacity", type=int, default=defaults.store_capacity)
@@ -110,6 +123,47 @@ def main() -> None:
             direction_entries=args.direction_entries,
             history_bits=args.history_bits or 0,
         )
+    out_of_order = None
+    if args.core == "out-of-order":
+        ooo = OutOfOrderConfig()
+        ooo = replace(
+            ooo,
+            fetch_depth=args.fetch_depth,
+            btb_entries=args.btb_entries,
+            direction_entries=(
+                args.direction_entries
+                if args.direction_entries is not None
+                else ooo.direction_entries
+            ),
+            history_bits=(
+                args.history_bits if args.history_bits is not None else ooo.history_bits
+            ),
+            return_stack_entries=(
+                args.return_stack_entries
+                if args.return_stack_entries is not None
+                else ooo.return_stack_entries
+            ),
+            rob_entries=(
+                args.rob_entries if args.rob_entries is not None else ooo.rob_entries
+            ),
+            issue_queue_entries=(
+                args.issue_queue_entries
+                if args.issue_queue_entries is not None
+                else ooo.issue_queue_entries
+            ),
+            physical_registers=(
+                args.physical_registers
+                if args.physical_registers is not None
+                else ooo.physical_registers
+            ),
+            issue_width=(
+                args.issue_width if args.issue_width is not None else ooo.issue_width
+            ),
+            commit_width=(
+                args.commit_width if args.commit_width is not None else ooo.commit_width
+            ),
+        )
+        out_of_order = ooo
     first: RunResult | None = None
     record: dict[str, object] = {}
     samples: list[float] = []
@@ -119,9 +173,10 @@ def main() -> None:
         machine, limit = prepare_guest(
             elf,
             replace(platform, cpu_period=model.period),
-            five_stage=True,
+            five_stage=args.core == "five-stage",
             memory=args.memory,
-            pipeline=config,
+            pipeline=config if args.core == "five-stage" else None,
+            out_of_order=out_of_order,
             resources=model.resources,
             l1=model.l1,
             l2=model.l2,
