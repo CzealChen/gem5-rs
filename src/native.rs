@@ -114,6 +114,7 @@ fn configuration_defaults() -> String {
         "cache": {"next_line_prefetch": crate::memory::cache::next_line_prefetch()},
         "performance_pipeline": board::performance::MEMORY.pipeline,
         "pipeline": crate::cpu::PipelineConfig::default(),
+        "out_of_order": crate::cpu::OutOfOrderConfig::default(),
         "sv39": crate::machine::Sv39Config::default(),
     })
     .to_string()

@@ -291,6 +291,32 @@ class FiveStageCore(_CoreConfig):
 
 
 @dataclass(frozen=True, slots=True)
+class OutOfOrderConfig:
+    fetch_depth: int = _defaults.OUT_OF_ORDER_FETCH_DEPTH
+    rob_entries: int = _defaults.OUT_OF_ORDER_ROB_ENTRIES
+    issue_queue_entries: int = _defaults.OUT_OF_ORDER_ISSUE_QUEUE_ENTRIES
+    physical_registers: int = _defaults.OUT_OF_ORDER_PHYSICAL_REGISTERS
+    issue_width: int = _defaults.OUT_OF_ORDER_ISSUE_WIDTH
+    commit_width: int = _defaults.OUT_OF_ORDER_COMMIT_WIDTH
+    btb_entries: int = _defaults.OUT_OF_ORDER_BTB_ENTRIES
+    direction_entries: int = _defaults.OUT_OF_ORDER_DIRECTION_ENTRIES
+    direction_predictor: DirectionPredictor = field(
+        default_factory=lambda: DirectionPredictor(
+            _defaults.OUT_OF_ORDER_DIRECTION_PREDICTOR
+        )
+    )
+    return_stack_entries: int = _defaults.OUT_OF_ORDER_RETURN_STACK_ENTRIES
+    history_bits: int = _defaults.OUT_OF_ORDER_HISTORY_BITS
+
+
+@dataclass(frozen=True, slots=True)
+class OutOfOrderCore(_CoreConfig):
+    """Out-of-order core with explicit reorder and issue resources."""
+
+    out_of_order: OutOfOrderConfig = OutOfOrderConfig()
+
+
+@dataclass(frozen=True, slots=True)
 class AddressRange:
     start: Address
     size_bytes: int

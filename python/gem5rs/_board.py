@@ -27,6 +27,7 @@ from ._types import (
     MachineTimer,
     MemoryMover,
     NativeDram,
+    OutOfOrderCore,
     ProportionalFairQosPolicy,
     RamulatorRam,
     Read,
@@ -57,6 +58,7 @@ type _Model = (
     | SimpleUart
     | BlockingCore
     | FiveStageCore
+    | OutOfOrderCore
     | Interconnect
     | MachineTimer
     | MemoryMover
@@ -244,6 +246,11 @@ def _node(model: _Model) -> dict[str, object]:
                     if isinstance(model, FiveStageCore)
                     else {}
                 ),
+                **(
+                    {"out_of_order": asdict(model.out_of_order)}
+                    if isinstance(model, OutOfOrderCore)
+                    else {}
+                ),
                 "machine_mode": machine_mode,
                 "sv39": asdict(model.sv39) if model.sv39 is not None else None,
                 "elf": list(elf),
@@ -294,7 +301,10 @@ class Board:
 
     @overload
     def add(
-        self, model: BlockingCore | FiveStageCore, *, name: str | None = None
+        self,
+        model: BlockingCore | FiveStageCore | OutOfOrderCore,
+        *,
+        name: str | None = None,
     ) -> CoreHandle: ...
 
     @overload

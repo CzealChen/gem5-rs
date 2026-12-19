@@ -1082,3 +1082,37 @@ fn prefetch_outcomes_distinguish_first_use_from_merging_and_unused_replacement()
         assert_eq!(run["drain_complete"], true);
     }
 }
+
+#[test]
+fn out_of_order_core_boots_runs_and_exits_through_ram() {
+    let mut board = cpu_board(&[0x20000193, 0x00010213, 0x0041b023]);
+    board["nodes"][0]["out_of_order"] = json!({});
+    let result = run_board(&board, 1000);
+    assert_eq!(result["stop_reason"], "exit", "{result}");
+    assert_eq!(result["exit_code"], 0x140);
+    assert_eq!(result["drain_complete"], true);
+    let commits = result["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 3, "{result}");
+    assert_eq!(
+        commits[1]["writeback"],
+        json!({"register": 4, "value": 0x140})
+    );
+    assert!(result["stats"]["fetches"].as_u64().unwrap() >= 3);
+    assert_eq!(result["stats"]["writes"], 1);
+}
+
+#[test]
+fn out_of_order_configuration_requires_physical_addressing_and_rejects_five_stage() {
+    let mut board = cpu_board(&[0x00000013]);
+    board["nodes"][0]["out_of_order"] = json!({"physical_registers": 32});
+    assert!(validate(&board.to_string()).is_err());
+    board["nodes"][0]["out_of_order"] = json!({});
+    board["nodes"][0]["sv39"] = json!({});
+    board["nodes"][0]["machine_mode"] = json!(true);
+    let error = validate(&board.to_string()).unwrap_err();
+    assert!(error.to_string().contains("Sv39"), "{error}");
+    board["nodes"][0]["sv39"] = Value::Null;
+    board["nodes"][0]["five_stage"] = json!(true);
+    let error = validate(&board.to_string()).unwrap_err();
+    assert!(error.to_string().contains("OutOfOrderCore"), "{error}");
+}

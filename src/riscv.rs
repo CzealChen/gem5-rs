@@ -75,7 +75,7 @@ impl<'a> Response<'a> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Commit {
     pub pc: u64,
     pub instruction: u32,

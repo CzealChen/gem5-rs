@@ -34,6 +34,8 @@ from gem5rs import (
     MemoryMover,
     NativeDram,
     NativeDramStatistics,
+    OutOfOrderConfig,
+    OutOfOrderCore,
     Paused,
     PipelineConfig,
     PipelineStatistics,
@@ -152,6 +154,14 @@ def native_dram_assembly() -> None:
             assert_type(result.tick, Tick)
         else:
             assert_type(result.layers.native_drams, dict[str, NativeDramStatistics])
+
+
+def out_of_order_assembly(elf: bytes) -> None:
+    board = Board()
+    config = OutOfOrderConfig(rob_entries=16, issue_width=1, physical_registers=64)
+    core = board.add(OutOfOrderCore(elf, Address(64), out_of_order=config))
+    assert_type(core, CoreHandle)
+    board.connect(core.ifetch, board.add(FixedRam(64, Tick(1), 1)).input)
 
 
 def assemble(elf: bytes) -> None:

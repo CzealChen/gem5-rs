@@ -48,6 +48,8 @@ enum Model {
             skip_serializing_if = "crate::cpu::PipelineConfig::is_reference"
         )]
         pipeline_config: crate::cpu::PipelineConfig,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        out_of_order: Option<crate::cpu::OutOfOrderConfig>,
         #[serde(skip_serializing)]
         elf: Vec<u8>,
         stack_pointer: u64,
@@ -231,6 +233,7 @@ pub(super) enum Source {
 pub(super) struct Core {
     pub five_stage: bool,
     pub pipeline_config: crate::cpu::PipelineConfig,
+    pub out_of_order: Option<crate::cpu::OutOfOrderConfig>,
     pub image: elf::Image,
     pub stack_pointer: u64,
     pub cycle: crate::clock::CpuClock,
@@ -609,6 +612,10 @@ impl Graph {
         for &id in &ordered {
             sender_limits[id] = match &self.nodes[id].model {
                 Model::Core {
+                    out_of_order: Some(config),
+                    ..
+                } => config.request_window().get(),
+                Model::Core {
                     five_stage,
                     pipeline_config,
                     sv39,
@@ -853,16 +860,37 @@ impl Graph {
                         sv39,
                         five_stage,
                         pipeline_config,
+                        out_of_order,
                     } => {
                         if instruction_access.replace(port_access(id)).is_some() {
                             return Err(ConfigError::from(format!(
                                 "{label}: a board uses one RV64 core"
                             )));
                         }
-                        if !*five_stage && !pipeline_config.is_reference() {
+                        if *five_stage && out_of_order.is_some() {
+                            return Err(ConfigError::from(format!(
+                                "{label}: out-of-order configuration requires OutOfOrderCore"
+                            )));
+                        }
+                        if out_of_order.is_none() && !*five_stage && !pipeline_config.is_reference() {
                             return Err(ConfigError::from(format!(
                                 "{label}: pipeline configuration requires FiveStageCore"
                             )));
+                        }
+                        if let Some(config) = out_of_order {
+                            config.validate().map_err(|reason| {
+                                ConfigError::from(format!("{label}: {reason}"))
+                            })?;
+                            if !pipeline_config.is_reference() {
+                                return Err(ConfigError::from(format!(
+                                    "{label}: out-of-order core does not accept pipeline_config"
+                                )));
+                            }
+                            if sv39.is_some() {
+                                return Err(ConfigError::from(format!(
+                                    "{label}: out-of-order core does not support Sv39 yet"
+                                )));
+                            }
                         }
                         if pipeline_config.history_bits > 32 || (pipeline_config.direction_entries == 0 && pipeline_config.history_bits != 0) {
                             return Err(ConfigError::from(format!("{label}: history_bits must be at most 32 and requires a direction table")));
@@ -886,6 +914,7 @@ impl Graph {
                             sv39: *sv39,
                             five_stage: *five_stage,
                             pipeline_config: *pipeline_config,
+                            out_of_order: *out_of_order,
                             image: image(elf, *stack_pointer, *stack_bytes, &routes)
                                 .map_err(Box::new)
                                 .with_context(|_| ContextSnafu {

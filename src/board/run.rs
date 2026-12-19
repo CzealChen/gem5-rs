@@ -166,6 +166,7 @@ fn instantiate_core(
         sv39,
         five_stage,
         pipeline_config,
+        out_of_order,
         ..
     } = core.as_ref();
     let mut arch = crate::cpu::ArchState::new(image.entry, *stack_pointer).with_trace(trace);
@@ -185,7 +186,11 @@ fn instantiate_core(
     });
     arch.timer = timer.cloned();
     arch.machine_external = machine_external;
-    if *five_stage {
+    if let Some(config) = out_of_order {
+        Some(Box::new(crate::cpu::OutOfOrderCore::configured(
+            arch, *cycle, *config,
+        )))
+    } else if *five_stage {
         let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)
             .with_access(access.clone());
         Some(Box::new(core))

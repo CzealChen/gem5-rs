@@ -5,6 +5,7 @@ from gem5rs import (
     Address,
     AddressRange,
     Cache,
+    OutOfOrderConfig,
     PipelineConfig,
     Sv39Config,
     _native,
@@ -19,6 +20,7 @@ def check_configuration_defaults() -> None:
                 AddressRange(Address(0), 4096)
             ).next_line_prefetch
         },
+        "out_of_order": asdict(OutOfOrderConfig()),
         "pipeline": asdict(PipelineConfig()),
         "performance_pipeline": asdict(PipelineConfig.performance()),
         "sv39": asdict(Sv39Config()),
