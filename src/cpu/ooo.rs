@@ -1,11 +1,13 @@
 use super::predictor::{Prediction, Predictor};
 use super::*;
 use crate::machine::Translation;
+use crate::memory::access::{AccessPolicy, AccessSpan, PortAccess, ReadPolicy, WritePolicy};
 use crate::memory::{Operation, Source, SourceAction, SourceEvent};
 use crate::observation::MemoryEffect;
 use crate::riscv::{self, Class, Decoded, Pending, ReturnStackAction, Step};
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -64,8 +66,7 @@ impl OutOfOrderConfig {
     }
 
     pub(crate) fn request_window(&self) -> NonZeroUsize {
-        let window = self.rob_entries.get().max(4);
-        NonZeroUsize::new(window).unwrap()
+        NonZeroUsize::new(self.rob_entries.get().saturating_add(2)).unwrap()
     }
 }
 
@@ -97,6 +98,7 @@ struct RobEntry {
     rd_phys: Option<usize>,
     old_phys: Option<usize>,
     serializing: bool,
+    ordered_memory: bool,
     ready: bool,
     commit: Option<riscv::Commit>,
     fault: Option<Fault>,
@@ -108,6 +110,7 @@ struct RobEntry {
     clock: Option<crate::machine::ClockSample>,
 }
 
+#[derive(Clone)]
 struct IssueEntry {
     seq: u64,
     pc: u64,
@@ -116,10 +119,10 @@ struct IssueEntry {
     sources: [Option<usize>; 2],
     prediction: Prediction,
     memory: bool,
+    load: bool,
 }
 
 struct PendingMemory {
-    id: u64,
     seq: u64,
     pending: Pending,
     physical: crate::address::PhysicalAddress,
@@ -150,10 +153,11 @@ pub(crate) struct OutOfOrderCore {
     rob_order: VecDeque<u64>,
     next_seq: u64,
     issue_queue: Vec<IssueEntry>,
-    pending_memory: Option<PendingMemory>,
+    pending_memory: BTreeMap<u64, PendingMemory>,
     pending_sync: Option<(u64, u64)>,
     exit: Option<u64>,
     roi_boundary: Option<(bool, crate::memory::Counters)>,
+    access: Option<Arc<PortAccess>>,
 }
 
 impl OutOfOrderCore {
@@ -194,20 +198,42 @@ impl OutOfOrderCore {
             rob_order: VecDeque::new(),
             next_seq: 0,
             issue_queue: Vec::new(),
-            pending_memory: None,
+            pending_memory: BTreeMap::new(),
             pending_sync: None,
             exit: None,
             roi_boundary: None,
+            access: None,
         };
         core.reset_window();
         core
+    }
+
+    pub(crate) fn with_access(mut self, access: Arc<PortAccess>) -> Self {
+        self.access = Some(access);
+        self
+    }
+
+    fn access_policy(
+        &self,
+        physical: crate::address::PhysicalAddress,
+        size: usize,
+    ) -> AccessPolicy {
+        let Some(access) = &self.access else {
+            return AccessPolicy {
+                read: ReadPolicy::Forward,
+                write: WritePolicy::Buffered,
+            };
+        };
+        AccessSpan::new(physical, size)
+            .map(|span| access.policy(span))
+            .unwrap_or_default()
     }
 
     fn reset_window(&mut self) {
         self.rob.clear();
         self.rob_order.clear();
         self.issue_queue.clear();
-        self.pending_memory = None;
+        self.pending_memory.clear();
         self.pending_sync = None;
         self.serial_pending = false;
         self.fetch_queue.clear();
@@ -327,6 +353,7 @@ impl OutOfOrderCore {
                         rd_phys: None,
                         old_phys: None,
                         serializing: false,
+                        ordered_memory: false,
                         ready: true,
                         commit: None,
                         fault: Some(fault),
@@ -359,6 +386,7 @@ impl OutOfOrderCore {
                     rd_phys: None,
                     old_phys: None,
                     serializing: true,
+                    ordered_memory: false,
                     ready: false,
                     commit: None,
                     fault: None,
@@ -410,6 +438,8 @@ impl OutOfOrderCore {
         let class = instruction.class;
         let memory =
             matches!(class, Class::Load | Class::Store) || instruction.atomic_kind().is_some();
+        let load = class == Class::Load;
+        let ordered_memory = class == Class::Store || instruction.atomic_kind().is_some();
         self.rob.insert(
             seq,
             RobEntry {
@@ -419,6 +449,7 @@ impl OutOfOrderCore {
                 rd_phys,
                 old_phys,
                 serializing: false,
+                ordered_memory,
                 ready: false,
                 commit: None,
                 fault: None,
@@ -439,6 +470,7 @@ impl OutOfOrderCore {
             sources: source_phys,
             prediction: fetched.prediction,
             memory,
+            load,
         });
         let _ = at;
         let _ = actions;
@@ -448,13 +480,105 @@ impl OutOfOrderCore {
         let mut issued = 0;
         let mut index = 0;
         while index < self.issue_queue.len() && issued < self.config.issue_width.get() {
-            let entry = &self.issue_queue[index];
-            let operands_ready = entry
+            let operands_ready = self.issue_queue[index]
                 .sources
                 .iter()
                 .all(|source| source.is_none_or(|phys| self.phys_ready[phys]));
-            let head = self.rob_order.front().copied() == Some(entry.seq);
-            if !operands_ready || (entry.memory && !head) {
+            if !operands_ready {
+                index += 1;
+                continue;
+            }
+            let seq = self.issue_queue[index].seq;
+            let head = self.rob_order.front().copied() == Some(seq);
+            let load = self.issue_queue[index].load;
+            let memory = self.issue_queue[index].memory;
+            if load {
+                let older_store = self.rob_order.iter().any(|&older| {
+                    older < seq
+                        && self
+                            .rob
+                            .get(&older)
+                            .is_some_and(|entry| entry.ordered_memory)
+                });
+                if older_store {
+                    index += 1;
+                    continue;
+                }
+                let entry = self.issue_queue[index].clone();
+                let operands = entry
+                    .sources
+                    .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
+                let instruction = Decoded::new(entry.word);
+                let pending = match instruction.execute(entry.pc, operands) {
+                    Ok(Step::Memory(pending)) => pending,
+                    Ok(Step::Commit(commit)) => {
+                        self.issue_queue.remove(index);
+                        self.release_sources(&entry);
+                        self.complete_register(entry.seq, &commit, None);
+                        issued += 1;
+                        index = 0;
+                        continue;
+                    }
+                    Err(fault) => {
+                        self.issue_queue.remove(index);
+                        self.release_sources(&entry);
+                        self.complete_register(
+                            entry.seq,
+                            &riscv::Commit {
+                                pc: entry.pc,
+                                instruction: entry.word,
+                                next_pc: entry.pc,
+                                register_write: None,
+                            },
+                            Some(isa_fault(fault, None)),
+                        );
+                        issued += 1;
+                        index = 0;
+                        continue;
+                    }
+                };
+                let translation = self.arch.data_translation(&pending, at);
+                let physical = match translation {
+                    Translation::Physical(physical) => physical,
+                    Translation::Fault(fault) => {
+                        self.issue_queue.remove(index);
+                        self.release_sources(&entry);
+                        self.complete_register(
+                            entry.seq,
+                            &riscv::Commit {
+                                pc: entry.pc,
+                                instruction: entry.word,
+                                next_pc: entry.pc,
+                                register_write: None,
+                            },
+                            Some(isa_fault(fault, None)),
+                        );
+                        issued += 1;
+                        index = 0;
+                        continue;
+                    }
+                    Translation::Walk(..) | Translation::Busy | Translation::Stale => {
+                        actions.push(SourceAction::Stop(
+                            "out-of-order core requires physical addressing or an untranslated MMU state"
+                                .into(),
+                        ));
+                        self.stopped = true;
+                        return Ok(());
+                    }
+                };
+                let (_, size, _) = pending.location();
+                if self.access_policy(physical, size).read != ReadPolicy::Forward && !head {
+                    index += 1;
+                    continue;
+                }
+                self.issue_queue.remove(index);
+                self.release_sources(&entry);
+                self.send_memory(at, entry.seq, pending, physical, actions);
+                issued += 1;
+                index = 0;
+                continue;
+            }
+            if memory && !head {
                 index += 1;
                 continue;
             }
@@ -465,14 +589,32 @@ impl OutOfOrderCore {
             self.release_sources(&entry);
             self.execute_entry(at, entry, operands, actions)?;
             issued += 1;
-            if self.rob_order.front().copied()
-                != Some(self.issue_queue.get(index).map_or(u64::MAX, |e| e.seq))
-            {
-                // A redirect may have rewritten the queue; restart scanning safely.
-            }
             index = 0;
         }
         Ok(())
+    }
+
+    fn send_memory(
+        &mut self,
+        at: u64,
+        seq: u64,
+        pending: Pending,
+        physical: crate::address::PhysicalAddress,
+        actions: &mut Vec<SourceAction>,
+    ) {
+        let action = self.requests.send_data(at, physical, &pending);
+        let SourceAction::Send { id, .. } = action else {
+            unreachable!();
+        };
+        actions.push(action);
+        self.pending_memory.insert(
+            id,
+            PendingMemory {
+                seq,
+                pending,
+                physical,
+            },
+        );
     }
 
     fn complete_register(&mut self, seq: u64, commit: &riscv::Commit, fault: Option<Fault>) {
@@ -582,17 +724,7 @@ impl OutOfOrderCore {
                 return None;
             }
         };
-        let action = self.requests.send_data(at, physical, &pending);
-        let SourceAction::Send { id, .. } = action else {
-            unreachable!();
-        };
-        actions.push(action);
-        self.pending_memory = Some(PendingMemory {
-            id,
-            seq: entry.seq,
-            pending,
-            physical,
-        });
+        self.send_memory(at, entry.seq, pending, physical, actions);
         None
     }
 
@@ -625,6 +757,7 @@ impl OutOfOrderCore {
                 }
             }
         }
+        self.pending_memory.retain(|_, memory| memory.seq <= seq);
         self.fetch_queue.clear();
         self.fetch_pc = new_pc;
         self.fetch_generation = self.fetch_generation.wrapping_add(1);
@@ -855,10 +988,7 @@ impl OutOfOrderCore {
             });
             return;
         }
-        if self.pending_memory.as_ref().is_some_and(|m| m.id == r.id) {
-            let Some(memory) = self.pending_memory.take() else {
-                return;
-            };
+        if let Some(memory) = self.pending_memory.remove(&r.id) {
             let (response, target) = riscv::Response::from_memory(&r.result);
             let effect = self
                 .arch
@@ -960,7 +1090,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.fetch_queue.is_empty()
             && self.fetch_requests.is_empty()
             && self.fetch_request.is_none()
-            && self.pending_memory.is_none()
+            && self.pending_memory.is_empty()
             && self.pending_sync.is_none()
             && !self.serial_pending
     }
@@ -1023,10 +1153,11 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             rob_order: VecDeque::new(),
             next_seq: 0,
             issue_queue: Vec::new(),
-            pending_memory: None,
+            pending_memory: BTreeMap::new(),
             pending_sync: None,
             exit: None,
             roi_boundary: saved.roi_boundary,
+            access: self.access.clone(),
         };
         restored.reset_window();
         restored.fetch_generation = saved.fetch_generation;
@@ -1083,7 +1214,7 @@ impl Source for OutOfOrderCore {
                 self.last_event = at;
                 let level = self.arch.interrupt_lines(at);
                 if self.rob.is_empty()
-                    && self.pending_memory.is_none()
+                    && self.pending_memory.is_empty()
                     && self.pending_sync.is_none()
                     && self.arch.needs_interrupt_boundary(level)
                 {
@@ -1175,10 +1306,16 @@ mod tests {
                                 );
                                 (1, result)
                             }
-                            Operation::Read { .. } => (
-                                7,
-                                ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
-                            ),
+                            Operation::Read { size } => {
+                                let bytes = match size {
+                                    1 => vec![41],
+                                    2 => 41u16.to_le_bytes().to_vec(),
+                                    4 => 41u32.to_le_bytes().to_vec(),
+                                    8 => 41u64.to_le_bytes().to_vec(),
+                                    _ => panic!("unexpected read size {size}"),
+                                };
+                                (7, ResponseResult::ReadData(bytes.into()))
+                            }
                             Operation::Write { .. } => (7, ResponseResult::WriteAck),
                             Operation::Atomic { .. } => (
                                 7,
@@ -1213,7 +1350,7 @@ mod tests {
     fn independent_alu_executes_while_an_older_load_waits() {
         let mut out_of_order = false;
         let (cpu, _) = drive(&[0x00013083, 0x00500193, 0x00308233, 0], |cpu| {
-            if cpu.pending_memory.is_some() && cpu.rob.get(&1).is_some_and(|entry| entry.ready) {
+            if !cpu.pending_memory.is_empty() && cpu.rob.get(&1).is_some_and(|entry| entry.ready) {
                 out_of_order = true;
             }
         });
@@ -1291,5 +1428,63 @@ mod tests {
         assert!(config.validate().is_err());
         config.direction_entries = 16;
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn multiple_loads_issue_before_earlier_responses_return() {
+        let mut overlapped = false;
+        let (cpu, _) = drive(&[0x00013083, 0x00813183, 0x00308233, 0], |cpu| {
+            if cpu.pending_memory.len() >= 2 {
+                overlapped = true;
+            }
+        });
+        assert!(overlapped);
+        assert_eq!(cpu.arch.registers[1], 41);
+        assert_eq!(cpu.arch.registers[3], 41);
+        assert_eq!(cpu.arch.registers[4], 82);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 8]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn younger_load_waits_for_older_store_commit_before_issuing() {
+        let (cpu, requests) = drive(&[0x00700293, 0x00512023, 0x00012303, 0], |_| {});
+        let write = requests
+            .iter()
+            .find(|(_, _, operation)| matches!(operation, Operation::Write { .. }))
+            .unwrap()
+            .0;
+        let read = requests
+            .iter()
+            .find(|(_, address, operation)| {
+                *address == 256 && matches!(operation, Operation::Read { .. })
+            })
+            .unwrap()
+            .0;
+        assert!(read > write + 7, "write={write} read={read}");
+        assert_eq!(cpu.arch.registers[6], 41);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 8]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn squashed_speculative_load_response_is_ignored() {
+        let (cpu, requests) = drive(&[0x00013083, 0x00009463, 0x00012283, 0x00300313, 0], |_| {});
+        assert!(requests.iter().any(|(_, address, operation)| {
+            *address == 256 && matches!(operation, Operation::Read { .. })
+        }));
+        assert_eq!(cpu.arch.registers[5], 0);
+        assert_eq!(cpu.arch.registers[6], 3);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 12]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 16);
     }
 }

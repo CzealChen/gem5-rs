@@ -187,9 +187,10 @@ fn instantiate_core(
     arch.timer = timer.cloned();
     arch.machine_external = machine_external;
     if let Some(config) = out_of_order {
-        Some(Box::new(crate::cpu::OutOfOrderCore::configured(
-            arch, *cycle, *config,
-        )))
+        Some(Box::new(
+            crate::cpu::OutOfOrderCore::configured(arch, *cycle, *config)
+                .with_access(access.clone()),
+        ))
     } else if *five_stage {
         let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)
             .with_access(access.clone());
