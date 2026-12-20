@@ -1102,16 +1102,14 @@ fn out_of_order_core_boots_runs_and_exits_through_ram() {
 }
 
 #[test]
-fn out_of_order_configuration_requires_physical_addressing_and_rejects_five_stage() {
+fn out_of_order_configuration_accepts_sv39_and_rejects_five_stage() {
     let mut board = cpu_board(&[0x00000013]);
     board["nodes"][0]["out_of_order"] = json!({"physical_registers": 32});
     assert!(validate(&board.to_string()).is_err());
     board["nodes"][0]["out_of_order"] = json!({});
     board["nodes"][0]["sv39"] = json!({});
     board["nodes"][0]["machine_mode"] = json!(true);
-    let error = validate(&board.to_string()).unwrap_err();
-    assert!(error.to_string().contains("Sv39"), "{error}");
-    board["nodes"][0]["sv39"] = Value::Null;
+    validate(&board.to_string()).unwrap();
     board["nodes"][0]["five_stage"] = json!(true);
     let error = validate(&board.to_string()).unwrap_err();
     assert!(error.to_string().contains("OutOfOrderCore"), "{error}");

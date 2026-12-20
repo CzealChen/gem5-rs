@@ -886,11 +886,6 @@ impl Graph {
                                     "{label}: out-of-order core does not accept pipeline_config"
                                 )));
                             }
-                            if sv39.is_some() {
-                                return Err(ConfigError::from(format!(
-                                    "{label}: out-of-order core does not support Sv39 yet"
-                                )));
-                            }
                         }
                         if pipeline_config.history_bits > 32 || (pipeline_config.direction_entries == 0 && pipeline_config.history_bits != 0) {
                             return Err(ConfigError::from(format!("{label}: history_bits must be at most 32 and requires a direction table")));

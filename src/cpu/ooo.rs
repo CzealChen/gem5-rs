@@ -1,6 +1,6 @@
 use super::predictor::{Prediction, Predictor};
 use super::*;
-use crate::machine::Translation;
+use crate::machine::{Translation, Walk};
 use crate::memory::access::{AccessPolicy, AccessSpan, PortAccess, ReadPolicy, WritePolicy};
 use crate::memory::{Operation, ResponseResult, Source, SourceAction, SourceEvent};
 use crate::observation::MemoryEffect;
@@ -87,10 +87,17 @@ struct Fetched {
     word: Result<u32, Fault>,
 }
 
-struct FetchRequest {
+struct FetchPending {
+    id: u64,
     pc: u64,
     prediction: Prediction,
     generation: u64,
+    walk: Option<Walk>,
+}
+
+struct DataWalk {
+    seq: u64,
+    walk: Walk,
 }
 
 struct RobEntry {
@@ -100,7 +107,9 @@ struct RobEntry {
     rd_phys: Option<usize>,
     old_phys: Option<usize>,
     serializing: bool,
+    memory: bool,
     ordered_memory: bool,
+    memory_resolved: bool,
     ready: bool,
     commit: Option<riscv::Commit>,
     fault: Option<Fault>,
@@ -128,6 +137,8 @@ struct IssueEntry {
     prediction: Prediction,
     memory: bool,
     load: bool,
+    walking: bool,
+    translated: Option<Result<crate::address::PhysicalAddress, riscv::Fault>>,
 }
 
 struct PendingMemory {
@@ -150,8 +161,8 @@ pub(crate) struct OutOfOrderCore {
     fetch_pc: u64,
     fetch_queue: VecDeque<Fetched>,
     fetch_generation: u64,
-    fetch_request: Option<u64>,
-    fetch_requests: BTreeMap<u64, FetchRequest>,
+    fetch_pending: Option<FetchPending>,
+    fetch_lookup_ready: Option<u64>,
     rename_map: [usize; 32],
     phys_values: Vec<u64>,
     phys_ready: Vec<bool>,
@@ -162,6 +173,7 @@ pub(crate) struct OutOfOrderCore {
     next_seq: u64,
     issue_queue: Vec<IssueEntry>,
     pending_memory: BTreeMap<u64, PendingMemory>,
+    data_walks: BTreeMap<u64, DataWalk>,
     pending_sync: Option<(u64, u64)>,
     stores: Stores,
     exit: Option<u64>,
@@ -196,8 +208,8 @@ impl OutOfOrderCore {
             serial_pending: false,
             fetch_queue: VecDeque::new(),
             fetch_generation: 0,
-            fetch_request: None,
-            fetch_requests: BTreeMap::new(),
+            fetch_pending: None,
+            fetch_lookup_ready: None,
             rename_map: [0; 32],
             phys_values: vec![0; physical],
             phys_ready: vec![false; physical],
@@ -208,6 +220,7 @@ impl OutOfOrderCore {
             next_seq: 0,
             issue_queue: Vec::new(),
             pending_memory: BTreeMap::new(),
+            data_walks: BTreeMap::new(),
             pending_sync: None,
             stores: Stores::default(),
             exit: None,
@@ -249,6 +262,7 @@ impl OutOfOrderCore {
         self.fetch_queue.clear();
         self.fetch_generation = self.fetch_generation.wrapping_add(1);
         self.fetch_pc = self.arch.pc;
+        self.fetch_lookup_ready = None;
         let physical = self.config.physical_registers.get();
         self.phys_values = vec![0; physical];
         self.phys_ready = vec![false; physical];
@@ -282,25 +296,45 @@ impl OutOfOrderCore {
         if self.stopped
             || self.fetch_paused
             || self.serial_pending
-            || self.fetch_request.is_some()
+            || self.fetch_pending.is_some()
             || self.fetch_queue.len() >= self.config.fetch_depth.get()
         {
             return Ok(());
         }
         let pc = self.fetch_pc;
-        let Some(ready) = self
-            .arch
-            .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch)
-        else {
-            actions.push(SourceAction::Stop("fetch lookup tick overflow".into()));
-            self.stopped = true;
-            return Ok(());
-        };
-        if at < ready {
-            return Ok(());
+        if let Some(ready) = self.fetch_lookup_ready {
+            if at < ready {
+                return Ok(());
+            }
+            self.fetch_lookup_ready = None;
+        } else {
+            let Some(ready) = self
+                .arch
+                .lookup_tick(at, self.cycle, riscv::AccessKind::Fetch)
+            else {
+                actions.push(SourceAction::Stop("fetch lookup tick overflow".into()));
+                self.stopped = true;
+                return Ok(());
+            };
+            if at < ready {
+                self.fetch_lookup_ready = Some(ready);
+                return Ok(());
+            }
         }
         let prediction = self.predictor.lookup(pc);
         let translation = self.arch.fetch_translation(pc, at);
+        self.begin_fetch_translation(at, pc, prediction, translation, actions);
+        Ok(())
+    }
+
+    fn begin_fetch_translation(
+        &mut self,
+        at: u64,
+        pc: u64,
+        prediction: Prediction,
+        translation: Translation,
+        actions: &mut Vec<SourceAction>,
+    ) {
         match translation {
             Translation::Physical(physical) => {
                 let id = self.requests.allocate();
@@ -310,15 +344,13 @@ impl OutOfOrderCore {
                     address: physical,
                     operation: Operation::Fetch { size: 4 },
                 });
-                self.fetch_requests.insert(
+                self.fetch_pending = Some(FetchPending {
                     id,
-                    FetchRequest {
-                        pc,
-                        prediction,
-                        generation: self.fetch_generation,
-                    },
-                );
-                self.fetch_request = Some(id);
+                    pc,
+                    prediction,
+                    generation: self.fetch_generation,
+                    walk: None,
+                });
                 self.fetch_pc = prediction.next;
             }
             Translation::Fault(fault) => {
@@ -329,15 +361,24 @@ impl OutOfOrderCore {
                 });
                 self.fetch_pc = prediction.next;
             }
-            Translation::Walk(..) | Translation::Busy | Translation::Stale => {
-                actions.push(SourceAction::Stop(
-                    "out-of-order core requires physical addressing or an untranslated MMU state"
-                        .into(),
-                ));
-                self.stopped = true;
+            Translation::Walk(walk, physical, operation) => {
+                let id = self.requests.allocate();
+                actions.push(SourceAction::Send {
+                    at,
+                    id,
+                    address: physical,
+                    operation,
+                });
+                self.fetch_pending = Some(FetchPending {
+                    id,
+                    pc,
+                    prediction,
+                    generation: self.fetch_generation,
+                    walk: Some(walk),
+                });
             }
+            Translation::Busy | Translation::Stale => {}
         }
-        Ok(())
     }
 
     fn dispatch_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) {
@@ -363,7 +404,9 @@ impl OutOfOrderCore {
                         rd_phys: None,
                         old_phys: None,
                         serializing: false,
+                        memory: false,
                         ordered_memory: false,
+                        memory_resolved: true,
                         ready: true,
                         commit: None,
                         fault: Some(fault),
@@ -397,7 +440,9 @@ impl OutOfOrderCore {
                     rd_phys: None,
                     old_phys: None,
                     serializing: true,
+                    memory: false,
                     ordered_memory: false,
+                    memory_resolved: true,
                     ready: false,
                     commit: None,
                     fault: None,
@@ -414,6 +459,7 @@ impl OutOfOrderCore {
             self.serial_pending = true;
             self.fetch_queue.clear();
             self.fetch_generation = self.fetch_generation.wrapping_add(1);
+            self.fetch_lookup_ready = None;
             return;
         }
         if self.issue_queue.len() >= self.config.issue_queue_entries.get() {
@@ -461,7 +507,9 @@ impl OutOfOrderCore {
                 rd_phys,
                 old_phys,
                 serializing: false,
+                memory,
                 ordered_memory,
+                memory_resolved: !memory,
                 ready: false,
                 commit: None,
                 fault: None,
@@ -484,6 +532,8 @@ impl OutOfOrderCore {
             prediction: fetched.prediction,
             memory,
             load,
+            walking: false,
+            translated: None,
         });
         let _ = at;
         let _ = actions;
@@ -493,6 +543,10 @@ impl OutOfOrderCore {
         let mut issued = 0;
         let mut index = 0;
         while index < self.issue_queue.len() && issued < self.config.issue_width.get() {
+            if self.issue_queue[index].walking {
+                index += 1;
+                continue;
+            }
             let operands_ready = self.issue_queue[index]
                 .sources
                 .iter()
@@ -506,52 +560,84 @@ impl OutOfOrderCore {
             let load = self.issue_queue[index].load;
             let memory = self.issue_queue[index].memory;
             if load {
-                let older_store = self.rob_order.iter().any(|&older| {
+                let older_unresolved = self.rob_order.iter().any(|&older| {
                     older < seq
-                        && self
-                            .rob
-                            .get(&older)
-                            .is_some_and(|entry| entry.ordered_memory)
+                        && self.rob.get(&older).is_some_and(|entry| {
+                            entry.ordered_memory || (entry.memory && !entry.memory_resolved)
+                        })
                 });
-                if older_store {
+                if older_unresolved {
                     index += 1;
                     continue;
                 }
-                let entry = self.issue_queue[index].clone();
+            } else if memory && !head {
+                index += 1;
+                continue;
+            }
+            if !memory {
+                let entry = self.issue_queue.remove(index);
                 let operands = entry
                     .sources
                     .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
-                let instruction = Decoded::new(entry.word);
-                let pending = match instruction.execute(entry.pc, operands) {
-                    Ok(Step::Memory(pending)) => pending,
-                    Ok(Step::Commit(commit)) => {
-                        self.issue_queue.remove(index);
-                        self.release_sources(&entry);
-                        self.complete_register(entry.seq, &commit, None);
-                        issued += 1;
-                        index = 0;
-                        continue;
-                    }
-                    Err(fault) => {
-                        self.issue_queue.remove(index);
-                        self.release_sources(&entry);
-                        self.complete_register(
-                            entry.seq,
-                            &riscv::Commit {
-                                pc: entry.pc,
-                                instruction: entry.word,
-                                next_pc: entry.pc,
-                                register_write: None,
-                            },
-                            Some(isa_fault(fault, None)),
-                        );
-                        issued += 1;
-                        index = 0;
-                        continue;
-                    }
-                };
-                let translation = self.arch.data_translation(&pending, at);
-                let physical = match translation {
+                self.release_sources(&entry);
+                self.execute_entry(entry, operands)?;
+                issued += 1;
+                index = 0;
+                continue;
+            }
+            let entry = self.issue_queue[index].clone();
+            let operands = entry
+                .sources
+                .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
+            let instruction = Decoded::new(entry.word);
+            let pending = match instruction.execute(entry.pc, operands) {
+                Ok(Step::Memory(pending)) => pending,
+                Ok(Step::Commit(commit)) => {
+                    self.issue_queue.remove(index);
+                    self.release_sources(&entry);
+                    self.complete_register(entry.seq, &commit, None);
+                    issued += 1;
+                    index = 0;
+                    continue;
+                }
+                Err(fault) => {
+                    self.issue_queue.remove(index);
+                    self.release_sources(&entry);
+                    self.complete_register(
+                        entry.seq,
+                        &riscv::Commit {
+                            pc: entry.pc,
+                            instruction: entry.word,
+                            next_pc: entry.pc,
+                            register_write: None,
+                        },
+                        Some(isa_fault(fault, None)),
+                    );
+                    issued += 1;
+                    index = 0;
+                    continue;
+                }
+            };
+            let physical = match entry.translated {
+                Some(Ok(physical)) => physical,
+                Some(Err(fault)) => {
+                    self.issue_queue.remove(index);
+                    self.release_sources(&entry);
+                    self.complete_register(
+                        entry.seq,
+                        &riscv::Commit {
+                            pc: entry.pc,
+                            instruction: entry.word,
+                            next_pc: entry.pc,
+                            register_write: None,
+                        },
+                        Some(isa_fault(fault, None)),
+                    );
+                    issued += 1;
+                    index = 0;
+                    continue;
+                }
+                None => match self.arch.data_translation(&pending, at) {
                     Translation::Physical(physical) => physical,
                     Translation::Fault(fault) => {
                         self.issue_queue.remove(index);
@@ -570,16 +656,36 @@ impl OutOfOrderCore {
                         index = 0;
                         continue;
                     }
-                    Translation::Walk(..) | Translation::Busy | Translation::Stale => {
-                        actions.push(SourceAction::Stop(
-                            "out-of-order core requires physical addressing or an untranslated MMU state"
-                                .into(),
-                        ));
-                        self.stopped = true;
-                        return Ok(());
+                    Translation::Walk(walk, address, operation) => {
+                        let id = self.requests.allocate();
+                        actions.push(SourceAction::Send {
+                            at,
+                            id,
+                            address,
+                            operation,
+                        });
+                        self.data_walks.insert(id, DataWalk { seq, walk });
+                        if let Some(queued) = self.issue_queue.get_mut(index) {
+                            queued.walking = true;
+                            queued.translated = None;
+                        }
+                        issued += 1;
+                        index += 1;
+                        continue;
                     }
-                };
-                let (_, size, _) = pending.location();
+                    Translation::Busy | Translation::Stale => {
+                        index += 1;
+                        continue;
+                    }
+                },
+            };
+            if entry.translated.is_none()
+                && let Some(queued) = self.issue_queue.get_mut(index)
+            {
+                queued.translated = Some(Ok(physical));
+            }
+            let (_, size, _) = pending.location();
+            if load {
                 if self.access_policy(physical, size).read != ReadPolicy::Forward && !head {
                     index += 1;
                     continue;
@@ -601,30 +707,39 @@ impl OutOfOrderCore {
                         if let Some(rob) = self.rob.get_mut(&entry.seq) {
                             rob.effect = effect;
                         }
-                        issued += 1;
-                        index = 0;
-                        continue;
                     }
                     stores::Load::Read => {
                         self.issue_queue.remove(index);
                         self.release_sources(&entry);
                         self.send_memory(at, entry.seq, pending, physical, actions);
-                        issued += 1;
-                        index = 0;
-                        continue;
                     }
                 }
-            }
-            if memory && !head {
-                index += 1;
+                issued += 1;
+                index = 0;
                 continue;
             }
-            let entry = self.issue_queue.remove(index);
-            let operands = entry
-                .sources
-                .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
-            self.release_sources(&entry);
-            self.execute_entry(at, entry, operands, actions)?;
+            if self.access_policy(physical, size).write == WritePolicy::Buffered
+                && let Access::Write { data, .. } = pending.access()
+            {
+                let data = data.clone();
+                let response = ResponseResult::WriteAck;
+                let effect = self.arch.memory_effect(&pending, physical, &response);
+                let commit = pending
+                    .complete(riscv::Response::WriteAck)
+                    .expect("buffered store completes");
+                self.issue_queue.remove(index);
+                self.release_sources(&entry);
+                self.complete_register(entry.seq, &commit, None);
+                if let Some(rob) = self.rob.get_mut(&entry.seq) {
+                    rob.effect = effect;
+                    rob.store = Some(StoreData { physical, data });
+                    rob.memory_resolved = true;
+                }
+            } else {
+                self.issue_queue.remove(index);
+                self.release_sources(&entry);
+                self.send_memory(at, entry.seq, pending, physical, actions);
+            }
             issued += 1;
             index = 0;
         }
@@ -644,6 +759,9 @@ impl OutOfOrderCore {
             unreachable!();
         };
         actions.push(action);
+        if let Some(entry) = self.rob.get_mut(&seq) {
+            entry.memory_resolved = true;
+        }
         self.pending_memory.insert(
             id,
             PendingMemory {
@@ -658,6 +776,7 @@ impl OutOfOrderCore {
         let Some(entry) = self.rob.get_mut(&seq) else {
             return;
         };
+        entry.memory_resolved = true;
         if let Some(fault) = fault {
             entry.fault = Some(fault);
             entry.ready = true;
@@ -673,13 +792,7 @@ impl OutOfOrderCore {
         entry.ready = true;
     }
 
-    fn execute_entry(
-        &mut self,
-        at: u64,
-        entry: IssueEntry,
-        operands: [u64; 2],
-        actions: &mut Vec<SourceAction>,
-    ) -> Result<(), Fault> {
+    fn execute_entry(&mut self, entry: IssueEntry, operands: [u64; 2]) -> Result<(), Fault> {
         let instruction = Decoded::new(entry.word);
         let result = instruction.execute(entry.pc, operands);
         match result {
@@ -707,12 +820,7 @@ impl OutOfOrderCore {
                     self.squash_after(entry.seq, commit.next_pc);
                 }
             }
-            Ok(Step::Memory(pending)) => {
-                let result = self.start_memory(entry, pending, at, actions);
-                if let Some((seq, commit, fault)) = result {
-                    self.complete_register(seq, &commit, fault);
-                }
-            }
+            Ok(Step::Memory(_)) => unreachable!("memory entries are issued separately"),
             Err(fault) => {
                 let fault = isa_fault(fault, None);
                 self.complete_register(
@@ -728,58 +836,6 @@ impl OutOfOrderCore {
             }
         }
         Ok(())
-    }
-
-    fn start_memory(
-        &mut self,
-        entry: IssueEntry,
-        pending: Pending,
-        at: u64,
-        actions: &mut Vec<SourceAction>,
-    ) -> Option<(u64, riscv::Commit, Option<Fault>)> {
-        let translation = self.arch.data_translation(&pending, at);
-        let physical = match translation {
-            Translation::Physical(physical) => physical,
-            Translation::Fault(fault) => {
-                return Some((
-                    entry.seq,
-                    riscv::Commit {
-                        pc: entry.pc,
-                        instruction: entry.word,
-                        next_pc: entry.pc,
-                        register_write: None,
-                    },
-                    Some(isa_fault(fault, None)),
-                ));
-            }
-            Translation::Walk(..) | Translation::Busy | Translation::Stale => {
-                actions.push(SourceAction::Stop(
-                    "out-of-order core requires physical addressing or an untranslated MMU state"
-                        .into(),
-                ));
-                self.stopped = true;
-                return None;
-            }
-        };
-        let (_, size, _) = pending.location();
-        if self.access_policy(physical, size).write == WritePolicy::Buffered
-            && let Access::Write { data, .. } = pending.access()
-        {
-            let data = data.clone();
-            let response = ResponseResult::WriteAck;
-            let effect = self.arch.memory_effect(&pending, physical, &response);
-            let commit = pending
-                .complete(riscv::Response::WriteAck)
-                .expect("buffered store completes");
-            self.complete_register(entry.seq, &commit, None);
-            if let Some(rob) = self.rob.get_mut(&entry.seq) {
-                rob.effect = effect;
-                rob.store = Some(StoreData { physical, data });
-            }
-            return None;
-        }
-        self.send_memory(at, entry.seq, pending, physical, actions);
-        None
     }
 
     fn drain_buffer(&mut self, at: u64) -> Option<SourceAction> {
@@ -833,6 +889,7 @@ impl OutOfOrderCore {
         self.fetch_queue.clear();
         self.fetch_pc = new_pc;
         self.fetch_generation = self.fetch_generation.wrapping_add(1);
+        self.fetch_lookup_ready = None;
     }
 
     fn commit_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<bool, Fault> {
@@ -1064,21 +1121,105 @@ impl OutOfOrderCore {
             }
             return;
         }
-        if let Some(request) = self.fetch_requests.remove(&r.id) {
-            if self.fetch_request == Some(r.id) {
-                self.fetch_request = None;
+        if self
+            .fetch_pending
+            .as_ref()
+            .is_some_and(|pending| pending.id == r.id)
+        {
+            let pending = self.fetch_pending.take().unwrap();
+            match pending.walk {
+                None => {
+                    if pending.generation == self.fetch_generation && !self.stopped {
+                        let (response, target) = riscv::Response::from_memory(&r.result);
+                        let word = riscv::finish_fetch(pending.pc, response)
+                            .map_err(|fault| isa_fault(fault, target));
+                        self.fetch_queue.push_back(Fetched {
+                            pc: pending.pc,
+                            prediction: pending.prediction,
+                            word,
+                        });
+                    }
+                }
+                Some(walk) => {
+                    if pending.generation != self.fetch_generation || self.stopped {
+                        if let Some(machine) = self.arch.machine.as_mut() {
+                            machine.cancel_walk(walk, Some(&r.result), at);
+                        }
+                    } else {
+                        let translation = self
+                            .arch
+                            .machine
+                            .as_mut()
+                            .unwrap()
+                            .resume_walk(walk, &r.result, at);
+                        self.begin_fetch_translation(
+                            at,
+                            pending.pc,
+                            pending.prediction,
+                            translation,
+                            actions,
+                        );
+                    }
+                }
             }
-            if request.generation != self.fetch_generation || self.stopped {
-                return;
+            return;
+        }
+        if let Some(DataWalk { seq, walk }) = self.data_walks.remove(&r.id) {
+            let live = !self.stopped
+                && self
+                    .issue_queue
+                    .iter()
+                    .any(|entry| entry.seq == seq && entry.walking);
+            if !live {
+                if let Some(machine) = self.arch.machine.as_mut() {
+                    machine.cancel_walk(walk, Some(&r.result), at);
+                }
+                if let Some(entry) = self.issue_queue.iter_mut().find(|entry| entry.seq == seq) {
+                    entry.walking = false;
+                }
+            } else {
+                let translation = self
+                    .arch
+                    .machine
+                    .as_mut()
+                    .unwrap()
+                    .resume_walk(walk, &r.result, at);
+                match translation {
+                    Translation::Walk(next, address, operation) => {
+                        let id = self.requests.allocate();
+                        actions.push(SourceAction::Send {
+                            at,
+                            id,
+                            address,
+                            operation,
+                        });
+                        self.data_walks.insert(id, DataWalk { seq, walk: next });
+                    }
+                    Translation::Physical(physical) => {
+                        if let Some(entry) =
+                            self.issue_queue.iter_mut().find(|entry| entry.seq == seq)
+                        {
+                            entry.walking = false;
+                            entry.translated = Some(Ok(physical));
+                        }
+                    }
+                    Translation::Fault(fault) => {
+                        if let Some(entry) =
+                            self.issue_queue.iter_mut().find(|entry| entry.seq == seq)
+                        {
+                            entry.walking = false;
+                            entry.translated = Some(Err(fault));
+                        }
+                    }
+                    Translation::Busy | Translation::Stale => {
+                        if let Some(entry) =
+                            self.issue_queue.iter_mut().find(|entry| entry.seq == seq)
+                        {
+                            entry.walking = false;
+                        }
+                    }
+                }
             }
-            let (response, target) = riscv::Response::from_memory(&r.result);
-            let word =
-                riscv::finish_fetch(request.pc, response).map_err(|fault| isa_fault(fault, target));
-            self.fetch_queue.push_back(Fetched {
-                pc: request.pc,
-                prediction: request.prediction,
-                word,
-            });
             return;
         }
         if let Some(memory) = self.pending_memory.remove(&r.id) {
@@ -1181,8 +1322,9 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.rob.is_empty()
             && self.issue_queue.is_empty()
             && self.fetch_queue.is_empty()
-            && self.fetch_requests.is_empty()
-            && self.fetch_request.is_none()
+            && self.fetch_pending.is_none()
+            && self.fetch_lookup_ready.is_none()
+            && self.data_walks.is_empty()
             && self.pending_memory.is_empty()
             && self.pending_sync.is_none()
             && self.stores.len() == 0
@@ -1192,6 +1334,9 @@ impl crate::memory::CpuSource for OutOfOrderCore {
 
     fn pause_fetch(&mut self, paused: bool) {
         self.fetch_paused = paused;
+        if paused {
+            self.fetch_lookup_ready = None;
+        }
     }
 
     fn buffered_byte(&self, address: u64) -> Option<u8> {
@@ -1249,8 +1394,8 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             fetch_pc: 0,
             fetch_queue: VecDeque::new(),
             fetch_generation: saved.fetch_generation,
-            fetch_request: None,
-            fetch_requests: BTreeMap::new(),
+            fetch_pending: None,
+            fetch_lookup_ready: None,
             rename_map: [0; 32],
             phys_values: vec![0; physical],
             phys_ready: vec![false; physical],
@@ -1261,6 +1406,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             next_seq: 0,
             issue_queue: Vec::new(),
             pending_memory: BTreeMap::new(),
+            data_walks: BTreeMap::new(),
             pending_sync: None,
             stores: Stores::default(),
             exit: None,
