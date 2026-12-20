@@ -11,6 +11,7 @@ from gem5rs import (
     AccessKind,
     DifftestConfig,
     Machine,
+    OutOfOrderConfig,
     Paused,
     PipelineConfig,
     RunLimit,
@@ -201,6 +202,40 @@ def check_walk_budget_and_latency(
             )
 
 
+def check_out_of_order(
+    elf: bytes, probe: str, machine_mode: bool, reference: DifftestConfig
+) -> None:
+    for cached in (False, True):
+        machine, limit = prepare_guest(
+            elf,
+            am_test_platform(),
+            memory=DEFAULT_MEMORY,
+            out_of_order=OutOfOrderConfig(),
+            ram_latency=Tick(13_000),
+            l1=cached,
+            difftest=reference,
+            trace=True,
+            machine_mode=machine_mode,
+            sv39=Sv39Config() if probe == "sv39" else None,
+        )
+        result = machine.run(limit)
+        assert result.stop_reason == StopReason.EXIT, (result.fault, result.failure)
+        assert result.exit_code == 0 and result.drain_complete
+        assert result.difftest is not None and result.difftest.passed
+        assert result.difftest.compared == len(result.commits) - 1
+        if probe == "sv39":
+            assert result.difftest.traps == 26, result.difftest
+            mmu = result.layers.cpus["cpu"].translation
+            assert mmu is not None and mmu.ptw_ad_updates > 0
+        else:
+            assert result.difftest.traps == 15, result.difftest
+            assert result.difftest.interrupts == 4, result.difftest
+        print(
+            f"out-of-order {'L1' if cached else 'uncached'}: "
+            f"{result.difftest.compared} Spike steps, {result.final_tick} ticks"
+        )
+
+
 def check(elf_path: Path, probe: str) -> None:
     machine_mode = probe in ("sv39", "privilege")
     elf = elf_path.read_bytes()
@@ -315,6 +350,7 @@ def check(elf_path: Path, probe: str) -> None:
                 f"{'L1' if cached else 'uncached'}: "
                 f"{result.difftest.compared} Spike steps, {result.final_tick} ticks"
             )
+    check_out_of_order(elf, probe, machine_mode, reference)
 
 
 if __name__ == "__main__":
