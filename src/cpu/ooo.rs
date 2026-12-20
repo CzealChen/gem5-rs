@@ -2,12 +2,14 @@ use super::predictor::{Prediction, Predictor};
 use super::*;
 use crate::machine::Translation;
 use crate::memory::access::{AccessPolicy, AccessSpan, PortAccess, ReadPolicy, WritePolicy};
-use crate::memory::{Operation, Source, SourceAction, SourceEvent};
+use crate::memory::{Operation, ResponseResult, Source, SourceAction, SourceEvent};
 use crate::observation::MemoryEffect;
-use crate::riscv::{self, Class, Decoded, Pending, ReturnStackAction, Step};
+use crate::riscv::{self, Access, Class, Decoded, Pending, ReturnStackAction, Step};
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+
+use super::stores::{self, Stores};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -108,6 +110,12 @@ struct RobEntry {
     exit_code: Option<u64>,
     service: Option<crate::m5::Operation>,
     clock: Option<crate::machine::ClockSample>,
+    store: Option<StoreData>,
+}
+
+struct StoreData {
+    physical: crate::address::PhysicalAddress,
+    data: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -155,6 +163,7 @@ pub(crate) struct OutOfOrderCore {
     issue_queue: Vec<IssueEntry>,
     pending_memory: BTreeMap<u64, PendingMemory>,
     pending_sync: Option<(u64, u64)>,
+    stores: Stores,
     exit: Option<u64>,
     roi_boundary: Option<(bool, crate::memory::Counters)>,
     access: Option<Arc<PortAccess>>,
@@ -200,6 +209,7 @@ impl OutOfOrderCore {
             issue_queue: Vec::new(),
             pending_memory: BTreeMap::new(),
             pending_sync: None,
+            stores: Stores::default(),
             exit: None,
             roi_boundary: None,
             access: None,
@@ -363,6 +373,7 @@ impl OutOfOrderCore {
                         exit_code: None,
                         service: None,
                         clock: None,
+                        store: None,
                     },
                 );
                 self.rob_order.push_back(seq);
@@ -396,6 +407,7 @@ impl OutOfOrderCore {
                     exit_code: None,
                     service: None,
                     clock: None,
+                    store: None,
                 },
             );
             self.rob_order.push_back(seq);
@@ -459,6 +471,7 @@ impl OutOfOrderCore {
                 exit_code: None,
                 service: None,
                 clock: None,
+                store: None,
             },
         );
         self.rob_order.push_back(seq);
@@ -571,12 +584,36 @@ impl OutOfOrderCore {
                     index += 1;
                     continue;
                 }
-                self.issue_queue.remove(index);
-                self.release_sources(&entry);
-                self.send_memory(at, entry.seq, pending, physical, actions);
-                issued += 1;
-                index = 0;
-                continue;
+                match self.stores.load(physical.0, size, None) {
+                    stores::Load::Wait => {
+                        index += 1;
+                        continue;
+                    }
+                    stores::Load::Forward { data, .. } => {
+                        let response = ResponseResult::ReadData(data.into());
+                        let effect = self.arch.memory_effect(&pending, physical, &response);
+                        let commit = pending
+                            .complete(riscv::Response::from_memory(&response).0)
+                            .expect("forwarded load completes");
+                        self.issue_queue.remove(index);
+                        self.release_sources(&entry);
+                        self.complete_register(entry.seq, &commit, None);
+                        if let Some(rob) = self.rob.get_mut(&entry.seq) {
+                            rob.effect = effect;
+                        }
+                        issued += 1;
+                        index = 0;
+                        continue;
+                    }
+                    stores::Load::Read => {
+                        self.issue_queue.remove(index);
+                        self.release_sources(&entry);
+                        self.send_memory(at, entry.seq, pending, physical, actions);
+                        issued += 1;
+                        index = 0;
+                        continue;
+                    }
+                }
             }
             if memory && !head {
                 index += 1;
@@ -724,8 +761,43 @@ impl OutOfOrderCore {
                 return None;
             }
         };
+        let (_, size, _) = pending.location();
+        if self.access_policy(physical, size).write == WritePolicy::Buffered
+            && let Access::Write { data, .. } = pending.access()
+        {
+            let data = data.clone();
+            let response = ResponseResult::WriteAck;
+            let effect = self.arch.memory_effect(&pending, physical, &response);
+            let commit = pending
+                .complete(riscv::Response::WriteAck)
+                .expect("buffered store completes");
+            self.complete_register(entry.seq, &commit, None);
+            if let Some(rob) = self.rob.get_mut(&entry.seq) {
+                rob.effect = effect;
+                rob.store = Some(StoreData { physical, data });
+            }
+            return None;
+        }
         self.send_memory(at, entry.seq, pending, physical, actions);
         None
+    }
+
+    fn drain_buffer(&mut self, at: u64) -> Option<SourceAction> {
+        if self.stores.inflight.is_some() {
+            return None;
+        }
+        let store = self.stores.front()?.clone();
+        let action = self.requests.send(
+            at,
+            crate::address::PhysicalAddress(store.address),
+            Operation::Write {
+                data: store.data.clone(),
+            },
+        );
+        if let SourceAction::Send { id, .. } = &action {
+            self.stores.inflight = Some(*id);
+        }
+        Some(action)
     }
 
     fn squash_after(&mut self, seq: u64, new_pc: u64) {
@@ -819,6 +891,7 @@ impl OutOfOrderCore {
             let training = entry.training;
             let exit = entry.exit_code.take();
             let serial = entry.serializing;
+            let buffered_store = entry.store.take();
             let service = entry.service;
             let clock = entry.clock;
             if let Err(error) =
@@ -848,6 +921,9 @@ impl OutOfOrderCore {
                 self.release_phys(old_phys);
             }
             self.rob_order.pop_front();
+            if let Some(store) = buffered_store {
+                self.stores.push(at, store.physical.0, store.data);
+            }
             if let Some((begin, mut counters)) = self.arch.roi_boundary.take() {
                 counters.extend(crate::memory::counters(&self.timing));
                 self.roi_boundary = Some((begin, counters));
@@ -971,6 +1047,23 @@ impl OutOfOrderCore {
     }
 
     fn response(&mut self, at: u64, r: crate::memory::Response, actions: &mut Vec<SourceAction>) {
+        if self.stores.inflight == Some(r.id) {
+            if r.result == ResponseResult::WriteAck {
+                self.stores.acknowledge(at);
+                if let Some(action) = self.drain_buffer(at) {
+                    actions.push(action);
+                }
+            } else {
+                let address = self.stores.front().map_or(0, |store| store.address);
+                actions.push(SourceAction::WriteFailure {
+                    id: r.id,
+                    address,
+                    reason: format!("{:?}", r.result),
+                });
+                self.stopped = true;
+            }
+            return;
+        }
         if let Some(request) = self.fetch_requests.remove(&r.id) {
             if self.fetch_request == Some(r.id) {
                 self.fetch_request = None;
@@ -1092,11 +1185,25 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.fetch_request.is_none()
             && self.pending_memory.is_empty()
             && self.pending_sync.is_none()
+            && self.stores.len() == 0
+            && self.stores.inflight.is_none()
             && !self.serial_pending
     }
 
     fn pause_fetch(&mut self, paused: bool) {
         self.fetch_paused = paused;
+    }
+
+    fn buffered_byte(&self, address: u64) -> Option<u8> {
+        self.stores.byte(address, None)
+    }
+
+    fn buffered_writes(&self) -> (usize, Option<u64>) {
+        (self.stores.len(), self.stores.inflight)
+    }
+
+    fn drain_store(&mut self, at: u64) -> Option<SourceAction> {
+        self.drain_buffer(at)
     }
 
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
@@ -1155,6 +1262,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             issue_queue: Vec::new(),
             pending_memory: BTreeMap::new(),
             pending_sync: None,
+            stores: Stores::default(),
             exit: None,
             roi_boundary: saved.roi_boundary,
             access: self.access.clone(),
@@ -1202,9 +1310,7 @@ impl Source for OutOfOrderCore {
         let mut actions = Vec::new();
         match event {
             SourceEvent::Response(response) => {
-                if !self.stopped {
-                    self.response(at, response, &mut actions);
-                }
+                self.response(at, response, &mut actions);
             }
             SourceEvent::Wake if !self.stopped => {
                 if self.arch.waiting_for_interrupt(at) {
@@ -1250,6 +1356,11 @@ impl Source for OutOfOrderCore {
                         true
                     }
                 };
+                if !self.stopped
+                    && let Some(action) = self.drain_buffer(at)
+                {
+                    actions.push(action);
+                }
                 if !self.stopped && !waiting {
                     match self.cycle.after_cycles(crate::clock::Tick(at), 1) {
                         Some(next) => actions.push(SourceAction::WakeAt(next.0)),
@@ -1450,22 +1561,20 @@ mod tests {
     }
 
     #[test]
-    fn younger_load_waits_for_older_store_commit_before_issuing() {
+    fn younger_load_forwards_from_retired_store_buffer() {
         let (cpu, requests) = drive(&[0x00700293, 0x00512023, 0x00012303, 0], |_| {});
-        let write = requests
-            .iter()
-            .find(|(_, _, operation)| matches!(operation, Operation::Write { .. }))
-            .unwrap()
-            .0;
-        let read = requests
-            .iter()
-            .find(|(_, address, operation)| {
-                *address == 256 && matches!(operation, Operation::Read { .. })
-            })
-            .unwrap()
-            .0;
-        assert!(read > write + 7, "write={write} read={read}");
-        assert_eq!(cpu.arch.registers[6], 41);
+        assert!(
+            requests
+                .iter()
+                .any(|(_, address, operation)| *address == 256
+                    && matches!(operation, Operation::Write { data } if data == &[7, 0, 0, 0]))
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|(_, _, operation)| matches!(operation, Operation::Read { .. }))
+        );
+        assert_eq!(cpu.arch.registers[6], 7);
         assert_eq!(
             cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
             [0, 4, 8]

@@ -106,7 +106,7 @@ load/store 队列按程序顺序分配、按年龄跟踪别名。首版 load 在
 
 ## 当前实现进度
 
-初始实现已包含可配置的 `OutOfOrderCore`、`OutOfOrderConfig`、ROB/物理寄存器重命名、发射队列、按宽度发射与提交、提交时预测器训练、提交边界冲刷、串行化特权/停顿指令处理以及真实 Board 接入。当前取指一次一个请求；多个 RAM load 可以越过未决分支和彼此并行发出，store/原子指令仍按程序顺序执行且 store 等待写确认，younger load 等待更老 store 提交。已支持排空边界上的 Checkpoint 保存/恢复。`Sv39`、store 缓冲/前递与完整 OOO 统计尚未实现；这些按 M3/M4 继续补齐。
+初始实现已包含可配置的 `OutOfOrderCore`、`OutOfOrderConfig`、ROB/物理寄存器重命名、发射队列、按宽度发射与提交、提交时预测器训练、提交边界冲刷、串行化特权/停顿指令处理以及真实 Board 接入。当前取指一次一个请求；多个 RAM load 可以越过未决分支和彼此并行发出。RAM store 提交后进入 store buffer 异步写回，load 可从已提交 store buffer 前递或等待部分覆盖的 store 排空；设备/MMIO 访问仍在队头同步执行。已支持排空边界上的 Checkpoint 保存/恢复。`Sv39`、更老的未提交 store 前递与完整 OOO 统计尚未实现；这些按 M3/M4 继续补齐。
 
 ## 已定决策与后续选择
 
