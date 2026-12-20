@@ -35,6 +35,7 @@ mod pipeline;
 pub(crate) use pipeline::{FiveStageCore, PipelineConfig};
 pub(crate) mod predictor;
 pub(crate) use predictor::DirectionPredictorKind;
+pub(crate) mod stores;
 
 enum Phase {
     Start,

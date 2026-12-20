@@ -6,12 +6,12 @@ use riscv::{Class, Decoded};
 mod frontend;
 mod metrics;
 mod stages;
-mod stores;
 mod translation;
 pub(crate) use super::predictor::DirectionPredictorKind;
 #[cfg(test)]
 use super::predictor::PredictionContext;
 use super::predictor::{Prediction, Predictor};
+use super::stores;
 use frontend::{Fetch, Frontend};
 use stages::{Execute, StageSnapshot, Stages};
 

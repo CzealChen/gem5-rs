@@ -1,21 +1,21 @@
 use std::collections::VecDeque;
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum Load {
+pub(crate) enum Load {
     Read,
     Forward { data: Vec<u8>, pending: bool },
     Wait,
 }
 
 #[derive(Clone)]
-pub(super) struct Store {
+pub(crate) struct Store {
     pub address: u64,
     pub data: Vec<u8>,
     retired_at: u64,
 }
 
 #[derive(Default)]
-pub(super) struct Stores {
+pub(crate) struct Stores {
     entries: VecDeque<Store>,
     pub inflight: Option<u64>,
 }
