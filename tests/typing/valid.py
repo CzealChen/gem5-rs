@@ -36,6 +36,7 @@ from gem5rs import (
     NativeDramStatistics,
     OutOfOrderConfig,
     OutOfOrderCore,
+    OutOfOrderStatistics,
     Paused,
     PipelineConfig,
     PipelineStatistics,
@@ -158,7 +159,31 @@ def native_dram_assembly() -> None:
 
 def out_of_order_assembly(elf: bytes) -> None:
     board = Board()
-    config = OutOfOrderConfig(rob_entries=16, issue_width=1, physical_registers=64)
+    config = OutOfOrderConfig(
+        rob_entries=16,
+        issue_width=1,
+        physical_registers=64,
+        fetch_width=2,
+        dispatch_width=2,
+        decode_width=1,
+        rename_width=1,
+        wb_width=2,
+        alu_units=2,
+        alu_latency=1,
+        alu_pipelined=True,
+        multiply_divide_units=1,
+        multiply_latency=3,
+        multiply_pipelined=True,
+        divide_latency=16,
+        divide_pipelined=False,
+        memory_units=2,
+        cache_load_ports=200,
+        cache_store_ports=200,
+        lfst_entries=1024,
+        ssit_entries=1024,
+        ssit_assoc=1,
+        store_set_clear_period=250_000,
+    )
     core = board.add(OutOfOrderCore(elf, Address(64), out_of_order=config))
     assert_type(core, CoreHandle)
     board.connect(core.ifetch, board.add(FixedRam(64, Tick(1), 1)).input)
@@ -209,6 +234,15 @@ def assemble(elf: bytes) -> None:
     assert_type(result.layers.cpus["cpu"].wfi_wakeups, int)
     pipeline = result.layers.cpus["cpu"].pipeline
     assert_type(pipeline, PipelineStatistics | None)
+    out_of_order = result.layers.cpus["cpu"].out_of_order
+    assert_type(out_of_order, OutOfOrderStatistics | None)
+    if out_of_order is not None:
+        assert_type(out_of_order.rob_occupancy.buckets, dict[str, int])
+        assert_type(out_of_order.loads_completed, int)
+        assert_type(out_of_order.memory_order_violations, int)
+        assert_type(out_of_order.fu_wait_events, int)
+        assert_type(out_of_order.writeback_stalled_cycles, int)
+        assert_type(out_of_order.store_set_predictions, int)
     if pipeline is not None:
         assert_type(pipeline.stages["ex"], StageStatistics)
         assert_type(pipeline.bypass["mem_load"].store_data, int)

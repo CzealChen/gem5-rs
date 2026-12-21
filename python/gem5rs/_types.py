@@ -293,6 +293,22 @@ class FiveStageCore(_CoreConfig):
 @dataclass(frozen=True, slots=True)
 class OutOfOrderConfig:
     fetch_depth: int = _defaults.OUT_OF_ORDER_FETCH_DEPTH
+    fetch_width: int = _defaults.OUT_OF_ORDER_FETCH_WIDTH
+    dispatch_width: int = _defaults.OUT_OF_ORDER_DISPATCH_WIDTH
+    decode_width: int = _defaults.OUT_OF_ORDER_DECODE_WIDTH
+    rename_width: int = _defaults.OUT_OF_ORDER_RENAME_WIDTH
+    wb_width: int = _defaults.OUT_OF_ORDER_WB_WIDTH
+    alu_units: int = _defaults.OUT_OF_ORDER_ALU_UNITS
+    alu_latency: int = _defaults.OUT_OF_ORDER_ALU_LATENCY
+    alu_pipelined: bool = _defaults.OUT_OF_ORDER_ALU_PIPELINED
+    multiply_divide_units: int = _defaults.OUT_OF_ORDER_MULTIPLY_DIVIDE_UNITS
+    multiply_latency: int = _defaults.OUT_OF_ORDER_MULTIPLY_LATENCY
+    multiply_pipelined: bool = _defaults.OUT_OF_ORDER_MULTIPLY_PIPELINED
+    divide_latency: int = _defaults.OUT_OF_ORDER_DIVIDE_LATENCY
+    divide_pipelined: bool = _defaults.OUT_OF_ORDER_DIVIDE_PIPELINED
+    memory_units: int = _defaults.OUT_OF_ORDER_MEMORY_UNITS
+    cache_load_ports: int = _defaults.OUT_OF_ORDER_CACHE_LOAD_PORTS
+    cache_store_ports: int = _defaults.OUT_OF_ORDER_CACHE_STORE_PORTS
     rob_entries: int = _defaults.OUT_OF_ORDER_ROB_ENTRIES
     issue_queue_entries: int = _defaults.OUT_OF_ORDER_ISSUE_QUEUE_ENTRIES
     physical_registers: int = _defaults.OUT_OF_ORDER_PHYSICAL_REGISTERS
@@ -307,6 +323,10 @@ class OutOfOrderConfig:
     )
     return_stack_entries: int = _defaults.OUT_OF_ORDER_RETURN_STACK_ENTRIES
     history_bits: int = _defaults.OUT_OF_ORDER_HISTORY_BITS
+    lfst_entries: int = _defaults.OUT_OF_ORDER_LFST_ENTRIES
+    ssit_entries: int = _defaults.OUT_OF_ORDER_SSIT_ENTRIES
+    ssit_assoc: int = _defaults.OUT_OF_ORDER_SSIT_ASSOC
+    store_set_clear_period: int = _defaults.OUT_OF_ORDER_STORE_SET_CLEAR_PERIOD
 
 
 @dataclass(frozen=True, slots=True)
@@ -680,6 +700,43 @@ class PipelineStatistics:
 
 
 @dataclass(frozen=True, slots=True)
+class OutOfOrderStatistics:
+    cycles: int
+    dispatched: int
+    committed: int
+    branch_redirects: int
+    rob_full_cycles: int
+    issue_queue_full_cycles: int
+    physical_register_full_cycles: int
+    fetch_wait_cycles: int
+    fetch_walk_wait_cycles: int
+    fetch_lookup_wait_cycles: int
+    fetch_paused_cycles: int
+    fetch_queue_full_cycles: int
+    serializing_cycles: int
+    fetch_queue_empty_cycles: int
+    issue_idle_cycles: int
+    issue_stalled_cycles: int
+    memory_order_wait_events: int
+    memory_order_violations: int
+    fu_wait_events: int
+    writeback_stalled_cycles: int
+    store_set_predictions: int
+    store_set_wait_events: int
+    store_buffer_wait_events: int
+    load_forwarded: int
+    loads_sent: int
+    loads_completed: int
+    stores_committed: int
+    store_writes_sent: int
+    store_writes_completed: int
+    rob_occupancy: CycleHistogram
+    issue_queue_occupancy: CycleHistogram
+    store_buffer_occupancy: CycleHistogram
+    fetch_queue_occupancy: CycleHistogram
+
+
+@dataclass(frozen=True, slots=True)
 class TranslationStatistics:
     itlb_hits: int
     itlb_misses: int
@@ -716,6 +773,7 @@ class CpuStatistics:
     wfi_wakeups: int
     pipeline: PipelineStatistics | None = None
     translation: TranslationStatistics | None = None
+    out_of_order: OutOfOrderStatistics | None = None
 
 
 @dataclass(frozen=True, slots=True)

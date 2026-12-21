@@ -28,6 +28,7 @@ impl Class {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Decoded {
     pub(crate) word: u32,
     pub(super) operation: Instruction,

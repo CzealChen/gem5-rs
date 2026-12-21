@@ -251,6 +251,33 @@ impl Predictor {
         prediction: Prediction,
         return_action: ReturnStackAction,
     ) {
+        if conditional && self.pending_history.pop_front().is_none() {
+            self.update_history(taken);
+        }
+        self.train_tables(pc, taken, target, conditional, prediction, return_action);
+    }
+
+    pub(super) fn train_without_history(
+        &mut self,
+        pc: u64,
+        taken: bool,
+        target: u64,
+        conditional: bool,
+        prediction: Prediction,
+        return_action: ReturnStackAction,
+    ) {
+        self.train_tables(pc, taken, target, conditional, prediction, return_action);
+    }
+
+    fn train_tables(
+        &mut self,
+        pc: u64,
+        taken: bool,
+        target: u64,
+        conditional: bool,
+        prediction: Prediction,
+        return_action: ReturnStackAction,
+    ) {
         let returning = matches!(
             return_action,
             ReturnStackAction::Pop | ReturnStackAction::PopPush
@@ -271,9 +298,6 @@ impl Predictor {
         }
         if conditional {
             self.direction.train(pc, taken, prediction.context);
-            if self.pending_history.pop_front().is_none() {
-                self.update_history(taken);
-            }
         }
         let Some(index) = (pc >> 2).checked_rem(self.capacity as u64) else {
             return;
@@ -308,6 +332,24 @@ impl Predictor {
 
     fn update_history(&mut self, taken: bool) {
         self.history = ((self.history << 1) | u64::from(taken)) & self.history_mask;
+    }
+
+    pub(super) fn history_value(&self) -> u64 {
+        self.history
+    }
+
+    pub(super) fn restore_history(&mut self, history: u64) {
+        self.history = history & self.history_mask;
+    }
+
+    pub(super) fn advance_history(&self, history: u64, taken: bool) -> u64 {
+        ((history << 1) | u64::from(taken)) & self.history_mask
+    }
+
+    pub(super) fn speculate_branch(&mut self, taken: bool) -> u64 {
+        let previous = self.history;
+        self.update_history(taken);
+        previous
     }
 
     pub(super) fn speculate_history(&mut self, taken: bool) {
@@ -619,6 +661,24 @@ mod tests {
             ((before << 1) | 1) & predictor.history_mask
         );
         assert!(predictor.pending_history.is_empty());
+    }
+
+    #[test]
+    fn direct_history_snapshot_restores_and_training_skips_history() {
+        let mut predictor = Predictor::new(8, 4, 2, 4);
+        let before = predictor.history_value();
+        let snapshot = predictor.speculate_branch(true);
+        assert_eq!(snapshot, before);
+        assert_ne!(predictor.history_value(), before);
+        predictor.restore_history(snapshot);
+        assert_eq!(predictor.history_value(), before);
+        let prediction = predictor.lookup(0);
+        predictor.train_without_history(0, true, 16, true, prediction, ReturnStackAction::None);
+        assert_eq!(predictor.history_value(), before);
+        assert_eq!(
+            predictor.advance_history(before, true),
+            ((before << 1) | 1) & predictor.history_mask
+        );
     }
 
     #[test]

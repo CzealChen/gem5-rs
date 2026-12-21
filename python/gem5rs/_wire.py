@@ -21,6 +21,7 @@ from ._types import (
     ObservedByte,
     OccupancyBucket,
     OperandStatistics,
+    OutOfOrderStatistics,
     PipelineStatistics,
     Region,
     RegisterWrite,
@@ -356,6 +357,54 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
     )
 
 
+def _ooo_histogram(stats: Mapping[str, int], name: str) -> CycleHistogram:
+    buckets = ("0", "1", "2", "3", "4", "5_8", "9_16", "17_32", "33_64", "65_plus")
+    return CycleHistogram(
+        buckets={bucket: stats[f"ooo.{name}.{bucket}"] for bucket in buckets},
+        total_cycles=stats[f"ooo.{name}_cycles"],
+    )
+
+
+def _out_of_order(stats: Mapping[str, int]) -> OutOfOrderStatistics | None:
+    if "ooo.cycles" not in stats:
+        return None
+    return OutOfOrderStatistics(
+        cycles=stats["ooo.cycles"],
+        dispatched=stats["ooo.dispatched"],
+        committed=stats["ooo.committed"],
+        branch_redirects=stats["ooo.branch_redirects"],
+        rob_full_cycles=stats["ooo.rob_full_cycles"],
+        issue_queue_full_cycles=stats["ooo.issue_queue_full_cycles"],
+        physical_register_full_cycles=stats["ooo.physical_register_full_cycles"],
+        fetch_wait_cycles=stats["ooo.fetch_wait_cycles"],
+        fetch_walk_wait_cycles=stats["ooo.fetch_walk_wait_cycles"],
+        fetch_lookup_wait_cycles=stats["ooo.fetch_lookup_wait_cycles"],
+        fetch_paused_cycles=stats["ooo.fetch_paused_cycles"],
+        fetch_queue_full_cycles=stats["ooo.fetch_queue_full_cycles"],
+        serializing_cycles=stats["ooo.serializing_cycles"],
+        fetch_queue_empty_cycles=stats["ooo.fetch_queue_empty_cycles"],
+        issue_idle_cycles=stats["ooo.issue_idle_cycles"],
+        issue_stalled_cycles=stats["ooo.issue_stalled_cycles"],
+        memory_order_wait_events=stats["ooo.memory_order_wait_events"],
+        memory_order_violations=stats["ooo.memory_order_violations"],
+        fu_wait_events=stats["ooo.fu_wait_events"],
+        writeback_stalled_cycles=stats["ooo.writeback_stalled_cycles"],
+        store_set_predictions=stats["ooo.store_set_predictions"],
+        store_set_wait_events=stats["ooo.store_set_wait_events"],
+        store_buffer_wait_events=stats["ooo.store_buffer_wait_events"],
+        load_forwarded=stats["ooo.load_forwarded"],
+        loads_sent=stats["ooo.loads_sent"],
+        loads_completed=stats["ooo.loads_completed"],
+        stores_committed=stats["ooo.stores_committed"],
+        store_writes_sent=stats["ooo.store_writes_sent"],
+        store_writes_completed=stats["ooo.store_writes_completed"],
+        rob_occupancy=_ooo_histogram(stats, "rob_occupancy"),
+        issue_queue_occupancy=_ooo_histogram(stats, "issue_queue_occupancy"),
+        store_buffer_occupancy=_ooo_histogram(stats, "store_buffer_occupancy"),
+        fetch_queue_occupancy=_ooo_histogram(stats, "fetch_queue_occupancy"),
+    )
+
+
 def _layers(value: object) -> LayerStatistics:
     layers = LayerStatistics()
     for raw_name, raw_stats in _record(value).items():
@@ -397,6 +446,7 @@ def _layers(value: object) -> LayerStatistics:
                 )
                 if "ptw_started" in stats
                 else None,
+                out_of_order=_out_of_order(stats),
             )
         elif kind == "cache":
             layers.caches[name] = _cache(raw_stats)

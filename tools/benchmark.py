@@ -46,6 +46,28 @@ def main() -> None:
     parser.add_argument(
         "--core", choices=("five-stage", "out-of-order"), default="five-stage"
     )
+    parser.add_argument("--fetch-width", type=int)
+    parser.add_argument("--dispatch-width", type=int)
+    parser.add_argument("--decode-width", type=int)
+    parser.add_argument("--rename-width", type=int)
+    parser.add_argument("--wb-width", type=int)
+    parser.add_argument("--alu-units", type=int)
+    parser.add_argument("--alu-latency", type=int)
+    parser.add_argument(
+        "--alu-pipelined", action=argparse.BooleanOptionalAction, default=None
+    )
+    parser.add_argument("--multiply-divide-units", type=int)
+    parser.add_argument("--multiply-latency", type=int)
+    parser.add_argument(
+        "--multiply-pipelined", action=argparse.BooleanOptionalAction, default=None
+    )
+    parser.add_argument("--divide-latency", type=int)
+    parser.add_argument(
+        "--divide-pipelined", action=argparse.BooleanOptionalAction, default=None
+    )
+    parser.add_argument("--memory-units", type=int)
+    parser.add_argument("--cache-load-ports", type=int)
+    parser.add_argument("--cache-store-ports", type=int)
     parser.add_argument("--rob-entries", type=int)
     parser.add_argument("--issue-queue-entries", type=int)
     parser.add_argument("--physical-registers", type=int)
@@ -61,6 +83,10 @@ def main() -> None:
     parser.add_argument("--return-stack-entries", type=int)
     parser.add_argument("--direction-entries", type=int)
     parser.add_argument("--history-bits", type=int)
+    parser.add_argument("--lfst-entries", type=int)
+    parser.add_argument("--ssit-entries", type=int)
+    parser.add_argument("--ssit-assoc", type=int)
+    parser.add_argument("--store-set-clear-period", type=int)
     parser.add_argument(
         "--mem-load-bypass",
         action=argparse.BooleanOptionalAction,
@@ -129,6 +155,68 @@ def main() -> None:
         ooo = replace(
             ooo,
             fetch_depth=args.fetch_depth,
+            fetch_width=(
+                args.fetch_width if args.fetch_width is not None else ooo.fetch_width
+            ),
+            dispatch_width=(
+                args.dispatch_width
+                if args.dispatch_width is not None
+                else ooo.dispatch_width
+            ),
+            decode_width=(
+                args.decode_width if args.decode_width is not None else ooo.decode_width
+            ),
+            rename_width=(
+                args.rename_width if args.rename_width is not None else ooo.rename_width
+            ),
+            wb_width=args.wb_width if args.wb_width is not None else ooo.wb_width,
+            alu_units=args.alu_units if args.alu_units is not None else ooo.alu_units,
+            alu_latency=(
+                args.alu_latency if args.alu_latency is not None else ooo.alu_latency
+            ),
+            alu_pipelined=(
+                args.alu_pipelined
+                if args.alu_pipelined is not None
+                else ooo.alu_pipelined
+            ),
+            multiply_divide_units=(
+                args.multiply_divide_units
+                if args.multiply_divide_units is not None
+                else ooo.multiply_divide_units
+            ),
+            multiply_latency=(
+                args.multiply_latency
+                if args.multiply_latency is not None
+                else ooo.multiply_latency
+            ),
+            multiply_pipelined=(
+                args.multiply_pipelined
+                if args.multiply_pipelined is not None
+                else ooo.multiply_pipelined
+            ),
+            divide_latency=(
+                args.divide_latency
+                if args.divide_latency is not None
+                else ooo.divide_latency
+            ),
+            divide_pipelined=(
+                args.divide_pipelined
+                if args.divide_pipelined is not None
+                else ooo.divide_pipelined
+            ),
+            memory_units=(
+                args.memory_units if args.memory_units is not None else ooo.memory_units
+            ),
+            cache_load_ports=(
+                args.cache_load_ports
+                if args.cache_load_ports is not None
+                else ooo.cache_load_ports
+            ),
+            cache_store_ports=(
+                args.cache_store_ports
+                if args.cache_store_ports is not None
+                else ooo.cache_store_ports
+            ),
             btb_entries=args.btb_entries,
             direction_entries=(
                 args.direction_entries
@@ -142,6 +230,20 @@ def main() -> None:
                 args.return_stack_entries
                 if args.return_stack_entries is not None
                 else ooo.return_stack_entries
+            ),
+            lfst_entries=(
+                args.lfst_entries if args.lfst_entries is not None else ooo.lfst_entries
+            ),
+            ssit_entries=(
+                args.ssit_entries if args.ssit_entries is not None else ooo.ssit_entries
+            ),
+            ssit_assoc=args.ssit_assoc
+            if args.ssit_assoc is not None
+            else ooo.ssit_assoc,
+            store_set_clear_period=(
+                args.store_set_clear_period
+                if args.store_set_clear_period is not None
+                else ooo.store_set_clear_period
             ),
             rob_entries=(
                 args.rob_entries if args.rob_entries is not None else ooo.rob_entries

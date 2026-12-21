@@ -223,6 +223,10 @@ def check_out_of_order(
         assert result.exit_code == 0 and result.drain_complete
         assert result.difftest is not None and result.difftest.passed
         assert result.difftest.compared == len(result.commits) - 1
+        ooo = result.layers.cpus["cpu"].out_of_order
+        assert ooo is not None and ooo.cycles > 0 and ooo.committed > 0
+        assert sum(ooo.rob_occupancy.buckets.values()) == ooo.cycles
+        assert result.layers.cpus["cpu"].pipeline is None
         if probe == "sv39":
             assert result.difftest.traps == 26, result.difftest
             mmu = result.layers.cpus["cpu"].translation

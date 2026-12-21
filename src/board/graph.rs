@@ -49,7 +49,7 @@ enum Model {
         )]
         pipeline_config: crate::cpu::PipelineConfig,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        out_of_order: Option<crate::cpu::OutOfOrderConfig>,
+        out_of_order: Option<Box<crate::cpu::OutOfOrderConfig>>,
         #[serde(skip_serializing)]
         elf: Vec<u8>,
         stack_pointer: u64,
@@ -909,7 +909,7 @@ impl Graph {
                             sv39: *sv39,
                             five_stage: *five_stage,
                             pipeline_config: *pipeline_config,
-                            out_of_order: *out_of_order,
+                            out_of_order: out_of_order.as_deref().copied(),
                             image: image(elf, *stack_pointer, *stack_bytes, &routes)
                                 .map_err(Box::new)
                                 .with_context(|_| ContextSnafu {

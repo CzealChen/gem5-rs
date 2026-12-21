@@ -74,7 +74,7 @@ Python 侧继续用冻结 dataclass 作为公开入口：保留 `BlockingCore`�
 
 ### 发射、执行与写回
 
-发射队列保存操作数标签，标签就绪后按配置宽度选择可发射指令；功能单元池按运算类给出数量、延迟和流水属性，结果写回并同时唤醒 ROB 和发射队列。整数执行直接使用 `Decoded::execute` 的操作数接口；地址计算、load 值、分支结果都通过统一的唤醒广播。分支只在解决时重定向前端，预测器训练和投机历史提交在退休点完成。
+发射队列保存操作数标签，标签就绪后按配置宽度选择可发射指令；功能单元池按运算类给出数量、延迟和流水属性，结果写回并同时唤醒 ROB 和发射队列。整数执行直接使用 `Decoded::execute` 的操作数接口；地址计算、load 值、分支结果都通过统一的唤醒广播。分支只在解决时重定向前端，预测器表在退休点训练，条件分支的投机历史在派发时推进并在解决或冲刷时回滚到对应快照。
 
 ### 访存与排序
 
@@ -90,7 +90,7 @@ load/store 队列按程序顺序分配、按年龄跟踪别名。首版 load 在
 
 ### 统计与观察
 
-不把 OOO 行为塞进五级核的 `PipelineStatistics`。在 `CpuStatistics` 上增加独立的 OOO 统计类型，字段从真实状态事件派生，并参照 gem5 的分组方式设计：各阶段状态/停顿周期、`commit` 提交宽度分布、已冲刷指令、分支误预测、`fetch` 预测分支与冲刷、`lsq` 前递 load、越序违规、重放 load、load-to-use 延迟及 LQ/SQ 占用。提交 trace、内存观察、ROI 快照和 Spike 差分继续使用现有接口，确保不同 CPU 的结果可按同一口径比较。
+不把 OOO 行为塞进五级核的 `PipelineStatistics`。`CpuStatistics.out_of_order` 暴露独立类型 `OutOfOrderStatistics`，实现见 [ooo.rs](../src/cpu/ooo.rs)，Python 解码见 [_wire.py](../python/gem5rs/_wire.py)。当前字段来自每个有效 `Wake` 边沿的真实状态：`cycles`、已派发/已提交指令、取指等待与 walk 等待、ROB/发射队列/物理寄存器满停顿、取指队列空/满与串行停顿、发射空闲/停顿、访存排序/store buffer 等待事件、load 越序违规重放、功能单元等待事件、写回停顿周期、store-set 预测/等待事件、load 前递/发送/完成、store 提交与写回、分支重定向，以及 ROB、发射队列、store buffer、取指缓冲的占用直方图。ROI 分层统计沿用现有 `region_layers`；OOO 的 `pipeline` 保持 `None`。
 
 ## 实施顺序与验收
 
@@ -106,12 +106,12 @@ load/store 队列按程序顺序分配、按年龄跟踪别名。首版 load 在
 
 ## 当前实现进度
 
-初始实现已包含可配置的 `OutOfOrderCore`、`OutOfOrderConfig`、ROB/物理寄存器重命名、发射队列、按宽度发射与提交、提交时预测器训练、提交边界冲刷、串行化特权/停顿指令处理以及真实 Board 接入。当前取指一次一个请求；多个 RAM load 可以越过未决分支和彼此并行发出，但会等待更老未解析访存（避免越过页表 A/D 更新）。RAM store 提交后进入 store buffer 异步写回，load 可从已提交 store buffer 前递或等待部分覆盖的 store 排空；设备/MMIO 访问仍在队头同步执行。已支持 Sv39 取指/数据页表遍历、异常与中断、排空边界 Checkpoint 保存/恢复；Sv39 与特权探针通过 Spike 差分（无缓存和 L1）。更老的未提交 store 前递、解码/重命名宽度与完整 OOO 统计尚未实现；这些按 M3/M4 继续补齐。
+初始实现已包含可配置的 `OutOfOrderCore`、`OutOfOrderConfig`、ROB/物理寄存器重命名、发射队列、按宽度发射与提交、提交时预测器训练、派发时推进的条件分支投机历史及冲刷/陷入回滚、提交边界冲刷、串行化特权/停顿指令处理以及真实 Board 接入。当前支持可配置的前端宽度与执行资源：`fetch_width` 取指按对齐的多指令块请求（最多 16 字节，按预测路径拆分指令并按序入队），`decode_width` 将取指队列转成已译码队列，`rename_width` 与 `dispatch_width` 限制每周期重命名/派发条数，`issue_width`、`wb_width`、`commit_width` 分别限制发射、写回和提交；执行按 `alu_units`/`alu_latency`、共享 `multiply_divide_units` 与 `multiply_latency`/`divide_latency`、`memory_units` 建模功能单元占用与操作延迟，除 store 外的结果通过写回队列按宽度写回。所有宽度与资源字段默认值保持最小配置，参考预设可覆盖为 gem5 默认值；多个 RAM load 可以越过未决分支和彼此并行发出。物理模式下 store 可以提前计算地址与数据并暂存在 ROB，load 只等待地址未解析或地址真实重叠的更老 store；未提交 store 在完整覆盖 load 时可直接前递，部分覆盖仍等待。load 可越过地址尚未解析的更老 store；store 地址解析后按 gem5 `LSQUnit::checkViolations`/`IEW::squashDueToMemOrder` 的语义检测重叠，冲刷并重放最老的违规 load。违规 store/load PC 会更新 gem5 [store_set.rs](../src/cpu/ooo/store_set.rs) 风格的 SSIT/LFST 预测表，后续同 PC 的 load 在预测 store 尚未解析时等待，减少重复重放；默认表参数采用 gem5 的 1024 项 LFST、1024 项 SSIT（默认相联度 1）和 250000 次 store 清理周期，现已通过 `lfst_entries`、`ssit_entries`、`ssit_assoc`、`store_set_clear_period` 公开并校验。带地址翻译或机器模式的 store 仍在 ROB 队头执行，load 也不越过更老未解析 store，避免投机页表 A/D 更新破坏精确可见性；机器模式下串行化指令提交前等待 store buffer 排空，保证页表写入对翻译可见。RAM store 提交后进入 store buffer 异步写回，load 也可从已提交 store buffer 前递或等待部分覆盖的 store 排空；设备/MMIO 访问仍在队头同步执行。已支持 Sv39 取指/数据页表遍历、异常与中断、排空边界 Checkpoint 保存/恢复；Sv39 与特权探针通过 Spike 差分（无缓存和 L1）。已暴露 OOO 停顿/占用/访存/前递/违规、功能单元等待、写回停顿及 store-set 预测统计；`lfst_entries`、`ssit_entries`、`ssit_assoc`、`store_set_clear_period`、各整数运算类的 `pipelined` 开关以及 `cache_load_ports`/`cache_store_ports` 均已公开并校验，当前 OOO 核心建模差距已补齐；`squash_width` 和具名 gem5 参考预设作为后续可选扩展。
 
 ## 已定决策与后续选择
 
 - 首版 checkpoint 以完全排空为保存边界，不序列化投机状态。
-- 预测器在提交时训练，分支处保存投机历史回滚点。
+- 预测器在提交时训练；条件分支在派发时保存投机历史快照并按预测方向推进，冲刷或陷入时按最老受影响分支或已提交历史回滚。
 - 未实现和未验证的配置值在图构建阶段拒绝，不预留空开关。
 - 默认配置先保持最小可执行语义，gem5 对照使用具名参考预设；测量确认后再定义性能预设。
 - gem5 参数映射必须注明源码 commit；本地 checkout 与固定对照版本不同时，以对照版本复核数值。
