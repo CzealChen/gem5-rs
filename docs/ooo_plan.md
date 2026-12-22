@@ -25,23 +25,11 @@
 
 实现时只借用模型结构、参数语义和状态责任划分，不复制 gem5 的 C++ 类层次。每个对照参数在配置和测试中注明对应的 gem5 字段；未实现的 SMT、浮点/向量、解耦前端等参数不出现在公开配置中。
 
-## 当前基础与前置整理
-
-事务层已经支持多个在途请求、稳定请求 ID 和乱序响应，缓存有 `demand_slots` 与 `mshr`，CPU 只需提供有界的 `request_window`。[riscv.rs](../src/riscv.rs) 的 `Decoded::execute`/`Pending::complete` 提供纯执行结果，[arch.rs](../src/cpu/arch.rs) 的 `retire` 和 `Machine` 的 `prepare`/`commit` 已把提交与其他状态分开。
-
-写 OOO 前先完成三项整理，避免复制五级核的实现：
-
-- 把 [前端取指与返回缓冲](../src/cpu/pipeline/frontend.rs)、[取指/数据翻译与 walker 跟踪](../src/cpu/pipeline/translation.rs) 从 `FiveStageCore` 中抽出，形成可被两种核复用的组件；地址翻译仍由 `Machine` 拥有 TLB 和页表状态。
-- 抽出分支预测配置和训练接口；OOO 在提交时通过预测器更新接口训练，并为未决分支保存投机历史快照与冲刷点（对应 gem5 `BPredUnit::update/squash` 的调用位置）。
-- 把核类型与配置从 `five_stage: bool` 改为显式核模型枚举，见下节。
-
 ## 配置设计
 
 ### 核选择
 
-Python 侧继续用冻结 dataclass 作为公开入口：保留 `BlockingCore`、`FiveStageCore`，新增 `OutOfOrderCore`，三者共享 `_CoreConfig` 的 ELF、栈、时钟、机器模式、Sv39、实验配置和差分配置。Board 图中 Core 节点序列化显式模型类型与对应配置，不再使用布尔开关。
-
-前端与预测器中两种核共用的参数抽成共享配置结构，序列化保持现有字段名，避免无意义的配置快照变化。默认值仍只由 Rust 定义，经 `configuration_defaults()` 和 [config_defaults.py](../tools/config_defaults.py) 生成 [_defaults.py](../python/gem5rs/_defaults.py)，由[默认值验收](../tests/e2e/configuration_defaults.py)核对。
+[公开类型](../python/gem5rs/_types.py)中的 `BlockingCore`、`FiveStageCore` 和 `OutOfOrderCore` 共享平台与实验配置。[图快照](../src/board/graph.rs)使用 `five_stage` 与 `out_of_order` 区分核。有效配置见[基准工作流](../tests/e2e/workflows.py)。[Rust 默认值](../src/cpu/ooo.rs)经[生成器](../tools/config_defaults.py)导出到 [Python](../python/gem5rs/_defaults.py)，由[安装包验收](../tests/e2e/configuration_defaults.py)核对。
 
 ### OutOfOrderConfig
 
@@ -98,35 +86,18 @@ Python 侧继续用冻结 dataclass 作为公开入口：保留 `BlockingCore`�
 
 gem5 的 `issueToExecuteDelay`、`renameToROBDelay`、双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
 
-校验覆盖：各容量和宽度必须为正；物理寄存器必须覆盖架构寄存器和在途目的寄存器需求；请求窗口必须由 ROB、LSQ、取指和 Sv39 walker 推导出有限上界；`request_window` 必须在图构建阶段能够算出。配置进入 Board 快照和 checkpoint 身份，恢复时配置不一致必须拒绝。
-
-类型与配置验收沿用现有方式：在 [valid.py](../tests/typing/valid.py) 增加构造与连线用例，在 [check.py](../tests/typing/check.py) 增加应拒绝的类型用例；Rust 图测试覆盖非法组合和请求窗口上界。
+[构图校验](../src/board/graph.rs) · [接线与类型检查](../tests/typing/check.py) · [检查点契约](checkpoint.md)
 
 ## 模型结构
 
-### 阶段与前端
+[共用架构状态](../src/cpu/arch.rs)、[预测器](../src/cpu/predictor/mod.rs)、[前递](../src/cpu/stores.rs)和[指令执行](../src/riscv.rs)由顺序核与乱序核共用。两种流水线各自管理前端和翻译请求的生命周期。
 
-按 gem5 的 `bac → fetch → decode → rename → iew → commit` 阶段组织单线程流水线，阶段之间使用显式时间缓冲（`StageQueue` 的延迟队列）和 skid buffer 保存延迟与背压；当前已为 fetch/decode/dispatch(rename)/issue/commit 之间的正向边界和两条重定向退路提供可配置延迟，阶段方法仍在同一 Wake 内顺序调用。非解耦前端使用按字节 `FetchBuffer`、取指块队列 `FetchTargetQueue`（FTQ）和按指令 fetch queue：BAC/BPU 在取指阶段完成预测并推进投机历史，每条已取指令携带取指历史快照供分支/访存违规/陷入冲刷回滚；取指块按预测路径拆分，字节缓冲与队列容量分别由配置限制。
-
-### 重命名、ROB 与派发
-
-译码后按程序顺序为每条指令分配 ROB 项：记录 PC、指令字、目的物理寄存器、旧映射、操作数标签、故障/异常候选和访存槽位。寄存器重命名维护映射表、空闲表和提交时的旧映射恢复点；分支、异常、中断和 `FENCE.I` 触发按 ROB 年龄的冲刷，年轻指令不修改架构状态。冲刷一次可处理全部年轻项，或按 `squash_width` 分批；年轻项标记为已冲刷并继续排空到提交端。
-
-### 发射、执行与写回
-
-IEW 通过显式 dispatch queue 接收 rename 结果，并按指令类别路由到 IQ 或 LSQ：IQ 按运算类/FU 分组保存非访存指令，LSQ 独立保存 load/store/有序原子指令及其操作数、翻译 walk 与访存生命周期；每周期在 IQ 各分组和 LSQ 间按程序顺序仲裁最老的就绪候选，受 `issue_width` 限制。功能单元池按运算类给出数量、延迟和流水属性，结果写回通过共享物理寄存器 ready/value 数组同时向 ROB、IQ 与 LSQ 广播唤醒。整数执行直接使用 `Decoded::execute` 的操作数接口；地址计算、load 值、分支结果都通过统一的唤醒广播。分支只在解决时重定向前端，预测器表在退休点训练，条件分支的投机历史在取指阶段推进并在解决、访存违规或陷入冲刷时回滚到对应快照，提交时推进 committed_history。
-
-### 访存与排序
-
-load/store 队列按程序顺序分配、按年龄跟踪别名。首版 load 在更老 store 的地址全部确定且不重叠时发出，重叠时等待完整覆盖的前递或重放；store 的数据和地址早算但写回发生在提交之后。随后按 gem5 `LSQUnit`/`MemDepUnit` 的语义加入 load 越序违规检测、重放和 store-set 访存依赖预测，确保违规的年轻 load 被冲刷并重新执行。设备与 MMIO 访问、`FENCE`、`FENCE.I`、原子操作、CSR 和系统指令只在提交边界执行或作为串行化指令排空后执行；`Pending` 的故障先记入 ROB，到退休时才进入 `ArchState::handle_fault`。
-
-### 提交与精确异常
-
-提交阶段按 ROB 顺序退休至多 `commit_width` 条指令，逐条调用 `ArchState::retire` 与必要的 `Machine::commit`，同时维护 `CoreReport`、ROI、trace、observer 和退休预算。中断在提交边界且 ROB 无更老未决异常时采样；WFI 只在排空且满足现有时钟/中断契约时生效。同步异常、访存故障和中断都在此处触发一次陷入并恢复前端；`trap_latency`/`fetch_trap_latency` 若进入配置，作为时序参数与架构结果测试分开验证。
-
-### Checkpoint
-
-首版采用完全排空边界：`checkpoint_ready` 要求 ROB、发射队列、LSQ、store buffer 和翻译 walker 均无在途工作且无未完成访存；保存 `ArchState`、`Machine`、预测器和翻译缓存状态。系统排空期间暂停新取指并让 OOO 继续退休。该边界与 gem5 O3 `tryDrain` 要求流水线与 LSQ 排空的契约一致；投机中的 ROB、物理寄存器和队列不进入快照，若以后需要不排空保存，再单独扩展序列化范围并更新契约。
+| 责任 | 实现与验收 |
+| --- | --- |
+| 取指、解码、寄存器重命名、ROB | [核心事件](../src/cpu/ooo.rs) · [前端](../src/cpu/ooo/frontend.rs) · [到期队列](../src/cpu/ooo/stages.rs) · [逐拍测试](../src/cpu/ooo/tests/timing.rs) |
+| 派发、发射与功能单元 | [IEW](../src/cpu/ooo/iew.rs) · [IQ](../src/cpu/ooo/iq.rs) |
+| 访存、重放与排序 | [LSQ](../src/cpu/ooo/lsq.rs) · [Store Set](../src/cpu/ooo/store_set.rs) · [板级访存](../src/board/tests/access.rs) |
+| 提交、陷入和重定向 | [提交阶段](../src/cpu/ooo/commit.rs) · [回收](../src/cpu/ooo/recovery.rs) · [异常与中断](../src/cpu/ooo/tests/traps.rs) |
 
 ### 统计与观察
 
@@ -146,16 +117,6 @@ load/store 队列按程序顺序分配、按年龄跟踪别名。首版 load 在
 
 每个里程碑先用失败测试证明缺口，再实现并运行定向回归。架构正确性优先使用相同 ELF 对照 Blocking、FiveStage 和 Spike 的提交轨迹、写回与内存效果；性能比较固定 ELF、时钟、内存层次和 ROI，原始结果与配置留档。不自动提交，改动按可独立回滚的行为拆分。
 
-## 当前实现进度
+## 验收范围
 
-以 [P7 验收记录](p7_plan.md#验收记录)为准。按任务查阅[核与配置](../src/cpu/ooo.rs)、[提交与陷入](../src/cpu/ooo/commit.rs)、[冲刷回收](../src/cpu/ooo/recovery.rs)、[核内用例](../src/cpu/ooo/tests.rs)、[时序测试](../src/cpu/ooo/tests/timing.rs)和[安装包差分](../tests/e2e/privileged_core.py)。
-
-## 已定决策与后续选择
-
-- 首版 checkpoint 以完全排空为保存边界，不序列化投机状态。
-- 预测器在提交时训练；条件分支在取指时保存投机历史快照并按预测方向推进，冲刷或陷入时按最老受影响分支或已提交历史回滚。
-- 未实现和未验证的配置值在图构建阶段拒绝，不预留空开关。
-- 默认配置先保持最小可执行语义，gem5 对照使用具名参考预设；测量确认后再定义性能预设。
-- gem5 参数映射必须注明源码 commit；本地 checkout 与固定对照版本不同时，以对照版本复核数值。
-
-多宽度与六条阶段延迟已落地。其余时序、参考配置和兼容性验收见 [P7 计划](p7_plan.md)。
+[逐项验收记录](p7_plan.md#验收记录) · [正式配对与模型差异](observations/p7-ooo.md) · [跨进程差分与恢复](../tests/e2e/privileged_core.py)

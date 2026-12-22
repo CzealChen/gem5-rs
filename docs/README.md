@@ -10,7 +10,7 @@
 | 暂停、排空与恢复 | [运行实例](workflows.md#暂停与继续)、[checkpoint 契约](checkpoint.md) | [板级对照](../src/board/tests/checkpoint.rs)、[安装包验收](../tests/e2e/bare_metal.py) |
 | 核查事件、时钟和事务 | [事件队列](../src/sim.rs)、[时钟](../src/clock.rs)、[事务协议](../src/memory.rs)、[目标调度](../src/memory/system/targets.rs) | [异步协议](../tests/async_target_protocol.rs)、[内存事务](../tests/memory_transactions.rs) |
 | 核查 CPU 与 ISA | [架构状态](../src/cpu/arch.rs)、[阻塞核](../src/cpu.rs)、[五级核](../src/cpu/pipeline.rs)、[特权态](../src/machine.rs) | [流水线统计](pipeline_statistics.md)、[Spike 差分](../tests/spike_difftest.rs) |
-| 验收单核乱序执行 | [P7 收尾计划](p7_plan.md)、[OOO 设计](ooo_plan.md)、[历史交接](ooo_handover.md) | [评审与退出条件](p7_plan.md#评审基线) · [执行提示词](p7_plan.md#执行提示词) |
+| 验收单核乱序执行 | [P7 验收记录](p7_plan.md#验收记录)、[OOO 设计](ooo_plan.md)、[历史交接](ooo_handover.md) | [评审与退出条件](p7_plan.md#评审基线) · [配对测量](observations/p7-ooo.md) |
 | 比较内存后端与 DMA | [后端挂载](../src/memory/mount.rs)、[Ramulator 集成](research/ramulator-integration.md)、[原生 DRAM](native_dram_plan.md) | [后端实测](research/dram-comparison.md)、[原生集成](../tests/native_dram_system.rs) |
 | 复现实验 | [性能配置](../configs/performance.json)、[微基准](microbenchmarks.md)、[优化评估](optimization-assessment.md)、[PGO](pgo.md) | [实测归档](observations/)、[工程研究](research/README.md) |
 
