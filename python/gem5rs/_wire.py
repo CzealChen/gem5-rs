@@ -373,6 +373,8 @@ def _out_of_order(stats: Mapping[str, int]) -> OutOfOrderStatistics | None:
         dispatched=stats["ooo.dispatched"],
         committed=stats["ooo.committed"],
         branch_redirects=stats["ooo.branch_redirects"],
+        squash_cycles=stats["ooo.squash_cycles"],
+        squashed=stats["ooo.squashed"],
         rob_full_cycles=stats["ooo.rob_full_cycles"],
         issue_queue_full_cycles=stats["ooo.issue_queue_full_cycles"],
         load_queue_full_cycles=stats["ooo.load_queue_full_cycles"],

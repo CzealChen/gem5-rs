@@ -197,3 +197,121 @@ fn fetch_backlog_shares_one_delivery_budget() {
         assert_eq!(cpu.ftq.instructions_len(), 2 - at as usize);
     }
 }
+
+#[test]
+fn squash_reclaims_at_most_one_destination_per_edge() {
+    let config = OutOfOrderConfig {
+        squash_width: NonZeroUsize::new(1),
+        ..wide_config(4, 1)
+    };
+    let mut cpu = one_block(config, 1, &[0x00000863, 0x00100093, 0x00200093, 0x00300093]);
+    for at in 1..=3 {
+        cpu.on_event(at, SourceEvent::Wake);
+        assert_eq!(cpu.free_list.len(), 29 + at as usize);
+        assert_eq!(cpu.checkpoint_ready(), at == 3);
+        assert_eq!(cpu.rename_map[0], 0);
+        if at < 3 {
+            assert!(cpu.save_cpu().is_err());
+        }
+    }
+    assert_eq!(cpu.rename_map[1], 1);
+    assert_eq!(cpu.arch.pc, 16);
+    assert_eq!(cpu.arch.registers[1], 0);
+    cpu.save_cpu().unwrap();
+}
+
+fn renamed_window() -> OutOfOrderCore {
+    let eight = NonZeroUsize::new(8).unwrap();
+    let config = OutOfOrderConfig {
+        fetch_depth: eight,
+        fetch_width: eight,
+        decode_width: eight,
+        fetch_buffer_bytes: NonZeroUsize::new(32).unwrap(),
+        squash_width: NonZeroUsize::new(2),
+        ..wide_config(6, 6)
+    };
+    let mut cpu = one_block(config, 1, &[0x00100093; 8]);
+    cpu.next_seq = 20;
+    cpu.fetch_step(1, &mut Vec::new()).unwrap();
+    cpu.decode_step(1);
+    cpu.rename_step(1);
+    cpu.iew_dispatch_step(1);
+    assert_eq!(cpu.rob_order, VecDeque::from([20, 21, 22, 23, 24, 25]));
+    cpu
+}
+
+#[test]
+fn redirect_boundaries_release_exactly_the_invalid_suffix() {
+    for (seq, replay, count) in [
+        (25, false, 0usize),
+        (24, false, 1),
+        (23, false, 2),
+        (22, false, 3),
+        (22, true, 4),
+    ] {
+        let mut cpu = renamed_window();
+        let redirect = if replay {
+            Redirect::Replay
+        } else {
+            Redirect::Branch {
+                target: 64,
+                history: 0,
+            }
+        };
+        let mapping = cpu.rob[&(25 - count as u64)].rd_phys.unwrap();
+        cpu.redirect(seq, redirect, 1);
+        assert_eq!(cpu.fetch_pc, if replay { 8 } else { 64 });
+        assert_eq!(cpu.reclaim.len(), count);
+        assert_eq!(cpu.iq.len(), 6 - count);
+        assert_eq!(cpu.rob_order.len(), 6 - count);
+        for round in 1..=count.div_ceil(2) {
+            cpu.reclaim_step();
+            let released = (round * 2).min(count);
+            assert_eq!(cpu.free_list.len(), 26 + released);
+            assert_eq!(cpu.reclaim.len(), count - released);
+        }
+        cpu.reclaim_step();
+        assert_eq!(cpu.metrics.squash_cycles, count.div_ceil(2) as u64);
+        assert_eq!(cpu.metrics.squashed, count as u64);
+        assert_eq!(cpu.rename_map[1], mapping);
+    }
+}
+
+#[test]
+fn older_redirect_extends_recovery_and_ignores_invalid_sources() {
+    let mut cpu = renamed_window();
+    let mapping = cpu.rob[&21].rd_phys.unwrap();
+    cpu.redirect(
+        22,
+        Redirect::Branch {
+            target: 64,
+            history: 0,
+        },
+        1,
+    );
+    cpu.reclaim_step();
+    cpu.redirect(
+        21,
+        Redirect::Branch {
+            target: 128,
+            history: 0,
+        },
+        2,
+    );
+    cpu.redirect(
+        24,
+        Redirect::Branch {
+            target: 256,
+            history: 0,
+        },
+        2,
+    );
+    assert_eq!(cpu.fetch_pc, 128);
+    cpu.reclaim_step();
+    assert_eq!(cpu.metrics.squashed, 4);
+    assert_eq!(cpu.metrics.squash_cycles, 2);
+    assert_eq!(cpu.rename_map[1], mapping);
+    assert_eq!(cpu.free_list.len(), 30);
+    assert_eq!(cpu.rob_order, VecDeque::from([20, 21]));
+    assert!(cpu.reclaim.is_empty());
+}

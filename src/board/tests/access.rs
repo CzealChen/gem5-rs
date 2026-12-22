@@ -943,3 +943,67 @@ fn out_of_order_rejects_unrepresentable_stage_delays() {
         );
     }
 }
+
+#[test]
+fn out_of_order_late_load_cannot_overwrite_reused_register() {
+    use crate::board::{Configuration, Outcome};
+    use crate::clock::Tick;
+    for latency in [9, 10, 11] {
+        let mut board = cpu_board(&[
+            0x020000b3, 0x00008663, 0xff013283, 0x00900313, 0x02a00293, 0x20000093, 0x0050b023, 0,
+        ]);
+        board["nodes"][0]["cycle"] = json!(1);
+        board["nodes"][0]["out_of_order"] = json!({
+            "fetch_width":4,"fetch_depth":8,"decode_width":4,"rename_width":4,"dispatch_width":4,
+            "issue_width":4,"wb_width":1,"physical_registers":35,"multiply_latency":10,"squash_width":1
+        });
+        board["nodes"][2]["latency"] = json!(latency);
+        board["nodes"][2]["capacity"] = json!(4);
+        let result = run_board(&board, 5000);
+        let tx = result["transactions"].as_array().unwrap();
+        let load = tx
+            .iter()
+            .find(|t| t["addr"] == 0x130 && t["kind"] == "read")
+            .unwrap();
+        let issued = tx[0]["delivered_at"].as_u64().unwrap();
+        assert_eq!(load["delivered_at"], issued + latency);
+        assert_eq!(result["exit_code"], 42);
+        assert_eq!(result["drain_complete"], true);
+        let commits = result["commits"].as_array().unwrap();
+        assert_eq!(
+            commits
+                .iter()
+                .map(|c| c["pc"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            [0x100, 0x104, 0x110, 0x114, 0x118]
+        );
+        let stats = &result["layers"]["cpu/core"];
+        assert_eq!(stats["ooo.squashed"], stats["ooo.squash_cycles"]);
+        assert!(stats["ooo.squashed"].as_u64().unwrap() >= 2);
+        let config = Configuration::build(&board.to_string()).unwrap();
+        let mut sim = config.start(true, 1000).unwrap();
+        assert!(matches!(
+            sim.advance(5000, Tick(issued + 10)).unwrap(),
+            Outcome::Paused { .. }
+        ));
+        assert!(sim.checkpoint().is_err());
+        assert!(matches!(sim.drain(1).unwrap(), Outcome::Paused { .. }));
+        assert!(matches!(sim.drain(5000).unwrap(), Outcome::Paused { .. }));
+        let bytes = sim.checkpoint().unwrap();
+        let mut restored = config.restore(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        let Outcome::Finished(report) = sim.advance(5000, Tick(u64::MAX)).unwrap() else {
+            panic!()
+        };
+        let Outcome::Finished(resumed) = restored.advance(5000, Tick(u64::MAX)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(report, resumed);
+        let drained: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(drained["exit_code"], 42);
+        assert_eq!(
+            drained["layers"]["cpu/core"]["ooo.squashed"],
+            stats["ooo.squashed"]
+        );
+    }
+}

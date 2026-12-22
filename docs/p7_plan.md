@@ -303,7 +303,7 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | C1 | [逐边沿时序](../src/cpu/ooo/tests/timing.rs)在 `ce9b4c9` 复现同 tick 重复消耗预算。周期 1、3 的四条前向与两条反馈延迟 0–2 已逐边沿核对 | A5 命令，89 项通过。独立调度见 C3 |
 | C2 | `b5dd34d` 的 4→1 首拍仅分配一项，1→4 积压未清空。[逐拍占用、混合派发和冲刷](../src/cpu/ooo/tests/timing.rs)均符合预期 | A5 命令，92 项通过 |
 | C3 | `4405a61` 单宽取指可在一拍交付两项，延迟换算溢出可通过构图。[FTQ 预算](../src/cpu/ooo/tests/timing.rs)、[六条路径周期换算边界](../src/board/tests/access.rs)及恢复已通过 | A5 命令，94 项通过。保留共用 CPU 边沿调度 |
-| D1–D3 | 有一次性冲刷用例 | 先验证恢复边界和各资源释放次数 |
+| D1–D3 | `becdade` 的三项失效首轮全部释放。[按宽度回收与嵌套边界](../src/cpu/ooo/tests/timing.rs)、[迟到读应答与排空恢复](../src/board/tests/access.rs)通过 | A5 命令，98 项通过。安装包检查包括单宽、缺省与零值 |
 | E1–E3 | 既有板级排空恢复通过 | 在部分回收和陷入等待等边界补暂停 |
 | F1–F3 | 已有历史手配数据 | 先完成采样口径和有效配置检查 |
 

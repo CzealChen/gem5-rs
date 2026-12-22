@@ -324,6 +324,7 @@ class OutOfOrderConfig:
     physical_registers: int = _defaults.OUT_OF_ORDER_PHYSICAL_REGISTERS
     issue_width: int = _defaults.OUT_OF_ORDER_ISSUE_WIDTH
     commit_width: int = _defaults.OUT_OF_ORDER_COMMIT_WIDTH
+    squash_width: int | None = _defaults.OUT_OF_ORDER_SQUASH_WIDTH
     btb_entries: int = _defaults.OUT_OF_ORDER_BTB_ENTRIES
     direction_entries: int = _defaults.OUT_OF_ORDER_DIRECTION_ENTRIES
     direction_predictor: DirectionPredictor = field(
@@ -715,6 +716,8 @@ class OutOfOrderStatistics:
     dispatched: int
     committed: int
     branch_redirects: int
+    squash_cycles: int
+    squashed: int
     rob_full_cycles: int
     issue_queue_full_cycles: int
     load_queue_full_cycles: int

@@ -14,6 +14,8 @@ use super::stores::{self, Stores};
 mod frontend;
 mod iew;
 mod iq;
+mod recovery;
+use recovery::Redirect;
 mod lsq;
 mod stages;
 mod store_set;
@@ -33,6 +35,8 @@ pub(crate) struct OutOfOrderMetrics {
     dispatched: u64,
     committed: u64,
     branch_redirects: u64,
+    squash_cycles: u64,
+    squashed: u64,
     rob_full_cycles: u64,
     issue_queue_full_cycles: u64,
     load_queue_full_cycles: u64,
@@ -110,6 +114,8 @@ impl OutOfOrderMetrics {
         put("dispatched", self.dispatched);
         put("committed", self.committed);
         put("branch_redirects", self.branch_redirects);
+        put("squash_cycles", self.squash_cycles);
+        put("squashed", self.squashed);
         put("rob_full_cycles", self.rob_full_cycles);
         put("issue_queue_full_cycles", self.issue_queue_full_cycles);
         put("load_queue_full_cycles", self.load_queue_full_cycles);
@@ -192,6 +198,8 @@ pub(crate) struct OutOfOrderConfig {
     pub physical_registers: NonZeroUsize,
     pub issue_width: NonZeroUsize,
     pub commit_width: NonZeroUsize,
+    #[serde(deserialize_with = "OutOfOrderConfig::deserialize_squash_width")]
+    pub squash_width: Option<NonZeroUsize>,
     pub btb_entries: usize,
     pub direction_entries: usize,
     pub direction_predictor: DirectionPredictorKind,
@@ -238,6 +246,7 @@ impl Default for OutOfOrderConfig {
             physical_registers: NonZeroUsize::new(64).unwrap(),
             issue_width: NonZeroUsize::new(2).unwrap(),
             commit_width: NonZeroUsize::new(2).unwrap(),
+            squash_width: None,
             btb_entries: 0,
             direction_entries: 0,
             direction_predictor: DirectionPredictorKind::Gshare,
@@ -252,6 +261,18 @@ impl Default for OutOfOrderConfig {
 }
 
 impl OutOfOrderConfig {
+    fn deserialize_squash_width<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<NonZeroUsize>, D::Error> {
+        use serde::Deserialize;
+        Option::<usize>::deserialize(deserializer)?
+            .map(|width| {
+                NonZeroUsize::new(width)
+                    .ok_or_else(|| serde::de::Error::custom("squash_width must be positive"))
+            })
+            .transpose()
+    }
+
     pub(crate) fn validate(&self, period: u64) -> Result<(), &'static str> {
         for (cycles, field) in [
             (self.fetch_to_decode_delay, "fetch_to_decode_delay"),
@@ -438,6 +459,7 @@ pub(crate) struct OutOfOrderCore {
     free_list: Vec<usize>,
     rob: BTreeMap<u64, RobEntry>,
     rob_order: VecDeque<u64>,
+    reclaim: VecDeque<RobEntry>,
     next_seq: u64,
     iq: IssueQueue,
     dispatch_queue: StageQueue<DispatchEntry>,
@@ -507,6 +529,7 @@ impl OutOfOrderCore {
             free_list: Vec::new(),
             rob: BTreeMap::new(),
             rob_order: VecDeque::new(),
+            reclaim: VecDeque::new(),
             next_seq: 0,
             iq: IssueQueue::new(),
             dispatch_queue: StageQueue::new(
@@ -647,7 +670,7 @@ impl OutOfOrderCore {
             self.metrics.serializing_cycles += 1;
             return Ok(());
         }
-        if at < self.fetch_hold_until {
+        if !self.reclaim.is_empty() || at < self.fetch_hold_until {
             self.metrics.fetch_wait_cycles += 1;
             return Ok(());
         }
@@ -1174,7 +1197,7 @@ impl OutOfOrderCore {
         };
         self.store_set.violation(store_pc, load_pc);
         self.metrics.memory_order_violations += 1;
-        self.squash_from(victim, load_pc, at);
+        self.redirect(victim, Redirect::Replay, at);
         true
     }
 
@@ -1390,15 +1413,20 @@ impl OutOfOrderCore {
                 if mispredict || wrong_history {
                     self.timing.redirects += 1;
                     self.metrics.branch_redirects += 1;
-                    self.squash_after(entry.seq, commit.next_pc, at);
-                    if let Some(before) = entry.branch_history {
-                        let corrected = if entry.class == Class::Branch {
-                            self.predictor.advance_history(before, taken)
-                        } else {
-                            before
-                        };
-                        self.predictor.restore_history(corrected);
-                    }
+                    let history = entry.branch_history.expect("control history");
+                    let history = if entry.class == Class::Branch {
+                        self.predictor.advance_history(history, taken)
+                    } else {
+                        history
+                    };
+                    self.redirect(
+                        entry.seq,
+                        Redirect::Branch {
+                            target: commit.next_pc,
+                            history,
+                        },
+                        at,
+                    );
                 }
                 self.schedule_writeback(
                     at,
@@ -1455,89 +1483,6 @@ impl OutOfOrderCore {
         Some(action)
     }
 
-    fn squash_after(&mut self, seq: u64, new_pc: u64, at: u64) {
-        self.squash_window(seq, false, new_pc, at);
-    }
-
-    fn squash_from(&mut self, seq: u64, new_pc: u64, at: u64) {
-        self.squash_window(seq, true, new_pc, at);
-    }
-
-    fn squash_window(&mut self, seq: u64, include: bool, new_pc: u64, at: u64) {
-        if include {
-            let history = self.rob.get(&seq).map(|entry| entry.fetch_history);
-            if let Some(history) = history {
-                self.predictor.restore_history(history);
-            }
-        }
-        self.store_set.squash(seq, include);
-        for removal in self.lsq.squash(seq, include) {
-            if removal.unissued {
-                self.timing.discarded_fetches += 1;
-            }
-            self.release_sources(removal.sources);
-        }
-        self.discard_fetch_pending();
-        for entry in self.iq.squash(seq, include) {
-            self.timing.discarded_fetches += 1;
-            self.release_sources(entry.sources);
-        }
-        for entry in self.dispatch_queue.drain() {
-            self.timing.discarded_fetches += 1;
-            self.release_sources(entry.sources());
-        }
-        let mut removed = Vec::new();
-        while let Some(&back) = self.rob_order.back() {
-            let keep = if include { back < seq } else { back <= seq };
-            if keep {
-                break;
-            }
-            self.rob_order.pop_back();
-            removed.push(back);
-        }
-        for victim in removed {
-            if let Some(entry) = self.rob.remove(&victim)
-                && let (Some(arch), Some(old_phys)) = (entry.rd_arch, entry.old_phys)
-            {
-                self.rename_map[arch] = old_phys;
-                if let Some(new_phys) = entry.rd_phys {
-                    self.release_phys(new_phys);
-                }
-            }
-        }
-        self.pending_memory.retain(|_, memory| {
-            if include {
-                memory.seq < seq
-            } else {
-                memory.seq <= seq
-            }
-        });
-        self.pending_writebacks.retain(
-            |&(_, entry), _| {
-                if include { entry < seq } else { entry <= seq }
-            },
-        );
-        self.serial_pending = self
-            .rob_order
-            .iter()
-            .any(|seq| self.rob.get(seq).is_some_and(|entry| entry.serializing));
-        self.fetch_queue.clear();
-        self.decode_queue.clear();
-        self.fetch_buffer.clear();
-        self.ftq.clear();
-        self.dispatch_queue.clear();
-        self.fetch_pc = new_pc;
-        self.fetch_generation = self.fetch_generation.wrapping_add(1);
-        self.fetch_lookup_ready = None;
-        let hold = at.saturating_add(
-            self.cycle
-                .period()
-                .0
-                .saturating_mul(self.config.iew_to_fetch_delay as u64),
-        );
-        self.fetch_hold_until = self.fetch_hold_until.max(hold);
-    }
-
     fn delay_fetch_after_commit(&mut self, at: u64) {
         let hold = at.saturating_add(
             self.cycle
@@ -1558,6 +1503,10 @@ impl OutOfOrderCore {
             let Some(mut entry) = self.rob.remove(&seq) else {
                 break;
             };
+            if !self.reclaim.is_empty() && (entry.fault.is_some() || entry.serializing) {
+                self.rob.insert(seq, entry);
+                break;
+            }
             if entry.fault.is_none() && entry.serializing && !entry.ready {
                 match self.serialized_commit(at, seq, &mut entry, actions)? {
                     SerializedOutcome::Pending => {
@@ -2017,6 +1966,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
         let last_event = self.last_event.unwrap_or_default();
         !self.stopped
             && self.exit.is_none()
+            && self.reclaim.is_empty()
             && self.rob.is_empty()
             && self.iq.is_empty()
             && self.dispatch_queue.is_empty()
@@ -2158,7 +2108,7 @@ impl Source for OutOfOrderCore {
                 self.last_event = Some(at);
                 self.metrics.cycles += 1;
                 self.metrics.observe(
-                    self.rob.len(),
+                    self.rob.len() + self.reclaim.len(),
                     self.iq.len(),
                     self.lsq.len_loads(),
                     self.lsq.len_stores(),
@@ -2168,7 +2118,8 @@ impl Source for OutOfOrderCore {
                 let level = self.arch.interrupt_lines(at);
                 let boundary = self.arch.needs_interrupt_boundary(level);
                 let drain_for_interrupt = boundary
-                    && (!self.rob.is_empty()
+                    && (!self.reclaim.is_empty()
+                        || !self.rob.is_empty()
                         || !self.pending_memory.is_empty()
                         || self.pending_sync.is_some());
                 if boundary && !drain_for_interrupt {
@@ -2193,7 +2144,7 @@ impl Source for OutOfOrderCore {
                     return actions;
                 }
                 self.decode_step(at);
-                if !drain_for_interrupt {
+                if !drain_for_interrupt && self.reclaim.is_empty() {
                     self.rename_step(at);
                 }
                 self.iew_dispatch_step(at);
@@ -2202,6 +2153,7 @@ impl Source for OutOfOrderCore {
                     actions.push(self.arch.stop_on_fault(fault));
                     return actions;
                 }
+                self.reclaim_step();
                 let waiting = match self.commit_step(at, &mut actions) {
                     Ok(waiting) => waiting,
                     Err(fault) => {
