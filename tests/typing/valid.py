@@ -162,11 +162,21 @@ def out_of_order_assembly(elf: bytes) -> None:
     config = OutOfOrderConfig(
         rob_entries=16,
         issue_width=1,
+        load_queue_entries=16,
+        store_queue_entries=16,
         physical_registers=64,
         fetch_width=2,
+        fetch_buffer_bytes=16,
+        fetch_queue_entries=16,
         dispatch_width=2,
         decode_width=1,
         rename_width=1,
+        fetch_to_decode_delay=1,
+        decode_to_rename_delay=1,
+        rename_to_iew_delay=1,
+        iew_to_commit_delay=1,
+        iew_to_fetch_delay=2,
+        commit_to_fetch_delay=2,
         wb_width=2,
         alu_units=2,
         alu_latency=1,
@@ -238,6 +248,8 @@ def assemble(elf: bytes) -> None:
     assert_type(out_of_order, OutOfOrderStatistics | None)
     if out_of_order is not None:
         assert_type(out_of_order.rob_occupancy.buckets, dict[str, int])
+        assert_type(out_of_order.load_queue_occupancy.buckets, dict[str, int])
+        assert_type(out_of_order.store_queue_full_cycles, int)
         assert_type(out_of_order.loads_completed, int)
         assert_type(out_of_order.memory_order_violations, int)
         assert_type(out_of_order.fu_wait_events, int)

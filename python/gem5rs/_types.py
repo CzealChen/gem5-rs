@@ -293,10 +293,18 @@ class FiveStageCore(_CoreConfig):
 @dataclass(frozen=True, slots=True)
 class OutOfOrderConfig:
     fetch_depth: int = _defaults.OUT_OF_ORDER_FETCH_DEPTH
+    fetch_buffer_bytes: int = _defaults.OUT_OF_ORDER_FETCH_BUFFER_BYTES
+    fetch_queue_entries: int = _defaults.OUT_OF_ORDER_FETCH_QUEUE_ENTRIES
     fetch_width: int = _defaults.OUT_OF_ORDER_FETCH_WIDTH
     dispatch_width: int = _defaults.OUT_OF_ORDER_DISPATCH_WIDTH
     decode_width: int = _defaults.OUT_OF_ORDER_DECODE_WIDTH
     rename_width: int = _defaults.OUT_OF_ORDER_RENAME_WIDTH
+    fetch_to_decode_delay: int = _defaults.OUT_OF_ORDER_FETCH_TO_DECODE_DELAY
+    decode_to_rename_delay: int = _defaults.OUT_OF_ORDER_DECODE_TO_RENAME_DELAY
+    rename_to_iew_delay: int = _defaults.OUT_OF_ORDER_RENAME_TO_IEW_DELAY
+    iew_to_commit_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_COMMIT_DELAY
+    iew_to_fetch_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_FETCH_DELAY
+    commit_to_fetch_delay: int = _defaults.OUT_OF_ORDER_COMMIT_TO_FETCH_DELAY
     wb_width: int = _defaults.OUT_OF_ORDER_WB_WIDTH
     alu_units: int = _defaults.OUT_OF_ORDER_ALU_UNITS
     alu_latency: int = _defaults.OUT_OF_ORDER_ALU_LATENCY
@@ -311,6 +319,8 @@ class OutOfOrderConfig:
     cache_store_ports: int = _defaults.OUT_OF_ORDER_CACHE_STORE_PORTS
     rob_entries: int = _defaults.OUT_OF_ORDER_ROB_ENTRIES
     issue_queue_entries: int = _defaults.OUT_OF_ORDER_ISSUE_QUEUE_ENTRIES
+    load_queue_entries: int = _defaults.OUT_OF_ORDER_LOAD_QUEUE_ENTRIES
+    store_queue_entries: int = _defaults.OUT_OF_ORDER_STORE_QUEUE_ENTRIES
     physical_registers: int = _defaults.OUT_OF_ORDER_PHYSICAL_REGISTERS
     issue_width: int = _defaults.OUT_OF_ORDER_ISSUE_WIDTH
     commit_width: int = _defaults.OUT_OF_ORDER_COMMIT_WIDTH
@@ -707,6 +717,8 @@ class OutOfOrderStatistics:
     branch_redirects: int
     rob_full_cycles: int
     issue_queue_full_cycles: int
+    load_queue_full_cycles: int
+    store_queue_full_cycles: int
     physical_register_full_cycles: int
     fetch_wait_cycles: int
     fetch_walk_wait_cycles: int
@@ -732,6 +744,8 @@ class OutOfOrderStatistics:
     store_writes_completed: int
     rob_occupancy: CycleHistogram
     issue_queue_occupancy: CycleHistogram
+    load_queue_occupancy: CycleHistogram
+    store_queue_occupancy: CycleHistogram
     store_buffer_occupancy: CycleHistogram
     fetch_queue_occupancy: CycleHistogram
 

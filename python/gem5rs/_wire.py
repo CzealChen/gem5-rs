@@ -375,6 +375,8 @@ def _out_of_order(stats: Mapping[str, int]) -> OutOfOrderStatistics | None:
         branch_redirects=stats["ooo.branch_redirects"],
         rob_full_cycles=stats["ooo.rob_full_cycles"],
         issue_queue_full_cycles=stats["ooo.issue_queue_full_cycles"],
+        load_queue_full_cycles=stats["ooo.load_queue_full_cycles"],
+        store_queue_full_cycles=stats["ooo.store_queue_full_cycles"],
         physical_register_full_cycles=stats["ooo.physical_register_full_cycles"],
         fetch_wait_cycles=stats["ooo.fetch_wait_cycles"],
         fetch_walk_wait_cycles=stats["ooo.fetch_walk_wait_cycles"],
@@ -400,6 +402,8 @@ def _out_of_order(stats: Mapping[str, int]) -> OutOfOrderStatistics | None:
         store_writes_completed=stats["ooo.store_writes_completed"],
         rob_occupancy=_ooo_histogram(stats, "rob_occupancy"),
         issue_queue_occupancy=_ooo_histogram(stats, "issue_queue_occupancy"),
+        load_queue_occupancy=_ooo_histogram(stats, "load_queue_occupancy"),
+        store_queue_occupancy=_ooo_histogram(stats, "store_queue_occupancy"),
         store_buffer_occupancy=_ooo_histogram(stats, "store_buffer_occupancy"),
         fetch_queue_occupancy=_ooo_histogram(stats, "fetch_queue_occupancy"),
     )

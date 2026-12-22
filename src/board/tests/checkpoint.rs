@@ -695,7 +695,11 @@ fn restores_out_of_order_core_at_a_drained_boundary() {
     board["nodes"][0]["out_of_order"] = json!({
         "rob_entries": 8, "issue_queue_entries": 8, "physical_registers": 40,
         "issue_width": 2, "commit_width": 2, "btb_entries": 8,
-        "direction_entries": 8, "history_bits": 2
+        "direction_entries": 8, "history_bits": 2,
+        "fetch_buffer_bytes": 8, "fetch_queue_entries": 2,
+        "fetch_to_decode_delay": 1, "decode_to_rename_delay": 1,
+        "rename_to_iew_delay": 1, "iew_to_commit_delay": 1,
+        "iew_to_fetch_delay": 2, "commit_to_fetch_delay": 2
     });
     board["nodes"][2]["latency"] = json!(1);
     let config = Configuration::build(&board.to_string()).unwrap();

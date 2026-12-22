@@ -11,7 +11,16 @@ use std::sync::Arc;
 
 use super::stores::{self, Stores};
 
+mod frontend;
+mod iew;
+mod iq;
+mod lsq;
+mod stages;
 mod store_set;
+use frontend::{FetchBuffer, FetchTarget, FetchTargetQueue, Fetched};
+use iq::{IqClass, IqEntry, IssueQueue};
+use lsq::{DataWalk, Lsq, MemoryKind};
+use stages::StageQueue;
 use store_set::StoreSet;
 
 const OOO_BUCKETS: [&str; 10] = [
@@ -26,6 +35,8 @@ pub(crate) struct OutOfOrderMetrics {
     branch_redirects: u64,
     rob_full_cycles: u64,
     issue_queue_full_cycles: u64,
+    load_queue_full_cycles: u64,
+    store_queue_full_cycles: u64,
     physical_register_full_cycles: u64,
     fetch_wait_cycles: u64,
     fetch_walk_wait_cycles: u64,
@@ -51,6 +62,8 @@ pub(crate) struct OutOfOrderMetrics {
     store_writes_completed: u64,
     rob_occupancy: [u64; 10],
     issue_queue_occupancy: [u64; 10],
+    load_queue_occupancy: [u64; 10],
+    store_queue_occupancy: [u64; 10],
     store_buffer_occupancy: [u64; 10],
     fetch_queue_occupancy: [u64; 10],
 }
@@ -71,10 +84,20 @@ impl OutOfOrderMetrics {
         }
     }
 
-    fn observe(&mut self, rob: usize, issue: usize, stores: usize, fetch: usize) {
+    fn observe(
+        &mut self,
+        rob: usize,
+        issue: usize,
+        loads: usize,
+        stores: usize,
+        store_buffer: usize,
+        fetch: usize,
+    ) {
         self.rob_occupancy[Self::bucket(rob)] += 1;
         self.issue_queue_occupancy[Self::bucket(issue)] += 1;
-        self.store_buffer_occupancy[Self::bucket(stores)] += 1;
+        self.load_queue_occupancy[Self::bucket(loads)] += 1;
+        self.store_queue_occupancy[Self::bucket(stores)] += 1;
+        self.store_buffer_occupancy[Self::bucket(store_buffer)] += 1;
         self.fetch_queue_occupancy[Self::bucket(fetch)] += 1;
     }
 
@@ -89,6 +112,8 @@ impl OutOfOrderMetrics {
         put("branch_redirects", self.branch_redirects);
         put("rob_full_cycles", self.rob_full_cycles);
         put("issue_queue_full_cycles", self.issue_queue_full_cycles);
+        put("load_queue_full_cycles", self.load_queue_full_cycles);
+        put("store_queue_full_cycles", self.store_queue_full_cycles);
         put(
             "physical_register_full_cycles",
             self.physical_register_full_cycles,
@@ -118,6 +143,8 @@ impl OutOfOrderMetrics {
         for (name, counts) in [
             ("rob_occupancy", &self.rob_occupancy),
             ("issue_queue_occupancy", &self.issue_queue_occupancy),
+            ("load_queue_occupancy", &self.load_queue_occupancy),
+            ("store_queue_occupancy", &self.store_queue_occupancy),
             ("store_buffer_occupancy", &self.store_buffer_occupancy),
             ("fetch_queue_occupancy", &self.fetch_queue_occupancy),
         ] {
@@ -134,10 +161,18 @@ impl OutOfOrderMetrics {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct OutOfOrderConfig {
     pub fetch_depth: NonZeroUsize,
+    pub fetch_buffer_bytes: NonZeroUsize,
+    pub fetch_queue_entries: NonZeroUsize,
     pub fetch_width: NonZeroUsize,
     pub dispatch_width: NonZeroUsize,
     pub decode_width: NonZeroUsize,
     pub rename_width: NonZeroUsize,
+    pub fetch_to_decode_delay: usize,
+    pub decode_to_rename_delay: usize,
+    pub rename_to_iew_delay: usize,
+    pub iew_to_commit_delay: usize,
+    pub iew_to_fetch_delay: usize,
+    pub commit_to_fetch_delay: usize,
     pub wb_width: NonZeroUsize,
     pub alu_units: NonZeroUsize,
     pub alu_latency: NonZeroUsize,
@@ -152,6 +187,8 @@ pub(crate) struct OutOfOrderConfig {
     pub cache_store_ports: NonZeroUsize,
     pub rob_entries: NonZeroUsize,
     pub issue_queue_entries: NonZeroUsize,
+    pub load_queue_entries: NonZeroUsize,
+    pub store_queue_entries: NonZeroUsize,
     pub physical_registers: NonZeroUsize,
     pub issue_width: NonZeroUsize,
     pub commit_width: NonZeroUsize,
@@ -170,10 +207,18 @@ impl Default for OutOfOrderConfig {
     fn default() -> Self {
         Self {
             fetch_depth: NonZeroUsize::new(2).unwrap(),
+            fetch_buffer_bytes: NonZeroUsize::new(16).unwrap(),
+            fetch_queue_entries: NonZeroUsize::new(16).unwrap(),
             fetch_width: NonZeroUsize::new(1).unwrap(),
             dispatch_width: NonZeroUsize::new(1).unwrap(),
             decode_width: NonZeroUsize::new(1).unwrap(),
             rename_width: NonZeroUsize::new(1).unwrap(),
+            fetch_to_decode_delay: 0,
+            decode_to_rename_delay: 0,
+            rename_to_iew_delay: 0,
+            iew_to_commit_delay: 0,
+            iew_to_fetch_delay: 0,
+            commit_to_fetch_delay: 0,
             wb_width: NonZeroUsize::new(2).unwrap(),
             alu_units: NonZeroUsize::new(2).unwrap(),
             alu_latency: NonZeroUsize::new(1).unwrap(),
@@ -188,6 +233,8 @@ impl Default for OutOfOrderConfig {
             cache_store_ports: NonZeroUsize::new(200).unwrap(),
             rob_entries: NonZeroUsize::new(16).unwrap(),
             issue_queue_entries: NonZeroUsize::new(16).unwrap(),
+            load_queue_entries: NonZeroUsize::new(16).unwrap(),
+            store_queue_entries: NonZeroUsize::new(16).unwrap(),
             physical_registers: NonZeroUsize::new(64).unwrap(),
             issue_width: NonZeroUsize::new(2).unwrap(),
             commit_width: NonZeroUsize::new(2).unwrap(),
@@ -208,6 +255,9 @@ impl OutOfOrderConfig {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.physical_registers.get() <= 32 {
             return Err("physical_registers must exceed the 32 architectural registers");
+        }
+        if self.fetch_buffer_bytes.get() < 4 {
+            return Err("fetch_buffer_bytes must hold at least one instruction");
         }
         if self.history_bits > 32 {
             return Err("history_bits must be at most 32");
@@ -242,6 +292,13 @@ impl OutOfOrderConfig {
     pub(crate) fn request_window(&self) -> NonZeroUsize {
         NonZeroUsize::new(self.rob_entries.get().saturating_add(2)).unwrap()
     }
+
+    pub(crate) fn dispatch_queue_entries(&self) -> usize {
+        self.rename_width
+            .get()
+            .saturating_mul(self.rename_to_iew_delay.saturating_add(1))
+            .max(1)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -253,19 +310,14 @@ struct TrainingData {
 }
 
 #[derive(Clone)]
-struct Fetched {
-    pc: u64,
-    prediction: Prediction,
-    word: Result<u32, Fault>,
-}
-
-#[derive(Clone)]
 struct DecodedFetch {
     pc: u64,
     prediction: Prediction,
     word: u32,
     fault: Option<Fault>,
     instruction: Option<Decoded>,
+    branch_history: Option<u64>,
+    history_before: u64,
 }
 
 struct FetchPending {
@@ -278,11 +330,6 @@ struct FetchPending {
     result: Option<Vec<Fetched>>,
 }
 
-struct DataWalk {
-    seq: u64,
-    walk: Walk,
-}
-
 struct RobEntry {
     pc: u64,
     word: u32,
@@ -290,43 +337,40 @@ struct RobEntry {
     rd_phys: Option<usize>,
     old_phys: Option<usize>,
     serializing: bool,
-    memory: bool,
-    store_instruction: bool,
-    ordered_memory: bool,
-    memory_resolved: bool,
-    load_access: Option<(crate::address::PhysicalAddress, usize)>,
+    atomic_memory: bool,
     ready: bool,
+    commit_visible_at: u64,
     commit: Option<riscv::Commit>,
     fault: Option<Fault>,
     effect: Option<MemoryEffect>,
     training: Option<TrainingData>,
-    branch_history: Option<u64>,
+    fetch_history: u64,
     sync_id: Option<u64>,
     exit_code: Option<u64>,
     service: Option<crate::m5::Operation>,
     clock: Option<crate::machine::ClockSample>,
-    store: Option<StoreData>,
 }
 
-struct StoreData {
-    physical: crate::address::PhysicalAddress,
-    data: Vec<u8>,
-}
-
-#[derive(Clone)]
-struct IssueEntry {
+struct MemoryDispatch {
     seq: u64,
     pc: u64,
     word: u32,
-    class: Class,
+    kind: MemoryKind,
     sources: [Option<usize>; 2],
-    prediction: Prediction,
-    memory: bool,
-    load: bool,
-    branch_history: Option<u64>,
-    walking: bool,
-    translated: Option<Result<crate::address::PhysicalAddress, riscv::Fault>>,
-    memory_dependency: Option<u64>,
+}
+
+enum DispatchEntry {
+    Iq(IqEntry),
+    Memory(MemoryDispatch),
+}
+
+impl DispatchEntry {
+    fn sources(&self) -> [Option<usize>; 2] {
+        match self {
+            Self::Iq(entry) => entry.sources,
+            Self::Memory(entry) => entry.sources,
+        }
+    }
 }
 
 struct PendingMemory {
@@ -366,12 +410,15 @@ pub(crate) struct OutOfOrderCore {
     fetch_paused: bool,
     serial_pending: bool,
     fetch_pc: u64,
-    fetch_queue: VecDeque<Fetched>,
-    decode_queue: VecDeque<DecodedFetch>,
+    fetch_queue: StageQueue<Fetched>,
+    decode_queue: StageQueue<DecodedFetch>,
+    fetch_buffer: FetchBuffer,
+    ftq: FetchTargetQueue,
     fetch_generation: u64,
     fetch_pending: VecDeque<FetchPending>,
     stale_fetches: Vec<FetchPending>,
     fetch_lookup_ready: Option<u64>,
+    fetch_hold_until: u64,
     rename_map: [usize; 32],
     phys_values: Vec<u64>,
     phys_ready: Vec<bool>,
@@ -380,7 +427,8 @@ pub(crate) struct OutOfOrderCore {
     rob: BTreeMap<u64, RobEntry>,
     rob_order: VecDeque<u64>,
     next_seq: u64,
-    issue_queue: Vec<IssueEntry>,
+    iq: IssueQueue,
+    dispatch_queue: StageQueue<DispatchEntry>,
     pending_memory: BTreeMap<u64, PendingMemory>,
     pending_writebacks: BTreeMap<(u64, u64), PendingWriteback>,
     fu_used: [usize; 3],
@@ -388,9 +436,9 @@ pub(crate) struct OutOfOrderCore {
     multiply_divide_busy: Vec<u64>,
     load_ports_used: usize,
     store_ports_used: usize,
-    data_walks: BTreeMap<u64, DataWalk>,
     pending_sync: Option<(u64, u64)>,
     stores: Stores,
+    lsq: Lsq,
     store_set: StoreSet,
     exit: Option<u64>,
     roi_boundary: Option<(bool, crate::memory::Counters)>,
@@ -404,6 +452,7 @@ impl OutOfOrderCore {
         config: OutOfOrderConfig,
     ) -> Self {
         let physical = config.physical_registers.get();
+        let period = cycle.period().0;
         let mut core = Self {
             fetch_paused: false,
             fetch_pc: arch.pc,
@@ -424,12 +473,21 @@ impl OutOfOrderCore {
             committed_history: 0,
             stopped: false,
             serial_pending: false,
-            fetch_queue: VecDeque::new(),
-            decode_queue: VecDeque::new(),
+            fetch_queue: StageQueue::new(
+                period.saturating_mul(config.fetch_to_decode_delay as u64),
+                config.fetch_queue_entries.get(),
+            ),
+            decode_queue: StageQueue::new(
+                period.saturating_mul(config.decode_to_rename_delay as u64),
+                config.fetch_depth.get(),
+            ),
+            fetch_buffer: FetchBuffer::new(config.fetch_buffer_bytes.get()),
+            ftq: FetchTargetQueue::new(config.fetch_depth.get()),
             fetch_generation: 0,
             fetch_pending: VecDeque::new(),
             stale_fetches: Vec::new(),
             fetch_lookup_ready: None,
+            fetch_hold_until: 0,
             rename_map: [0; 32],
             phys_values: vec![0; physical],
             phys_ready: vec![false; physical],
@@ -438,7 +496,11 @@ impl OutOfOrderCore {
             rob: BTreeMap::new(),
             rob_order: VecDeque::new(),
             next_seq: 0,
-            issue_queue: Vec::new(),
+            iq: IssueQueue::new(),
+            dispatch_queue: StageQueue::new(
+                period.saturating_mul(config.rename_to_iew_delay as u64),
+                config.dispatch_queue_entries(),
+            ),
             pending_memory: BTreeMap::new(),
             pending_writebacks: BTreeMap::new(),
             fu_used: [0; 3],
@@ -446,9 +508,12 @@ impl OutOfOrderCore {
             multiply_divide_busy: vec![0; config.multiply_divide_units.get()],
             load_ports_used: 0,
             store_ports_used: 0,
-            data_walks: BTreeMap::new(),
             pending_sync: None,
             stores: Stores::default(),
+            lsq: Lsq::new(
+                config.load_queue_entries.get(),
+                config.store_queue_entries.get(),
+            ),
             store_set: StoreSet::new(
                 config.lfst_entries.get(),
                 config.ssit_entries.get(),
@@ -495,16 +560,21 @@ impl OutOfOrderCore {
         self.store_ports_used = 0;
         self.rob.clear();
         self.rob_order.clear();
-        self.issue_queue.clear();
+        self.iq.clear();
+        self.dispatch_queue.clear();
+        self.lsq.clear();
         self.pending_memory.clear();
         self.pending_sync = None;
         self.serial_pending = false;
         self.discard_fetch_pending();
         self.fetch_queue.clear();
         self.decode_queue.clear();
+        self.fetch_buffer.clear();
+        self.ftq.clear();
         self.fetch_generation = self.fetch_generation.wrapping_add(1);
         self.fetch_pc = self.arch.pc;
         self.fetch_lookup_ready = None;
+        self.fetch_hold_until = 0;
         let physical = self.config.physical_registers.get();
         self.phys_values = vec![0; physical];
         self.phys_ready = vec![false; physical];
@@ -528,16 +598,30 @@ impl OutOfOrderCore {
         }
     }
 
-    fn release_sources(&mut self, entry: &IssueEntry) {
-        for source in entry.sources.into_iter().flatten() {
+    fn release_sources(&mut self, sources: [Option<usize>; 2]) {
+        for source in sources.into_iter().flatten() {
             self.release_phys(source);
         }
+    }
+
+    fn queued_iq(&self) -> usize {
+        self.dispatch_queue
+            .count_where(|entry| matches!(entry, DispatchEntry::Iq(_)))
+    }
+
+    fn queued_memory(&self, kind: MemoryKind) -> usize {
+        self.dispatch_queue.count_where(
+            |entry| matches!(entry, DispatchEntry::Memory(entry) if entry.kind == kind),
+        )
     }
 
     fn fetch_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<(), Fault> {
         if self.stopped {
             return Ok(());
         }
+        self.drain_fetch_targets(at);
+        self.complete_fetches();
+        self.drain_fetch_targets(at);
         if self.fetch_paused {
             self.metrics.fetch_paused_cycles += 1;
             return Ok(());
@@ -546,16 +630,18 @@ impl OutOfOrderCore {
             self.metrics.serializing_cycles += 1;
             return Ok(());
         }
+        if at < self.fetch_hold_until {
+            self.metrics.fetch_wait_cycles += 1;
+            return Ok(());
+        }
         if !self.fetch_pending.is_empty() {
             self.metrics.fetch_wait_cycles += 1;
             return Ok(());
         }
-        let available = self
-            .config
-            .fetch_depth
-            .get()
-            .saturating_sub(self.fetch_queue.len() + self.decode_queue.len());
-        if available == 0 {
+        let available = self.config.fetch_depth.get().saturating_sub(
+            self.fetch_queue.len() + self.decode_queue.len() + self.ftq.instructions_len(),
+        );
+        if available == 0 || !self.ftq.has_space() {
             self.metrics.fetch_queue_full_cycles += 1;
             return Ok(());
         }
@@ -582,7 +668,8 @@ impl OutOfOrderCore {
         }
         let pc = self.fetch_pc;
         let max_instructions = self.config.fetch_width.get().min(available);
-        let size = Self::fetch_block_size(pc, max_instructions);
+        let size =
+            Self::fetch_block_size(pc, max_instructions, self.config.fetch_buffer_bytes.get());
         let prediction = self.predictor.lookup(pc);
         let translation = self.arch.fetch_translation(pc, at);
         if let Some(true) =
@@ -591,11 +678,33 @@ impl OutOfOrderCore {
             self.fetch_pc = prediction.next;
         }
         self.complete_fetches();
+        self.drain_fetch_targets(at);
         Ok(())
     }
 
-    fn fetch_block_size(pc: u64, max_instructions: usize) -> usize {
-        let max_bytes = max_instructions.saturating_mul(4).min(16);
+    fn drain_fetch_targets(&mut self, at: u64) {
+        let mut delivered = 0;
+        while delivered < self.config.fetch_width.get() {
+            if !self.fetch_queue.has_space() {
+                break;
+            }
+            let fetched = {
+                let Some(target) = self.ftq.front_mut() else {
+                    break;
+                };
+                let Some(fetched) = target.instructions.pop_front() else {
+                    break;
+                };
+                fetched
+            };
+            assert!(self.fetch_queue.push(at, fetched), "fetch queue capacity");
+            delivered += 1;
+        }
+        self.ftq.remove_empty_front();
+    }
+
+    fn fetch_block_size(pc: u64, max_instructions: usize, max_buffer_bytes: usize) -> usize {
+        let max_bytes = max_instructions.saturating_mul(4).min(max_buffer_bytes);
         let mut size = 4usize;
         while size < max_bytes && pc.is_multiple_of((size * 2) as u64) {
             size *= 2;
@@ -633,6 +742,7 @@ impl OutOfOrderCore {
                 Some(size == 4)
             }
             Translation::Fault(fault) => {
+                let history_before = self.predictor.history_value();
                 self.fetch_pending.push_back(FetchPending {
                     id: None,
                     pc,
@@ -644,6 +754,8 @@ impl OutOfOrderCore {
                         pc,
                         prediction,
                         word: Err(isa_fault(fault, None)),
+                        branch_history: None,
+                        history_before,
                     }]),
                 });
                 Some(true)
@@ -676,10 +788,14 @@ impl OutOfOrderCore {
             .fetch_pending
             .front()
             .is_some_and(|pending| pending.result.is_some())
+            && self.ftq.has_space()
         {
             let pending = self.fetch_pending.pop_front().unwrap();
-            self.fetch_queue
-                .extend(pending.result.expect("completed fetch"));
+            let instructions = VecDeque::from(pending.result.expect("completed fetch"));
+            assert!(
+                self.ftq.push(FetchTarget { instructions }),
+                "fetch target queue capacity"
+            );
         }
     }
 
@@ -697,33 +813,63 @@ impl OutOfOrderCore {
         result: &crate::memory::ResponseResult,
     ) {
         let (response, target) = riscv::Response::from_memory(result);
-        if pending.size > 4
-            && let riscv::Response::ReadData(bytes) = response
-            && bytes.len() >= pending.size
+        if let riscv::Response::ReadData(bytes) = &response
+            && bytes.len() >= 4
         {
-            let mut fetched = Vec::with_capacity(pending.size / 4);
-            let mut pc = pending.pc;
-            let mut redirected = false;
-            for chunk in bytes[..pending.size].as_chunks::<4>().0.iter() {
-                let word = u32::from_le_bytes(*chunk);
-                let prediction = self.predictor.lookup(pc);
-                fetched.push(Fetched {
-                    pc,
-                    prediction,
-                    word: Ok(word),
-                });
-                if prediction.next != pc.wrapping_add(4) {
-                    pc = prediction.next;
-                    redirected = true;
-                    break;
+            if pending.size > 4 && bytes.len() >= pending.size {
+                assert!(
+                    self.fetch_buffer.fill(pending.pc, &bytes[..pending.size]),
+                    "fetch buffer capacity"
+                );
+                let mut fetched = Vec::with_capacity(pending.size / 4);
+                let mut pc = pending.pc;
+                let mut redirected = false;
+                for _ in 0..pending.size / 4 {
+                    let Some((word_pc, word)) = self.fetch_buffer.take_word() else {
+                        break;
+                    };
+                    let prediction = self.predictor.lookup(word_pc);
+                    let (branch_history, history_before) =
+                        self.fetch_word_history(word, prediction);
+                    fetched.push(Fetched {
+                        pc: word_pc,
+                        prediction,
+                        word: Ok(word),
+                        branch_history,
+                        history_before,
+                    });
+                    if prediction.next != word_pc.wrapping_add(4) {
+                        pc = prediction.next;
+                        redirected = true;
+                        self.fetch_buffer.clear();
+                        break;
+                    }
+                    pc = word_pc.wrapping_add(4);
                 }
-                pc = pc.wrapping_add(4);
+                if !redirected {
+                    pc = pending.pc.wrapping_add(pending.size as u64);
+                }
+                self.fetch_pc = pc;
+                pending.result = Some(fetched);
+                return;
             }
-            if !redirected {
-                pc = pending.pc.wrapping_add(pending.size as u64);
+            assert!(
+                self.fetch_buffer.fill(pending.pc, &bytes[..4]),
+                "fetch buffer capacity"
+            );
+            let (_, word) = self.fetch_buffer.take_word().expect("buffered fetch word");
+            if pending.size > 4 {
+                self.fetch_pc = pending.prediction.next;
             }
-            self.fetch_pc = pc;
-            pending.result = Some(fetched);
+            let (branch_history, history_before) =
+                self.fetch_word_history(word, pending.prediction);
+            pending.result = Some(vec![Fetched {
+                pc: pending.pc,
+                prediction: pending.prediction,
+                word: Ok(word),
+                branch_history,
+                history_before,
+            }]);
             return;
         }
         if pending.size > 4 {
@@ -735,25 +881,53 @@ impl OutOfOrderCore {
             pc: pending.pc,
             prediction: pending.prediction,
             word,
+            branch_history: None,
+            history_before: self.predictor.history_value(),
         }]);
     }
 
-    fn decode_step(&mut self) {
+    fn fetch_word_history(&mut self, word: u32, prediction: Prediction) -> (Option<u64>, u64) {
+        let history_before = self.predictor.history_value();
+        let class = Decoded::new(word).class;
+        let branch_history = if class.control() {
+            if class == Class::Branch {
+                Some(self.predictor.speculate_branch(prediction.taken))
+            } else {
+                Some(history_before)
+            }
+        } else {
+            None
+        };
+        (branch_history, history_before)
+    }
+
+    fn decode_step(&mut self, at: u64) {
         for _ in 0..self.config.decode_width.get() {
-            let Some(fetched) = self.fetch_queue.pop_front() else {
+            if !self.decode_queue.has_space() {
+                break;
+            }
+            let Some(fetched) = self.fetch_queue.pop_ready(at) else {
                 break;
             };
             let (word, fault, instruction) = match fetched.word {
                 Ok(word) => (word, None, Some(Decoded::new(word))),
                 Err(fault) => (0, Some(fault), None),
             };
-            self.decode_queue.push_back(DecodedFetch {
-                pc: fetched.pc,
-                prediction: fetched.prediction,
-                word,
-                fault,
-                instruction,
-            });
+            assert!(
+                self.decode_queue.push(
+                    at,
+                    DecodedFetch {
+                        pc: fetched.pc,
+                        prediction: fetched.prediction,
+                        word,
+                        fault,
+                        instruction,
+                        branch_history: fetched.branch_history,
+                        history_before: fetched.history_before,
+                    },
+                ),
+                "decode stage queue capacity"
+            );
         }
     }
 
@@ -778,10 +952,13 @@ impl OutOfOrderCore {
                 }
                 break;
             }
-            let fetched = self.decode_queue.front().unwrap().clone();
+            if !self.decode_queue.front_ready(at) {
+                break;
+            }
+            let fetched = self.decode_queue.front(at).unwrap().clone();
             if let Some(fault) = fetched.fault.clone() {
                 self.metrics.dispatched += 1;
-                self.decode_queue.pop_front();
+                self.decode_queue.pop_ready(at);
                 let seq = self.next_seq;
                 self.next_seq = self.next_seq.wrapping_add(1);
                 self.rob.insert(
@@ -793,22 +970,18 @@ impl OutOfOrderCore {
                         rd_phys: None,
                         old_phys: None,
                         serializing: false,
-                        memory: false,
-                        store_instruction: false,
-                        ordered_memory: false,
-                        memory_resolved: true,
-                        load_access: None,
+                        atomic_memory: false,
                         ready: true,
+                        commit_visible_at: 0,
                         commit: None,
                         fault: Some(fault),
                         effect: None,
                         training: None,
-                        branch_history: None,
+                        fetch_history: fetched.history_before,
                         sync_id: None,
                         exit_code: None,
                         service: None,
                         clock: None,
-                        store: None,
                     },
                 );
                 self.rob_order.push_back(seq);
@@ -822,7 +995,7 @@ impl OutOfOrderCore {
                 || (self.arch.experiment.is_some() && crate::m5::Operation::decode(word).is_some());
             if serializing {
                 self.metrics.dispatched += 1;
-                self.decode_queue.pop_front();
+                self.decode_queue.pop_ready(at);
                 let seq = self.next_seq;
                 self.next_seq = self.next_seq.wrapping_add(1);
                 self.rob.insert(
@@ -834,33 +1007,55 @@ impl OutOfOrderCore {
                         rd_phys: None,
                         old_phys: None,
                         serializing: true,
-                        memory: false,
-                        store_instruction: false,
-                        ordered_memory: false,
-                        memory_resolved: true,
-                        load_access: None,
+                        atomic_memory: false,
                         ready: false,
+                        commit_visible_at: 0,
                         commit: None,
                         fault: None,
                         effect: None,
                         training: None,
-                        branch_history: None,
+                        fetch_history: fetched.history_before,
                         sync_id: None,
                         exit_code: None,
                         service: None,
                         clock: None,
-                        store: None,
                     },
                 );
                 self.rob_order.push_back(seq);
                 self.serial_pending = true;
                 self.decode_queue.clear();
                 self.fetch_queue.clear();
+                self.fetch_buffer.clear();
+                self.ftq.clear();
                 self.fetch_generation = self.fetch_generation.wrapping_add(1);
                 self.fetch_lookup_ready = None;
                 break;
             }
-            if self.issue_queue.len() >= self.config.issue_queue_entries.get() {
+            let class = instruction.class;
+            let load = class == Class::Load;
+            let store_instruction = class == Class::Store;
+            let atomic_memory = instruction.atomic_kind().is_some();
+            let memory = load || store_instruction || atomic_memory;
+            if !self.dispatch_queue.has_space() {
+                self.metrics.issue_queue_full_cycles += 1;
+                break;
+            }
+            if memory {
+                if load
+                    && self.lsq.len_loads() + self.queued_memory(MemoryKind::Load)
+                        >= self.config.load_queue_entries.get()
+                {
+                    self.metrics.load_queue_full_cycles += 1;
+                    break;
+                }
+                if store_instruction
+                    && self.lsq.len_stores() + self.queued_memory(MemoryKind::Store)
+                        >= self.config.store_queue_entries.get()
+                {
+                    self.metrics.store_queue_full_cycles += 1;
+                    break;
+                }
+            } else if self.iq.len() + self.queued_iq() >= self.config.issue_queue_entries.get() {
                 self.metrics.issue_queue_full_cycles += 1;
                 break;
             }
@@ -879,7 +1074,7 @@ impl OutOfOrderCore {
             for source in source_phys.into_iter().flatten() {
                 self.phys_refs[source] += 1;
             }
-            self.decode_queue.pop_front();
+            self.decode_queue.pop_ready(at);
             let seq = self.next_seq;
             self.next_seq = self.next_seq.wrapping_add(1);
             let (rd_phys, old_phys) = match destination {
@@ -894,21 +1089,7 @@ impl OutOfOrderCore {
                 }
                 None => (None, None),
             };
-            let class = instruction.class;
-            let memory =
-                matches!(class, Class::Load | Class::Store) || instruction.atomic_kind().is_some();
-            let load = class == Class::Load;
-            let store_instruction = class == Class::Store;
-            let ordered_memory = instruction.atomic_kind().is_some();
-            let branch_history = if class.control() {
-                Some(if class == Class::Branch {
-                    self.predictor.speculate_branch(fetched.prediction.taken)
-                } else {
-                    self.predictor.history_value()
-                })
-            } else {
-                None
-            };
+            let branch_history = fetched.branch_history;
             self.rob.insert(
                 seq,
                 RobEntry {
@@ -918,430 +1099,72 @@ impl OutOfOrderCore {
                     rd_phys,
                     old_phys,
                     serializing: false,
-                    memory,
-                    store_instruction,
-                    ordered_memory,
-                    memory_resolved: !memory,
-                    load_access: None,
+                    atomic_memory,
                     ready: false,
+                    commit_visible_at: 0,
                     commit: None,
                     fault: None,
                     effect: None,
                     training: None,
-                    branch_history,
+                    fetch_history: fetched.history_before,
                     sync_id: None,
                     exit_code: None,
                     service: None,
                     clock: None,
-                    store: None,
                 },
             );
             self.rob_order.push_back(seq);
-            let memory_dependency = if load || store_instruction {
-                let dependency = self.store_set.dispatch(fetched.pc, seq, store_instruction);
-                let dependency = dependency.filter(|&dependency| {
-                    self.rob.get(&dependency).is_some_and(|entry| {
-                        entry.store_instruction && entry.store.is_none() && !entry.ordered_memory
-                    })
-                });
-                if dependency.is_some() {
-                    self.metrics.store_set_predictions += 1;
-                }
-                dependency
+            let entry = if memory {
+                let kind = if load {
+                    MemoryKind::Load
+                } else if store_instruction {
+                    MemoryKind::Store
+                } else {
+                    MemoryKind::Atomic
+                };
+                DispatchEntry::Memory(MemoryDispatch {
+                    seq,
+                    pc: fetched.pc,
+                    word,
+                    kind,
+                    sources: source_phys,
+                })
             } else {
-                None
+                debug_assert!(IqClass::classify(class, atomic_memory).is_some());
+                DispatchEntry::Iq(IqEntry {
+                    seq,
+                    pc: fetched.pc,
+                    word,
+                    class,
+                    sources: source_phys,
+                    prediction: fetched.prediction,
+                    branch_history,
+                })
             };
-            self.issue_queue.push(IssueEntry {
-                seq,
-                pc: fetched.pc,
-                word,
-                class,
-                sources: source_phys,
-                prediction: fetched.prediction,
-                memory,
-                load,
-                branch_history,
-                walking: false,
-                translated: None,
-                memory_dependency,
-            });
+            assert!(
+                self.dispatch_queue.push(at, entry),
+                "dispatch queue capacity"
+            );
             dispatched += 1;
         }
-        let _ = at;
         let _ = actions;
     }
 
-    fn issue_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<(), Fault> {
-        let mut issued = 0;
-        let mut index = 0;
-        self.fu_used = [0; 3];
-        self.load_ports_used = 0;
-        self.store_ports_used = 0;
-        while index < self.issue_queue.len() && issued < self.config.issue_width.get() {
-            if self.issue_queue[index].walking {
-                index += 1;
-                continue;
-            }
-            let operands_ready = self.issue_queue[index]
-                .sources
-                .iter()
-                .all(|source| source.is_none_or(|phys| self.phys_ready[phys]));
-            if !operands_ready {
-                index += 1;
-                continue;
-            }
-            let seq = self.issue_queue[index].seq;
-            let head = self.rob_order.front().copied() == Some(seq);
-            let load = self.issue_queue[index].load;
-            let memory = self.issue_queue[index].memory;
-            let instruction = Decoded::new(self.issue_queue[index].word);
-            let atomic = instruction.atomic_kind().is_some();
-            let memory_fu = if atomic {
-                FuKind::MemoryAtomic
-            } else if load {
-                FuKind::MemoryLoad
-            } else {
-                FuKind::MemoryStore
-            };
-            let fu_kind = if memory {
-                memory_fu
-            } else {
-                match instruction.class {
-                    Class::Multiply => FuKind::Multiply,
-                    Class::Divide => FuKind::Divide,
-                    _ => FuKind::Alu,
-                }
-            };
-            if let Some(dependency) = self.issue_queue[index].memory_dependency {
-                let blocked = self.rob.get(&dependency).is_some_and(|entry| {
-                    entry.store_instruction && entry.store.is_none() && !entry.ordered_memory
-                });
-                if blocked {
-                    self.metrics.store_set_wait_events += 1;
-                    index += 1;
-                    continue;
-                }
-            }
-            if load {
-                let older_blocked = self.rob_order.iter().any(|&older| {
-                    older < seq
-                        && self.rob.get(&older).is_some_and(|entry| {
-                            entry.ordered_memory
-                                || (entry.memory
-                                    && !entry.memory_resolved
-                                    && !entry.store_instruction)
-                                || (self.arch.machine.is_some()
-                                    && entry.store_instruction
-                                    && entry.store.is_none())
-                        })
-                });
-                if older_blocked {
-                    self.metrics.memory_order_wait_events += 1;
-                    index += 1;
-                    continue;
-                }
-            } else if memory && !head && (atomic || self.arch.machine.is_some()) {
-                index += 1;
-                continue;
-            }
-            if !memory {
-                if !self.acquire_fu(fu_kind, at) {
-                    self.metrics.fu_wait_events += 1;
-                    index += 1;
-                    continue;
-                }
-                let entry = self.issue_queue.remove(index);
-                let operands = entry
-                    .sources
-                    .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
-                self.release_sources(&entry);
-                self.execute_entry(at, entry, operands)?;
-                issued += 1;
-                index = 0;
-                continue;
-            }
-            let entry = self.issue_queue[index].clone();
-            let operands = entry
-                .sources
-                .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
-            let pending = match instruction.execute(entry.pc, operands) {
-                Ok(Step::Memory(pending)) => pending,
-                Ok(Step::Commit(commit)) => {
-                    self.issue_queue.remove(index);
-                    self.release_sources(&entry);
-                    self.complete_register(entry.seq, &commit, None);
-                    issued += 1;
-                    index = 0;
-                    continue;
-                }
-                Err(fault) => {
-                    self.issue_queue.remove(index);
-                    self.release_sources(&entry);
-                    self.complete_register(
-                        entry.seq,
-                        &riscv::Commit {
-                            pc: entry.pc,
-                            instruction: entry.word,
-                            next_pc: entry.pc,
-                            register_write: None,
-                        },
-                        Some(isa_fault(fault, None)),
-                    );
-                    issued += 1;
-                    index = 0;
-                    continue;
-                }
-            };
-            let physical = match entry.translated {
-                Some(Ok(physical)) => physical,
-                Some(Err(fault)) => {
-                    self.issue_queue.remove(index);
-                    self.release_sources(&entry);
-                    self.complete_register(
-                        entry.seq,
-                        &riscv::Commit {
-                            pc: entry.pc,
-                            instruction: entry.word,
-                            next_pc: entry.pc,
-                            register_write: None,
-                        },
-                        Some(isa_fault(fault, None)),
-                    );
-                    issued += 1;
-                    index = 0;
-                    continue;
-                }
-                None => match self.arch.data_translation(&pending, at) {
-                    Translation::Physical(physical) => physical,
-                    Translation::Fault(fault) => {
-                        self.issue_queue.remove(index);
-                        self.release_sources(&entry);
-                        self.complete_register(
-                            entry.seq,
-                            &riscv::Commit {
-                                pc: entry.pc,
-                                instruction: entry.word,
-                                next_pc: entry.pc,
-                                register_write: None,
-                            },
-                            Some(isa_fault(fault, None)),
-                        );
-                        issued += 1;
-                        index = 0;
-                        continue;
-                    }
-                    Translation::Walk(walk, address, operation) => {
-                        let id = self.requests.allocate();
-                        actions.push(SourceAction::Send {
-                            at,
-                            id,
-                            address,
-                            operation,
-                        });
-                        self.data_walks.insert(id, DataWalk { seq, walk });
-                        if let Some(queued) = self.issue_queue.get_mut(index) {
-                            queued.walking = true;
-                            queued.translated = None;
-                        }
-                        issued += 1;
-                        index += 1;
-                        continue;
-                    }
-                    Translation::Busy | Translation::Stale => {
-                        index += 1;
-                        continue;
-                    }
-                },
-            };
-            if entry.translated.is_none()
-                && let Some(queued) = self.issue_queue.get_mut(index)
-            {
-                queued.translated = Some(Ok(physical));
-            }
-            let (_, size, _) = pending.location();
-            if load {
-                if self.access_policy(physical, size).read != ReadPolicy::Forward && !head {
-                    index += 1;
-                    continue;
-                }
-                let resolution = match self.older_store_load(seq, physical.0, size) {
-                    stores::Load::Read => self.stores.load(physical.0, size, None),
-                    other => other,
-                };
-                match resolution {
-                    stores::Load::Wait => {
-                        self.metrics.store_buffer_wait_events += 1;
-                        index += 1;
-                        continue;
-                    }
-                    stores::Load::Forward { data, .. } => {
-                        if !self.acquire_fu(memory_fu, at) {
-                            self.metrics.fu_wait_events += 1;
-                            index += 1;
-                            continue;
-                        }
-                        self.metrics.load_forwarded += 1;
-                        let response = ResponseResult::ReadData(data.into());
-                        let effect = self.arch.memory_effect(&pending, physical, &response);
-                        let commit = pending
-                            .complete(riscv::Response::from_memory(&response).0)
-                            .expect("forwarded load completes");
-                        self.issue_queue.remove(index);
-                        self.release_sources(&entry);
-                        if let Some(rob) = self.rob.get_mut(&entry.seq) {
-                            rob.load_access = Some((physical, size));
-                        }
-                        self.schedule_writeback(
-                            at,
-                            entry.seq,
-                            PendingWriteback {
-                                commit,
-                                fault: None,
-                                effect,
-                                exit_code: None,
-                            },
-                            0,
-                        );
-                    }
-                    stores::Load::Read => {
-                        if !self.acquire_fu(memory_fu, at) {
-                            self.metrics.fu_wait_events += 1;
-                            index += 1;
-                            continue;
-                        }
-                        self.metrics.loads_sent += 1;
-                        if let Some(rob) = self.rob.get_mut(&entry.seq) {
-                            rob.load_access = Some((physical, size));
-                        }
-                        self.issue_queue.remove(index);
-                        self.release_sources(&entry);
-                        self.send_memory(at, entry.seq, pending, physical, actions);
-                    }
-                }
-                issued += 1;
-                index = 0;
-                continue;
-            }
-            if self.access_policy(physical, size).write == WritePolicy::Buffered
-                && let Access::Write { data, .. } = pending.access()
-            {
-                if !self.acquire_fu(memory_fu, at) {
-                    self.metrics.fu_wait_events += 1;
-                    index += 1;
-                    continue;
-                }
-                let data = data.clone();
-                let response = ResponseResult::WriteAck;
-                let effect = self.arch.memory_effect(&pending, physical, &response);
-                let commit = pending
-                    .complete(riscv::Response::WriteAck)
-                    .expect("buffered store completes");
-                self.issue_queue.remove(index);
-                self.release_sources(&entry);
-                self.complete_register(entry.seq, &commit, None);
-                if let Some(rob) = self.rob.get_mut(&entry.seq) {
-                    rob.effect = effect;
-                    rob.store = Some(StoreData { physical, data });
-                    rob.memory_resolved = true;
-                }
-                self.store_set.issued_store(entry.pc, entry.seq);
-                self.memory_order_violation(entry.seq, physical.0, size);
-            } else {
-                if let Some(rob) = self.rob.get_mut(&entry.seq) {
-                    rob.ordered_memory = true;
-                }
-                if !atomic {
-                    self.store_set.issued_store(entry.pc, entry.seq);
-                }
-                self.memory_order_violation(entry.seq, physical.0, size);
-                if !head {
-                    index += 1;
-                    continue;
-                }
-                if !self.acquire_fu(memory_fu, at) {
-                    self.metrics.fu_wait_events += 1;
-                    index += 1;
-                    continue;
-                }
-                self.issue_queue.remove(index);
-                self.release_sources(&entry);
-                self.send_memory(at, entry.seq, pending, physical, actions);
-            }
-            issued += 1;
-            index = 0;
-        }
-        if self.issue_queue.is_empty() {
-            self.metrics.issue_idle_cycles += 1;
-        } else if issued == 0 {
-            self.metrics.issue_stalled_cycles += 1;
-        }
-        Ok(())
-    }
-
-    fn memory_order_violation(&mut self, store_seq: u64, address: u64, size: usize) -> bool {
-        let start = u128::from(address);
-        let end = start + size as u128;
-        let victim = self.rob_order.iter().copied().find(|&seq| {
-            if seq <= store_seq {
-                return false;
-            }
-            let Some(entry) = self.rob.get(&seq) else {
-                return false;
-            };
-            let Some((load_address, load_size)) = entry.load_access else {
-                return false;
-            };
-            let load_start = u128::from(load_address.0);
-            let load_end = load_start + load_size as u128;
-            start < load_end && load_start < end
-        });
-        let Some(victim) = victim else {
+    fn memory_order_violation(
+        &mut self,
+        store_seq: u64,
+        store_pc: u64,
+        address: u64,
+        size: usize,
+        at: u64,
+    ) -> bool {
+        let Some((victim, load_pc)) = self.lsq.violation(store_seq, address, size) else {
             return false;
         };
-        let Some((store_pc, pc)) = self
-            .rob
-            .get(&store_seq)
-            .map(|entry| entry.pc)
-            .zip(self.rob.get(&victim).map(|entry| entry.pc))
-        else {
-            return false;
-        };
-        self.store_set.violation(store_pc, pc);
+        self.store_set.violation(store_pc, load_pc);
         self.metrics.memory_order_violations += 1;
-        self.squash_from(victim, pc);
+        self.squash_from(victim, load_pc, at);
         true
-    }
-
-    fn older_store_load(&self, seq: u64, address: u64, size: usize) -> stores::Load {
-        for older in self.rob_order.iter().rev() {
-            if *older >= seq {
-                continue;
-            }
-            let Some(entry) = self.rob.get(older) else {
-                continue;
-            };
-            if !entry.store_instruction {
-                continue;
-            }
-            let Some(store) = &entry.store else {
-                continue;
-            };
-            let start = u128::from(address);
-            let end = start + size as u128;
-            let store_start = u128::from(store.physical.0);
-            let store_end = store_start + store.data.len() as u128;
-            if start < store_end && store_start < end {
-                if store_start <= start && end <= store_end {
-                    let offset = (start - store_start) as usize;
-                    return stores::Load::Forward {
-                        data: store.data[offset..offset + size].to_vec(),
-                        pending: true,
-                    };
-                }
-                return stores::Load::Wait;
-            }
-        }
-        stores::Load::Read
     }
 
     fn send_memory(
@@ -1357,9 +1180,6 @@ impl OutOfOrderCore {
             unreachable!();
         };
         actions.push(action);
-        if let Some(entry) = self.rob.get_mut(&seq) {
-            entry.memory_resolved = true;
-        }
         self.pending_memory.insert(
             id,
             PendingMemory {
@@ -1370,11 +1190,23 @@ impl OutOfOrderCore {
         );
     }
 
-    fn complete_register(&mut self, seq: u64, commit: &riscv::Commit, fault: Option<Fault>) {
+    fn complete_register(
+        &mut self,
+        at: u64,
+        seq: u64,
+        commit: &riscv::Commit,
+        fault: Option<Fault>,
+    ) {
+        let visible_at = at.saturating_add(
+            self.cycle
+                .period()
+                .0
+                .saturating_mul(self.config.iew_to_commit_delay as u64),
+        );
         let Some(entry) = self.rob.get_mut(&seq) else {
             return;
         };
-        entry.memory_resolved = true;
+        entry.commit_visible_at = visible_at;
         if let Some(fault) = fault {
             entry.fault = Some(fault);
             entry.ready = true;
@@ -1500,7 +1332,8 @@ impl OutOfOrderCore {
             let writeback = self.pending_writebacks.remove(&key).unwrap();
             if self.rob.get(&seq).is_some_and(|entry| !entry.ready) {
                 let failed = writeback.fault.is_some();
-                self.complete_register(seq, &writeback.commit, writeback.fault);
+                self.complete_register(at, seq, &writeback.commit, writeback.fault);
+                self.lsq.resolve_load(seq);
                 if !failed && let Some(entry) = self.rob.get_mut(&seq) {
                     entry.effect = writeback.effect;
                     entry.exit_code = writeback.exit_code;
@@ -1517,12 +1350,7 @@ impl OutOfOrderCore {
         }
     }
 
-    fn execute_entry(
-        &mut self,
-        at: u64,
-        entry: IssueEntry,
-        operands: [u64; 2],
-    ) -> Result<(), Fault> {
+    fn execute_entry(&mut self, at: u64, entry: IqEntry, operands: [u64; 2]) -> Result<(), Fault> {
         let instruction = Decoded::new(entry.word);
         let result = instruction.execute(entry.pc, operands);
         let latency = self.fu_latency(entry.class);
@@ -1548,7 +1376,7 @@ impl OutOfOrderCore {
                 if mispredict {
                     self.timing.redirects += 1;
                     self.metrics.branch_redirects += 1;
-                    self.squash_after(entry.seq, commit.next_pc);
+                    self.squash_after(entry.seq, commit.next_pc, at);
                     if let Some(before) = entry.branch_history {
                         let corrected = if entry.class == Class::Branch {
                             self.predictor.advance_history(before, taken)
@@ -1613,42 +1441,37 @@ impl OutOfOrderCore {
         Some(action)
     }
 
-    fn squash_after(&mut self, seq: u64, new_pc: u64) {
-        self.squash_window(seq, false, new_pc);
+    fn squash_after(&mut self, seq: u64, new_pc: u64, at: u64) {
+        self.squash_window(seq, false, new_pc, at);
     }
 
-    fn squash_from(&mut self, seq: u64, new_pc: u64) {
-        self.squash_window(seq, true, new_pc);
+    fn squash_from(&mut self, seq: u64, new_pc: u64, at: u64) {
+        self.squash_window(seq, true, new_pc, at);
     }
 
-    fn squash_window(&mut self, seq: u64, include: bool, new_pc: u64) {
-        if include
-            && let Some(history) = self
-                .rob
-                .range(seq..)
-                .find_map(|(_, entry)| entry.branch_history)
-        {
-            self.predictor.restore_history(history);
+    fn squash_window(&mut self, seq: u64, include: bool, new_pc: u64, at: u64) {
+        if include {
+            let history = self.rob.get(&seq).map(|entry| entry.fetch_history);
+            if let Some(history) = history {
+                self.predictor.restore_history(history);
+            }
         }
         self.store_set.squash(seq, include);
-        self.discard_fetch_pending();
-        let remove_issue = |entry: &IssueEntry| {
-            if include {
-                entry.seq >= seq
-            } else {
-                entry.seq > seq
-            }
-        };
-        let mut remaining = Vec::with_capacity(self.issue_queue.len());
-        for entry in std::mem::take(&mut self.issue_queue) {
-            if remove_issue(&entry) {
+        for removal in self.lsq.squash(seq, include) {
+            if removal.unissued {
                 self.timing.discarded_fetches += 1;
-                self.release_sources(&entry);
-            } else {
-                remaining.push(entry);
             }
+            self.release_sources(removal.sources);
         }
-        self.issue_queue = remaining;
+        self.discard_fetch_pending();
+        for entry in self.iq.squash(seq, include) {
+            self.timing.discarded_fetches += 1;
+            self.release_sources(entry.sources);
+        }
+        for entry in self.dispatch_queue.drain() {
+            self.timing.discarded_fetches += 1;
+            self.release_sources(entry.sources());
+        }
         let mut removed = Vec::new();
         while let Some(&back) = self.rob_order.back() {
             let keep = if include { back < seq } else { back <= seq };
@@ -1686,9 +1509,29 @@ impl OutOfOrderCore {
             .any(|seq| self.rob.get(seq).is_some_and(|entry| entry.serializing));
         self.fetch_queue.clear();
         self.decode_queue.clear();
+        self.fetch_buffer.clear();
+        self.ftq.clear();
+        self.dispatch_queue.clear();
         self.fetch_pc = new_pc;
         self.fetch_generation = self.fetch_generation.wrapping_add(1);
         self.fetch_lookup_ready = None;
+        let hold = at.saturating_add(
+            self.cycle
+                .period()
+                .0
+                .saturating_mul(self.config.iew_to_fetch_delay as u64),
+        );
+        self.fetch_hold_until = self.fetch_hold_until.max(hold);
+    }
+
+    fn delay_fetch_after_commit(&mut self, at: u64) {
+        let hold = at.saturating_add(
+            self.cycle
+                .period()
+                .0
+                .saturating_mul(self.config.commit_to_fetch_delay as u64),
+        );
+        self.fetch_hold_until = self.fetch_hold_until.max(hold);
     }
 
     fn commit_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<bool, Fault> {
@@ -1717,11 +1560,16 @@ impl OutOfOrderCore {
                     }
                 }
             }
+            if entry.ready && entry.commit_visible_at > at {
+                self.rob.insert(seq, entry);
+                break;
+            }
             if let Some(fault) = entry.fault.take() {
                 self.rob_order.pop_front();
                 match self.arch.handle_fault(&fault) {
                     Ok(true) => {
                         self.reset_window();
+                        self.delay_fetch_after_commit(at);
                         break;
                     }
                     Ok(false) => {
@@ -1747,7 +1595,6 @@ impl OutOfOrderCore {
             let training = entry.training;
             let exit = entry.exit_code.take();
             let serial = entry.serializing;
-            let buffered_store = entry.store.take();
             let service = entry.service;
             let clock = entry.clock;
             if let Err(error) =
@@ -1781,11 +1628,11 @@ impl OutOfOrderCore {
                 let _ = arch;
                 self.release_phys(old_phys);
             }
-            self.rob_order.pop_front();
-            if let Some(store) = buffered_store {
+            if let Some(store) = self.lsq.commit(seq) {
                 self.metrics.stores_committed += 1;
                 self.stores.push(at, store.physical.0, store.data);
             }
+            self.rob_order.pop_front();
             if let Some((begin, mut counters)) = self.arch.roi_boundary.take() {
                 counters.extend(crate::memory::counters(&self.timing));
                 self.roi_boundary = Some((begin, counters));
@@ -1794,6 +1641,7 @@ impl OutOfOrderCore {
             committed += 1;
             if self.arch.waiting_since.is_some() {
                 self.reset_window();
+                self.delay_fetch_after_commit(at);
                 actions.push(SourceAction::WaitForInterrupt);
                 waiting_interrupt = true;
                 break;
@@ -1808,6 +1656,7 @@ impl OutOfOrderCore {
             }
             if serial {
                 self.reset_window();
+                self.delay_fetch_after_commit(at);
                 break;
             }
         }
@@ -1979,10 +1828,13 @@ impl OutOfOrderCore {
                         }
                         Translation::Fault(fault) => {
                             pending.id = None;
+                            let history_before = self.predictor.history_value();
                             pending.result = Some(vec![Fetched {
                                 pc: pending.pc,
                                 prediction: pending.prediction,
                                 word: Err(isa_fault(fault, None)),
+                                branch_history: None,
+                                history_before,
                             }]);
                             self.fetch_pc = pending.prediction.next;
                         }
@@ -2014,19 +1866,13 @@ impl OutOfOrderCore {
             }
             return;
         }
-        if let Some(DataWalk { seq, walk }) = self.data_walks.remove(&r.id) {
-            let live = !self.stopped
-                && self
-                    .issue_queue
-                    .iter()
-                    .any(|entry| entry.seq == seq && entry.walking);
+        if let Some(DataWalk { seq, walk }) = self.lsq.take_walk(r.id) {
+            let live = !self.stopped && self.lsq.is_walking(seq);
             if !live {
                 if let Some(machine) = self.arch.machine.as_mut() {
                     machine.cancel_walk(walk, Some(&r.result), at);
                 }
-                if let Some(entry) = self.issue_queue.iter_mut().find(|entry| entry.seq == seq) {
-                    entry.walking = false;
-                }
+                self.lsq.set_walking(seq, false);
             } else {
                 let translation = self
                     .arch
@@ -2043,30 +1889,19 @@ impl OutOfOrderCore {
                             address,
                             operation,
                         });
-                        self.data_walks.insert(id, DataWalk { seq, walk: next });
+                        assert!(
+                            self.lsq.continue_walk(id, seq, next),
+                            "walking LSQ entry missing"
+                        );
                     }
                     Translation::Physical(physical) => {
-                        if let Some(entry) =
-                            self.issue_queue.iter_mut().find(|entry| entry.seq == seq)
-                        {
-                            entry.walking = false;
-                            entry.translated = Some(Ok(physical));
-                        }
+                        self.lsq.set_translation(seq, Some(Ok(physical)));
                     }
                     Translation::Fault(fault) => {
-                        if let Some(entry) =
-                            self.issue_queue.iter_mut().find(|entry| entry.seq == seq)
-                        {
-                            entry.walking = false;
-                            entry.translated = Some(Err(fault));
-                        }
+                        self.lsq.set_translation(seq, Some(Err(fault)));
                     }
                     Translation::Busy | Translation::Stale => {
-                        if let Some(entry) =
-                            self.issue_queue.iter_mut().find(|entry| entry.seq == seq)
-                        {
-                            entry.walking = false;
-                        }
+                        self.lsq.set_walking(seq, false);
                     }
                 }
             }
@@ -2168,9 +2003,14 @@ impl crate::memory::CpuSource for OutOfOrderCore {
         !self.stopped
             && self.exit.is_none()
             && self.rob.is_empty()
-            && self.issue_queue.is_empty()
+            && self.iq.is_empty()
+            && self.dispatch_queue.is_empty()
+            && self.lsq.is_empty()
             && self.fetch_queue.is_empty()
             && self.decode_queue.is_empty()
+            && self.fetch_buffer.is_empty()
+            && self.ftq.is_empty()
+            && self.fetch_hold_until <= self.last_event
             && self.alu_busy.iter().all(|&busy| busy <= self.last_event)
             && self
                 .multiply_divide_busy
@@ -2179,7 +2019,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.fetch_pending.is_empty()
             && self.stale_fetches.is_empty()
             && self.fetch_lookup_ready.is_none()
-            && self.data_walks.is_empty()
+            && self.lsq.walks_empty()
             && self.pending_memory.is_empty()
             && self.pending_writebacks.is_empty()
             && self.pending_sync.is_none()
@@ -2253,12 +2093,27 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             fetch_paused: false,
             serial_pending: false,
             fetch_pc: 0,
-            fetch_queue: VecDeque::new(),
-            decode_queue: VecDeque::new(),
+            fetch_queue: StageQueue::new(
+                self.cycle
+                    .period()
+                    .0
+                    .saturating_mul(self.config.fetch_to_decode_delay as u64),
+                self.config.fetch_queue_entries.get(),
+            ),
+            decode_queue: StageQueue::new(
+                self.cycle
+                    .period()
+                    .0
+                    .saturating_mul(self.config.decode_to_rename_delay as u64),
+                self.config.fetch_depth.get(),
+            ),
+            fetch_buffer: FetchBuffer::new(self.config.fetch_buffer_bytes.get()),
+            ftq: FetchTargetQueue::new(self.config.fetch_depth.get()),
             fetch_generation: saved.fetch_generation,
             fetch_pending: VecDeque::new(),
             stale_fetches: Vec::new(),
             fetch_lookup_ready: None,
+            fetch_hold_until: 0,
             rename_map: [0; 32],
             phys_values: vec![0; physical],
             phys_ready: vec![false; physical],
@@ -2267,7 +2122,14 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             rob: BTreeMap::new(),
             rob_order: VecDeque::new(),
             next_seq: 0,
-            issue_queue: Vec::new(),
+            iq: IssueQueue::new(),
+            dispatch_queue: StageQueue::new(
+                self.cycle
+                    .period()
+                    .0
+                    .saturating_mul(self.config.rename_to_iew_delay as u64),
+                self.config.dispatch_queue_entries(),
+            ),
             pending_memory: BTreeMap::new(),
             pending_writebacks: BTreeMap::new(),
             fu_used: [0; 3],
@@ -2275,9 +2137,12 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             multiply_divide_busy: vec![0; self.config.multiply_divide_units.get()],
             load_ports_used: 0,
             store_ports_used: 0,
-            data_walks: BTreeMap::new(),
             pending_sync: None,
             stores: Stores::default(),
+            lsq: Lsq::new(
+                self.config.load_queue_entries.get(),
+                self.config.store_queue_entries.get(),
+            ),
             store_set: saved.store_set,
             exit: None,
             roi_boundary: saved.roi_boundary,
@@ -2318,6 +2183,8 @@ impl Source for OutOfOrderCore {
     fn on_stop(&mut self) {
         self.stopped = true;
         self.fetch_queue.clear();
+        self.fetch_buffer.clear();
+        self.ftq.clear();
     }
 
     fn request_window(&self) -> NonZeroUsize {
@@ -2339,7 +2206,9 @@ impl Source for OutOfOrderCore {
                 self.metrics.cycles += 1;
                 self.metrics.observe(
                     self.rob.len(),
-                    self.issue_queue.len(),
+                    self.iq.len(),
+                    self.lsq.len_loads(),
+                    self.lsq.len_stores(),
                     self.stores.len(),
                     self.fetch_queue.len(),
                 );
@@ -2352,6 +2221,7 @@ impl Source for OutOfOrderCore {
                     match self.arch.sample_interrupt(level) {
                         Ok(true) => {
                             self.reset_window();
+                            self.delay_fetch_after_commit(at);
                             self.predictor.reset();
                             self.committed_history = 0;
                         }
@@ -2369,8 +2239,9 @@ impl Source for OutOfOrderCore {
                     actions.push(self.arch.stop_on_fault(fault));
                     return actions;
                 }
-                self.decode_step();
+                self.decode_step(at);
                 self.dispatch_step(at, &mut actions);
+                self.iew_dispatch_step(at);
                 if let Err(fault) = self.issue_step(at, &mut actions) {
                     self.stopped = true;
                     actions.push(self.arch.stop_on_fault(fault));
@@ -2473,10 +2344,11 @@ mod tests {
                                 (7, ResponseResult::ReadData(bytes.into()))
                             }
                             Operation::Write { .. } => (7, ResponseResult::WriteAck),
-                            Operation::Atomic { .. } => (
-                                7,
-                                ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
-                            ),
+                            Operation::Atomic { width, .. } => {
+                                let mut bytes = 41u64.to_le_bytes().to_vec();
+                                bytes.truncate(width.bytes());
+                                (7, ResponseResult::ReadData(bytes.into()))
+                            }
                             other => panic!("unexpected operation {other:?}"),
                         };
                         requests.push((send_at, address.0, operation));
@@ -2788,6 +2660,17 @@ mod tests {
         config.lfst_entries = NonZeroUsize::new(1024).unwrap();
         config.ssit_assoc = NonZeroUsize::new(3).unwrap();
         assert!(config.validate().is_err());
+        let mut zero_load_queue = serde_json::to_value(OutOfOrderConfig::default()).unwrap();
+        zero_load_queue["load_queue_entries"] = serde_json::json!(0);
+        assert!(serde_json::from_value::<OutOfOrderConfig>(zero_load_queue).is_err());
+        let mut zero_store_queue = serde_json::to_value(OutOfOrderConfig::default()).unwrap();
+        zero_store_queue["store_queue_entries"] = serde_json::json!(0);
+        assert!(serde_json::from_value::<OutOfOrderConfig>(zero_store_queue).is_err());
+        let small_fetch_buffer = OutOfOrderConfig {
+            fetch_buffer_bytes: NonZeroUsize::new(3).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        assert!(small_fetch_buffer.validate().is_err());
     }
 
     #[test]
@@ -2846,7 +2729,7 @@ mod tests {
         let (cpu, _) = drive(
             &[0x00002283, 0x00700313, 0x10602023, 0x20002383, 0],
             |cpu| {
-                if cpu.rob.get(&2).is_some_and(|entry| entry.store.is_some())
+                if cpu.lsq.store_has_data(2)
                     && cpu.pending_memory.values().any(|memory| memory.seq == 3)
                 {
                     bypassed = true;
@@ -2868,9 +2751,7 @@ mod tests {
         let (cpu, requests) = drive(
             &[0x00002283, 0x00700313, 0x10602023, 0x10002383, 0],
             |cpu| {
-                if cpu.rob.get(&2).is_some_and(|entry| entry.store.is_some())
-                    && cpu.rob.get(&3).is_some_and(|entry| entry.ready)
-                {
+                if cpu.lsq.store_has_data(2) && cpu.rob.get(&3).is_some_and(|entry| entry.ready) {
                     forwarded_early = true;
                 }
             },
@@ -2899,12 +2780,7 @@ mod tests {
                 0x00002283, 0x0d728293, 0x00700313, 0x0062a023, 0x10002383, 0,
             ],
             |cpu| {
-                if cpu.rob.get(&3).is_some_and(|entry| entry.store.is_none())
-                    && cpu
-                        .rob
-                        .get(&4)
-                        .is_some_and(|entry| entry.load_access.is_some())
-                {
+                if !cpu.lsq.store_has_data(3) && cpu.lsq.load_access(4).is_some() {
                     speculated = true;
                 }
             },
@@ -2945,12 +2821,7 @@ mod tests {
                 0,
             ],
             |cpu| {
-                if cpu.rob.get(&5).is_some_and(|entry| entry.store.is_none())
-                    && cpu
-                        .rob
-                        .get(&6)
-                        .is_some_and(|entry| entry.load_access.is_some())
-                {
+                if !cpu.lsq.store_has_data(5) && cpu.lsq.load_access(6).is_some() {
                     speculated = true;
                 }
             },
@@ -2978,5 +2849,357 @@ mod tests {
             [0, 4, 12]
         );
         assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 16);
+    }
+
+    #[test]
+    fn load_queue_capacity_stalls_dispatch_until_commit() {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(4).unwrap(),
+            fetch_depth: NonZeroUsize::new(16).unwrap(),
+            decode_width: NonZeroUsize::new(4).unwrap(),
+            rename_width: NonZeroUsize::new(4).unwrap(),
+            dispatch_width: NonZeroUsize::new(4).unwrap(),
+            issue_width: NonZeroUsize::new(4).unwrap(),
+            commit_width: NonZeroUsize::new(4).unwrap(),
+            load_queue_entries: NonZeroUsize::new(1).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, _) = drive_with_config(&[0x00013083, 0x00813183, 0, 0], config, |_| {});
+        assert!(cpu.metrics.load_queue_full_cycles > 0);
+        assert_eq!(
+            cpu.metrics.load_queue_occupancy.iter().sum::<u64>(),
+            cpu.metrics.cycles
+        );
+        assert_eq!(cpu.arch.registers[1], 41);
+        assert_eq!(cpu.arch.registers[3], 41);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 8);
+        assert!(cpu.lsq.is_empty());
+    }
+
+    #[test]
+    fn store_queue_capacity_releases_slot_at_commit_before_write_ack() {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(4).unwrap(),
+            fetch_depth: NonZeroUsize::new(16).unwrap(),
+            decode_width: NonZeroUsize::new(4).unwrap(),
+            rename_width: NonZeroUsize::new(4).unwrap(),
+            dispatch_width: NonZeroUsize::new(4).unwrap(),
+            issue_width: NonZeroUsize::new(4).unwrap(),
+            commit_width: NonZeroUsize::new(4).unwrap(),
+            store_queue_entries: NonZeroUsize::new(1).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let mut reused_before_ack = false;
+        let (cpu, requests) = drive_with_config(
+            &[0x00700293, 0x00900313, 0x00512023, 0x00612423, 0],
+            config,
+            |cpu| {
+                if cpu.metrics.stores_committed == 2 && cpu.metrics.store_writes_completed == 0 {
+                    reused_before_ack = true;
+                }
+            },
+        );
+        assert!(reused_before_ack);
+        assert!(cpu.metrics.store_queue_full_cycles > 0);
+        assert_eq!(
+            cpu.metrics.store_queue_occupancy.iter().sum::<u64>(),
+            cpu.metrics.cycles
+        );
+        assert_eq!(cpu.metrics.stores_committed, 2);
+        assert!(requests.iter().any(|(_, address, operation)| {
+            *address == 256
+                && matches!(operation, Operation::Write { data } if data == &[7, 0, 0, 0])
+        }));
+        assert_eq!(cpu.stores.byte(264, None), Some(9));
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 8, 12]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 16);
+        assert!(cpu.lsq.is_empty());
+    }
+
+    #[test]
+    fn squashed_speculative_load_releases_load_queue_slot() {
+        let config = OutOfOrderConfig {
+            load_queue_entries: NonZeroUsize::new(2).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, _) = drive_with_config(
+            &[0x00013083, 0x00009463, 0x00012283, 0x00012303, 0],
+            config,
+            |_| {},
+        );
+        assert!(cpu.metrics.load_queue_full_cycles > 0);
+        assert_eq!(cpu.arch.registers[5], 0);
+        assert_eq!(cpu.arch.registers[6], 41);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 12]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 16);
+        assert!(cpu.lsq.is_empty());
+    }
+
+    #[test]
+    fn squashed_speculative_store_releases_store_queue_slot() {
+        let config = OutOfOrderConfig {
+            store_queue_entries: NonZeroUsize::new(1).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, requests) = drive_with_config(
+            &[0x00013083, 0x00009463, 0x00012023, 0x00112223, 0],
+            config,
+            |_| {},
+        );
+        assert!(requests.iter().any(|(_, address, operation)| {
+            *address == 260
+                && matches!(operation, Operation::Write { data } if data == &[41, 0, 0, 0])
+        }));
+        assert!(!requests.iter().any(|(_, address, operation)| {
+            *address == 256 && matches!(operation, Operation::Write { .. })
+        }));
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 12]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 16);
+        assert!(cpu.lsq.is_empty());
+    }
+
+    #[test]
+    fn forward_stage_delays_add_latency_without_changing_results() {
+        let words = [0x00100093, 0x00108093, 0x00108093, 0];
+        let (baseline, _) = drive(&words, |_| {});
+        for config in [
+            OutOfOrderConfig {
+                fetch_to_decode_delay: 1,
+                ..OutOfOrderConfig::default()
+            },
+            OutOfOrderConfig {
+                decode_to_rename_delay: 1,
+                ..OutOfOrderConfig::default()
+            },
+            OutOfOrderConfig {
+                rename_to_iew_delay: 1,
+                ..OutOfOrderConfig::default()
+            },
+            OutOfOrderConfig {
+                iew_to_commit_delay: 1,
+                ..OutOfOrderConfig::default()
+            },
+        ] {
+            let (cpu, _) = drive_with_config(&words, config, |_| {});
+            assert!(cpu.metrics.cycles > baseline.metrics.cycles);
+            assert_eq!(cpu.arch.registers[1], 3);
+            assert_eq!(
+                cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+                [0, 4, 8]
+            );
+            assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+        }
+    }
+
+    #[test]
+    fn backward_stage_delays_add_redirect_latency() {
+        let branch = [0x00000463, 0x00900293, 0x00300313, 0];
+        let (baseline, _) = drive(&branch, |_| {});
+        let config = OutOfOrderConfig {
+            iew_to_fetch_delay: 2,
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, _) = drive_with_config(&branch, config, |_| {});
+        assert!(cpu.metrics.cycles > baseline.metrics.cycles);
+        assert_eq!(cpu.arch.registers[5], 0);
+        assert_eq!(cpu.arch.registers[6], 3);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 8]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+        let fence = [0x0000100f, 0x00700293, 0];
+        let (baseline, _) = drive(&fence, |_| {});
+        let config = OutOfOrderConfig {
+            commit_to_fetch_delay: 2,
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, _) = drive_with_config(&fence, config, |_| {});
+        assert!(cpu.metrics.cycles > baseline.metrics.cycles);
+        assert_eq!(cpu.arch.registers[5], 7);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 8);
+    }
+
+    #[test]
+    fn squashing_delayed_issue_entries_releases_source_registers() {
+        let config = OutOfOrderConfig {
+            rename_to_iew_delay: 2,
+            physical_registers: NonZeroUsize::new(40).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, _) = drive_with_config(
+            &[
+                0x00100093, 0x00108093, 0x00000463, 0x00108093, 0x00300093, 0x00108093, 0,
+            ],
+            config,
+            |_| {},
+        );
+        assert_eq!(cpu.arch.registers[1], 4);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 8, 16, 20]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 24);
+        assert_eq!(cpu.free_list.len(), 8);
+    }
+
+    #[test]
+    fn memory_dispatch_separates_iq_and_lsq_capacity() {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(2).unwrap(),
+            fetch_depth: NonZeroUsize::new(16).unwrap(),
+            decode_width: NonZeroUsize::new(2).unwrap(),
+            rename_width: NonZeroUsize::new(2).unwrap(),
+            dispatch_width: NonZeroUsize::new(2).unwrap(),
+            issue_width: NonZeroUsize::new(2).unwrap(),
+            commit_width: NonZeroUsize::new(2).unwrap(),
+            issue_queue_entries: NonZeroUsize::new(1).unwrap(),
+            load_queue_entries: NonZeroUsize::new(1).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, _) = drive_with_config(&[0x00013083, 0x00500193, 0x0000100f, 0], config, |_| {});
+        assert_eq!(cpu.metrics.issue_queue_full_cycles, 0);
+        assert_eq!(cpu.arch.registers[1], 41);
+        assert_eq!(cpu.arch.registers[3], 5);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 8]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn delayed_dispatch_reserves_load_queue_slots() {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(2).unwrap(),
+            fetch_depth: NonZeroUsize::new(8).unwrap(),
+            decode_width: NonZeroUsize::new(2).unwrap(),
+            rename_to_iew_delay: 2,
+            load_queue_entries: NonZeroUsize::new(1).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, _) = drive_with_config(&[0x00013083, 0x00813183, 0], config, |_| {});
+        assert!(cpu.metrics.load_queue_full_cycles > 0);
+        assert_eq!(cpu.arch.registers[1], 41);
+        assert_eq!(cpu.arch.registers[3], 41);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 8);
+        assert!(cpu.lsq.is_empty());
+    }
+
+    #[test]
+    fn ordered_atomic_issues_through_lsq_at_rob_head() {
+        let (cpu, requests) = drive(&[0x0001232f, 0], |_| {});
+        assert!(
+            requests
+                .iter()
+                .any(|(_, _, operation)| matches!(operation, Operation::Atomic { .. }))
+        );
+        assert_eq!(cpu.arch.registers[6], 41);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 4);
+        assert!(cpu.lsq.is_empty());
+    }
+
+    #[test]
+    fn fetch_stage_predictor_history_advances_before_dispatch() {
+        let config = OutOfOrderConfig {
+            btb_entries: 16,
+            direction_entries: 16,
+            history_bits: 4,
+            fetch_to_decode_delay: 3,
+            ..OutOfOrderConfig::default()
+        };
+        let mut observed = false;
+        let (cpu, _) = drive_with_config(&[0x01400493, 0xfff48493, 0xfe049ee3, 0], config, |cpu| {
+            let fetched = cpu
+                .fetch_queue
+                .items()
+                .find(|entry| entry.pc == 8 && entry.prediction.taken);
+            if let Some(fetched) = fetched {
+                assert!(fetched.branch_history.is_some());
+                assert_eq!(cpu.predictor.history_value() & 1, 1);
+                observed = true;
+            }
+        });
+        assert!(observed);
+        assert_eq!(cpu.arch.registers[9], 0);
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn fetch_buffer_bytes_limits_fetch_request_size() {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(4).unwrap(),
+            fetch_depth: NonZeroUsize::new(16).unwrap(),
+            fetch_buffer_bytes: NonZeroUsize::new(8).unwrap(),
+            decode_width: NonZeroUsize::new(4).unwrap(),
+            rename_width: NonZeroUsize::new(4).unwrap(),
+            dispatch_width: NonZeroUsize::new(4).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let (cpu, requests) =
+            drive_with_config(&[0x00100093, 0x00108093, 0x00108093, 0, 0], config, |_| {});
+        assert!(requests.iter().any(|(_, address, operation)| {
+            *address == 0 && matches!(operation, Operation::Fetch { size: 8 })
+        }));
+        assert!(!requests.iter().any(|(_, _, operation)| {
+            matches!(operation, Operation::Fetch { size } if *size > 8)
+        }));
+        assert_eq!(cpu.arch.registers[1], 3);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 8]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn fetch_queue_entries_backpressures_through_ftq() {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(2).unwrap(),
+            fetch_depth: NonZeroUsize::new(8).unwrap(),
+            decode_width: NonZeroUsize::new(2).unwrap(),
+            fetch_to_decode_delay: 2,
+            fetch_queue_entries: NonZeroUsize::new(1).unwrap(),
+            ..OutOfOrderConfig::default()
+        };
+        let mut buffered_in_ftq = false;
+        let (cpu, _) = drive_with_config(&[0x00100093, 0x00108093, 0x00108093, 0], config, |cpu| {
+            assert!(cpu.fetch_queue.len() <= 1);
+            if !cpu.ftq.is_empty() {
+                buffered_in_ftq = true;
+            }
+        });
+        assert!(buffered_in_ftq);
+        assert_eq!(cpu.arch.registers[1], 3);
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            [0, 4, 8]
+        );
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
     }
 }

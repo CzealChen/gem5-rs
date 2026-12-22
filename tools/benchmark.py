@@ -47,9 +47,17 @@ def main() -> None:
         "--core", choices=("five-stage", "out-of-order"), default="five-stage"
     )
     parser.add_argument("--fetch-width", type=int)
+    parser.add_argument("--fetch-buffer-bytes", type=int)
+    parser.add_argument("--fetch-queue-entries", type=int)
     parser.add_argument("--dispatch-width", type=int)
     parser.add_argument("--decode-width", type=int)
     parser.add_argument("--rename-width", type=int)
+    parser.add_argument("--fetch-to-decode-delay", type=int)
+    parser.add_argument("--decode-to-rename-delay", type=int)
+    parser.add_argument("--rename-to-iew-delay", type=int)
+    parser.add_argument("--iew-to-commit-delay", type=int)
+    parser.add_argument("--iew-to-fetch-delay", type=int)
+    parser.add_argument("--commit-to-fetch-delay", type=int)
     parser.add_argument("--wb-width", type=int)
     parser.add_argument("--alu-units", type=int)
     parser.add_argument("--alu-latency", type=int)
@@ -70,6 +78,8 @@ def main() -> None:
     parser.add_argument("--cache-store-ports", type=int)
     parser.add_argument("--rob-entries", type=int)
     parser.add_argument("--issue-queue-entries", type=int)
+    parser.add_argument("--load-queue-entries", type=int)
+    parser.add_argument("--store-queue-entries", type=int)
     parser.add_argument("--physical-registers", type=int)
     parser.add_argument("--issue-width", type=int)
     parser.add_argument("--commit-width", type=int)
@@ -155,6 +165,16 @@ def main() -> None:
         ooo = replace(
             ooo,
             fetch_depth=args.fetch_depth,
+            fetch_buffer_bytes=(
+                args.fetch_buffer_bytes
+                if args.fetch_buffer_bytes is not None
+                else ooo.fetch_buffer_bytes
+            ),
+            fetch_queue_entries=(
+                args.fetch_queue_entries
+                if args.fetch_queue_entries is not None
+                else ooo.fetch_queue_entries
+            ),
             fetch_width=(
                 args.fetch_width if args.fetch_width is not None else ooo.fetch_width
             ),
@@ -168,6 +188,36 @@ def main() -> None:
             ),
             rename_width=(
                 args.rename_width if args.rename_width is not None else ooo.rename_width
+            ),
+            fetch_to_decode_delay=(
+                args.fetch_to_decode_delay
+                if args.fetch_to_decode_delay is not None
+                else ooo.fetch_to_decode_delay
+            ),
+            decode_to_rename_delay=(
+                args.decode_to_rename_delay
+                if args.decode_to_rename_delay is not None
+                else ooo.decode_to_rename_delay
+            ),
+            rename_to_iew_delay=(
+                args.rename_to_iew_delay
+                if args.rename_to_iew_delay is not None
+                else ooo.rename_to_iew_delay
+            ),
+            iew_to_commit_delay=(
+                args.iew_to_commit_delay
+                if args.iew_to_commit_delay is not None
+                else ooo.iew_to_commit_delay
+            ),
+            iew_to_fetch_delay=(
+                args.iew_to_fetch_delay
+                if args.iew_to_fetch_delay is not None
+                else ooo.iew_to_fetch_delay
+            ),
+            commit_to_fetch_delay=(
+                args.commit_to_fetch_delay
+                if args.commit_to_fetch_delay is not None
+                else ooo.commit_to_fetch_delay
             ),
             wb_width=args.wb_width if args.wb_width is not None else ooo.wb_width,
             alu_units=args.alu_units if args.alu_units is not None else ooo.alu_units,
@@ -252,6 +302,16 @@ def main() -> None:
                 args.issue_queue_entries
                 if args.issue_queue_entries is not None
                 else ooo.issue_queue_entries
+            ),
+            load_queue_entries=(
+                args.load_queue_entries
+                if args.load_queue_entries is not None
+                else ooo.load_queue_entries
+            ),
+            store_queue_entries=(
+                args.store_queue_entries
+                if args.store_queue_entries is not None
+                else ooo.store_queue_entries
             ),
             physical_registers=(
                 args.physical_registers
