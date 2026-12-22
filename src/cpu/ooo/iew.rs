@@ -156,6 +156,9 @@ impl OutOfOrderCore {
                 return Ok(IssueOutcome::Issued);
             }
         };
+        if !self.request_slot_available() {
+            return Ok(IssueOutcome::Blocked);
+        }
         let physical = match entry.translation {
             Some(Ok(physical)) => physical,
             Some(Err(fault)) => {

@@ -91,8 +91,8 @@ impl Lsq {
         self.loads.is_empty() && self.stores.is_empty() && self.atomics.is_empty()
     }
 
-    pub(crate) fn walks_empty(&self) -> bool {
-        self.walks.is_empty()
+    pub(crate) fn walk_count(&self) -> usize {
+        self.walks.len()
     }
 
     pub(crate) fn len_loads(&self) -> usize {

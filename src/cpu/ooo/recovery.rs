@@ -43,10 +43,12 @@ impl OutOfOrderCore {
             self.reclaim
                 .push_back(self.rob.remove(&back).expect("ROB order"));
         }
-        self.pending_memory.retain(|_, memory| {
+        self.pending_memory.retain(|&id, memory| {
             let live = keep(memory.seq);
-            if !live && matches!(memory.pending.access(), Access::Read { .. }) {
+            if !live {
+                debug_assert!(matches!(memory.pending.access(), Access::Read { .. }));
                 self.metrics.loads_cancelled += 1;
+                self.cancelled_requests.insert(id, None);
             }
             live
         });

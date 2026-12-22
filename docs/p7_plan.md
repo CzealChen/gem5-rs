@@ -310,6 +310,7 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | E1–E3 | `059cc03` 未延迟取指异常，陷入时遗漏清除保留。[时序与竞争](../src/cpu/ooo/tests/traps.rs)、[板级恢复](checkpoint.md)和[跨进程 Sv39](../tests/e2e/privileged_core.py)通过 | A5 命令追加 `wfi_beyond instruction_sync`，105 项通过。安装包运行 `check-privileged-core.sh` 的 privilege、sv39、ma，无缓存与 L1 分别比对 566、844、110 步 |
 | F1 | `a15095f` 双除法首拍只发射一条，[两条工作指令的 ROI](../src/board/tests.rs) 缺少 OOO 层。[占用边界、发射、失效与释放](../src/cpu/ooo/tests/timing.rs)及[陷入计时](../src/cpu/ooo/tests/traps.rs)通过 | E 命令，108 项通过。全程及十个 ROI 见[安装包用例](../tests/e2e/pipeline.py) |
 | F2 | [固定版字段映射](ooo_plan.md#outoforderconfig)和[CLI 验收](../tests/e2e/workflows.py)。`604be27` 拒绝 gem5-o3，现有六组均通过，四种核心的 test 均退休 711,905 条 ROI 指令 | B1 命令及[参考脚本类型检查](workflows.md#am-单核对照) |
+| D3、F3 请求背压 | `1145d87` 的 train 预热耗尽 18 个槽，缩为[三项 ROB 与延迟读](../src/board/tests/access.rs)后复现第六笔请求越过五槽上限。已验证错误路径无退休、迟到应答归还容量、快慢 RAM 排空和构图溢出拒绝 | 扩展访存命令 164 项及事务两组通过 |
 | F3 | [测量入口](workflows.md) | 核对架构结果和正式配对报告 |
 
 A 阶段以基线命令中的两个特权入口检查安装包。无缓存与 L1 的 OOO 特权探针分别比对 566 步，Sv39 分别比对 844 步。[事务入口](workflows.md#定向验证)的异步协议 33 项、内存事务 23 项通过。

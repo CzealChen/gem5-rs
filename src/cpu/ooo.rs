@@ -159,6 +159,7 @@ impl OutOfOrderConfig {
                 return Err(field);
             }
         }
+        self.request_window()?;
         if self.physical_registers.get() <= 32 {
             return Err("physical_registers must exceed the 32 architectural registers");
         }
@@ -195,8 +196,10 @@ impl OutOfOrderConfig {
         Ok(())
     }
 
-    pub(crate) fn request_window(&self) -> NonZeroUsize {
-        NonZeroUsize::new(self.rob_entries.get().saturating_add(2)).unwrap()
+    pub(crate) fn request_window(&self) -> Result<NonZeroUsize, &'static str> {
+        self.rob_entries
+            .checked_add(2)
+            .ok_or("CPU request window overflow")
     }
 
     pub(crate) fn dispatch_queue_entries(&self) -> usize {
@@ -323,7 +326,7 @@ pub(crate) struct OutOfOrderCore {
     ftq: FetchTargetQueue,
     fetch_generation: u64,
     fetch_pending: VecDeque<FetchPending>,
-    stale_fetches: Vec<FetchPending>,
+    cancelled_requests: BTreeMap<u64, Option<Walk>>,
     fetch_lookup_ready: Option<u64>,
     fetch_hold_until: u64,
     trap_ready_at: Option<u64>,
@@ -394,7 +397,7 @@ impl OutOfOrderCore {
             ftq: FetchTargetQueue::new(config.fetch_depth.get()),
             fetch_generation: 0,
             fetch_pending: VecDeque::new(),
-            stale_fetches: Vec::new(),
+            cancelled_requests: BTreeMap::new(),
             fetch_lookup_ready: None,
             fetch_hold_until: 0,
             trap_ready_at: None,
@@ -479,7 +482,7 @@ impl OutOfOrderCore {
         self.iq.clear();
         self.dispatch_queue.clear();
         self.lsq.clear();
-        self.pending_memory.clear();
+        debug_assert!(self.pending_memory.is_empty());
         self.pending_sync = None;
         self.serial_pending = false;
         self.discard_fetch_pending();
@@ -531,6 +534,18 @@ impl OutOfOrderCore {
         )
     }
 
+    fn request_slot_available(&self) -> bool {
+        let fetch = self
+            .fetch_pending
+            .front()
+            .is_some_and(|pending| pending.id.is_some());
+        self.pending_memory.len()
+            + self.lsq.walk_count()
+            + self.cancelled_requests.len()
+            + usize::from(fetch)
+            < self.request_window().get() - 1
+    }
+
     fn fetch_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<(), Fault> {
         if self.stopped {
             return Ok(());
@@ -558,7 +573,7 @@ impl OutOfOrderCore {
             self.metrics.restart_wait_cycles += 1;
             return Ok(());
         }
-        if !self.fetch_pending.is_empty() {
+        if !self.fetch_pending.is_empty() || !self.request_slot_available() {
             self.metrics.fetch_wait_cycles += 1;
             return Ok(());
         }
@@ -740,8 +755,8 @@ impl OutOfOrderCore {
 
     fn discard_fetch_pending(&mut self) {
         for pending in self.fetch_pending.drain(..) {
-            if pending.walk.is_some() {
-                self.stale_fetches.push(pending);
+            if let Some(id) = pending.id {
+                self.cancelled_requests.insert(id, pending.walk);
             }
         }
     }
@@ -1445,13 +1460,8 @@ impl OutOfOrderCore {
             self.complete_fetches(at);
             return;
         }
-        if let Some(index) = self
-            .stale_fetches
-            .iter()
-            .position(|pending| pending.id == Some(r.id))
-        {
-            let pending = self.stale_fetches.remove(index);
-            if let Some(walk) = pending.walk
+        if let Some(cancelled) = self.cancelled_requests.remove(&r.id) {
+            if let Some(walk) = cancelled
                 && let Some(machine) = self.arch.machine.as_mut()
             {
                 machine.cancel_walk(walk, Some(&r.result), at);
@@ -1608,9 +1618,9 @@ impl crate::memory::CpuSource for OutOfOrderCore {
                 .iter()
                 .all(|&busy| busy <= last_event)
             && self.fetch_pending.is_empty()
-            && self.stale_fetches.is_empty()
+            && self.cancelled_requests.is_empty()
             && self.fetch_lookup_ready.is_none()
-            && self.lsq.walks_empty()
+            && self.lsq.walk_count() == 0
             && self.pending_memory.is_empty()
             && self.pending_writebacks.is_empty()
             && self.pending_sync.is_none()
@@ -1717,7 +1727,9 @@ impl Source for OutOfOrderCore {
     }
 
     fn request_window(&self) -> NonZeroUsize {
-        self.config.request_window()
+        self.config
+            .request_window()
+            .expect("validated request window")
     }
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {

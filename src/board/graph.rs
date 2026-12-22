@@ -614,7 +614,7 @@ impl Graph {
                 Model::Core {
                     out_of_order: Some(config),
                     ..
-                } => config.request_window().get(),
+                } => config.request_window()?.get(),
                 Model::Core {
                     five_stage,
                     pipeline_config,

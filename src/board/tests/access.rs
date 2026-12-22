@@ -839,6 +839,68 @@ fn ooo_ram_board(words: &[u32]) -> Value {
 }
 
 #[test]
+fn out_of_order_rejects_request_window_overflow_before_graph_sizing() {
+    let mut board = cpu_board(&[0x13]);
+    board["nodes"][0]["out_of_order"] = json!({"rob_entries":usize::MAX - 1});
+    board["nodes"][1]["capacity"] = json!(1);
+    let error = validate(&board.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("CPU request window overflow"),
+        "{error}"
+    );
+}
+
+#[test]
+fn out_of_order_cancelled_loads_keep_their_request_slots_until_delivery() {
+    for latency in [1, 300] {
+        let mut board = ooo_ram_board(&[
+            0x30000093, 0x00900293, 0x020001b3, 0x00018463, 0x0000b203, 0xfff28293, 0xfe0298e3,
+            0x0080b203, 0x20000313, 0x00433023,
+        ]);
+        board["nodes"][0]["out_of_order"] = json!({"rob_entries":3,"multiply_latency":6});
+        board["nodes"][4]["latency"] = json!(latency);
+        board["nodes"][4]["capacity"] = json!(16);
+        let result = run_board(&board, 10000);
+        assert_eq!(result["exit_code"], 0);
+        assert_eq!(result["drain_complete"], true);
+        let stats = &result["layers"]["cpu/core"];
+        let cancelled = stats["ooo.loads_cancelled"].as_u64().unwrap();
+        assert_eq!(
+            stats["ooo.loads_sent"].as_u64().unwrap(),
+            stats["ooo.loads_completed"].as_u64().unwrap() + cancelled
+        );
+        let commits = result["commits"].as_array().unwrap();
+        assert!(commits.iter().all(|c| c["pc"] != 0x110));
+        assert_eq!(commits.iter().filter(|c| c["pc"] == 0x11c).count(), 1);
+        if latency == 300 {
+            assert!(cancelled > 0);
+            let reads: Vec<_> = result["transactions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["kind"] == "read")
+                .collect();
+            assert!(reads.iter().any(|t| t["addr"] == 0x308));
+            let peak = reads
+                .iter()
+                .map(|r| {
+                    let at = r["arrived_at"].as_u64().unwrap();
+                    reads
+                        .iter()
+                        .filter(|t| {
+                            t["arrived_at"].as_u64().unwrap() <= at
+                                && t["delivered_at"].as_u64().unwrap() > at
+                        })
+                        .count()
+                })
+                .max()
+                .unwrap();
+            assert!(peak <= 5 && peak > 1);
+        }
+    }
+}
+
+#[test]
 fn out_of_order_load_retries_preserve_single_completion_and_retirement_order() {
     for reverse in [true, false] {
         let second = if reverse { 0x0400b203 } else { 0x0080b203 };
