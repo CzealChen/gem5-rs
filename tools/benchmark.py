@@ -16,9 +16,11 @@ from am_benchmark import (
     input_size,
     layer_report,
     prepare_guest,
+    source_identity,
     validate,
 )
 from gem5rs import (
+    DifftestConfig,
     DirectionPredictor,
     OutOfOrderConfig,
     PipelineConfig,
@@ -43,13 +45,19 @@ def main() -> None:
         "--output", type=Path, default=ROOT / "target/benchmark/report.json"
     )
     parser.add_argument("--label")
-    cores: dict[str, PipelineConfig | OutOfOrderConfig] = {
+    parser.add_argument("--difftest", type=Path, metavar="SPIKE_ADAPTER")
+    cores: dict[str, PipelineConfig | OutOfOrderConfig | None] = {
+        "blocking": None,
+        "gem5-o3": OutOfOrderConfig.gem5_o3(),
         "five-stage": PipelineConfig.performance(),
         "out-of-order": OutOfOrderConfig(),
     }
     parser.add_argument("--core", choices=cores, default="five-stage")
     options = {
-        key: value for core in cores.values() for key, value in asdict(core).items()
+        key: value
+        for core in cores.values()
+        if core is not None
+        for key, value in asdict(core).items()
     }
     for name, value in options.items():
         flag = "--" + name.replace("_", "-")
@@ -75,7 +83,8 @@ def main() -> None:
         parser.error("repeats must be positive")
     defaults = cores[args.core]
     overrides = {key: value for key, value in vars(args).items() if key in options}
-    unsupported = overrides.keys() - {field.name for field in fields(defaults)}
+    supported = {field.name for field in fields(defaults)} if defaults else set()
+    unsupported = overrides.keys() - supported
     if unsupported:
         parser.error(
             f"{args.core} does not support --{min(unsupported).replace('_', '-')}"
@@ -84,7 +93,8 @@ def main() -> None:
         parser.error("--history-bits requires --direction-entries")
     if "direction_entries" in overrides:
         overrides.setdefault("history_bits", 0)
-    config = replace(defaults, **overrides)
+    config = replace(defaults, **overrides) if defaults is not None else None
+    difftest = DifftestConfig(str(args.difftest.resolve())) if args.difftest else None
     label = args.label if args.label is not None else args.core
     mainargs = input_size(args.input)
     platform = replace(
@@ -111,6 +121,7 @@ def main() -> None:
             replace(platform, cpu_period=model.period),
             five_stage=isinstance(config, PipelineConfig),
             memory=args.memory,
+            difftest=difftest,
             pipeline=config if isinstance(config, PipelineConfig) else None,
             out_of_order=config if isinstance(config, OutOfOrderConfig) else None,
             resources=model.resources,
@@ -130,6 +141,8 @@ def main() -> None:
         seconds = perf_counter() - start
         cpu_seconds = process_time() - cpu_start
         validate(result, "microbench")
+        if difftest and (result.difftest is None or not result.difftest.passed):
+            raise ValueError("Spike comparison failed")
         if first is not None and result != first:
             raise ValueError("nondeterministic replay")
         output = bytes(byte.value for byte in result.console).decode("ascii")
@@ -143,6 +156,9 @@ def main() -> None:
             record = {
                 **completion_report(result),
                 "measurement_end": result.measurement_end,
+                "committed": result.stats.committed,
+                "difftest": asdict(result.difftest) if result.difftest else None,
+                "roi_ipc": committed * model.period / roi_ticks if roi_ticks else None,
                 "roi_ticks": roi_ticks,
                 "roi_committed": committed,
                 "single_issue_floor_ticks": committed * model.period,
@@ -163,6 +179,7 @@ def main() -> None:
             flush=True,
         )
     artifact = {
+        "source": source_identity(),
         "input": mainargs,
         "label": label,
         "elf_sha256": sha256(elf).hexdigest(),

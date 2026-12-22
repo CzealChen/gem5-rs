@@ -10,18 +10,18 @@
 
 ## gem5 源码参照
 
-本地 gem5 checkout 为 commit `9d368896ce`（`v26.0.0.0-3-g9d368896ce`）；项目 [gem5.nix](../tools/gem5.nix) 固定对照版本为 gem5 26.0（`fed0e07e`）。设计以 O3 源码为参照，参数对照时以固定版本复核，不要求逐周期等价。
+项目 [gem5.nix](../tools/gem5.nix) 固定对照版本为 gem5 26.0（`fed0e07e`）。设计以 O3 源码为参照，参数对照时以固定版本复核，不要求逐周期等价。
 
 | gem5 源码 | 参照内容 |
 | --- | --- |
-| [BaseO3CPU.py](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/BaseO3CPU.py) | 流水宽度、阶段传递延迟、ROB/IQ/LQ/SQ、物理寄存器、预测器、store set 与缓存端口参数 |
-| [RiscvCPU.py](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/arch/riscv/RiscvCPU.py) | `RiscvO3CPU` 在 `BaseO3CPU` 上只绑定 RISC-V 解码器、MMU 和中断 |
-| [FUPool.py](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/FUPool.py)、[FuncUnitConfig.py](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/FuncUnitConfig.py) | 功能单元池与运算类的数量、延迟、是否流水 |
-| [cpu.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/cpu.cc)、[cpu.hh](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/cpu.hh) | `bac → fetch → decode → rename → iew → commit` 执行顺序、时间缓冲、`tryDrain` 和排空条件 |
-| [rename.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/rename.cc)、[rename_map.hh](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/rename_map.hh)、[free_list.hh](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/free_list.hh)、[rob.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/rob.cc) | 物理寄存器映射、空闲表、ROB 分配与按 `squashWidth` 冲刷 |
-| [inst_queue.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/inst_queue.cc)、[iew.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/iew.cc) | 发射队列唤醒/选择、功能单元分派、写回宽度和内存指令派发 |
-| [lsq_unit.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/lsq_unit.cc)、[mem_dep_unit.hh](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/mem_dep_unit.hh)、[store_set.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/store_set.cc) | LSQ 翻译/请求/响应状态、store 前递、load 越序违规检测与重放、store-set 访存依赖预测 |
-| [commit.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/commit.cc)、[bac.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/bac.cc)、[ftq.cc](https://github.com/gem5/gem5/blob/9d368896ce119c17e1289dcbb18f33624724b843/src/cpu/o3/ftq.cc) | 精确提交、陷入/中断冲刷、提交时训练预测器、可选解耦取指目标队列 |
+| [BaseO3CPU.py](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/BaseO3CPU.py) | 流水宽度、阶段传递延迟、ROB/IQ/LQ/SQ、物理寄存器、预测器、store set 与缓存端口参数 |
+| [RiscvCPU.py](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/arch/riscv/RiscvCPU.py) | `RiscvO3CPU` 在 `BaseO3CPU` 上只绑定 RISC-V 解码器、MMU 和中断 |
+| [FUPool.py](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/FUPool.py)、[FuncUnitConfig.py](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/FuncUnitConfig.py) | 功能单元池与运算类的数量、延迟、是否流水 |
+| [cpu.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/cpu.cc)、[cpu.hh](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/cpu.hh) | `bac → fetch → decode → rename → iew → commit` 执行顺序、时间缓冲、`tryDrain` 和排空条件 |
+| [rename.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc)、[rename_map.hh](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename_map.hh)、[free_list.hh](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/free_list.hh)、[rob.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rob.cc) | 物理寄存器映射、空闲表、ROB 分配与按 `squashWidth` 冲刷 |
+| [inst_queue.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc)、[iew.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc) | 发射队列唤醒/选择、功能单元分派、写回宽度和内存指令派发 |
+| [lsq_unit.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc)、[mem_dep_unit.hh](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/mem_dep_unit.hh)、[store_set.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/store_set.cc) | LSQ 翻译/请求/响应状态、store 前递、load 越序违规检测与重放、store-set 访存依赖预测 |
+| [commit.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc)、[bac.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/bac.cc)、[ftq.cc](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/ftq.cc) | 精确提交、陷入/中断冲刷、提交时训练预测器、可选解耦取指目标队列 |
 
 实现时只借用模型结构、参数语义和状态责任划分，不复制 gem5 的 C++ 类层次。每个对照参数在配置和测试中注明对应的 gem5 字段；未实现的 SMT、浮点/向量、解耦前端等参数不出现在公开配置中。
 
@@ -45,18 +45,58 @@ Python 侧继续用冻结 dataclass 作为公开入口：保留 `BlockingCore`�
 
 ### OutOfOrderConfig
 
-配置按职责分组，字段命名使用项目 Python 风格，并在注释和测试中对应到 gem5 参数；公开字段必须对应已经实现的模型行为，尚未实现的取值在校验阶段拒绝，不能静默忽略。
+[默认值](../src/cpu/ooo.rs)与[具名预设 OutOfOrderConfig.gem5_o3()](../python/gem5rs/_types.py)分离。对照固定版本 [BaseO3CPU](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/BaseO3CPU.py)、[IQUnit](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/IQUnit.py)、[功能单元](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/FuncUnitConfig.py)、[操作默认值](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/FuncUnit.py)、[预测器](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/BranchPredictor.py)及[取指约束](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/fetch.cc#L149-L154)。下表中相同数值沿用原单位，差异列仅说明可比范围。预设与默认均不启用本地预测表。gem5 支路保留 TournamentBP。
 
-| 组 | 字段 | gem5 对应与说明 |
-| --- | --- | --- |
-| 宽度 | `fetch_width`、`decode_width`、`rename_width`、`dispatch_width`、`issue_width`、`wb_width`、`commit_width`、`squash_width` | `fetchWidth`/`decodeWidth`/`renameWidth`/`dispatchWidth`/`issueWidth`/`wbWidth`/`commitWidth`，可选 `squashWidth`；`squash_width` 未设置时按一次冲刷处理 |
-| 缓冲 | `rob_entries`、`issue_queue_entries`、`load_queue_entries`、`store_queue_entries`、`physical_registers`、`fetch_buffer_bytes`、`fetch_queue_entries` | `numROBEntries`、`IQUnit.numEntries`（仅非访存 IQ 槽位）、`LQEntries`/`SQEntries`、`numPhysIntRegs`、`fetchBufferSize`/`fetchQueueSize`；`fetch_depth` 为前端在途指令总窗口，`fetch_buffer_bytes` 为取指字节缓冲容量（至少 4 字节），`fetch_queue_entries` 为按指令 fetch queue 容量；IEW dispatch queue 容量由 `(rename_to_iew_delay + 1) * rename_width` 推导，对应 gem5 skid buffer 上限 |
-| 阶段时序 | `fetch_to_decode_delay`、`decode_to_rename_delay`、`rename_to_iew_delay`、`iew_to_commit_delay`、`iew_to_fetch_delay`、`commit_to_fetch_delay` | 对应 `BaseO3CPU.py` 的 `fetchToDecodeDelay`、`decodeToRenameDelay`、`renameToIEWDelay`、`iewToCommitDelay`、`iewToFetchDelay`、`commitToFetchDelay`；默认 0 保持最小配置，未实现的 `trap_latency`、`fetch_trap_latency`、`back_com_size`、`forward_com_size` 不进入公开配置，未知字段拒绝 |
-| 前端与预测 | `fetch_depth`、`fetch_buffer_entries`、`lookup_cycles`、`lookup_interval`、`feedback_cycles`、`btb_entries`、`direction_entries`、`direction_predictor`、`return_stack_entries`、`history_bits` | 复用五级核预测器接口；gem5 默认 `TournamentBP`，项目默认不照搬，参考预设显式指定 |
-| 执行 | 各运算类的 `count`、`latency`、`pipelined` | 对应 `FUPool`/`FuncUnitConfig`；RISC-V 整数子集参照 `DefaultFUPool` 的 `IntALU`、`IntMultDiv`、`System` 单元 |
-| 访存依赖 | `lsq_dep_check_shift`、`lsq_check_loads`、store-set 表容量/相联度/清理周期、`cache_load_ports`、`cache_store_ports` | 对应 `LSQDepCheckShift`、`LSQCheckLoads`、`LFSTSize`/`SSITSize`/`SSITAssoc`/`store_set_clear_period`、`cacheLoadPorts`/`cacheStorePorts`；M3 先验证保守排序，再在模型语义和统计齐全后公开预测器参数 |
+[装配快照](../tests/e2e/workflows.py)覆盖全部本地字段。行为验证入口为[时序](../src/cpu/ooo/tests/timing.rs)、[取指、预测与执行](../src/cpu/ooo/tests.rs)、[访存](../src/board/tests/access.rs)、[陷入](../src/cpu/ooo/tests/traps.rs)。表内数值不代表各资源均已达到饱和。
 
-命名预设：默认配置保持当前可执行的最小配置；另提供与 gem5 `BaseO3CPU.py` 对齐的参考预设，记录固定源码版本（本地检查为 `9d368896ce`，项目对照版本为 `fed0e07e`）。参考预设的参照值包括：宽度 8、`fetchBufferSize=64`、`fetchQueueSize=32`、ROB 192、IQ 64、LQ/SQ 32、物理整数寄存器 256、整数功能单元 `IntALU×6`/`IntMultDiv×2`（乘法 3 周期、除法 20 周期且不流水）/`System×1`、默认 `TournamentBP`、`trapLatency=13`、`fetchTrapLatency=1`。不复制 SMT、浮点/向量、解耦 FTQ 参数。
+| gem5 字段 | 原值 | 预设字段 | 范围与差异 | 验证 |
+| --- | --- | --- | --- | --- |
+| `fetchWidth` | 8 条/拍 | `fetch_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
+| `decodeWidth` | 8 条/拍 | `decode_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
+| `renameWidth` | 8 条/拍 | `rename_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
+| `dispatchWidth` | 8 条/拍 | `dispatch_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
+| `issueWidth` | 8 条/拍 | `issue_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
+| `wbWidth` | 8 条/拍 | `wb_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
+| `commitWidth` | 8 条/拍 | `commit_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
+| `fetchBufferSize` | 64 B | `fetch_buffer_bytes` | 32 B，受平台缓存行限制 | 取指 |
+| `fetchQueueSize` | 32 项 | `fetch_queue_entries` | 相同容量，单线程 | 取指 |
+| `无` | 无 | `fetch_depth` | 32 条，前端合计上限，非 gem5 FTQ | 取指 |
+| `numROBEntries` | 192 项 | `rob_entries` | 同容量，单 ROB | 时序 |
+| `IQUnit.numEntries` | 64 项 | `issue_queue_entries` | 相同数值，本地访存直接进 LSQ | 时序 |
+| `LQEntries` | 32 项 | `load_queue_entries` | 同容量，写缓冲另计 | 访存 |
+| `SQEntries` | 32 项 | `store_queue_entries` | 同容量，写缓冲另计 | 访存 |
+| `numPhysIntRegs` | 256 个 | `physical_registers` | 仅整数，含架构映射 | 时序 |
+| `fetchToDecodeDelay` | 1 拍 | `fetch_to_decode_delay` | 同延迟，使用到期队列 | 时序 |
+| `decodeToRenameDelay` | 1 拍 | `decode_to_rename_delay` | 同延迟，使用到期队列 | 时序 |
+| `iewToCommitDelay` | 1 拍 | `iew_to_commit_delay` | 同延迟，使用到期队列 | 时序 |
+| `renameToIEWDelay` | 2 拍 | `rename_to_iew_delay` | 同延迟，按目的队列预留 | 时序 |
+| `iewToFetchDelay` | 1 拍 | `iew_to_fetch_delay` | 重定向反馈，回收可能重叠 | 时序 |
+| `commitToFetchDelay` | 1 拍 | `commit_to_fetch_delay` | 重定向反馈，回收可能重叠 | 时序 |
+| `squashWidth` | 未指定 | `squash_width` | 默认一拍全回收 | 时序 |
+| `trapLatency` | 13 拍 | `trap_latency` | 相同数值，起算边沿见 E1 | 陷入 |
+| `fetchTrapLatency` | 1 拍 | `fetch_trap_latency` | 相同数值，起算边沿见 E1 | 陷入 |
+| `IntALU.count` | 6 个 | `alu_units` | 同启动间隔，控制流共享 | 执行 |
+| `IntALU.opLat` | 1 拍 | `alu_latency` | 同启动间隔，控制流共享 | 执行 |
+| `IntALU.pipelined` | 是 | `alu_pipelined` | 同启动间隔，控制流共享 | 执行 |
+| `IntMultDiv.count` | 2 个 | `multiply_divide_units` | 乘除共享 | 时序 |
+| `IntMult.opLat` | 3 拍 | `multiply_latency` | 同延迟及启动间隔 | 执行 |
+| `IntMult.pipelined` | 是 | `multiply_pipelined` | 同延迟及启动间隔 | 执行 |
+| `IntDiv.opLat` | 20 拍 | `divide_latency` | 占用至完成 | 时序 |
+| `IntDiv.pipelined` | 否 | `divide_pipelined` | 占用至完成 | 时序 |
+| `RdWrPort.count` | 4 个 | `memory_units` | 共享发射名额，未含外部背压 | 执行 |
+| `cacheLoadPorts` | 200 次/拍 | `cache_load_ports` | 本地约束发射，缓存自行仲裁 | 执行 |
+| `cacheStorePorts` | 200 次/拍 | `cache_store_ports` | 本地约束发射，缓存自行仲裁 | 执行 |
+| `LFSTSize` | 1024 项 | `lfst_entries` | 本地按表项计，索引及违例检测有别 | 访存 |
+| `SSITSize` | 1024（MemorySize） | `ssit_entries` | 本地按表项计，索引及违例检测有别 | 访存 |
+| `SSITAssoc` | 1 路 | `ssit_assoc` | 本地按表项计，索引及违例检测有别 | 访存 |
+| `store_set_clear_period` | 250000 次访存 | `store_set_clear_period` | 本地按表项计，索引及违例检测有别 | 访存 |
+| `branchPred.conditionalBranchPred` | TournamentBP | `direction_predictor` | 不等价，配对双方关闭动态预测 | 预测 |
+| `TournamentBP.localPredictorSize` | 2048 项 | `direction_entries` | 不等价，配对双方关闭动态预测 | 预测 |
+| `TournamentBP.localHistoryTableSize` | 2048 项 | `history_bits` | 不等价，配对双方关闭动态预测 | 预测 |
+| `SimpleBTB.numEntries` | 4096 项 | `btb_entries` | 不等价，配对双方关闭动态预测 | 预测 |
+| `ReturnAddrStack.numEntries` | 16 项 | `return_stack_entries` | 不等价，配对双方关闭动态预测 | 预测 |
+
+gem5 的 `issueToExecuteDelay`、`renameToROBDelay`、双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
 
 校验覆盖：各容量和宽度必须为正；物理寄存器必须覆盖架构寄存器和在途目的寄存器需求；请求窗口必须由 ROB、LSQ、取指和 Sv39 walker 推导出有限上界；`request_window` 必须在图构建阶段能够算出。配置进入 Board 快照和 checkpoint 身份，恢复时配置不一致必须拒绝。
 

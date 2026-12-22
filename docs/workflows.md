@@ -14,6 +14,8 @@
 | 快速测量 | `devenv shell -- just benchmark --input test --warmups 0 --repeats 1` |
 | L2 下一行预取 | `devenv shell -- just benchmark --input test --l2-next-line-prefetch --output target/benchmark/prefetch.json` |
 
+[OOO 预设映射](ooo_plan.md#outoforderconfig)对应 `--core gem5-o3`。`--core out-of-order` 选用最小配置。先在 devenv 运行 `bash tools/build-spike-adapter.sh`，再用 `just benchmark --core gem5-o3 --input test --difftest target/spike/adapter --warmups 0 --repeats 1` 检查差分。计时样本应关闭差分。
+
 [基准构建](../tools/run-benchmark.sh) · [客户程序构建](../workloads/README.md) · [AM 高级实验](../workloads/am/README.md)
 
 基准报告的 `run_limit` 保存运行预算。`result.measurement_end` 是计量结束时间，`result.final_tick` 包括停止后的排空；`result.drain` 和 `result.transport_totals` 采用 [AM 报告](../tools/am_benchmark.py)的格式。预热和正式测量都必须成功退出、完成排空，且完整运行结果与首轮一致。结果比较与报告序列化不计入宿主耗时。
@@ -71,6 +73,8 @@ for cpu in simple minor; do
   done
 done
 ```
+
+gem5 O3 的单独对照使用 `gem5 -d "$out" tools/reference/am_core.py o3 50 --input train >"$out/log" 2>&1`。省略 `--input` 时使用 test。每种输入使用独立输出目录。
 
 [对照工具](../tools/am_comparison.py)读取这四组输出并运行本地 Rust 模型。可将整个 `target/am-reference` 复制到另一台机器。在相同源码的仓库根目录执行以下命令。
 

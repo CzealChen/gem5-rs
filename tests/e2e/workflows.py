@@ -67,6 +67,23 @@ def main() -> None:
         args_ooo = ("--core", "out-of-order")
         default = measure(out / "ooo.json", *args_ooo)
         verify_core(default, "out-of-order", "out_of_order", asdict(OutOfOrderConfig()))
+        preset = measure(out / "gem5-o3.json", "--core", "gem5-o3")
+        reference = OutOfOrderConfig.gem5_o3()
+        verify_core(preset, "gem5-o3", "out_of_order", asdict(reference))
+        assert reference.fetch_width == reference.commit_width == 8
+        assert (reference.rob_entries, reference.issue_queue_entries) == (192, 64)
+        assert (reference.multiply_latency, reference.divide_latency) == (3, 20)
+        assert (reference.rename_to_iew_delay, reference.trap_latency) == (2, 13)
+        blocked = measure(out / "blocking.json", "--core", "blocking")
+        cpu = record(record(record(blocked["configuration"])["instances"])["cpu"])
+        assert not cpu["five_stage"] and cpu.get("out_of_order") is None
+        for candidate in (blocked, default, preset):
+            assert (
+                record(candidate["result"])["roi_committed"]
+                == record(report["result"])["roi_committed"]
+            )
+            assert candidate["elf_sha256"] == report["elf_sha256"]
+            assert candidate["native_sha256"] == report["native_sha256"]
         custom = measure(out / "custom.json", *args_ooo, "--label", "custom")
         verify_core(custom, "custom", "out_of_order", asdict(OutOfOrderConfig()))
         for key in (

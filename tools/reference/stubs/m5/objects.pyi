@@ -108,6 +108,9 @@ class BaseCPU(SimObject):
 
 class RiscvTimingSimpleCPU(BaseCPU): ...
 
+class RiscvO3CPU(BaseCPU):
+    def __init__(self, *, fetchBufferSize: int) -> None: ...
+
 class RiscvMinorCPU(BaseCPU):
     def __init__(
         self,

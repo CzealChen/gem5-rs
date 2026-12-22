@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
-import sys
 from pathlib import Path
 
 import m5
@@ -18,6 +18,7 @@ from m5.objects import (
     PMAChecker,
     RiscvBareMetal,
     RiscvMinorCPU,
+    RiscvO3CPU,
     RiscvSystem,
     RiscvTimingSimpleCPU,
     Root,
@@ -31,18 +32,21 @@ from m5.objects import (
 
 
 def main() -> None:
-    _, cpu, latency = sys.argv
     feedback = {"minor-0": 0, "minor": 1, "minor-2": 2}
-    if (cpu != "simple" and cpu not in feedback) or latency not in ("10", "50"):
-        raise ValueError(
-            "expected simple|minor|minor-0|minor-2 and RAM latency 10|50 ns"
-        )
-    elf = Path(__file__).resolve().parents[2] / "tests/baselines/p2/microbench-test.elf"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("cpu", choices=("simple", "o3", *feedback))
+    parser.add_argument("latency", choices=("10", "50"))
+    parser.add_argument("--input", choices=("test", "train"), default="test")
+    args = parser.parse_args()
+    cpu, latency = args.cpu, args.latency
+    baselines = Path(__file__).resolve().parents[2] / "tests/baselines"
+    test = baselines / "p2/microbench-test.elf"
+    elf = test if args.input == "test" else baselines / "p5/microbench-train.elf"
     manifest: object = json.loads(elf.with_suffix(".json").read_text())
     digest = hashlib.sha256(elf.read_bytes()).hexdigest()
     if not isinstance(manifest, dict) or manifest.get("elf_sha256") != digest:
         raise ValueError("frozen MicroBench ELF digest mismatch")
-    items: object = manifest.get("expected_items")
+    items: object = json.loads(test.with_suffix(".json").read_text())["expected_items"]
     if (
         not isinstance(items, list)
         or not items
@@ -59,17 +63,18 @@ def main() -> None:
     )
     system.clk_domain = SrcClockDomain(clock="1GHz", voltage_domain=VoltageDomain())
     system.workload = RiscvBareMetal(bootloader=str(elf))
-    system.cpu = (
-        RiscvTimingSimpleCPU()
-        if cpu == "simple"
-        else RiscvMinorCPU(
+    if cpu == "simple":
+        system.cpu = RiscvTimingSimpleCPU()
+    elif cpu == "o3":
+        system.cpu = RiscvO3CPU(fetchBufferSize=32)
+    else:
+        system.cpu = RiscvMinorCPU(
             fetch1ToFetch2BackwardDelay=feedback[cpu],
             executeIssueLimit=1,
             executeCommitLimit=1,
             decodeInputWidth=1,
             executeInputWidth=1,
         )
-    )
     system.cpu.mmu.pma_checker = PMAChecker(uncacheable=[console])
     system.cpu.createThreads()
     system.cpu.createInterruptController()
@@ -125,7 +130,9 @@ def main() -> None:
         (edge, i) for i in range(1, len(items) + 1) for edge in ("workbegin", "workend")
     ]
     for expected in [*markers, ("m5_exit instruction encountered", 0)]:
-        event = m5.simulate(10_000_000_000)
+        event = m5.simulate(
+            10_000_000_000 if args.input == "test" else 2_000_000_000_000
+        )
         actual = event.getCause(), event.getCode()
         if actual != expected:
             raise RuntimeError(f"expected {expected}, got {actual} at {m5.curTick()}")

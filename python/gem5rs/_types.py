@@ -341,6 +341,39 @@ class OutOfOrderConfig:
     ssit_assoc: int = _defaults.OUT_OF_ORDER_SSIT_ASSOC
     store_set_clear_period: int = _defaults.OUT_OF_ORDER_STORE_SET_CLEAR_PERIOD
 
+    @classmethod
+    def gem5_o3(cls) -> OutOfOrderConfig:
+        return cls(
+            fetch_depth=32,
+            fetch_buffer_bytes=32,
+            fetch_queue_entries=32,
+            fetch_width=8,
+            decode_width=8,
+            rename_width=8,
+            dispatch_width=8,
+            issue_width=8,
+            wb_width=8,
+            commit_width=8,
+            fetch_to_decode_delay=1,
+            decode_to_rename_delay=1,
+            rename_to_iew_delay=2,
+            iew_to_commit_delay=1,
+            iew_to_fetch_delay=1,
+            commit_to_fetch_delay=1,
+            trap_latency=13,
+            fetch_trap_latency=1,
+            alu_units=6,
+            multiply_divide_units=2,
+            multiply_latency=3,
+            divide_latency=20,
+            memory_units=4,
+            rob_entries=192,
+            issue_queue_entries=64,
+            load_queue_entries=32,
+            store_queue_entries=32,
+            physical_registers=256,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class OutOfOrderCore(_CoreConfig):
