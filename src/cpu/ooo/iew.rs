@@ -188,10 +188,22 @@ impl OutOfOrderCore {
             },
         };
         let (_, size, _) = pending.location();
-        if kind == MemoryKind::Load {
-            if self.access_policy(physical, size).read != ReadPolicy::Forward && !head {
+        let policy = self.access_policy(physical, size);
+        let ordered = match kind {
+            MemoryKind::Load => policy.read == ReadPolicy::Response,
+            MemoryKind::Store => policy.write == WritePolicy::Response,
+            MemoryKind::Atomic => true,
+        };
+        if ordered {
+            if kind == MemoryKind::Store {
+                self.lsq.mark_store_ordered(seq);
+            }
+            if !head || self.stores.len() != 0 {
+                self.metrics.memory_order_wait_events += 1;
                 return Ok(IssueOutcome::Blocked);
             }
+        }
+        if kind == MemoryKind::Load {
             let resolution = self
                 .lsq
                 .older_store_load(seq, physical.0, size, &self.stores);
@@ -245,7 +257,7 @@ impl OutOfOrderCore {
             }
         }
         if kind == MemoryKind::Store {
-            if self.access_policy(physical, size).write == WritePolicy::Buffered
+            if policy.write == WritePolicy::Buffered
                 && let Access::Write { data, .. } = pending.access()
             {
                 if !self.acquire_fu(memory_fu, at) {
@@ -270,26 +282,9 @@ impl OutOfOrderCore {
                 self.memory_order_violation(seq, entry.pc, physical.0, size, at);
                 return Ok(IssueOutcome::Issued);
             }
-            self.lsq.mark_store_ordered(seq);
             self.store_set.issued_store(entry.pc, seq);
-            self.memory_order_violation(seq, entry.pc, physical.0, size, at);
-            if !head {
-                return Ok(IssueOutcome::Blocked);
-            }
-            if !self.acquire_fu(memory_fu, at) {
-                self.metrics.fu_wait_events += 1;
-                return Ok(IssueOutcome::Blocked);
-            }
-            self.lsq.mark_issued(seq);
-            let sources = self.lsq.take_sources(seq);
-            self.release_sources(sources);
-            self.send_memory(at, seq, pending, physical, actions);
-            return Ok(IssueOutcome::Issued);
         }
         self.memory_order_violation(seq, entry.pc, physical.0, size, at);
-        if !head {
-            return Ok(IssueOutcome::Blocked);
-        }
         if !self.acquire_fu(memory_fu, at) {
             self.metrics.fu_wait_events += 1;
             return Ok(IssueOutcome::Blocked);

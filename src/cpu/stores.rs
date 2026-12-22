@@ -53,7 +53,12 @@ impl Stores {
                     .copied()
             })
     }
-    pub fn load(&self, address: u64, size: usize, pending: Option<(u64, &[u8])>) -> Load {
+    pub fn load<'a>(
+        &'a self,
+        address: u64,
+        size: usize,
+        pending: impl IntoIterator<Item = (u64, &'a [u8])>,
+    ) -> Load {
         let start = u128::from(address);
         let end = start + size as u128;
         for (store_address, data, pending) in pending.into_iter().map(|(a, d)| (a, d, true)).chain(
@@ -100,7 +105,7 @@ mod tests {
         stores.push(0, 8, vec![1, 2]);
         stores.push(0, 10, vec![3, 4]);
         assert_eq!(stores.load(8, 4, None), Load::Wait);
-        assert_eq!(stores.load(8, 4, Some((9, &[5, 6]))), Load::Wait);
+        assert_eq!(stores.load(8, 4, Some((9, &[5, 6][..]))), Load::Wait);
     }
 
     #[test]
@@ -115,9 +120,9 @@ mod tests {
                 pending: false
             }
         );
-        assert_eq!(stores.load(8, 4, Some((9, &[7]))), Load::Wait);
+        assert_eq!(stores.load(8, 4, Some((9, &[7][..]))), Load::Wait);
         assert_eq!(
-            stores.load(8, 4, Some((0, &[7]))),
+            stores.load(8, 4, Some((0, &[7][..]))),
             Load::Forward {
                 data: vec![3, 4, 5, 6],
                 pending: false

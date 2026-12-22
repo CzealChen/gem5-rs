@@ -296,7 +296,8 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | 范围 | 当前证据 | 下一项动作 |
 | --- | --- | --- |
 | A1 | [整核与枚举](../src/cpu/ooo/tests.rs)在 `00597a4` 复现三槽发 16 B、12 B 缓冲断言失败。29,696 组现为零差异，两组首次均为 8 B，[板级四组](../src/board/tests/access.rs)均退出并排空 | 基线命令追加 `out_of_order_fetch_drains`，56 项通过 |
-| A2 | [双模式 RAM 屏障与无屏障对照](../src/board/tests/access.rs)。`5bdbf6e` 普通模式在 tick 8 退休，写应答在 64。两模式均已满足应答、退休、读请求顺序 | 基线过滤改为 `cpu::ooo out_of_order fence wrong_path store_buffer atomic`，75 项通过。扩展访存矩阵随 D 复验 |
+| A2 | [双模式 RAM 屏障与无屏障对照](../src/board/tests/access.rs)。`5bdbf6e` 普通模式在 tick 8 退休，写应答在 64。两模式均已满足应答、退休、读请求顺序 | 基线过滤改为 `cpu::ooo out_of_order fence wrong_path store_buffer atomic`，75 项通过。扩展见下行 |
+| A2、D3 访存 | `5ee4aad` 原子指令在写应答前六拍发出，双写后停止仍欠一笔。[逆序响应、拒绝重试、SQ 单槽、完整与部分覆盖、设备退出和停止排空](../src/board/tests/access.rs)及[混合前递](../src/cpu/ooo/lsq.rs)通过 | E 命令追加 `cpu::stores cpu::pipeline::performance_tests blocking`，162 项通过。事务两组复验通过 |
 | A3 | `227c9b6` 已命中旧跳转，新指令在 0x100 提交后错误转向 0x10c。[核内失效](../src/cpu/ooo/tests.rs)与[无缓存、L1 各四组](../src/board/tests/access.rs)已与 Blocking 逐条对齐，下一 PC 为 0x104 | A2 命令，77 项通过 |
 | A4 | `a433024` 冷启动 BEQ +4 后投机历史 0，提交历史 1。[同目标分支](../src/cpu/ooo/tests.rs)及 BNE 对照已验证排空保存与年轻分支历史 | A2 命令，78 项通过 |
 | A5 | [连续忙窗口](../src/cpu/ooo/tests.rs)在 `e77f5d9` 退休 96 条仍未响应。第 24 条后拉高中断，按 ROB 16 项每拍至少退休一项加 ALU 4 拍限定 20 拍。已验证处理、返回、撤销与屏蔽 | A2 命令追加 `interrupt`，86 项通过。下述 Spike 验收通过 |

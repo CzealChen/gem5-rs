@@ -973,6 +973,24 @@ fn delayed_dispatch_reserves_load_queue_slots() {
 }
 
 #[test]
+fn ordered_atomic_cannot_bypass_a_buffered_store() {
+    let (cpu, requests) = drive(&[0x00212023, 0x0001232f, 0], |_| {});
+    let write = requests
+        .iter()
+        .find(|(_, _, op)| matches!(op, Operation::Write { .. }))
+        .unwrap()
+        .0;
+    let atomic = requests
+        .iter()
+        .find(|(_, _, op)| matches!(op, Operation::Atomic { .. }))
+        .unwrap()
+        .0;
+    assert!(atomic >= write + 7, "write={write} atomic={atomic}");
+    assert_eq!(cpu.metrics.store_writes_completed, 1);
+    assert_eq!(cpu.metrics.committed, 2);
+}
+
+#[test]
 fn ordered_atomic_issues_through_lsq_at_rob_head() {
     let (cpu, requests) = drive(&[0x0001232f, 0], |_| {});
     assert!(

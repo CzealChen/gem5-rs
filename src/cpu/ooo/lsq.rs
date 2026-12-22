@@ -377,26 +377,11 @@ impl Lsq {
         size: usize,
         committed: &Stores,
     ) -> stores::Load {
-        let start = u128::from(address);
-        let end = start + size as u128;
-        for (_, entry) in self.stores.range(..seq).rev() {
-            let Some(store) = &entry.data else {
-                continue;
-            };
-            let store_start = u128::from(store.physical.0);
-            let store_end = store_start + store.data.len() as u128;
-            if start < store_end && store_start < end {
-                if store_start <= start && end <= store_end {
-                    let offset = (start - store_start) as usize;
-                    return stores::Load::Forward {
-                        data: store.data[offset..offset + size].to_vec(),
-                        pending: true,
-                    };
-                }
-                return stores::Load::Wait;
-            }
-        }
-        committed.load(address, size, None)
+        let pending = self.stores.range(..seq).rev().filter_map(|(_, entry)| {
+            let store = entry.data.as_ref()?;
+            Some((store.physical.0, store.data.as_slice()))
+        });
+        committed.load(address, size, pending)
     }
 
     pub(crate) fn violation(
@@ -503,6 +488,38 @@ mod tests {
             lsq.older_store_load(2, 32, 4, &committed),
             stores::Load::Read
         );
+    }
+
+    #[test]
+    fn youngest_overlap_wins_across_both_store_queues() {
+        let mut committed = Stores::default();
+        committed.push(0, 8, vec![1, 2, 3, 4]);
+        for (address, bytes, expected) in [
+            (
+                8,
+                vec![5, 6, 7, 8],
+                stores::Load::Forward {
+                    data: vec![5, 6, 7, 8],
+                    pending: true,
+                },
+            ),
+            (9, vec![5], stores::Load::Wait),
+            (
+                12,
+                vec![5],
+                stores::Load::Forward {
+                    data: vec![1, 2, 3, 4],
+                    pending: false,
+                },
+            ),
+        ] {
+            let mut lsq = Lsq::new(1, 2);
+            lsq.allocate_store(1, 0, 0, [None; 2], None);
+            lsq.set_store_data(1, PhysicalAddress(address), bytes);
+            lsq.allocate_store(3, 0, 0, [None; 2], None);
+            lsq.set_store_data(3, PhysicalAddress(8), vec![9; 4]);
+            assert_eq!(lsq.older_store_load(2, 8, 4, &committed), expected);
+        }
     }
 
     #[test]

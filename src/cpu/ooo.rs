@@ -1362,9 +1362,6 @@ impl OutOfOrderCore {
             if r.result == ResponseResult::WriteAck {
                 self.metrics.store_writes_completed += 1;
                 self.stores.acknowledge(at);
-                if let Some(action) = self.drain_buffer(at) {
-                    actions.push(action);
-                }
             } else {
                 let address = self.stores.front().map_or(0, |store| store.address);
                 actions.push(SourceAction::WriteFailure {
