@@ -870,3 +870,51 @@ fn out_of_order_fence_orders_independent_ram_accesses() {
         }
     }
 }
+
+#[test]
+fn out_of_order_fence_i_replaces_a_trained_jump() {
+    for cached in [false, true] {
+        for modified in [false, true] {
+            let store = if modified { 0x10702023 } else { 0x13 };
+            let words = [
+                0x00c0006f, 0x02a00513, 0x01c0006f, 0x00051c63, 0x00100513, 0x01300393, store,
+                0x0000100f, 0xfe1ff06f, 0x20000093, 0x00a0b023,
+            ];
+            let mut board = if cached {
+                split_l1_board(&words, false)
+            } else {
+                cpu_board(&words)
+            };
+            let reference = run_board(&board, 10000);
+            assert_eq!(reference["exit_code"], if modified { 42 } else { 1 });
+            for entries in [0, 16] {
+                board["nodes"][0]["out_of_order"] = json!({"btb_entries":entries});
+                let result = run_board(&board, 10000);
+                assert_eq!(result["drain_complete"], true);
+                assert_eq!(
+                    result["layers"]["cpu/core"]["instruction_sync_completed"],
+                    1
+                );
+                let trace = |r: &Value| {
+                    r["commits"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| {
+                            (
+                                c["pc"].as_u64().unwrap(),
+                                c["instruction"].as_u64().unwrap(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(
+                    trace(&result),
+                    trace(&reference),
+                    "cached={cached} modified={modified} btb={entries}"
+                );
+                assert_eq!(result["exit_code"], reference["exit_code"]);
+            }
+        }
+    }
+}

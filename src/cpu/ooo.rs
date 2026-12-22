@@ -549,6 +549,11 @@ impl OutOfOrderCore {
             .unwrap_or_default()
     }
 
+    fn reset_predictor(&mut self) {
+        self.predictor.reset();
+        self.committed_history = 0;
+    }
+
     fn reset_window(&mut self) {
         self.predictor.restore_history(self.committed_history);
         self.store_set.clear_inflight();
@@ -1945,6 +1950,7 @@ impl OutOfOrderCore {
             && id == r.id
         {
             self.pending_sync = None;
+            self.reset_predictor();
             self.timing.instruction_sync_completed += 1;
             if let Some(entry) = self.rob.get_mut(&seq) {
                 entry.ready = true;
@@ -2221,8 +2227,7 @@ impl Source for OutOfOrderCore {
                         Ok(true) => {
                             self.reset_window();
                             self.delay_fetch_after_commit(at);
-                            self.predictor.reset();
-                            self.committed_history = 0;
+                            self.reset_predictor();
                         }
                         Ok(false) => (),
                         Err(fault) => {
@@ -2452,6 +2457,24 @@ mod tests {
             [0, 4]
         );
         assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 8);
+    }
+
+    #[test]
+    fn fence_i_invalidates_branch_targets_before_refetch() {
+        let config = OutOfOrderConfig {
+            btb_entries: 8,
+            ..OutOfOrderConfig::default()
+        };
+        let mut trained = false;
+        let (cpu, _) = drive_with_config(&[0x0080006f, 0, 0x0000100f, 0], config, |cpu| {
+            if cpu.pending_sync.is_some() {
+                let prediction = cpu.predictor.lookup(0);
+                trained = prediction.hit && prediction.next == 8;
+            }
+        });
+        assert!(trained);
+        assert_eq!(cpu.timing.instruction_sync_completed, 1);
+        assert!(!cpu.predictor.lookup(0).hit);
     }
 
     #[test]
