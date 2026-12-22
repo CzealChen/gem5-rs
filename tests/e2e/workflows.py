@@ -56,7 +56,7 @@ def main() -> None:
     out = Path("target/workflow-checks") / args.case
     if args.case == "benchmark":
         report = measure(out / "report.json", build=True)
-        from gem5rs import OutOfOrderConfig, PipelineConfig
+        from gem5rs import DirectionPredictor, OutOfOrderConfig, PipelineConfig
 
         verify_core(
             report,
@@ -66,10 +66,15 @@ def main() -> None:
         )
         args_ooo = ("--core", "out-of-order")
         default = measure(out / "ooo.json", *args_ooo)
-        verify_core(default, "out-of-order", "out_of_order", asdict(OutOfOrderConfig()))
-        preset = measure(out / "gem5-o3.json", "--core", "gem5-o3")
-        reference = OutOfOrderConfig.gem5_o3()
-        verify_core(preset, "gem5-o3", "out_of_order", asdict(reference))
+        reference = OutOfOrderConfig()
+        verify_core(default, "out-of-order", "out_of_order", asdict(reference))
+        assert reference.direction_predictor == DirectionPredictor.TOURNAMENT
+        assert (reference.btb_entries, reference.return_stack_entries) == (4096, 16)
+        assert (reference.direction_entries, reference.history_bits) == (8192, 13)
+        minimal = measure(out / "minimal.json", "--core", "ooo-minimal")
+        verify_core(
+            minimal, "ooo-minimal", "out_of_order", asdict(OutOfOrderConfig.minimal())
+        )
         assert reference.fetch_width == reference.commit_width == 8
         assert (reference.rob_entries, reference.issue_queue_entries) == (192, 64)
         assert (reference.multiply_latency, reference.divide_latency) == (3, 20)
@@ -77,7 +82,7 @@ def main() -> None:
         blocked = measure(out / "blocking.json", "--core", "blocking")
         cpu = record(record(record(blocked["configuration"])["instances"])["cpu"])
         assert not cpu["five_stage"] and cpu.get("out_of_order") is None
-        for candidate in (blocked, default, preset):
+        for candidate in (blocked, default, minimal):
             assert (
                 record(candidate["result"])["roi_committed"]
                 == record(report["result"])["roi_committed"]

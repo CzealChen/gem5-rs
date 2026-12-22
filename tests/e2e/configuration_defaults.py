@@ -24,6 +24,7 @@ def check_configuration_defaults() -> None:
             ).next_line_prefetch
         },
         "out_of_order": asdict(OutOfOrderConfig()),
+        "minimal_out_of_order": asdict(OutOfOrderConfig.minimal()),
         "pipeline": asdict(PipelineConfig()),
         "performance_pipeline": asdict(PipelineConfig.performance()),
         "sv39": asdict(Sv39Config()),
@@ -39,7 +40,7 @@ def check_out_of_order_positional_arguments() -> None:
     config = OutOfOrderConfig(*args)
     assert config.wb_width == 3
     assert config.btb_entries == 128
-    assert (config.trap_latency, config.fetch_trap_latency) == (0, 0)
+    assert (config.trap_latency, config.fetch_trap_latency) == (13, 1)
     assert config.squash_width is None
 
 

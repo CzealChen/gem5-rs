@@ -232,7 +232,7 @@ A2 需分别检查普通与机器模式。[串行提交](../src/cpu/ooo/commit.r
 
 由 Rust 维护桶名和事件定义，Python 验证解码。分开记录阶段阻塞周期、回收项数、重定向次数与功能单元占用。每个占用直方图之和等于采样周期，暂停和恢复不能重计。为错误路径无提交、重放一次提交和 ROI 边界建立守恒断言。
 
-以 [gem5 固定版本](../tools/gem5.nix) `fed0e07e` 的 [BaseO3CPU](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/BaseO3CPU.py) 核对具名参考预设，逐项列出对应字段、单位及未建模差异。保留最小默认值。先用相同 ELF 对照 Blocking、FiveStage、OOO 和 Spike 的架构结果，再配对测量 OOO 默认与参考预设，另列 gem5 O3 可比数据及差异。固定 ELF 哈希、输入、时钟、内存层次、预测器、ROI 和重复次数，明确预设改变的参数。归档提交号、有效配置、命令、原始报告、退出状态、退休数、ROI ticks、IPC 与宿主耗时。结果或退休数有差异时先解释，未完成配对时保留 M4 未验收状态。
+以 [gem5 固定版本](../tools/gem5.nix) `fed0e07e` 的 [BaseO3CPU](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/BaseO3CPU.py) 核对具名参考预设，逐项列出对应字段、单位及未建模差异。P7 归档使用当时的最小默认值与关闭预测的八宽预设。当前入口见[运行索引](workflows.md)。先用相同 ELF 对照 Blocking、FiveStage、OOO 和 Spike 的架构结果，再配对测量 OOO 默认与参考预设，另列 gem5 O3 可比数据及差异。固定 ELF 哈希、输入、时钟、内存层次、预测器、ROI 和重复次数，明确预设改变的参数。归档提交号、有效配置、命令、原始报告、退出状态、退休数、ROI ticks、IPC 与宿主耗时。结果或退休数有差异时先解释，未完成配对时保留 M4 未验收状态。
 
 #### F1 统计随行为交付
 
@@ -254,8 +254,8 @@ A2 需分别检查普通与机器模式。[串行提交](../src/cpu/ooo/commit.r
 | --- | --- | --- |
 | 默认配置重复运行 | 宿主采样噪声 | 同一构建的机器结果与提交轨迹可重复 |
 | 默认配置与单字段变体 | 一个宽度、资源或延迟 | 受影响的事件按预期改变，架构结果一致。无变化时先确认该资源发生过竞争 |
-| 默认与具名预设 | 映射表列出的参数集合 | 先列配置差异，不能把多个参数的合并收益归给单项 |
-| 具名预设与 gem5 O3 | 已声明的模型差异 | 对齐程序、工作区间与时间单位。无法对齐的项只单列数据，不给出速度比 |
+| 历史最小配置与八宽预设 | 映射表列出的参数集合 | 先列配置差异，不能把多个参数的合并收益归给单项 |
+| 本地默认配置与 gem5 O3 | 已声明的模型差异 | 对齐程序、工作区间与时间单位。无法对齐的项只单列数据，不给出速度比 |
 
 #### F3 报告审查顺序
 
@@ -311,7 +311,7 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | D1–D3 | `becdade` 的三项失效首轮全部释放。[按宽度回收与嵌套边界](../src/cpu/ooo/tests/timing.rs)、[迟到读应答与排空恢复](../src/board/tests/access.rs)通过 | A5 命令，98 项通过。安装包检查包括单宽、缺省与零值 |
 | E1–E3 | `059cc03` 未延迟取指异常，陷入时遗漏清除保留。[时序与竞争](../src/cpu/ooo/tests/traps.rs)、[板级恢复](checkpoint.md)和[跨进程 Sv39](../tests/e2e/privileged_core.py)通过 | A5 命令追加 `wfi_beyond instruction_sync`，105 项通过。安装包运行 `check-privileged-core.sh` 的 privilege、sv39、ma，无缓存与 L1 分别比对 566、844、110 步 |
 | F1 | `a15095f` 双除法首拍只发射一条，[两条工作指令的 ROI](../src/board/tests.rs) 缺少 OOO 层。[占用边界、发射、失效与释放](../src/cpu/ooo/tests/timing.rs)及[陷入计时](../src/cpu/ooo/tests/traps.rs)通过 | E 命令，108 项通过。全程及十个 ROI 见[安装包用例](../tests/e2e/pipeline.py) |
-| F2 | [固定版字段映射](ooo_plan.md#outoforderconfig)和[CLI 验收](../tests/e2e/workflows.py)。`604be27` 拒绝 gem5-o3，现有六组均通过，四种核心的 test 均退休 711,905 条 ROI 指令 | B1 命令及[参考脚本类型检查](workflows.md#am-单核对照) |
+| F2 | [固定版字段映射](ooo_plan.md#outoforderconfig)和[CLI 验收](../tests/e2e/workflows.py)。P7 归档保留当时的入口名称，四种核心的 test 均退休 711,905 条 ROI 指令 | B1 命令及[参考脚本类型检查](workflows.md#am-单核对照) |
 | D3、F3 请求背压 | `1145d87` 的 train 预热耗尽 18 个槽，缩为[三项 ROB 与延迟读](../src/board/tests/access.rs)后复现第六笔请求越过五槽上限。已验证错误路径无退休、迟到应答归还容量、快慢 RAM 排空和构图溢出拒绝 | 扩展访存命令 164 项及事务两组通过 |
 | F3 | `e2ab687` [正式配对、四组架构差分、逐段轨迹与 gem5 O3](observations/p7-ooo.md) | 两组 train 均按 1 次预热、2 次计时完成。两种输入逐 ROI 退休数与 gem5 一致，[原始报告](observations/p7-ooo.json.gz)已核对 |
 

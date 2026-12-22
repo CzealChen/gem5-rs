@@ -49,7 +49,7 @@ def main() -> None:
     parser.add_argument("--difftest", type=Path, metavar="SPIKE_ADAPTER")
     cores: dict[str, PipelineConfig | OutOfOrderConfig | None] = {
         "blocking": None,
-        "gem5-o3": OutOfOrderConfig.gem5_o3(),
+        "ooo-minimal": OutOfOrderConfig.minimal(),
         "five-stage": PipelineConfig.performance(),
         "out-of-order": OutOfOrderConfig(),
     }

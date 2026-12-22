@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn empty_ooo_configuration_uses_the_riscv_o3_profile() {
+    let cfg: OutOfOrderConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(cfg.fetch_width.get(), 8);
+    assert_eq!(cfg.rob_entries.get(), 192);
+    assert_eq!((cfg.btb_entries, cfg.return_stack_entries), (4096, 16));
+    assert_eq!((cfg.direction_entries, cfg.history_bits), (8192, 13));
+    assert!(matches!(
+        cfg.direction_predictor,
+        DirectionPredictorKind::Tournament
+    ));
+    let mut cpu = one_block(cfg, 1, &[0x13; 8]);
+    for at in 1..=12 {
+        cpu.on_event(at, SourceEvent::Wake);
+    }
+    assert_eq!(cpu.metrics.committed, 8);
+    assert!(cpu.checkpoint_ready());
+}
+
+#[test]
 fn remapped_non_control_word_ignores_a_stale_taken_target() {
     for width in [1, 8] {
         let config = OutOfOrderConfig {
@@ -82,7 +101,7 @@ fn one_block(config: OutOfOrderConfig, period: u64, words: &[u32]) -> OutOfOrder
 
 #[test]
 fn one_budget_per_edge() {
-    let mut cpu = one_block(OutOfOrderConfig::default(), 3, &[0x00100093]);
+    let mut cpu = one_block(OutOfOrderConfig::minimal(), 3, &[0x00100093]);
     cpu.on_event(3, SourceEvent::Wake);
     assert!(cpu.on_event(3, SourceEvent::Wake).is_empty());
     assert_eq!(cpu.metrics.cycles, 2);
@@ -104,7 +123,7 @@ fn forward_visibility_at_each_edge() {
                     decode_to_rename_delay: decode,
                     rename_to_iew_delay: rename,
                     iew_to_commit_delay: commit,
-                    ..OutOfOrderConfig::default()
+                    ..OutOfOrderConfig::minimal()
                 };
                 let mut cpu = one_block(config, period, &[0x00100093]);
                 let decoded = 1 + fetch;
@@ -140,7 +159,7 @@ fn redirect_visibility_respects_fetch_phase() {
                 let config = OutOfOrderConfig {
                     iew_to_fetch_delay: if target == 8 { delay } else { 0 },
                     commit_to_fetch_delay: if target == 4 { delay } else { 0 },
-                    ..OutOfOrderConfig::default()
+                    ..OutOfOrderConfig::minimal()
                 };
                 let mut cpu = one_block(config, period, &[word]);
                 cpu.on_event(period, SourceEvent::Wake);
@@ -163,7 +182,7 @@ fn wide_config(rename: usize, dispatch: usize) -> OutOfOrderConfig {
         decode_width: four,
         rename_width: NonZeroUsize::new(rename).unwrap(),
         dispatch_width: NonZeroUsize::new(dispatch).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     }
 }
 
@@ -229,7 +248,7 @@ fn redirect_cancels_undispatched_reservations() {
 
 #[test]
 fn fetch_backlog_shares_one_delivery_budget() {
-    let mut cpu = one_block(OutOfOrderConfig::default(), 1, &[0x13]);
+    let mut cpu = one_block(OutOfOrderConfig::minimal(), 1, &[0x13]);
     assert!(cpu.ftq.push(FetchTarget {
         instructions: VecDeque::from([Fetched {
             pc: 4,

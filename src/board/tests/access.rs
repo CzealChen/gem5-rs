@@ -819,6 +819,15 @@ fn draining_a_late_exit_response_preserves_the_instruction_limit() {
     assert_eq!(result["exit_code"], Value::Null);
 }
 
+fn minimal_ooo(overrides: Value) -> Value {
+    let mut config = json!(crate::cpu::OutOfOrderConfig::minimal());
+    config
+        .as_object_mut()
+        .unwrap()
+        .extend(overrides.as_object().unwrap().clone());
+    config
+}
+
 fn ooo_ram_board(words: &[u32]) -> Value {
     let mut board = cpu_board(words);
     board["nodes"][0]["out_of_order"] = json!({});
@@ -848,6 +857,7 @@ fn out_of_order_fetch_walk_counts_only_blocked_edges() {
         ]);
         board["nodes"][0]["machine_mode"] = json!(true);
         board["nodes"][0]["sv39"] = json!({});
+        board["nodes"][0]["out_of_order"] = json!(crate::cpu::OutOfOrderConfig::minimal());
         board["nodes"][0]["cycle"] = json!(1);
         board["nodes"][0]["stack_pointer"] = json!(0x180);
         board["nodes"][1]["ranges"][0]["size_bytes"] = json!(128);
@@ -1174,10 +1184,10 @@ fn out_of_order_late_load_cannot_overwrite_reused_register() {
             0x020000b3, 0x00008663, 0xff013283, 0x00900313, 0x02a00293, 0x20000093, 0x0050b023, 0,
         ]);
         board["nodes"][0]["cycle"] = json!(1);
-        board["nodes"][0]["out_of_order"] = json!({
+        board["nodes"][0]["out_of_order"] = minimal_ooo(json!({
             "fetch_width":4,"fetch_depth":8,"decode_width":4,"rename_width":4,"dispatch_width":4,
             "issue_width":4,"wb_width":1,"physical_registers":35,"multiply_latency":10,"squash_width":1
-        });
+        }));
         board["nodes"][2]["latency"] = json!(latency);
         board["nodes"][2]["capacity"] = json!(4);
         let result = run_board(&board, 5000);
@@ -1271,7 +1281,7 @@ fn out_of_order_pauses_during_trap_store_and_stage_waits() {
     ] {
         let mut board = cpu_board(&words);
         board["nodes"][0]["cycle"] = json!(1);
-        board["nodes"][0]["out_of_order"] = options;
+        board["nodes"][0]["out_of_order"] = minimal_ooo(options);
         board["nodes"][0]["machine_mode"] = json!(true);
         let result = run_board(&board, 5000);
         assert_eq!(result["exit_code"], 42);

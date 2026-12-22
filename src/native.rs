@@ -115,6 +115,7 @@ fn configuration_defaults() -> String {
         "performance_pipeline": board::performance::MEMORY.pipeline,
         "pipeline": crate::cpu::PipelineConfig::default(),
         "out_of_order": crate::cpu::OutOfOrderConfig::default(),
+        "minimal_out_of_order": crate::cpu::OutOfOrderConfig::minimal(),
         "sv39": crate::machine::Sv39Config::default(),
     })
     .to_string()

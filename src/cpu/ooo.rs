@@ -83,6 +83,47 @@ pub(crate) struct OutOfOrderConfig {
 impl Default for OutOfOrderConfig {
     fn default() -> Self {
         Self {
+            fetch_depth: NonZeroUsize::new(32).unwrap(),
+            fetch_buffer_bytes: NonZeroUsize::new(32).unwrap(),
+            fetch_queue_entries: NonZeroUsize::new(32).unwrap(),
+            fetch_width: NonZeroUsize::new(8).unwrap(),
+            decode_width: NonZeroUsize::new(8).unwrap(),
+            rename_width: NonZeroUsize::new(8).unwrap(),
+            dispatch_width: NonZeroUsize::new(8).unwrap(),
+            issue_width: NonZeroUsize::new(8).unwrap(),
+            wb_width: NonZeroUsize::new(8).unwrap(),
+            commit_width: NonZeroUsize::new(8).unwrap(),
+            fetch_to_decode_delay: 1,
+            decode_to_rename_delay: 1,
+            rename_to_iew_delay: 2,
+            iew_to_commit_delay: 1,
+            iew_to_fetch_delay: 1,
+            commit_to_fetch_delay: 1,
+            trap_latency: 13,
+            fetch_trap_latency: 1,
+            alu_units: NonZeroUsize::new(6).unwrap(),
+            multiply_divide_units: NonZeroUsize::new(2).unwrap(),
+            multiply_latency: NonZeroUsize::new(3).unwrap(),
+            divide_latency: NonZeroUsize::new(20).unwrap(),
+            memory_units: NonZeroUsize::new(4).unwrap(),
+            rob_entries: NonZeroUsize::new(192).unwrap(),
+            issue_queue_entries: NonZeroUsize::new(64).unwrap(),
+            load_queue_entries: NonZeroUsize::new(32).unwrap(),
+            store_queue_entries: NonZeroUsize::new(32).unwrap(),
+            physical_registers: NonZeroUsize::new(256).unwrap(),
+            btb_entries: 4096,
+            direction_entries: 8192,
+            direction_predictor: DirectionPredictorKind::Tournament,
+            return_stack_entries: 16,
+            history_bits: 13,
+            ..Self::minimal()
+        }
+    }
+}
+
+impl OutOfOrderConfig {
+    pub(crate) fn minimal() -> Self {
+        Self {
             fetch_depth: NonZeroUsize::new(2).unwrap(),
             fetch_buffer_bytes: NonZeroUsize::new(16).unwrap(),
             fetch_queue_entries: NonZeroUsize::new(16).unwrap(),
@@ -129,9 +170,7 @@ impl Default for OutOfOrderConfig {
             store_set_clear_period: NonZeroUsize::new(250_000).unwrap(),
         }
     }
-}
 
-impl OutOfOrderConfig {
     fn deserialize_squash_width<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<NonZeroUsize>, D::Error> {

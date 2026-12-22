@@ -10,7 +10,7 @@ fn immediate_fetch_fault_counts_the_detection_edge() {
             CpuClock::new(Tick(3)).unwrap(),
             OutOfOrderConfig {
                 fetch_trap_latency: latency,
-                ..OutOfOrderConfig::default()
+                ..OutOfOrderConfig::minimal()
             },
         );
         for edge in 0..=latency {
@@ -38,7 +38,7 @@ fn fetch_fault_latency_precedes_trap_and_feedback() {
                 fetch_trap_latency: fetch,
                 trap_latency: trap,
                 commit_to_fetch_delay: feedback,
-                ..OutOfOrderConfig::default()
+                ..OutOfOrderConfig::minimal()
             };
             let mut arch = ArchState::new(64, 256).with_trace(true);
             arch.machine = Some(crate::machine::Machine::default());
@@ -108,7 +108,7 @@ fn oldest_data_fault_precedes_illegal_instruction_and_interrupt() {
         trap_latency: 4,
         fetch_trap_latency: 9,
         squash_width: NonZeroUsize::new(1),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let words = [
         0x02000093, 0x30509073, 0x80000093, 0x30409073, 0x30046073, 0x00113283, 0, 0x00700213,

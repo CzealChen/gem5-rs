@@ -33,7 +33,7 @@
 
 ### OutOfOrderConfig
 
-[默认值](../src/cpu/ooo.rs)与[具名预设 OutOfOrderConfig.gem5_o3()](../python/gem5rs/_types.py)分离。对照固定版本 [BaseO3CPU](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/BaseO3CPU.py)、[IQUnit](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/IQUnit.py)、[功能单元](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/FuncUnitConfig.py)、[操作默认值](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/FuncUnit.py)、[预测器](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/BranchPredictor.py)及[取指约束](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/fetch.cc#L149-L154)。下表中相同数值沿用原单位，差异列仅说明可比范围。预设与默认均不启用本地预测表。gem5 支路保留 TournamentBP。
+[默认值](../src/cpu/ooo.rs)由 [OutOfOrderConfig()](../python/gem5rs/_types.py) 和 `--core out-of-order` 共享。原单宽前端通过 `OutOfOrderConfig.minimal()` 选择。对照固定版本 [BaseO3CPU](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/BaseO3CPU.py)、[IQUnit](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/IQUnit.py)、[功能单元](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/FuncUnitConfig.py)、[操作默认值](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/FuncUnit.py)、[预测器](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/BranchPredictor.py)及[取指约束](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/fetch.cc#L149-L154)。下表中相同数值沿用原单位，差异列仅说明可比范围。本地默认启用动态预测。取指请求在翻译完成后受[指令端口](../src/memory/access.rs)的缓存行及映射范围限制。普通指令忽略旧映射留下的跳转目标。
 
 [装配快照](../tests/e2e/workflows.py)覆盖全部本地字段。行为验证入口为[时序](../src/cpu/ooo/tests/timing.rs)、[取指、预测与执行](../src/cpu/ooo/tests.rs)、[访存](../src/board/tests/access.rs)、[陷入](../src/cpu/ooo/tests/traps.rs)。表内数值不代表各资源均已达到饱和。
 
@@ -78,11 +78,12 @@
 | `SSITSize` | 1024（MemorySize） | `ssit_entries` | 本地按表项计，索引及违例检测有别 | 访存 |
 | `SSITAssoc` | 1 路 | `ssit_assoc` | 本地按表项计，索引及违例检测有别 | 访存 |
 | `store_set_clear_period` | 250000 次访存 | `store_set_clear_period` | 本地按表项计，索引及违例检测有别 | 访存 |
-| `branchPred.conditionalBranchPred` | TournamentBP | `direction_predictor` | 不等价，配对双方关闭动态预测 | 预测 |
-| `TournamentBP.localPredictorSize` | 2048 项 | `direction_entries` | 不等价，配对双方关闭动态预测 | 预测 |
-| `TournamentBP.localHistoryTableSize` | 2048 项 | `history_bits` | 不等价，配对双方关闭动态预测 | 预测 |
-| `SimpleBTB.numEntries` | 4096 项 | `btb_entries` | 不等价，配对双方关闭动态预测 | 预测 |
-| `ReturnAddrStack.numEntries` | 16 项 | `return_stack_entries` | 不等价，配对双方关闭动态预测 | 预测 |
+| `branchPred.conditionalBranchPred` | TournamentBP | `direction_predictor` | 本地 [Tournament](../src/cpu/predictor/tournament.rs) 用 bimodal、gshare 与按 PC 索引的选择器 | 预测 |
+| `globalPredictorSize`、`choicePredictorSize` | 各 8192 项 | `direction_entries` | 本地三张表统一为 8192 项 | 预测 |
+| 全局历史 | 全局表索引宽度 | `history_bits` | 取 13 位，对应 8192 项 | 预测 |
+| `localPredictorSize`、`localHistoryTableSize` | 各 2048 项 | 无 | 本地没有独立的局部历史表 | 预测 |
+| `SimpleBTB.numEntries` | 4096 项 | `btb_entries` | 同容量 | 预测 |
+| `ReturnAddrStack.numEntries` | 16 项 | `return_stack_entries` | 同容量 | 预测 |
 
 gem5 的 `issueToExecuteDelay`、`renameToROBDelay`、双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
 

@@ -14,7 +14,7 @@
 | 快速测量 | `devenv shell -- just benchmark --input test --warmups 0 --repeats 1` |
 | L2 下一行预取 | `devenv shell -- just benchmark --input test --l2-next-line-prefetch --output target/benchmark/prefetch.json` |
 
-[OOO 预设映射](ooo_plan.md#outoforderconfig)对应 `--core gem5-o3`。`--core out-of-order` 选用最小配置。先在 devenv 运行 `bash tools/build-spike-adapter.sh`，再用 `just benchmark --core gem5-o3 --input test --difftest target/spike/adapter --warmups 0 --repeats 1` 检查差分。计时样本应关闭差分。
+[OOO 预设映射](ooo_plan.md#outoforderconfig)适用于 `--core out-of-order`，使用八宽流水线及 Tournament 预测器。`--core ooo-minimal` 保留原单宽前端。复现 [P7](observations/p7-ooo.md) 的旧八宽配置时，加上 `--btb-entries 0 --direction-entries 0 --history-bits 0 --return-stack-entries 0 --direction-predictor gshare`。先在 devenv 运行 `bash tools/build-spike-adapter.sh`，再用 `just benchmark --core out-of-order --input test --difftest target/spike/adapter --warmups 0 --repeats 1` 检查差分。计时样本应关闭差分。
 
 [基准构建](../tools/run-benchmark.sh) · [客户程序构建](../workloads/README.md) · [AM 高级实验](../workloads/am/README.md)
 

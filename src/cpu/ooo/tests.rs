@@ -8,7 +8,7 @@ fn drive(
     words: &[u32],
     observe: impl FnMut(&mut OutOfOrderCore),
 ) -> (OutOfOrderCore, Vec<(u64, u64, Operation)>) {
-    drive_with_config(words, OutOfOrderConfig::default(), observe)
+    drive_with_config(words, OutOfOrderConfig::minimal(), observe)
 }
 
 fn drive_with_config(
@@ -145,7 +145,7 @@ fn equal_target_branches_repair_history_before_younger_predictions() {
         let config = OutOfOrderConfig {
             direction_entries: 8,
             history_bits: 2,
-            ..OutOfOrderConfig::default()
+            ..OutOfOrderConfig::minimal()
         };
         let mut saved = false;
         let mut younger = None;
@@ -197,7 +197,7 @@ fn external_interrupt_makes_progress_in_a_busy_window() {
             btb_entries: 16,
             trap_latency: latency,
             alu_latency: NonZeroUsize::new(4).unwrap(),
-            ..OutOfOrderConfig::default()
+            ..OutOfOrderConfig::minimal()
         };
         let mut raised = None;
         let mut vector = None;
@@ -255,7 +255,7 @@ fn branch_history_survives_mispredict_rollback() {
     let config = OutOfOrderConfig {
         direction_entries: 16,
         history_bits: 4,
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&[0x00000463, 0x00900293, 0x00300313, 0], config, |_| {});
     assert_eq!(cpu.predictor.history_value(), 1);
@@ -302,7 +302,7 @@ fn store_releases_only_after_write_acknowledgement() {
 fn fence_i_invalidates_branch_targets_before_refetch() {
     let config = OutOfOrderConfig {
         btb_entries: 8,
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let mut trained = false;
     let (cpu, _) = drive_with_config(&[0x0080006f, 0, 0x0000100f, 0], config, |cpu| {
@@ -335,7 +335,7 @@ fn fetch_and_dispatch_width_issue_multiple_instructions_per_cycle() {
         fetch_width: NonZeroUsize::new(2).unwrap(),
         fetch_depth: NonZeroUsize::new(8).unwrap(),
         dispatch_width: NonZeroUsize::new(2).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, requests) =
         drive_with_config(&[0x00108093, 0x00108093, 0x00108093, 0], config, |_| {});
@@ -365,7 +365,7 @@ fn writeback_width_limits_ready_results() {
         wb_width: NonZeroUsize::new(1).unwrap(),
         alu_units: NonZeroUsize::new(4).unwrap(),
         alu_latency: NonZeroUsize::new(2).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(
         &[0x00100093, 0x00200113, 0x00300193, 0x00400213, 0],
@@ -396,7 +396,7 @@ fn cache_load_ports_limit_concurrent_loads() {
         commit_width: NonZeroUsize::new(4).unwrap(),
         memory_units: NonZeroUsize::new(4).unwrap(),
         cache_load_ports: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&[0x00013083, 0x00813183, 0x00308233, 0], config, |_| {});
     assert!(cpu.metrics.fu_wait_events > 0);
@@ -422,7 +422,7 @@ fn cache_store_ports_limit_concurrent_stores() {
         commit_width: NonZeroUsize::new(4).unwrap(),
         memory_units: NonZeroUsize::new(4).unwrap(),
         cache_store_ports: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, requests) = drive_with_config(
         &[0x00700293, 0x00900313, 0x00512023, 0x00612423, 0],
@@ -455,7 +455,7 @@ fn nonpipelined_alu_serializes_issue() {
         alu_units: NonZeroUsize::new(1).unwrap(),
         alu_latency: NonZeroUsize::new(2).unwrap(),
         alu_pipelined: false,
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&[0x00100093, 0x00200113, 0x00300193, 0], config, |_| {});
     assert!(cpu.metrics.fu_wait_events > 0);
@@ -482,7 +482,7 @@ fn multiply_and_divide_latencies_preserve_results() {
         multiply_divide_units: NonZeroUsize::new(1).unwrap(),
         multiply_latency: NonZeroUsize::new(3).unwrap(),
         divide_latency: NonZeroUsize::new(20).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(
         &[
@@ -503,12 +503,13 @@ fn multiply_and_divide_latencies_preserve_results() {
 
 #[test]
 fn configuration_rejects_invalid_resource_sizes() {
-    let mut config = OutOfOrderConfig::default();
+    let mut config = OutOfOrderConfig::minimal();
     assert!(config.validate(1).is_ok());
     config.physical_registers = NonZeroUsize::new(32).unwrap();
     assert!(config.validate(1).is_err());
     let mut config = OutOfOrderConfig {
         history_bits: 4,
+        direction_entries: 0,
         ..Default::default()
     };
     assert!(config.validate(1).is_err());
@@ -522,15 +523,15 @@ fn configuration_rejects_invalid_resource_sizes() {
     config.lfst_entries = NonZeroUsize::new(1024).unwrap();
     config.ssit_assoc = NonZeroUsize::new(3).unwrap();
     assert!(config.validate(1).is_err());
-    let mut zero_load_queue = serde_json::to_value(OutOfOrderConfig::default()).unwrap();
+    let mut zero_load_queue = serde_json::to_value(OutOfOrderConfig::minimal()).unwrap();
     zero_load_queue["load_queue_entries"] = serde_json::json!(0);
     assert!(serde_json::from_value::<OutOfOrderConfig>(zero_load_queue).is_err());
-    let mut zero_store_queue = serde_json::to_value(OutOfOrderConfig::default()).unwrap();
+    let mut zero_store_queue = serde_json::to_value(OutOfOrderConfig::minimal()).unwrap();
     zero_store_queue["store_queue_entries"] = serde_json::json!(0);
     assert!(serde_json::from_value::<OutOfOrderConfig>(zero_store_queue).is_err());
     let small_fetch_buffer = OutOfOrderConfig {
         fetch_buffer_bytes: NonZeroUsize::new(3).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     assert!(small_fetch_buffer.validate(1).is_err());
 }
@@ -729,7 +730,7 @@ fn load_queue_capacity_stalls_dispatch_until_commit() {
         issue_width: NonZeroUsize::new(4).unwrap(),
         commit_width: NonZeroUsize::new(4).unwrap(),
         load_queue_entries: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&[0x00013083, 0x00813183, 0, 0], config, |_| {});
     assert!(cpu.metrics.load_queue_full_cycles > 0);
@@ -758,7 +759,7 @@ fn store_queue_capacity_releases_slot_at_commit_before_write_ack() {
         issue_width: NonZeroUsize::new(4).unwrap(),
         commit_width: NonZeroUsize::new(4).unwrap(),
         store_queue_entries: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let mut reused_before_ack = false;
     let (cpu, requests) = drive_with_config(
@@ -793,7 +794,7 @@ fn store_queue_capacity_releases_slot_at_commit_before_write_ack() {
 fn squashed_speculative_load_releases_load_queue_slot() {
     let config = OutOfOrderConfig {
         load_queue_entries: NonZeroUsize::new(2).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(
         &[0x00013083, 0x00009463, 0x00012283, 0x00012303, 0],
@@ -815,7 +816,7 @@ fn squashed_speculative_load_releases_load_queue_slot() {
 fn squashed_speculative_store_releases_store_queue_slot() {
     let config = OutOfOrderConfig {
         store_queue_entries: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, requests) = drive_with_config(
         &[0x00013083, 0x00009463, 0x00012023, 0x00112223, 0],
@@ -843,19 +844,19 @@ fn forward_stage_delays_add_latency_without_changing_results() {
     for config in [
         OutOfOrderConfig {
             fetch_to_decode_delay: 1,
-            ..OutOfOrderConfig::default()
+            ..OutOfOrderConfig::minimal()
         },
         OutOfOrderConfig {
             decode_to_rename_delay: 1,
-            ..OutOfOrderConfig::default()
+            ..OutOfOrderConfig::minimal()
         },
         OutOfOrderConfig {
             rename_to_iew_delay: 1,
-            ..OutOfOrderConfig::default()
+            ..OutOfOrderConfig::minimal()
         },
         OutOfOrderConfig {
             iew_to_commit_delay: 1,
-            ..OutOfOrderConfig::default()
+            ..OutOfOrderConfig::minimal()
         },
     ] {
         let (cpu, _) = drive_with_config(&words, config, |_| {});
@@ -875,7 +876,7 @@ fn backward_stage_delays_add_redirect_latency() {
     let (baseline, _) = drive(&branch, |_| {});
     let config = OutOfOrderConfig {
         iew_to_fetch_delay: 2,
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&branch, config, |_| {});
     assert!(cpu.metrics.cycles > baseline.metrics.cycles);
@@ -890,7 +891,7 @@ fn backward_stage_delays_add_redirect_latency() {
     let (baseline, _) = drive(&fence, |_| {});
     let config = OutOfOrderConfig {
         commit_to_fetch_delay: 2,
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&fence, config, |_| {});
     assert!(cpu.metrics.cycles > baseline.metrics.cycles);
@@ -907,7 +908,7 @@ fn squashing_delayed_issue_entries_releases_source_registers() {
     let config = OutOfOrderConfig {
         rename_to_iew_delay: 2,
         physical_registers: NonZeroUsize::new(40).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(
         &[
@@ -937,7 +938,7 @@ fn memory_dispatch_separates_iq_and_lsq_capacity() {
         commit_width: NonZeroUsize::new(2).unwrap(),
         issue_queue_entries: NonZeroUsize::new(1).unwrap(),
         load_queue_entries: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&[0x00013083, 0x00500193, 0x0000100f, 0], config, |_| {});
     assert_eq!(cpu.metrics.issue_queue_full_cycles, 0);
@@ -958,7 +959,7 @@ fn delayed_dispatch_reserves_load_queue_slots() {
         decode_width: NonZeroUsize::new(2).unwrap(),
         rename_to_iew_delay: 2,
         load_queue_entries: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&[0x00013083, 0x00813183, 0], config, |_| {});
     assert!(cpu.metrics.load_queue_full_cycles > 0);
@@ -1014,7 +1015,7 @@ fn fetch_stage_predictor_history_advances_before_dispatch() {
         direction_entries: 16,
         history_bits: 4,
         fetch_to_decode_delay: 3,
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let mut observed = false;
     let (cpu, _) = drive_with_config(&[0x01400493, 0xfff48493, 0xfe049ee3, 0], config, |cpu| {
@@ -1077,7 +1078,7 @@ fn check_fetch_window(depth: usize, capacity: usize, expected: usize) {
         fetch_depth: NonZeroUsize::new(depth).unwrap(),
         fetch_buffer_bytes: NonZeroUsize::new(capacity).unwrap(),
         fetch_to_decode_delay: 3,
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let mut words = [0x00108093; 12];
     words[7] = 0;
@@ -1108,7 +1109,7 @@ fn fetch_queue_entries_backpressures_through_ftq() {
         decode_width: NonZeroUsize::new(2).unwrap(),
         fetch_to_decode_delay: 2,
         fetch_queue_entries: NonZeroUsize::new(1).unwrap(),
-        ..OutOfOrderConfig::default()
+        ..OutOfOrderConfig::minimal()
     };
     let mut buffered_in_ftq = false;
     let (cpu, _) = drive_with_config(&[0x00100093, 0x00108093, 0x00108093, 0], config, |cpu| {
