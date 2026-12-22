@@ -1378,7 +1378,10 @@ impl OutOfOrderCore {
                     rob.training = Some(*t);
                 }
                 let mispredict = entry.class.control() && commit.next_pc != entry.prediction.next;
-                if mispredict {
+                let wrong_history = entry.class == Class::Branch
+                    && self.config.history_bits != 0
+                    && taken != entry.prediction.taken;
+                if mispredict || wrong_history {
                     self.timing.redirects += 1;
                     self.metrics.branch_redirects += 1;
                     self.squash_after(entry.seq, commit.next_pc, at);
@@ -2408,6 +2411,42 @@ mod tests {
             [0, 8]
         );
         assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+    }
+
+    #[test]
+    fn equal_target_branches_repair_history_before_younger_predictions() {
+        for (word, taken) in [(0x00001263, false), (0x00000263, true)] {
+            let config = OutOfOrderConfig {
+                direction_entries: 8,
+                history_bits: 2,
+                ..OutOfOrderConfig::default()
+            };
+            let mut saved = false;
+            let mut younger = None;
+            let (cpu, _) = drive_with_config(&[word, 0x00001263, 0], config, |cpu| {
+                if cpu.last_event == 0 {
+                    let predicted = cpu.fetch_pending.front().unwrap().prediction;
+                    assert!(!predicted.taken);
+                    assert_eq!(predicted.next, 4);
+                    cpu.pause_fetch(true);
+                }
+                if !saved && cpu.metrics.committed == 1 {
+                    assert_eq!(cpu.arch.pc, 4);
+                    assert_eq!(cpu.committed_history, u64::from(taken));
+                    assert_eq!(cpu.predictor.history_value(), cpu.committed_history);
+                    cpu.save_cpu().unwrap();
+                    saved = true;
+                    cpu.pause_fetch(false);
+                }
+                if let Some(entry) = cpu.rob.values().find(|e| e.pc == 4) {
+                    younger = Some(entry.fetch_history);
+                }
+            });
+            assert!(saved);
+            assert_eq!(younger, Some(u64::from(taken)));
+            assert_eq!(cpu.committed_history, u64::from(taken) << 1);
+            assert_eq!(cpu.predictor.history_value(), cpu.committed_history);
+        }
     }
 
     #[test]
