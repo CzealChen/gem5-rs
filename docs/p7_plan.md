@@ -298,7 +298,8 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | A5 | [连续忙窗口](../src/cpu/ooo.rs)在 `e77f5d9` 退休 96 条仍未响应。第 24 条后拉高中断，按 ROB 16 项每拍至少退休一项加 ALU 4 拍限定 20 拍。已验证处理、返回、撤销与屏蔽 | A2 命令追加 `interrupt`，86 项通过。下述 Spike 验收通过 |
 | B1、B3 | `6e836c5` 仅选 OOO 时标签为 five-stage，BTB 为 64 而非 0，取指深度同为 2，其余字段与默认一致。[四组报告](../tests/e2e/workflows.py)核对配置及显式覆盖，改标签时配置、原生包、输入与结果相同 | `python -m tests.e2e.workflows benchmark` 通过，报告位于 `target/workflow-checks/benchmark/` |
 | B2 | [安装包构图与快照边界](../tests/e2e/configuration_defaults.py)、[接线正反例](../tests/typing/check.py) | 隔离 wheel 默认值检查及 26 条预期类型诊断通过 |
-| C1–C3 | 有宽度和延迟回归，缺逐边沿预期 | 固定零延迟轨迹和 4 → 1 用例 |
+| C1 | [逐边沿时序](../src/cpu/ooo/tests/timing.rs)在 `ce9b4c9` 复现同 tick 重复消耗预算。周期 1、3 的四条前向与两条反馈延迟 0–2 已逐边沿核对 | A5 命令，89 项通过。独立调度见 C3 |
+| C2–C3 | 有宽度和延迟回归 | 验证非对称宽度与背压 |
 | D1–D3 | 有一次性冲刷用例 | 先验证恢复边界和各资源释放次数 |
 | E1–E3 | 既有板级排空恢复通过 | 在部分回收和陷入等待等边界补暂停 |
 | F1–F3 | 已有历史手配数据 | 先完成采样口径和有效配置检查 |

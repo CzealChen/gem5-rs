@@ -403,7 +403,7 @@ pub(crate) struct OutOfOrderCore {
     requests: Requests,
     timing: Timing,
     metrics: OutOfOrderMetrics,
-    last_event: u64,
+    last_event: Option<u64>,
     predictor: Predictor,
     committed_history: u64,
     stopped: bool,
@@ -462,7 +462,7 @@ impl OutOfOrderCore {
             requests: Requests::default(),
             timing: Timing::default(),
             metrics: OutOfOrderMetrics::default(),
-            last_event: 0,
+            last_event: None,
             predictor: Predictor::with_kind(
                 config.direction_predictor,
                 config.btb_entries,
@@ -1971,7 +1971,7 @@ struct SnapshotRef<'a> {
     config: OutOfOrderConfig,
     predictor: &'a Predictor,
     timing: &'a Timing,
-    last_event: u64,
+    last_event: Option<u64>,
     next_request: u64,
     fetch_generation: u64,
     metrics: &'a OutOfOrderMetrics,
@@ -1987,7 +1987,7 @@ struct Snapshot {
     config: OutOfOrderConfig,
     predictor: Predictor,
     timing: Timing,
-    last_event: u64,
+    last_event: Option<u64>,
     next_request: u64,
     fetch_generation: u64,
     metrics: OutOfOrderMetrics,
@@ -2008,6 +2008,7 @@ impl CoreModel for OutOfOrderCore {
 
 impl crate::memory::CpuSource for OutOfOrderCore {
     fn checkpoint_ready(&self) -> bool {
+        let last_event = self.last_event.unwrap_or_default();
         !self.stopped
             && self.exit.is_none()
             && self.rob.is_empty()
@@ -2018,12 +2019,12 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.decode_queue.is_empty()
             && self.fetch_buffer.is_empty()
             && self.ftq.is_empty()
-            && self.fetch_hold_until <= self.last_event
-            && self.alu_busy.iter().all(|&busy| busy <= self.last_event)
+            && self.fetch_hold_until <= last_event
+            && self.alu_busy.iter().all(|&busy| busy <= last_event)
             && self
                 .multiply_divide_busy
                 .iter()
-                .all(|&busy| busy <= self.last_event)
+                .all(|&busy| busy <= last_event)
             && self.fetch_pending.is_empty()
             && self.stale_fetches.is_empty()
             && self.fetch_lookup_ready.is_none()
@@ -2083,7 +2084,9 @@ impl crate::memory::CpuSource for OutOfOrderCore {
         if saved.config != self.config || saved.cycle != self.cycle {
             return Err("out-of-order configuration mismatch".into());
         }
-        saved.arch.rebind(&mut self.arch, saved.last_event)?;
+        saved
+            .arch
+            .rebind(&mut self.arch, saved.last_event.unwrap_or_default())?;
         let physical = self.config.physical_registers.get();
         let mut restored = Self {
             arch: saved.arch,
@@ -2205,12 +2208,12 @@ impl Source for OutOfOrderCore {
             SourceEvent::Response(response) => {
                 self.response(at, response, &mut actions);
             }
-            SourceEvent::Wake if !self.stopped => {
+            SourceEvent::Wake if !self.stopped && self.last_event != Some(at) => {
                 if self.arch.waiting_for_interrupt(at) {
                     actions.push(SourceAction::WaitForInterrupt);
                     return actions;
                 }
-                self.last_event = at;
+                self.last_event = Some(at);
                 self.metrics.cycles += 1;
                 self.metrics.observe(
                     self.rob.len(),
@@ -2287,6 +2290,7 @@ impl Source for OutOfOrderCore {
 }
 #[cfg(test)]
 mod tests {
+    mod timing;
     use super::*;
     use crate::clock::{CpuClock, Tick};
     use crate::memory::{Fault as TargetFault, Response, ResponseResult};
@@ -2437,7 +2441,7 @@ mod tests {
             let mut saved = false;
             let mut younger = None;
             let (cpu, _) = drive_with_config(&[word, 0x00001263, 0], config, |cpu| {
-                if cpu.last_event == 0 {
+                if cpu.last_event == Some(0) {
                     let predicted = cpu.fetch_pending.front().unwrap().prediction;
                     assert!(!predicted.taken);
                     assert_eq!(predicted.next, 4);
@@ -2483,7 +2487,7 @@ mod tests {
             let mut vector = None;
             let mut busy = 0;
             let (cpu, _) = drive_core(&words, arch, config, |cpu| {
-                let at = cpu.last_event;
+                let at = cpu.last_event.unwrap();
                 let state = cpu.arch.machine.as_ref().unwrap().snapshot();
                 if raised.is_none() && cpu.arch.committed >= 24 {
                     assert!(cpu.predictor.lookup(20).hit);
@@ -2520,7 +2524,7 @@ mod tests {
                         .any(|c| c[0].pc == 32 && c[1].pc == 36 && c[2].pc == 20)
                 );
             }
-            assert!(cpu.last_event < 96 * 5);
+            assert!(cpu.last_event.unwrap() < 96 * 5);
         }
     }
 
