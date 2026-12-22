@@ -2221,11 +2221,12 @@ impl Source for OutOfOrderCore {
                     self.fetch_queue.len(),
                 );
                 let level = self.arch.interrupt_lines(at);
-                if self.rob.is_empty()
-                    && self.pending_memory.is_empty()
-                    && self.pending_sync.is_none()
-                    && self.arch.needs_interrupt_boundary(level)
-                {
+                let boundary = self.arch.needs_interrupt_boundary(level);
+                let drain_for_interrupt = boundary
+                    && (!self.rob.is_empty()
+                        || !self.pending_memory.is_empty()
+                        || self.pending_sync.is_some());
+                if boundary && !drain_for_interrupt {
                     match self.arch.sample_interrupt(level) {
                         Ok(true) => {
                             self.reset_window();
@@ -2247,7 +2248,9 @@ impl Source for OutOfOrderCore {
                     return actions;
                 }
                 self.decode_step(at);
-                self.dispatch_step(at, &mut actions);
+                if !drain_for_interrupt {
+                    self.dispatch_step(at, &mut actions);
+                }
                 self.iew_dispatch_step(at);
                 if let Err(fault) = self.issue_step(at, &mut actions) {
                     self.stopped = true;
@@ -2298,13 +2301,23 @@ mod tests {
     fn drive_with_config(
         words: &[u32],
         config: OutOfOrderConfig,
+        observe: impl FnMut(&mut OutOfOrderCore),
+    ) -> (OutOfOrderCore, Vec<(u64, u64, Operation)>) {
+        drive_core(
+            words,
+            ArchState::new(0, 256).with_trace(true),
+            config,
+            observe,
+        )
+    }
+
+    fn drive_core(
+        words: &[u32],
+        arch: ArchState,
+        config: OutOfOrderConfig,
         mut observe: impl FnMut(&mut OutOfOrderCore),
     ) -> (OutOfOrderCore, Vec<(u64, u64, Operation)>) {
-        let mut cpu = OutOfOrderCore::configured(
-            ArchState::new(0, 256).with_trace(true),
-            CpuClock::new(Tick(1)).unwrap(),
-            config,
-        );
+        let mut cpu = OutOfOrderCore::configured(arch, CpuClock::new(Tick(1)).unwrap(), config);
         let mut deliveries: BTreeMap<u64, Vec<Response>> = BTreeMap::new();
         let mut requests = Vec::new();
         for at in 0..4096 {
@@ -2446,6 +2459,68 @@ mod tests {
             assert_eq!(younger, Some(u64::from(taken)));
             assert_eq!(cpu.committed_history, u64::from(taken) << 1);
             assert_eq!(cpu.predictor.history_value(), cpu.committed_history);
+        }
+    }
+
+    #[test]
+    fn external_interrupt_makes_progress_in_a_busy_window() {
+        for (enabled, withdraw) in [(false, false), (true, true), (true, false)] {
+            let line = std::rc::Rc::new(std::cell::Cell::new(false));
+            let mut arch = ArchState::new(0, 256).with_trace(true).with_budget(96);
+            arch.machine = Some(crate::machine::Machine::default());
+            arch.machine_external = Some(line.clone());
+            let enable = if enabled { 0x30046073 } else { 0x13 };
+            let words = [
+                0x02000093, 0x30509073, 0x80000093, 0x30409073, enable, 0x0000006f, 0x13, 0x13,
+                0x00118193, 0x30200073,
+            ];
+            let config = OutOfOrderConfig {
+                btb_entries: 16,
+                alu_latency: NonZeroUsize::new(4).unwrap(),
+                ..OutOfOrderConfig::default()
+            };
+            let mut raised = None;
+            let mut vector = None;
+            let mut busy = 0;
+            let (cpu, _) = drive_core(&words, arch, config, |cpu| {
+                let at = cpu.last_event;
+                let state = cpu.arch.machine.as_ref().unwrap().snapshot();
+                if raised.is_none() && cpu.arch.committed >= 24 {
+                    assert!(cpu.predictor.lookup(20).hit);
+                    assert!(cpu.rob.len() >= 3);
+                    assert_ne!(state.mie & 2048, 0);
+                    assert_eq!(state.mstatus & 8 != 0, enabled);
+                    raised = Some(at);
+                    line.set(true);
+                } else if let Some(start) = raised {
+                    if withdraw && at == start + 1 {
+                        line.set(false);
+                    }
+                    if line.get() && !cpu.rob.is_empty() {
+                        busy += 1;
+                    }
+                    if cpu.arch.pc == 32 && vector.is_none() {
+                        assert_eq!(state.mcause, (1 << 63) | 11);
+                        assert_eq!(state.mepc, 20);
+                        vector = Some(at);
+                        line.set(false);
+                    }
+                }
+            });
+            assert!(busy > 0 || withdraw);
+            let expected = enabled && !withdraw;
+            assert_eq!(cpu.arch.registers[3], u64::from(expected));
+            assert_eq!(vector.is_some(), expected);
+            if let Some(at) = vector {
+                assert!(at - raised.unwrap() <= config.rob_entries.get() as u64 + 4);
+                assert!(
+                    cpu.arch
+                        .commits
+                        .windows(3)
+                        .any(|c| c[0].pc == 32 && c[1].pc == 36 && c[2].pc == 20)
+                );
+            }
+            assert!(cpu.last_event < 96 * 5);
         }
     }
 
