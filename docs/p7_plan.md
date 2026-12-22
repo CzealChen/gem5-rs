@@ -296,7 +296,8 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | A3 | `227c9b6` 已命中旧跳转，新指令在 0x100 提交后错误转向 0x10c。[核内失效](../src/cpu/ooo.rs)与[无缓存、L1 各四组](../src/board/tests/access.rs)已与 Blocking 逐条对齐，下一 PC 为 0x104 | A2 命令，77 项通过 |
 | A4 | `a433024` 冷启动 BEQ +4 后投机历史 0，提交历史 1。[同目标分支](../src/cpu/ooo.rs)及 BNE 对照已验证排空保存与年轻分支历史 | A2 命令，78 项通过 |
 | A5 | [连续忙窗口](../src/cpu/ooo.rs)在 `e77f5d9` 退休 96 条仍未响应。第 24 条后拉高中断，按 ROB 16 项每拍至少退休一项加 ALU 4 拍限定 20 拍。已验证处理、返回、撤销与屏蔽 | A2 命令追加 `interrupt`，86 项通过。下述 Spike 验收通过 |
-| B1–B3 | 已定位 CLI 缺省来源 | 输出选核前后逐字段差异 |
+| B1、B3 | `6e836c5` 仅选 OOO 时标签为 five-stage，BTB 为 64 而非 0，取指深度同为 2，其余字段与默认一致。[四组报告](../tests/e2e/workflows.py)核对配置及显式覆盖，改标签时配置、原生包、输入与结果相同 | `python -m tests.e2e.workflows benchmark` 通过，报告位于 `target/workflow-checks/benchmark/` |
+| B2 | 配置边界 | 核验安装包 |
 | C1–C3 | 有宽度和延迟回归，缺逐边沿预期 | 固定零延迟轨迹和 4 → 1 用例 |
 | D1–D3 | 有一次性冲刷用例 | 先验证恢复边界和各资源释放次数 |
 | E1–E3 | 既有板级排空恢复通过 | 在部分回收和陷入等待等边界补暂停 |

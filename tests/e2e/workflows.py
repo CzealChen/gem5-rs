@@ -1,6 +1,8 @@
 import argparse
 import json
 import subprocess
+import sys
+from dataclasses import asdict, replace
 from pathlib import Path
 
 
@@ -16,29 +18,75 @@ def count(value: object) -> int:
     return value
 
 
+def measure(path: Path, *options: str, build: bool = False) -> dict[str, object]:
+    command = ["just", "benchmark"] if build else [sys.executable, "tools/benchmark.py"]
+    subprocess.run(
+        [
+            *command,
+            "--input",
+            "test",
+            "--warmups",
+            "0",
+            "--repeats",
+            "1",
+            "--output",
+            str(path),
+            *options,
+        ],
+        check=True,
+    )
+    return record(json.loads(path.read_text()))
+
+
+def verify_core(
+    report: dict[str, object], label: str, field: str, expected: dict[str, object]
+) -> None:
+    instances = record(record(report["configuration"])["instances"])
+    cpu = record(instances["cpu"])
+    assert report["label"] == label, report["label"]
+    assert cpu["cycle"] == report["cpu_period_ticks"]
+    assert cpu[field] == expected, cpu[field]
+    assert cpu["five_stage"] == (field == "pipeline_config")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("case", choices=("benchmark",))
     args = parser.parse_args()
     out = Path("target/workflow-checks") / args.case
     if args.case == "benchmark":
-        path = out / "report.json"
-        subprocess.run(
-            [
-                "just",
-                "benchmark",
-                "--input",
-                "test",
-                "--warmups",
-                "0",
-                "--repeats",
-                "1",
-                "--output",
-                str(path),
-            ],
-            check=True,
+        report = measure(out / "report.json", build=True)
+        from gem5rs import OutOfOrderConfig, PipelineConfig
+
+        verify_core(
+            report,
+            "five-stage",
+            "pipeline_config",
+            asdict(PipelineConfig.performance()),
         )
-        report = record(json.loads(path.read_text()))
+        args_ooo = ("--core", "out-of-order")
+        default = measure(out / "ooo.json", *args_ooo)
+        verify_core(default, "out-of-order", "out_of_order", asdict(OutOfOrderConfig()))
+        custom = measure(out / "custom.json", *args_ooo, "--label", "custom")
+        verify_core(custom, "custom", "out_of_order", asdict(OutOfOrderConfig()))
+        for key in (
+            "configuration",
+            "result",
+            "run_limit",
+            "elf_sha256",
+            "native_sha256",
+            "input",
+        ):
+            assert default[key] == custom[key], key
+        explicit = measure(
+            out / "explicit.json", *args_ooo, "--fetch-depth", "3", "--btb-entries", "0"
+        )
+        verify_core(
+            explicit,
+            "out-of-order",
+            "out_of_order",
+            asdict(replace(OutOfOrderConfig(), fetch_depth=3, btb_entries=0)),
+        )
         assert report["measured_repeats"] == 1
         assert report["warmups"] == 0
         result = record(report["result"])
