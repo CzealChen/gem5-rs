@@ -818,3 +818,55 @@ fn draining_a_late_exit_response_preserves_the_instruction_limit() {
     assert_eq!(result["stop_reason"], "instruction_limit");
     assert_eq!(result["exit_code"], Value::Null);
 }
+
+#[test]
+fn out_of_order_fence_orders_independent_ram_accesses() {
+    for machine in [false, true] {
+        for fenced in [false, true] {
+            let middle = if fenced { 0x0330000f } else { 0x13 };
+            let mut board = cpu_board(&[
+                0x30000093, 0x0020b023, middle, 0x0080b183, 0x20000213, 0x00323023,
+            ]);
+            board["nodes"][0]["out_of_order"] = json!({});
+            board["nodes"][0]["machine_mode"] = json!(machine);
+            board["nodes"][2]["latency"] = json!(1);
+            board["nodes"][1]["ranges"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"start":0x300,"size_bytes":64}));
+            board["nodes"].as_array_mut().unwrap().push(
+                json!({"kind":"fixed_ram","name":"data","size_bytes":64,"latency":60,"capacity":2}),
+            );
+            board["connections"]
+                .as_array_mut()
+                .unwrap()
+                .push(edge(1, 2, 4, 0));
+            let result = run_board(&board, 5000);
+            assert_eq!(result["exit_code"], 0, "{result}");
+            assert_eq!(result["drain_complete"], true);
+            let tx = result["transactions"].as_array().unwrap();
+            let write = tx.iter().find(|t| t["addr"] == 0x300).unwrap();
+            let read = tx.iter().find(|t| t["addr"] == 0x308).unwrap();
+            let accepted = write["accepted_at"].as_u64().unwrap();
+            let complete = write["completed_at"].as_u64().unwrap();
+            let ack = write["delivered_at"].as_u64().unwrap();
+            let retired = result["commits"][2]["at"].as_u64().unwrap();
+            let sent = read["arrived_at"].as_u64().unwrap();
+            assert!(accepted < complete && complete <= ack);
+            if fenced {
+                assert!(retired <= sent);
+            }
+            assert_eq!(
+                ack <= retired,
+                fenced,
+                "machine={machine} ack={ack} retired={retired}"
+            );
+            assert_eq!(
+                ack <= sent,
+                fenced,
+                "machine={machine} ack={ack} sent={sent}"
+            );
+            assert_eq!(result["layers"]["cpu/core"]["instruction_syncs"], 0);
+        }
+    }
+}

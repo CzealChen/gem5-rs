@@ -991,7 +991,7 @@ impl OutOfOrderCore {
             let word = fetched.word;
             let instruction = fetched.instruction.as_ref().expect("decoded instruction");
             let serializing = word & 0x7f == 0x73
-                || instruction.instruction_fence()
+                || instruction.fence()
                 || (self.arch.experiment.is_some() && crate::m5::Operation::decode(word).is_some());
             if serializing {
                 self.metrics.dispatched += 1;
@@ -1670,11 +1670,10 @@ impl OutOfOrderCore {
         entry: &mut RobEntry,
         actions: &mut Vec<SourceAction>,
     ) -> Result<SerializedOutcome, Fault> {
-        if self.arch.machine.is_some() && (self.stores.len() > 0 || self.stores.inflight.is_some())
-        {
+        let instruction = Decoded::new(entry.word);
+        if (self.arch.machine.is_some() || instruction.fence()) && self.stores.len() > 0 {
             return Ok(SerializedOutcome::Pending);
         }
-        let instruction = Decoded::new(entry.word);
         if let Some(service) = crate::m5::Operation::decode(entry.word)
             && self.arch.experiment.is_some()
         {

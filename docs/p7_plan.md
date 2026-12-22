@@ -292,7 +292,8 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | 范围 | 当前证据 | 下一项动作 |
 | --- | --- | --- |
 | A1 | [整核与枚举](../src/cpu/ooo.rs)在 `00597a4` 复现三槽发 16 B、12 B 缓冲断言失败。29,696 组现为零差异，两组首次均为 8 B，[板级四组](../src/board/tests/access.rs)均退出并排空 | 基线命令追加 `out_of_order_fetch_drains`，56 项通过 |
-| A2–A5 | 静态风险，尚无新增定向结果 | 逐项确认场景命中并保留反例 |
+| A2 | [双模式 RAM 屏障与无屏障对照](../src/board/tests/access.rs)。`5bdbf6e` 普通模式在 tick 8 退休，写应答在 64。两模式均已满足应答、退休、读请求顺序 | 基线过滤改为 `cpu::ooo out_of_order fence wrong_path store_buffer atomic`，75 项通过。扩展访存矩阵随 D 复验 |
+| A3–A5 | 静态风险，尚无新增定向结果 | 逐项确认场景命中并保留反例 |
 | B1–B3 | 已定位 CLI 缺省来源 | 输出选核前后逐字段差异 |
 | C1–C3 | 有宽度和延迟回归，缺逐边沿预期 | 固定零延迟轨迹和 4 → 1 用例 |
 | D1–D3 | 有一次性冲刷用例 | 先验证恢复边界和各资源释放次数 |
