@@ -6,7 +6,8 @@ fn out_of_order_fetch_drains_with_partial_blocks() {
         let mut board = cpu_board(&[0x20000193, 0x02a00213, 0x13, 0x13, 0x0041b023, 0, 0, 0]);
         board["nodes"][0]["out_of_order"] = json!({
             "fetch_width":4, "fetch_depth":depth, "fetch_buffer_bytes":capacity,
-            "fetch_queue_entries":1, "fetch_to_decode_delay":2
+            "fetch_queue_entries":1, "fetch_to_decode_delay":2,
+            "decode_width":4, "rename_width":4, "dispatch_width":1
         });
         let result = run_board(&board, 2000);
         assert_eq!(result["exit_code"], 42, "{result}");

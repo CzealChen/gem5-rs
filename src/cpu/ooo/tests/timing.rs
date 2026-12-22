@@ -106,3 +106,75 @@ fn redirect_visibility_respects_fetch_phase() {
         }
     }
 }
+
+fn wide_config(rename: usize, dispatch: usize) -> OutOfOrderConfig {
+    let four = NonZeroUsize::new(4).unwrap();
+    OutOfOrderConfig {
+        fetch_depth: four,
+        fetch_width: four,
+        decode_width: four,
+        rename_width: NonZeroUsize::new(rename).unwrap(),
+        dispatch_width: NonZeroUsize::new(dispatch).unwrap(),
+        ..OutOfOrderConfig::default()
+    }
+}
+
+#[test]
+fn asymmetric_stage_widths() {
+    for (rename, dispatch, expected) in [(4, 1, [3, 2, 1, 0]), (1, 4, [0, 0, 0, 0])] {
+        let mut cpu = one_block(wide_config(rename, dispatch), 1, &[0x13; 4]);
+        for (index, remaining) in expected.into_iter().enumerate() {
+            cpu.on_event(index as u64 + 1, SourceEvent::Wake);
+            assert_eq!(cpu.metrics.dispatched, ((index + 1) * rename).min(4) as u64);
+            assert_eq!(cpu.dispatch_queue.len(), remaining);
+        }
+        cpu.on_event(5, SourceEvent::Wake);
+        assert_eq!(cpu.metrics.committed, 4);
+        assert!(cpu.checkpoint_ready());
+    }
+}
+
+#[test]
+fn dispatch_consumes_mature_backlog_across_iq_and_lsq() {
+    let config = OutOfOrderConfig {
+        rename_to_iew_delay: 3,
+        ..wide_config(1, 4)
+    };
+    let mut cpu = one_block(config, 1, &[0x13, 0x00013083, 0x00213423, 0x13]);
+    for at in 1..=4 {
+        cpu.fetch_step(at, &mut Vec::new()).unwrap();
+        cpu.decode_step(at);
+        cpu.rename_step(at);
+    }
+    assert_eq!(cpu.dispatch_queue.len(), 4);
+    assert!(!cpu.dispatch_queue.has_space());
+    assert_eq!(cpu.queued_memory(MemoryKind::Load), 1);
+    assert_eq!(cpu.queued_memory(MemoryKind::Store), 1);
+    assert_eq!(cpu.queued_iq(), 2);
+    cpu.iew_dispatch_step(7);
+    assert!(cpu.dispatch_queue.is_empty());
+    assert_eq!(cpu.iq.len(), 2);
+    assert_eq!(cpu.lsq.len_loads(), 1);
+    assert_eq!(cpu.lsq.len_stores(), 1);
+}
+
+#[test]
+fn redirect_cancels_undispatched_reservations() {
+    let mut cpu = one_block(
+        wide_config(4, 1),
+        1,
+        &[0x00000863, 0x00013083, 0x00213423, 0x00100093],
+    );
+    cpu.on_event(1, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.dispatched, 4);
+    assert_eq!(cpu.rob.len(), 1);
+    assert!(cpu.dispatch_queue.is_empty());
+    assert!(cpu.lsq.is_empty());
+    assert_eq!(
+        cpu.free_list.len(),
+        cpu.config.physical_registers.get() - 32
+    );
+    cpu.on_event(2, SourceEvent::Wake);
+    assert_eq!(cpu.arch.pc, 16);
+    assert!(cpu.checkpoint_ready());
+}

@@ -936,14 +936,10 @@ impl OutOfOrderCore {
         }
     }
 
-    fn dispatch_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) {
-        let limit = self
-            .config
-            .dispatch_width
-            .get()
-            .min(self.config.rename_width.get());
-        let mut dispatched = 0;
-        while dispatched < limit {
+    fn rename_step(&mut self, at: u64) {
+        let limit = self.config.rename_width.get();
+        let mut renamed = 0;
+        while renamed < limit {
             if self.stopped || self.serial_pending {
                 break;
             }
@@ -952,7 +948,7 @@ impl OutOfOrderCore {
                 break;
             }
             if self.decode_queue.is_empty() {
-                if dispatched == 0 {
+                if renamed == 0 {
                     self.metrics.fetch_queue_empty_cycles += 1;
                 }
                 break;
@@ -990,7 +986,7 @@ impl OutOfOrderCore {
                     },
                 );
                 self.rob_order.push_back(seq);
-                dispatched += 1;
+                renamed += 1;
                 continue;
             }
             let word = fetched.word;
@@ -1150,9 +1146,8 @@ impl OutOfOrderCore {
                 self.dispatch_queue.push(at, entry),
                 "dispatch queue capacity"
             );
-            dispatched += 1;
+            renamed += 1;
         }
-        let _ = actions;
     }
 
     fn memory_order_violation(
@@ -2252,7 +2247,7 @@ impl Source for OutOfOrderCore {
                 }
                 self.decode_step(at);
                 if !drain_for_interrupt {
-                    self.dispatch_step(at, &mut actions);
+                    self.rename_step(at);
                 }
                 self.iew_dispatch_step(at);
                 if let Err(fault) = self.issue_step(at, &mut actions) {

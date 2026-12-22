@@ -9,7 +9,7 @@ enum IssueOutcome {
 impl OutOfOrderCore {
     pub(crate) fn iew_dispatch_step(&mut self, at: u64) {
         let mut dispatched = 0;
-        while dispatched < self.config.rename_width.get() {
+        while dispatched < self.config.dispatch_width.get() {
             let Some(entry) = self.dispatch_queue.pop_ready(at) else {
                 break;
             };
