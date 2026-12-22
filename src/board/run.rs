@@ -189,7 +189,7 @@ fn instantiate_core(
     if let Some(config) = out_of_order {
         Some(Box::new(
             crate::cpu::OutOfOrderCore::configured(arch, *cycle, *config)
-                .with_access(access.clone()),
+                .with_access(access.clone(), core.instruction_access.clone()),
         ))
     } else if *five_stage {
         let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)

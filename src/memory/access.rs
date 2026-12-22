@@ -171,6 +171,19 @@ impl PortAccess {
             .map(|region| region.path)
     }
 
+    pub(crate) fn fetch_size(&self, address: PhysicalAddress, mut size: usize) -> usize {
+        let Some(region) = self.regions.iter().find(|r| r.range.contains(&address.0)) else {
+            return 4;
+        };
+        if let RamPath::Cached { line_bytes, .. } = region.path {
+            size = size.min(line_bytes);
+        }
+        while size > 4 && size as u64 > region.range.end - address.0 {
+            size /= 2;
+        }
+        size.max(4)
+    }
+
     pub(crate) fn bypasses_cache(
         &self,
         range: &Range<u64>,

@@ -231,6 +231,7 @@ pub(super) enum Source {
 }
 
 pub(super) struct Core {
+    pub instruction_access: std::sync::Arc<memory::access::PortAccess>,
     pub five_stage: bool,
     pub pipeline_config: crate::cpu::PipelineConfig,
     pub out_of_order: Option<crate::cpu::OutOfOrderConfig>,
@@ -862,7 +863,8 @@ impl Graph {
                         pipeline_config,
                         out_of_order,
                     } => {
-                        if instruction_access.replace(port_access(id)).is_some() {
+                        let fetch = std::sync::Arc::new(port_access(id));
+                        if instruction_access.replace(fetch.clone()).is_some() {
                             return Err(ConfigError::from(format!(
                                 "{label}: a board uses one RV64 core"
                             )));
@@ -906,6 +908,7 @@ impl Graph {
                             return Err(ConfigError::from("Sv39 requires machine_mode"));
                         }
                         Source::Core(Box::new(Core {
+                            instruction_access: fetch,
                             sv39: *sv39,
                             five_stage: *five_stage,
                             pipeline_config: *pipeline_config,
@@ -1002,7 +1005,7 @@ impl Graph {
                     )
                     .into());
                 }
-                let fetch = peer.data_port.and(instruction_access.as_ref());
+                let fetch = peer.data_port.and(instruction_access.as_deref());
                 for (port, access) in [(data, Some(peer.access.as_ref())), (0, fetch)] {
                     if access.is_some_and(|access| access.conflicts_with(&shared, path)) {
                         return Err(format!(

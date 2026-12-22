@@ -1,5 +1,53 @@
 use super::*;
 
+#[test]
+fn remapped_non_control_word_ignores_a_stale_taken_target() {
+    for width in [1, 8] {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(width).unwrap(),
+            fetch_depth: NonZeroUsize::new(16).unwrap(),
+            fetch_buffer_bytes: NonZeroUsize::new(32).unwrap(),
+            btb_entries: 64,
+            ..OutOfOrderConfig::default()
+        };
+        let mut cpu = OutOfOrderCore::configured(
+            ArchState::new(0, 256).with_trace(true),
+            CpuClock::new(Tick(1)).unwrap(),
+            config,
+        );
+        let prediction = cpu.predictor.lookup(0);
+        cpu.predictor.train_without_history(
+            0,
+            true,
+            64,
+            false,
+            prediction,
+            ReturnStackAction::None,
+        );
+        assert_eq!(cpu.predictor.lookup(0).next, 64);
+        let actions = cpu.on_event(0, SourceEvent::Wake);
+        let SourceAction::Send {
+            id,
+            operation: Operation::Fetch { size },
+            ..
+        } = actions[0]
+        else {
+            panic!()
+        };
+        let bytes = 0x13u32.to_le_bytes().repeat(size / 4);
+        cpu.on_event(
+            1,
+            SourceEvent::Response(Response {
+                source: 0,
+                id,
+                result: ResponseResult::ReadData(bytes.into()),
+            }),
+        );
+        let actions = cpu.on_event(1, SourceEvent::Wake);
+        assert!(matches!(actions[0], SourceAction::Send {address, ..} if address.0 == size as u64));
+    }
+}
+
 fn one_block(config: OutOfOrderConfig, period: u64, words: &[u32]) -> OutOfOrderCore {
     let mut cpu = OutOfOrderCore::configured(
         ArchState::new(0, 256).with_trace(true),

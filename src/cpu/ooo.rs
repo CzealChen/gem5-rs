@@ -355,6 +355,7 @@ pub(crate) struct OutOfOrderCore {
     exit: Option<u64>,
     roi_boundary: Option<(bool, crate::memory::Counters)>,
     access: Option<Arc<PortAccess>>,
+    instruction_access: Option<Arc<PortAccess>>,
 }
 
 impl OutOfOrderCore {
@@ -437,14 +438,22 @@ impl OutOfOrderCore {
             exit: None,
             roi_boundary: None,
             access: None,
+            instruction_access: None,
         };
         core.reset_window();
         core
     }
 
-    pub(crate) fn with_access(mut self, access: Arc<PortAccess>) -> Self {
+    pub(crate) fn with_access(mut self, access: Arc<PortAccess>, fetch: Arc<PortAccess>) -> Self {
         self.access = Some(access);
+        self.instruction_access = Some(fetch);
         self
+    }
+
+    fn fetch_size(&self, address: crate::address::PhysicalAddress, size: usize) -> usize {
+        self.instruction_access
+            .as_ref()
+            .map_or(size, |port| port.fetch_size(address, size))
     }
 
     fn access_policy(
@@ -666,6 +675,7 @@ impl OutOfOrderCore {
     ) -> Option<bool> {
         match translation {
             Translation::Physical(physical) => {
+                let size = self.fetch_size(physical, size);
                 let id = self.requests.allocate();
                 actions.push(SourceAction::Send {
                     at,
@@ -774,60 +784,48 @@ impl OutOfOrderCore {
         if let riscv::Response::ReadData(bytes) = &response
             && bytes.len() >= 4
         {
-            if pending.size > 4 && bytes.len() >= pending.size {
-                assert!(
-                    self.fetch_buffer.fill(pending.pc, &bytes[..pending.size]),
-                    "fetch buffer capacity"
-                );
-                let mut fetched = Vec::with_capacity(pending.size / 4);
-                let mut pc = pending.pc;
-                let mut redirected = false;
-                for _ in 0..pending.size / 4 {
-                    let Some((word_pc, word)) = self.fetch_buffer.take_word() else {
-                        break;
-                    };
-                    let prediction = self.predictor.lookup(word_pc);
-                    let (branch_history, history_before) =
-                        self.fetch_word_history(word, prediction);
-                    fetched.push(Fetched {
-                        pc: word_pc,
-                        prediction,
-                        word: Ok(word),
-                        branch_history,
-                        history_before,
-                    });
-                    if prediction.next != word_pc.wrapping_add(4) {
-                        pc = prediction.next;
-                        redirected = true;
-                        self.fetch_buffer.clear();
-                        break;
-                    }
-                    pc = word_pc.wrapping_add(4);
-                }
-                if !redirected {
-                    pc = pending.pc.wrapping_add(pending.size as u64);
-                }
-                self.fetch_pc = pc;
-                pending.result = Some(fetched);
-                return;
-            }
+            let size = if bytes.len() >= pending.size {
+                pending.size
+            } else {
+                4
+            };
             assert!(
-                self.fetch_buffer.fill(pending.pc, &bytes[..4]),
+                self.fetch_buffer.fill(pending.pc, &bytes[..size]),
                 "fetch buffer capacity"
             );
-            let (_, word) = self.fetch_buffer.take_word().expect("buffered fetch word");
-            if pending.size > 4 {
-                self.fetch_pc = pending.prediction.next;
+            let mut fetched = Vec::with_capacity(size / 4);
+            while let Some((pc, word)) = self.fetch_buffer.take_word() {
+                let mut prediction = if pending.size == 4 {
+                    pending.prediction
+                } else {
+                    self.predictor.lookup(pc)
+                };
+                let class = Decoded::new(word).class;
+                let sequential = pc.wrapping_add(4);
+                if !class.control() {
+                    prediction.next = sequential;
+                    prediction.taken = false;
+                }
+                let history_before = self.predictor.history_value();
+                let branch_history = if class == Class::Branch {
+                    Some(self.predictor.speculate_branch(prediction.taken))
+                } else {
+                    class.control().then_some(history_before)
+                };
+                fetched.push(Fetched {
+                    pc,
+                    prediction,
+                    word: Ok(word),
+                    branch_history,
+                    history_before,
+                });
+                self.fetch_pc = prediction.next;
+                if prediction.next != sequential {
+                    self.fetch_buffer.clear();
+                    break;
+                }
             }
-            let (branch_history, history_before) =
-                self.fetch_word_history(word, pending.prediction);
-            pending.result = Some(vec![Fetched {
-                pc: pending.pc,
-                prediction: pending.prediction,
-                word: Ok(word),
-                branch_history,
-                history_before,
-            }]);
+            pending.result = Some(fetched);
             return;
         }
         if pending.size > 4 {
@@ -842,21 +840,6 @@ impl OutOfOrderCore {
             branch_history: None,
             history_before: self.predictor.history_value(),
         }]);
-    }
-
-    fn fetch_word_history(&mut self, word: u32, prediction: Prediction) -> (Option<u64>, u64) {
-        let history_before = self.predictor.history_value();
-        let class = Decoded::new(word).class;
-        let branch_history = if class.control() {
-            if class == Class::Branch {
-                Some(self.predictor.speculate_branch(prediction.taken))
-            } else {
-                Some(history_before)
-            }
-        } else {
-            None
-        };
-        (branch_history, history_before)
     }
 
     fn decode_step(&mut self, at: u64) {
@@ -1425,6 +1408,7 @@ impl OutOfOrderCore {
                             pending.walk = Some(next);
                         }
                         Translation::Physical(address) => {
+                            pending.size = self.fetch_size(address, pending.size);
                             let id = self.requests.allocate();
                             actions.push(SourceAction::Send {
                                 at,
@@ -1694,6 +1678,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
         restored.store_set = saved.store_set;
         restored.roi_boundary = saved.roi_boundary;
         restored.access = self.access.clone();
+        restored.instruction_access = self.instruction_access.clone();
         *self = restored;
         Ok(())
     }

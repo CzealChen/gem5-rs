@@ -137,7 +137,6 @@ impl OutOfOrderCore {
             committed += 1;
             if self.arch.waiting_since.is_some() {
                 self.reset_window();
-                self.delay_fetch_after_commit(at);
                 actions.push(SourceAction::WaitForInterrupt);
                 waiting_interrupt = true;
                 break;
