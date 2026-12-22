@@ -20,7 +20,7 @@
 
 ## 单核范围与验收
 
-当前已实现单核顺序执行，[Board](../src/board/graph.rs) 只接受一个 RV64 核；乱序核按 [OOO 计划](ooo_plan.md)单独推进。[原生 DRAM 压测](../tests/native_dram_system.rs)直接向内存系统注册两个阻塞核作为并发请求源，不能据此推断 Board 支持多核、缓存一致性或 SMP Linux。多核和宿主多线程仿真不在本阶段范围内。
+当前已实现单核顺序与乱序执行，[Board](../src/board/graph.rs) 只接受一个 RV64 核；乱序核按 [P7 计划](p7_plan.md)完成剩余验收。[原生 DRAM 压测](../tests/native_dram_system.rs)直接向内存系统注册两个阻塞核作为并发请求源，不能据此推断 Board 支持多核、缓存一致性或 SMP Linux。多核和宿主多线程仿真不在本阶段范围内。
 
 按工作负载判断剩余问题。先核对[特权态与翻译](../src/machine.rs)的提交和陷入现场，再核对[分段执行和独立进程恢复](checkpoint.md)。历史报告只覆盖归档版本。出现差异时，先定位能复现它的最小配置。性能改动另用[同配置配对测量](research/dram-host.md)验证。
 

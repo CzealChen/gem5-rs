@@ -1,6 +1,6 @@
 # OOO 核心交接
 
-交接基线：`main` 分支提交 `1572412 Model out-of-order widths, resources, and speculation`，已推送到 `origin/main`。当前工作区在该基线上完成独立 LSQ（LQ/SQ）生命周期与容量配置、阶段 time buffer/skid buffer 与可配置阶段延迟、IEW 的 IQ/LSQ 分离调度与翻译 walk 状态拆分，以及按字节取指缓冲、FTQ、按指令 fetch queue 与取指级预测历史投机，尚未 Git Commit；代码状态和设计约束以[OOO 计划](ooo_plan.md)、源码与测试为准。
+历史基线为 `1572412`，下述 LSQ、阶段通信、IEW 和前端工作已并入 `624c90e`。后续任务与验收以 [P7 计划](p7_plan.md) 为准。
 
 ## 当前能力
 
@@ -105,7 +105,7 @@
   - 默认宽度：ROI 752,405,000 ticks、提交 711,905 条，报告 `target/benchmark/ooo-frontend-test.json`。
   - 4-wide/gem5 风格功能单元参数并把 LQ/SQ 设为 64：ROI 369,670,000 ticks、提交 711,905 条，报告 `target/benchmark/ooo-frontend-hist4-test.json`。
 
-## 与 gem5 O3 剩余的结构差距
+## 交接时与 gem5 O3 的结构差距
 
 按建议补齐顺序排列：
 
