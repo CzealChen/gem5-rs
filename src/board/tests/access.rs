@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn out_of_order_fetch_drains_with_partial_blocks() {
+    for (depth, capacity) in [(4, 12), (3, 16), (4, 16), (4, 8)] {
+        let mut board = cpu_board(&[0x20000193, 0x02a00213, 0x13, 0x13, 0x0041b023, 0, 0, 0]);
+        board["nodes"][0]["out_of_order"] = json!({
+            "fetch_width":4, "fetch_depth":depth, "fetch_buffer_bytes":capacity,
+            "fetch_queue_entries":1, "fetch_to_decode_delay":2
+        });
+        let result = run_board(&board, 2000);
+        assert_eq!(result["exit_code"], 42, "{result}");
+        assert_eq!(result["drain_complete"], true);
+    }
+}
+
+#[test]
 fn five_stage_rejects_sv39_window_overflow_even_with_a_bounded_bus() {
     let mut board = cpu_board(&[0x20000193, 0x0021b023]);
     board["nodes"][0]["five_stage"] = json!(true);

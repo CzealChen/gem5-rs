@@ -706,7 +706,7 @@ impl OutOfOrderCore {
     fn fetch_block_size(pc: u64, max_instructions: usize, max_buffer_bytes: usize) -> usize {
         let max_bytes = max_instructions.saturating_mul(4).min(max_buffer_bytes);
         let mut size = 4usize;
-        while size < max_bytes && pc.is_multiple_of((size * 2) as u64) {
+        while size <= max_bytes / 2 && pc.is_multiple_of((size * 2) as u64) {
             size *= 2;
         }
         size
@@ -3151,30 +3151,70 @@ mod tests {
     }
 
     #[test]
-    fn fetch_buffer_bytes_limits_fetch_request_size() {
+    fn fetch_block_respects_alignment_width_and_capacity() {
+        for pc in (0u64..64).step_by(4) {
+            for width in 1..=8 {
+                for free in 1..=8 {
+                    for cap in 4..=32 {
+                        let expected = [32, 16, 8, 4]
+                            .into_iter()
+                            .find(|&n| {
+                                pc.is_multiple_of(n as u64)
+                                    && n <= cap
+                                    && n <= width * 4
+                                    && n <= free * 4
+                            })
+                            .unwrap();
+                        assert_eq!(
+                            OutOfOrderCore::fetch_block_size(pc, width.min(free), cap),
+                            expected,
+                            "pc={pc} width={width} free={free} cap={cap}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fetch_respects_available_slots() {
+        check_fetch_window(3, 16, 8);
+        check_fetch_window(4, 16, 16);
+    }
+
+    #[test]
+    fn fetch_respects_buffer_capacity() {
+        check_fetch_window(4, 12, 8);
+        check_fetch_window(4, 8, 8);
+    }
+
+    fn check_fetch_window(depth: usize, capacity: usize, expected: usize) {
         let config = OutOfOrderConfig {
             fetch_width: NonZeroUsize::new(4).unwrap(),
-            fetch_depth: NonZeroUsize::new(16).unwrap(),
-            fetch_buffer_bytes: NonZeroUsize::new(8).unwrap(),
-            decode_width: NonZeroUsize::new(4).unwrap(),
-            rename_width: NonZeroUsize::new(4).unwrap(),
-            dispatch_width: NonZeroUsize::new(4).unwrap(),
+            fetch_depth: NonZeroUsize::new(depth).unwrap(),
+            fetch_buffer_bytes: NonZeroUsize::new(capacity).unwrap(),
+            fetch_to_decode_delay: 3,
             ..OutOfOrderConfig::default()
         };
-        let (cpu, requests) =
-            drive_with_config(&[0x00100093, 0x00108093, 0x00108093, 0, 0], config, |_| {});
-        assert!(requests.iter().any(|(_, address, operation)| {
-            *address == 0 && matches!(operation, Operation::Fetch { size: 8 })
-        }));
-        assert!(!requests.iter().any(|(_, _, operation)| {
-            matches!(operation, Operation::Fetch { size } if *size > 8)
-        }));
-        assert_eq!(cpu.arch.registers[1], 3);
+        let mut words = [0x00108093; 12];
+        words[7] = 0;
+        let (cpu, requests) = drive_with_config(&words, config, |_| {});
+        assert!(
+            matches!(requests[0], (0, 0, Operation::Fetch { size }) if size == expected),
+            "{requests:?}"
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|(_, _, op)| matches!(op, Operation::Fetch { size } if *size <= expected))
+        );
+        assert!(cpu.metrics.fetch_queue_full_cycles > 0);
+        assert_eq!(cpu.arch.registers[1], 7);
         assert_eq!(
             cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
-            [0, 4, 8]
+            [0, 4, 8, 12, 16, 20, 24]
         );
-        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 12);
+        assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 28);
     }
 
     #[test]
