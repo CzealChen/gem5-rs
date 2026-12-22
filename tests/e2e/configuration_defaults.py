@@ -1,14 +1,17 @@
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
+from am_benchmark import ROOT, prepare_guest
 from gem5rs import (
     Address,
     AddressRange,
     Cache,
+    ConfigurationError,
     OutOfOrderConfig,
     PipelineConfig,
     Sv39Config,
     _native,
+    am_test_platform,
 )
 
 
@@ -27,5 +30,35 @@ def check_configuration_defaults() -> None:
     }
 
 
+def check_out_of_order_boundaries() -> None:
+    elf = (ROOT / "tests/baselines/p2/microbench-test.elf").read_bytes()
+    platform = am_test_platform()
+    valid = OutOfOrderConfig(
+        physical_registers=33,
+        fetch_buffer_bytes=4,
+        direction_entries=8,
+        history_bits=2,
+        ssit_entries=8,
+        ssit_assoc=2,
+    )
+    machine, _ = prepare_guest(elf, platform, out_of_order=valid)
+    instances = machine.snapshot()["instances"]
+    assert isinstance(instances, dict)
+    assert instances["cpu"]["out_of_order"] == asdict(valid)
+    for field, invalid in (
+        ("physical_registers", replace(valid, physical_registers=32)),
+        ("fetch_buffer_bytes", replace(valid, fetch_buffer_bytes=3)),
+        ("history_bits", replace(valid, direction_entries=0)),
+        ("ssit_assoc", replace(valid, ssit_assoc=3)),
+    ):
+        try:
+            prepare_guest(elf, platform, out_of_order=invalid)
+        except ConfigurationError as exc:
+            assert field in str(exc), exc
+        else:
+            raise AssertionError(field)
+
+
 if __name__ == "__main__":
     check_configuration_defaults()
+    check_out_of_order_boundaries()

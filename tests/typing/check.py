@@ -158,6 +158,27 @@ def main() -> None:
         _check_clean(_mypy(mypy, interpreter, case))
 
     snippet = (
+        "from gem5rs import Address, Board, FixedRam, OutOfOrderCore, Tick\n"
+        "board = Board()\n"
+        "cpu = board.add(OutOfOrderCore(b'', Address(64)))\n"
+        "ram = board.add(FixedRam(64, Tick(1), 1))\n"
+        "board.connect(cpu.ifetch, cpu.daccess)\n"
+    )
+    ooo_diagnostics = (
+        re.compile(
+            r'.*out_of_order\.py:5: error: Argument 2 to "connect" of "Board" has incompatible type "RequestOut"; expected "TargetIn"  \[arg-type\]'
+        ),
+    )
+    _check_diagnostics(
+        mypy,
+        interpreter,
+        "out_of_order.py",
+        snippet,
+        ooo_diagnostics,
+        snippet.replace("cpu.daccess", "ram.input"),
+    )
+
+    snippet = (
         "from gem5rs import Address, Board, NativeDram, Read, Tick, Traffic\n"
         "\n"
         "def assemble() -> None:\n"
@@ -236,7 +257,7 @@ def main() -> None:
     )
 
     print(
-        f"Typing checks passed: assembly, {len(expected) + len(native_diagnostics) + len(qos_policy_diagnostics) + len(direction_predictor_diagnostics)} diagnostics, and corrected assembly"
+        f"Typing checks passed: assembly, {len(expected) + len(ooo_diagnostics) + len(native_diagnostics) + len(qos_policy_diagnostics) + len(direction_predictor_diagnostics)} diagnostics, and corrected assembly"
     )
 
 
