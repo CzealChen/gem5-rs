@@ -305,6 +305,8 @@ class OutOfOrderConfig:
     iew_to_commit_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_COMMIT_DELAY
     iew_to_fetch_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_FETCH_DELAY
     commit_to_fetch_delay: int = _defaults.OUT_OF_ORDER_COMMIT_TO_FETCH_DELAY
+    trap_latency: int = _defaults.OUT_OF_ORDER_TRAP_LATENCY
+    fetch_trap_latency: int = _defaults.OUT_OF_ORDER_FETCH_TRAP_LATENCY
     wb_width: int = _defaults.OUT_OF_ORDER_WB_WIDTH
     alu_units: int = _defaults.OUT_OF_ORDER_ALU_UNITS
     alu_latency: int = _defaults.OUT_OF_ORDER_ALU_LATENCY
@@ -716,6 +718,8 @@ class OutOfOrderStatistics:
     dispatched: int
     committed: int
     branch_redirects: int
+    trap_wait_cycles: int
+    fetch_trap_wait_cycles: int
     squash_cycles: int
     squashed: int
     rob_full_cycles: int

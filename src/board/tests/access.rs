@@ -1,4 +1,6 @@
 use super::*;
+use crate::board::{Configuration, Outcome};
+use crate::clock::Tick;
 
 #[test]
 fn out_of_order_fetch_drains_with_partial_blocks() {
@@ -490,9 +492,6 @@ fn read_only_cache_and_split_targets_cannot_grant_early_write_retirement() {
 
 #[test]
 fn instruction_sync_preserves_timing_and_counters_when_idle_suspension_changes() {
-    use crate::board::{Configuration, Outcome};
-    use crate::clock::Tick;
-
     let mut scan_events = None;
     for geometry in [None, Some((16, 1)), Some((256, 1)), Some((1024, 3))] {
         let mut board = self_modifying_board(true, true, true);
@@ -930,6 +929,8 @@ fn out_of_order_rejects_unrepresentable_stage_delays() {
         "iew_to_commit_delay",
         "iew_to_fetch_delay",
         "commit_to_fetch_delay",
+        "trap_latency",
+        "fetch_trap_latency",
     ] {
         board["nodes"][0]["out_of_order"] = json!({(field): u64::MAX/2});
         validate(&board.to_string()).unwrap();
@@ -946,8 +947,6 @@ fn out_of_order_rejects_unrepresentable_stage_delays() {
 
 #[test]
 fn out_of_order_late_load_cannot_overwrite_reused_register() {
-    use crate::board::{Configuration, Outcome};
-    use crate::clock::Tick;
     for latency in [9, 10, 11] {
         let mut board = cpu_board(&[
             0x020000b3, 0x00008663, 0xff013283, 0x00900313, 0x02a00293, 0x20000093, 0x0050b023, 0,
@@ -980,30 +979,114 @@ fn out_of_order_late_load_cannot_overwrite_reused_register() {
         let stats = &result["layers"]["cpu/core"];
         assert_eq!(stats["ooo.squashed"], stats["ooo.squash_cycles"]);
         assert!(stats["ooo.squashed"].as_u64().unwrap() >= 2);
-        let config = Configuration::build(&board.to_string()).unwrap();
-        let mut sim = config.start(true, 1000).unwrap();
-        assert!(matches!(
-            sim.advance(5000, Tick(issued + 10)).unwrap(),
-            Outcome::Paused { .. }
-        ));
-        assert!(sim.checkpoint().is_err());
-        assert!(matches!(sim.drain(1).unwrap(), Outcome::Paused { .. }));
-        assert!(matches!(sim.drain(5000).unwrap(), Outcome::Paused { .. }));
-        let bytes = sim.checkpoint().unwrap();
-        let mut restored = config.restore(&bytes).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), bytes);
-        let Outcome::Finished(report) = sim.advance(5000, Tick(u64::MAX)).unwrap() else {
-            panic!()
-        };
-        let Outcome::Finished(resumed) = restored.advance(5000, Tick(u64::MAX)).unwrap() else {
-            panic!()
-        };
-        assert_eq!(report, resumed);
-        let drained: Value = serde_json::from_str(&report).unwrap();
+        let drained = drain_and_resume(&board, issued + 10);
         assert_eq!(drained["exit_code"], 42);
         assert_eq!(
             drained["layers"]["cpu/core"]["ooo.squashed"],
             stats["ooo.squashed"]
         );
     }
+}
+
+fn drain_and_resume(board: &Value, pause: u64) -> Value {
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let mut sim = config.start(true, 1000).unwrap();
+    assert!(matches!(
+        sim.advance(5000, Tick(pause)).unwrap(),
+        Outcome::Paused { .. }
+    ));
+    assert!(sim.checkpoint().is_err());
+    assert!(matches!(sim.drain(1).unwrap(), Outcome::Paused { .. }));
+    assert!(matches!(sim.drain(5000).unwrap(), Outcome::Paused { .. }));
+    let bytes = sim.checkpoint().unwrap();
+    let mut changed = board.clone();
+    changed["nodes"][0]["cycle"] = json!(3);
+    let incompatible = Configuration::build(&changed.to_string()).unwrap();
+    assert!(incompatible.restore(&bytes).is_err());
+    let mut restored = config.restore(&bytes).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), bytes);
+    let Outcome::Finished(report) = sim.advance(5000, Tick(u64::MAX)).unwrap() else {
+        panic!()
+    };
+    let Outcome::Finished(resumed) = restored.advance(5000, Tick(u64::MAX)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(report, resumed);
+    let drained: Value = serde_json::from_str(&report).unwrap();
+    drained
+}
+
+#[test]
+fn out_of_order_pauses_during_trap_store_and_stage_waits() {
+    for (words, options, addr, offset) in [
+        (
+            vec![
+                0x11000093, 0x30509073, 0, 0x13, 0x20000093, 0x02a00193, 0x0030b023,
+            ],
+            json!({"trap_latency":8}),
+            0x108,
+            3,
+        ),
+        (
+            vec![0xfe213c23, 0x0000100f, 0x20000093, 0x02a00193, 0x0030b023],
+            json!({}),
+            0x138,
+            1,
+        ),
+        (
+            vec![0x13, 0x20000093, 0x02a00193, 0x0030b023],
+            json!({"rename_to_iew_delay":8}),
+            0x100,
+            2,
+        ),
+    ] {
+        let mut board = cpu_board(&words);
+        board["nodes"][0]["cycle"] = json!(1);
+        board["nodes"][0]["out_of_order"] = options;
+        board["nodes"][0]["machine_mode"] = json!(true);
+        let result = run_board(&board, 5000);
+        assert_eq!(result["exit_code"], 42);
+        let request = result["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["addr"] == addr)
+            .unwrap();
+        let response = request["delivered_at"].as_u64().unwrap();
+        let anchor = if addr == 0x138 {
+            let sent = request["accepted_at"].as_u64().unwrap();
+            assert!(sent + offset < response);
+            assert!(result["commits"][0]["at"].as_u64().unwrap() <= sent);
+            sent
+        } else {
+            response
+        };
+        let drained = drain_and_resume(&board, anchor + offset);
+        assert_eq!(drained["exit_code"], 42);
+        if addr == 0x108 {
+            assert_eq!(drained["layers"]["cpu/core"]["ooo.trap_wait_cycles"], 8);
+        }
+    }
+}
+
+#[test]
+fn out_of_order_drains_inflight_instruction_sync() {
+    let mut board = split_l1_board(&[0x0000100f, 0x20000093, 0x02a00193, 0x0030b023], false);
+    board["nodes"][0]["out_of_order"] = json!({});
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let result = run_board(&board, 5000);
+    let at = result["commits"][0]["at"].as_u64().unwrap() - 2;
+    let partial: Value =
+        serde_json::from_str(&config.run_with_options(5000, at, true).unwrap()).unwrap();
+    assert_eq!(partial["layers"]["cpu/core"]["instruction_syncs"], 1);
+    assert_eq!(
+        partial["layers"]["cpu/core"]["instruction_sync_completed"],
+        0
+    );
+    let drained = drain_and_resume(&board, at);
+    assert_eq!(drained["exit_code"], 42);
+    assert_eq!(
+        drained["layers"]["cpu/core"]["instruction_sync_completed"],
+        1
+    );
 }

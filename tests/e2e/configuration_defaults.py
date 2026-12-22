@@ -36,6 +36,8 @@ def check_out_of_order_boundaries() -> None:
     valid = OutOfOrderConfig(
         physical_registers=33,
         squash_width=1,
+        trap_latency=3,
+        fetch_trap_latency=2,
         fetch_buffer_bytes=4,
         direction_entries=8,
         history_bits=2,
@@ -50,6 +52,8 @@ def check_out_of_order_boundaries() -> None:
         ("physical_registers", replace(valid, physical_registers=32)),
         ("fetch_buffer_bytes", replace(valid, fetch_buffer_bytes=3)),
         ("history_bits", replace(valid, direction_entries=0)),
+        ("trap_latency", replace(valid, trap_latency=2**63)),
+        ("fetch_trap_latency", replace(valid, fetch_trap_latency=2**63)),
         ("squash_width", replace(valid, squash_width=0)),
         ("ssit_assoc", replace(valid, ssit_assoc=3)),
     ):

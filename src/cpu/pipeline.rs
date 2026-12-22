@@ -1684,9 +1684,7 @@ impl Source for FiveStageCore {
             }
             SourceEvent::Wake => (),
         }
-        if self.arch.take_trap_reservation_clear() {
-            actions.insert(0, SourceAction::ClearReservation);
-        }
+        self.arch.publish_trap_actions(&mut actions);
         actions
     }
 }

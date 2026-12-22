@@ -3,6 +3,7 @@ use super::*;
 pub(super) enum Redirect {
     Branch { target: u64, history: u64 },
     Replay,
+    Trap,
 }
 
 impl OutOfOrderCore {
@@ -12,6 +13,7 @@ impl OutOfOrderCore {
         };
         let (new_pc, history, include) = match cause {
             Redirect::Branch { target, history } => (target, history, false),
+            Redirect::Trap => (self.arch.pc, self.committed_history, true),
             Redirect::Replay => (boundary.pc, boundary.fetch_history, true),
         };
         self.predictor.restore_history(history);
@@ -53,6 +55,11 @@ impl OutOfOrderCore {
         self.fetch_pc = new_pc;
         self.fetch_generation = self.fetch_generation.wrapping_add(1);
         self.fetch_lookup_ready = None;
+        if matches!(cause, Redirect::Trap) {
+            self.fetch_hold_until = 0;
+            self.delay_fetch_after_commit(at);
+            return;
+        }
         let hold = at.saturating_add(
             self.cycle
                 .period()

@@ -365,8 +365,10 @@ impl ArchState {
         Ok(())
     }
 
-    pub(super) fn take_trap_reservation_clear(&mut self) -> bool {
-        std::mem::take(&mut self.trap_reservation_clear)
+    pub(super) fn publish_trap_actions(&mut self, actions: &mut Vec<SourceAction>) {
+        if std::mem::take(&mut self.trap_reservation_clear) {
+            actions.insert(0, SourceAction::ClearReservation);
+        }
     }
 
     pub(super) fn memory_effect(

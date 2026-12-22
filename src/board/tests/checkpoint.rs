@@ -496,10 +496,13 @@ fn wfi_last_tick_rejects_unrepresentable_pipeline_sample_count() {
 
 #[test]
 fn wfi_beyond_tick_range_preserves_wait_across_checkpoint() {
-    for pipeline in [false, true] {
+    for (pipeline, ooo) in [(false, false), (true, false), (false, true)] {
         for (cycle, period) in [(2, 1), (1, 2)] {
             let mut board = timer_board(&WFI_UNTIL_MAX, period);
             board["nodes"][0]["five_stage"] = json!(pipeline);
+            if ooo {
+                board["nodes"][0]["out_of_order"] = json!({});
+            }
             board["nodes"][0]["cycle"] = json!(cycle);
             let config = Configuration::build(&board.to_string()).unwrap();
             let mut sim = config.start(true, 1000).unwrap();

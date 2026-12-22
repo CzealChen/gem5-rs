@@ -36,6 +36,7 @@ def configure(
     sv39: Sv39Config | None,
     *,
     pipeline: PipelineConfig = PIPELINE,
+    out_of_order: OutOfOrderConfig | None = None,
     memory: BenchmarkMemory = DEFAULT_MEMORY,
 ) -> tuple[Machine, RunLimit]:
     return prepare_guest(
@@ -44,6 +45,7 @@ def configure(
         memory=memory,
         five_stage=five_stage,
         pipeline=pipeline if five_stage else None,
+        out_of_order=out_of_order,
         ram_latency=Tick(13_000),
         l1=cached,
         difftest=reference,
@@ -91,6 +93,7 @@ class WalkCase:
     five_stage: bool
     cached: bool
     memory: BenchmarkMemory = DEFAULT_MEMORY
+    out_of_order: OutOfOrderConfig | None = None
 
     def build(
         self, reference: DifftestConfig | None = None
@@ -103,6 +106,7 @@ class WalkCase:
             reference,
             Sv39Config(),
             memory=self.memory,
+            out_of_order=self.out_of_order,
         )
 
 
@@ -206,18 +210,14 @@ def check_out_of_order(
     elf: bytes, probe: str, machine_mode: bool, reference: DifftestConfig
 ) -> None:
     for cached in (False, True):
-        machine, limit = prepare_guest(
-            elf,
-            am_test_platform(),
-            memory=DEFAULT_MEMORY,
-            out_of_order=OutOfOrderConfig(),
-            ram_latency=Tick(13_000),
-            l1=cached,
-            difftest=reference,
-            trace=True,
-            machine_mode=machine_mode,
-            sv39=Sv39Config() if probe == "sv39" else None,
-        )
+        config = OutOfOrderConfig(trap_latency=3, fetch_trap_latency=2, squash_width=2)
+        case = WalkCase(elf, False, cached, out_of_order=config)
+        if probe == "sv39":
+            machine, limit = case.build(reference)
+        else:
+            machine, limit = configure(
+                elf, False, cached, machine_mode, reference, None, out_of_order=config
+            )
         result = machine.run(limit)
         assert result.stop_reason == StopReason.EXIT, (result.fault, result.failure)
         assert result.exit_code == 0 and result.drain_complete
@@ -231,9 +231,19 @@ def check_out_of_order(
             assert result.difftest.traps == 26, result.difftest
             mmu = result.layers.cpus["cpu"].translation
             assert mmu is not None and mmu.ptw_ad_updates > 0
-        else:
+            for kind in (AccessKind.PAGE_TABLE_READ, AccessKind.ATOMIC):
+                check_walk_drain(case, result, machine, kind)
+        elif probe == "privilege":
             assert result.difftest.traps == 15, result.difftest
             assert result.difftest.interrupts == 4, result.difftest
+        else:
+            counters = result.layers.transactions
+            assert counters["load_reserved"] == 8
+            assert counters["store_conditional_success"] == 3
+            assert counters["store_conditional_failure"] == 6
+            assert counters["atomic_rmw"] == 20
+        if machine_mode:
+            assert ooo.trap_wait_cycles > 0
         print(
             f"out-of-order {'L1' if cached else 'uncached'}: "
             f"{result.difftest.compared} Spike steps, {result.final_tick} ticks"
