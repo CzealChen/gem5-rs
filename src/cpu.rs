@@ -30,6 +30,8 @@ pub struct Fault {
 mod arch;
 pub(crate) use arch::ArchState;
 mod ooo;
+#[cfg(feature = "python")]
+pub(crate) use ooo::OOO_BUCKETS;
 pub(crate) use ooo::{OutOfOrderConfig, OutOfOrderCore};
 mod pipeline;
 pub(crate) use pipeline::{FiveStageCore, PipelineConfig};

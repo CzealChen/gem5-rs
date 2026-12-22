@@ -38,11 +38,18 @@ impl OutOfOrderCore {
             if keep(back) {
                 break;
             }
+            self.metrics.invalidated += 1;
             self.rob_order.pop_back();
             self.reclaim
                 .push_back(self.rob.remove(&back).expect("ROB order"));
         }
-        self.pending_memory.retain(|_, memory| keep(memory.seq));
+        self.pending_memory.retain(|_, memory| {
+            let live = keep(memory.seq);
+            if !live && matches!(memory.pending.access(), Access::Read { .. }) {
+                self.metrics.loads_cancelled += 1;
+            }
+            live
+        });
         self.pending_writebacks.retain(|&(_, id), _| keep(id));
         self.serial_pending = self
             .rob_order

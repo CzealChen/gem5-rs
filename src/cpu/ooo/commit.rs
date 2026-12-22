@@ -128,7 +128,9 @@ impl OutOfOrderCore {
             }
             self.rob_order.pop_front();
             if let Some((begin, mut counters)) = self.arch.roi_boundary.take() {
-                counters.extend(crate::memory::counters(&self.timing));
+                let mut boundary = self.metrics.clone();
+                boundary.committed += u64::from(begin);
+                counters.extend(boundary.counters());
                 self.roi_boundary = Some((begin, counters));
             }
             self.metrics.committed += 1;

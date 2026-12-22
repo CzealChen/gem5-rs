@@ -1,5 +1,7 @@
 from typing import Never, Self
 
+OUT_OF_ORDER_BUCKETS: tuple[str, ...]
+
 class ConfigurationError(ValueError): ...
 class SimulationError(RuntimeError): ...
 

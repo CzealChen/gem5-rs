@@ -307,7 +307,8 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | C3 | `4405a61` 单宽取指可在一拍交付两项，延迟换算溢出可通过构图。[FTQ 预算](../src/cpu/ooo/tests/timing.rs)、[六条路径周期换算边界](../src/board/tests/access.rs)及恢复已通过 | A5 命令，94 项通过。保留共用 CPU 边沿调度 |
 | D1–D3 | `becdade` 的三项失效首轮全部释放。[按宽度回收与嵌套边界](../src/cpu/ooo/tests/timing.rs)、[迟到读应答与排空恢复](../src/board/tests/access.rs)通过 | A5 命令，98 项通过。安装包检查包括单宽、缺省与零值 |
 | E1–E3 | `059cc03` 未延迟取指异常，陷入时遗漏清除保留。[时序与竞争](../src/cpu/ooo/tests/traps.rs)、[板级恢复](checkpoint.md)和[跨进程 Sv39](../tests/e2e/privileged_core.py)通过 | A5 命令追加 `wfi_beyond instruction_sync`，105 项通过。安装包运行 `check-privileged-core.sh` 的 privilege、sv39、ma，无缓存与 L1 分别比对 566、844、110 步 |
-| F1–F3 | 已有历史手配数据 | 先完成采样口径和有效配置检查 |
+| F1 | `a15095f` 双除法首拍只发射一条，[两条工作指令的 ROI](../src/board/tests.rs) 缺少 OOO 层。[占用边界、发射、失效与释放](../src/cpu/ooo/tests/timing.rs)及[陷入计时](../src/cpu/ooo/tests/traps.rs)通过 | E 命令，108 项通过。全程及十个 ROI 见[安装包用例](../tests/e2e/pipeline.py) |
+| F2、F3 | 已有历史手配数据 | 核对固定版本参数并配对测量 |
 
 A 阶段以基线命令中的两个特权入口检查安装包。无缓存与 L1 的 OOO 特权探针分别比对 566 步，Sv39 分别比对 844 步。[事务入口](workflows.md#定向验证)的异步协议 33 项、内存事务 23 项通过。
 

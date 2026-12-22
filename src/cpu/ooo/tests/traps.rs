@@ -57,6 +57,12 @@ fn fetch_fault_latency_precedes_trap_and_feedback() {
                     edge == restart
                 );
             }
+            assert_eq!(cpu.metrics.fetch_trap_wait_cycles, fetch as u64);
+            assert_eq!(cpu.metrics.trap_wait_cycles, trap as u64);
+            assert_eq!(
+                cpu.metrics.restart_wait_cycles,
+                feedback.saturating_sub(1) as u64
+            );
             assert_eq!(cpu.arch.committed, 0);
         }
     }

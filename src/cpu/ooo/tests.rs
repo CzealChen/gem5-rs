@@ -703,6 +703,12 @@ fn squashed_speculative_load_response_is_ignored() {
     assert!(requests.iter().any(|(_, address, operation)| {
         *address == 256 && matches!(operation, Operation::Read { .. })
     }));
+    assert_eq!(cpu.metrics.loads_cancelled, 1);
+    assert_eq!(
+        cpu.metrics.loads_sent,
+        cpu.metrics.loads_completed + cpu.metrics.loads_cancelled
+    );
+    assert_eq!(cpu.metrics.committed, 3);
     assert_eq!(cpu.arch.registers[5], 0);
     assert_eq!(cpu.arch.registers[6], 3);
     assert_eq!(

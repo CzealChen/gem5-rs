@@ -746,6 +746,20 @@ class OutOfOrderStatistics:
     load_forwarded: int
     loads_sent: int
     loads_completed: int
+    fetched: int
+    invalidated: int
+    restart_wait_cycles: int
+    loads_cancelled: int
+    alu_unit_cycles: int
+    multiply_divide_unit_cycles: int
+    memory_unit_cycles: int
+    decoded: int
+    iew_dispatched: int
+    issued: int
+    writebacks: int
+    decode_blocked_cycles: int
+    dispatch_full_cycles: int
+    commit_wait_cycles: int
     stores_committed: int
     store_writes_sent: int
     store_writes_completed: int

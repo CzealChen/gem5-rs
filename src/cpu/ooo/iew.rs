@@ -54,6 +54,7 @@ impl OutOfOrderCore {
                     }
                 }
             }
+            self.metrics.iew_dispatched += 1;
             dispatched += 1;
         }
     }
@@ -307,7 +308,7 @@ impl OutOfOrderCore {
     ) -> Result<(), Fault> {
         let mut issued = 0;
         let mut cursor = None;
-        self.fu_used = [0; 3];
+        self.memory_units_used = 0;
         self.load_ports_used = 0;
         self.store_ports_used = 0;
         while issued < self.config.issue_width.get() {
@@ -336,10 +337,21 @@ impl OutOfOrderCore {
                 IssueOutcome::Blocked => cursor = Some(seq),
             }
         }
-        if self.iq.is_empty() && !self.lsq.has_pending_issue() {
-            self.metrics.issue_idle_cycles += 1;
-        } else if issued == 0 {
-            self.metrics.issue_stalled_cycles += 1;
+        self.metrics.issued += issued as u64;
+        self.metrics.alu_unit_cycles +=
+            self.alu_busy.iter().filter(|&&until| until > at).count() as u64;
+        self.metrics.multiply_divide_unit_cycles += self
+            .multiply_divide_busy
+            .iter()
+            .filter(|&&until| until > at)
+            .count() as u64;
+        self.metrics.memory_unit_cycles += self.memory_units_used as u64;
+        if issued == 0 {
+            if self.iq.is_empty() && !self.lsq.has_pending_issue() {
+                self.metrics.issue_idle_cycles += 1;
+            } else {
+                self.metrics.issue_stalled_cycles += 1;
+            }
         }
         Ok(())
     }

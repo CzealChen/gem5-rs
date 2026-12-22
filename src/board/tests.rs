@@ -311,6 +311,27 @@ fn cpu_board(instructions: &[u32]) -> Value {
 }
 
 #[test]
+fn out_of_order_roi_includes_only_the_work_between_markers() {
+    let mut board = cpu_board(&[
+        0x00000513,
+        crate::m5::Operation::WorkBegin.instruction(),
+        0x00100213,
+        0x20000193,
+        crate::m5::Operation::WorkEnd.instruction(),
+        0x0041b023,
+    ]);
+    board["nodes"][0]["experiment"] = json!({"tick_femtoseconds":1000,"instruction_budget":100});
+    board["nodes"][0]["out_of_order"] = json!({});
+    let result = run_board(&board, 1000);
+    assert_eq!(result["exit_code"], 1);
+    assert_eq!(result["layers"]["cpu/core"]["ooo.committed"], 6);
+    let region = &result["region_layers"][0]["cpu/core"];
+    assert_eq!(region["ooo.committed"], 2);
+    assert!(region["ooo.cycles"].as_u64().unwrap() > 0);
+    assert_eq!(region["ooo.cycles"], region["ooo.rob_occupancy_cycles"]);
+}
+
+#[test]
 fn adjacent_csr_instructions_count_each_blocked_edge_once() {
     for (five_stage, total, region) in [(false, 0, 0), (true, 8, 6)] {
         let mut board = cpu_board(&[

@@ -132,6 +132,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ConfigurationError>(),
     )?;
     module.add("SimulationError", module.py().get_type::<SimulationError>())?;
+    module.add(
+        "OUT_OF_ORDER_BUCKETS",
+        pyo3::types::PyTuple::new(module.py(), crate::cpu::OOO_BUCKETS)?,
+    )?;
     module.add_class::<Configuration>()?;
     module.add_class::<Simulation>()?;
     module.add_function(wrap_pyfunction!(build, module)?)?;

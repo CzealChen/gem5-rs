@@ -15,158 +15,20 @@ mod commit;
 mod frontend;
 mod iew;
 mod iq;
-mod recovery;
-use recovery::Redirect;
 mod lsq;
+mod metrics;
+mod recovery;
 mod stages;
 mod store_set;
 use frontend::{FetchBuffer, FetchTarget, FetchTargetQueue, Fetched};
 use iq::{IqClass, IqEntry, IssueQueue};
 use lsq::{DataWalk, Lsq, MemoryKind};
+#[cfg(feature = "python")]
+pub(crate) use metrics::OOO_BUCKETS;
+use metrics::OutOfOrderMetrics;
+use recovery::Redirect;
 use stages::StageQueue;
 use store_set::StoreSet;
-
-const OOO_BUCKETS: [&str; 10] = [
-    "0", "1", "2", "3", "4", "5_8", "9_16", "17_32", "33_64", "65_plus",
-];
-
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct OutOfOrderMetrics {
-    cycles: u64,
-    dispatched: u64,
-    committed: u64,
-    branch_redirects: u64,
-    squash_cycles: u64,
-    trap_wait_cycles: u64,
-    fetch_trap_wait_cycles: u64,
-    squashed: u64,
-    rob_full_cycles: u64,
-    issue_queue_full_cycles: u64,
-    load_queue_full_cycles: u64,
-    store_queue_full_cycles: u64,
-    physical_register_full_cycles: u64,
-    fetch_wait_cycles: u64,
-    fetch_walk_wait_cycles: u64,
-    fetch_lookup_wait_cycles: u64,
-    fetch_paused_cycles: u64,
-    fetch_queue_full_cycles: u64,
-    serializing_cycles: u64,
-    fetch_queue_empty_cycles: u64,
-    issue_idle_cycles: u64,
-    issue_stalled_cycles: u64,
-    memory_order_wait_events: u64,
-    memory_order_violations: u64,
-    fu_wait_events: u64,
-    writeback_stalled_cycles: u64,
-    store_set_predictions: u64,
-    store_set_wait_events: u64,
-    store_buffer_wait_events: u64,
-    load_forwarded: u64,
-    loads_sent: u64,
-    loads_completed: u64,
-    stores_committed: u64,
-    store_writes_sent: u64,
-    store_writes_completed: u64,
-    rob_occupancy: [u64; 10],
-    issue_queue_occupancy: [u64; 10],
-    load_queue_occupancy: [u64; 10],
-    store_queue_occupancy: [u64; 10],
-    store_buffer_occupancy: [u64; 10],
-    fetch_queue_occupancy: [u64; 10],
-}
-
-impl OutOfOrderMetrics {
-    fn bucket(count: usize) -> usize {
-        match count {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            3 => 3,
-            4 => 4,
-            5..=8 => 5,
-            9..=16 => 6,
-            17..=32 => 7,
-            33..=64 => 8,
-            _ => 9,
-        }
-    }
-
-    fn observe(
-        &mut self,
-        rob: usize,
-        issue: usize,
-        loads: usize,
-        stores: usize,
-        store_buffer: usize,
-        fetch: usize,
-    ) {
-        self.rob_occupancy[Self::bucket(rob)] += 1;
-        self.issue_queue_occupancy[Self::bucket(issue)] += 1;
-        self.load_queue_occupancy[Self::bucket(loads)] += 1;
-        self.store_queue_occupancy[Self::bucket(stores)] += 1;
-        self.store_buffer_occupancy[Self::bucket(store_buffer)] += 1;
-        self.fetch_queue_occupancy[Self::bucket(fetch)] += 1;
-    }
-
-    pub(crate) fn counters(&self) -> crate::memory::Counters {
-        let mut counters = crate::memory::Counters::new();
-        let mut put = |name: &str, value: u64| {
-            counters.insert(format!("ooo.{name}"), value);
-        };
-        put("cycles", self.cycles);
-        put("dispatched", self.dispatched);
-        put("committed", self.committed);
-        put("branch_redirects", self.branch_redirects);
-        put("squash_cycles", self.squash_cycles);
-        put("trap_wait_cycles", self.trap_wait_cycles);
-        put("fetch_trap_wait_cycles", self.fetch_trap_wait_cycles);
-        put("squashed", self.squashed);
-        put("rob_full_cycles", self.rob_full_cycles);
-        put("issue_queue_full_cycles", self.issue_queue_full_cycles);
-        put("load_queue_full_cycles", self.load_queue_full_cycles);
-        put("store_queue_full_cycles", self.store_queue_full_cycles);
-        put(
-            "physical_register_full_cycles",
-            self.physical_register_full_cycles,
-        );
-        put("fetch_wait_cycles", self.fetch_wait_cycles);
-        put("fetch_walk_wait_cycles", self.fetch_walk_wait_cycles);
-        put("fetch_lookup_wait_cycles", self.fetch_lookup_wait_cycles);
-        put("fetch_paused_cycles", self.fetch_paused_cycles);
-        put("fetch_queue_full_cycles", self.fetch_queue_full_cycles);
-        put("serializing_cycles", self.serializing_cycles);
-        put("fetch_queue_empty_cycles", self.fetch_queue_empty_cycles);
-        put("issue_idle_cycles", self.issue_idle_cycles);
-        put("issue_stalled_cycles", self.issue_stalled_cycles);
-        put("memory_order_wait_events", self.memory_order_wait_events);
-        put("memory_order_violations", self.memory_order_violations);
-        put("fu_wait_events", self.fu_wait_events);
-        put("writeback_stalled_cycles", self.writeback_stalled_cycles);
-        put("store_set_predictions", self.store_set_predictions);
-        put("store_set_wait_events", self.store_set_wait_events);
-        put("store_buffer_wait_events", self.store_buffer_wait_events);
-        put("load_forwarded", self.load_forwarded);
-        put("loads_sent", self.loads_sent);
-        put("loads_completed", self.loads_completed);
-        put("stores_committed", self.stores_committed);
-        put("store_writes_sent", self.store_writes_sent);
-        put("store_writes_completed", self.store_writes_completed);
-        for (name, counts) in [
-            ("rob_occupancy", &self.rob_occupancy),
-            ("issue_queue_occupancy", &self.issue_queue_occupancy),
-            ("load_queue_occupancy", &self.load_queue_occupancy),
-            ("store_queue_occupancy", &self.store_queue_occupancy),
-            ("store_buffer_occupancy", &self.store_buffer_occupancy),
-            ("fetch_queue_occupancy", &self.fetch_queue_occupancy),
-        ] {
-            for (bucket, value) in OOO_BUCKETS.iter().zip(counts) {
-                put(&format!("{name}.{bucket}"), *value);
-            }
-            put(&format!("{name}_cycles"), self.cycles);
-        }
-        counters
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -478,7 +340,7 @@ pub(crate) struct OutOfOrderCore {
     dispatch_queue: StageQueue<DispatchEntry>,
     pending_memory: BTreeMap<u64, PendingMemory>,
     pending_writebacks: BTreeMap<(u64, u64), PendingWriteback>,
-    fu_used: [usize; 3],
+    memory_units_used: usize,
     alu_busy: Vec<u64>,
     multiply_divide_busy: Vec<u64>,
     load_ports_used: usize,
@@ -552,7 +414,7 @@ impl OutOfOrderCore {
             ),
             pending_memory: BTreeMap::new(),
             pending_writebacks: BTreeMap::new(),
-            fu_used: [0; 3],
+            memory_units_used: 0,
             alu_busy: vec![0; config.alu_units.get()],
             multiply_divide_busy: vec![0; config.multiply_divide_units.get()],
             load_ports_used: 0,
@@ -607,7 +469,7 @@ impl OutOfOrderCore {
         self.predictor.restore_history(self.committed_history);
         self.store_set.clear_inflight();
         self.pending_writebacks.clear();
-        self.fu_used = [0; 3];
+        self.memory_units_used = 0;
         self.alu_busy.fill(0);
         self.multiply_divide_busy.fill(0);
         self.load_ports_used = 0;
@@ -693,7 +555,7 @@ impl OutOfOrderCore {
             return Ok(());
         }
         if !self.reclaim.is_empty() || at < self.fetch_hold_until {
-            self.metrics.fetch_wait_cycles += 1;
+            self.metrics.restart_wait_cycles += 1;
             return Ok(());
         }
         if !self.fetch_pending.is_empty() {
@@ -759,6 +621,7 @@ impl OutOfOrderCore {
                 fetched
             };
             assert!(self.fetch_queue.push(at, fetched), "fetch queue capacity");
+            self.metrics.fetched += 1;
             self.ftq.remove_empty_front();
             *budget -= 1;
         }
@@ -980,11 +843,13 @@ impl OutOfOrderCore {
     fn decode_step(&mut self, at: u64) {
         for _ in 0..self.config.decode_width.get() {
             if !self.decode_queue.has_space() {
+                self.metrics.decode_blocked_cycles += u64::from(self.fetch_queue.front_ready(at));
                 break;
             }
             let Some(fetched) = self.fetch_queue.pop_ready(at) else {
                 break;
             };
+            self.metrics.decoded += 1;
             let (word, fault, instruction) = match fetched.word {
                 Ok(word) => (word, None, Some(Decoded::new(word))),
                 Err(fault) => (0, Some(fault), None),
@@ -1109,7 +974,7 @@ impl OutOfOrderCore {
             let atomic_memory = instruction.atomic_kind().is_some();
             let memory = load || store_instruction || atomic_memory;
             if !self.dispatch_queue.has_space() {
-                self.metrics.issue_queue_full_cycles += 1;
+                self.metrics.dispatch_full_cycles += 1;
                 break;
             }
             if memory {
@@ -1294,59 +1159,24 @@ impl OutOfOrderCore {
     }
 
     fn acquire_fu(&mut self, kind: FuKind, at: u64) -> bool {
-        match kind {
-            FuKind::Alu => {
-                if self.fu_used[0] >= self.config.alu_units.get() {
-                    return false;
-                }
-                if !self.config.alu_pipelined {
-                    let Some(unit) = self.alu_busy.iter_mut().find(|busy| **busy <= at) else {
-                        return false;
-                    };
-                    *unit = at.saturating_add(
-                        self.cycle
-                            .period()
-                            .0
-                            .saturating_mul(self.config.alu_latency.get() as u64),
-                    );
-                }
-                self.fu_used[0] += 1;
-                true
-            }
-            FuKind::Multiply | FuKind::Divide => {
-                let available = self
-                    .multiply_divide_busy
-                    .iter()
-                    .filter(|&&busy| busy <= at)
-                    .count();
-                if self.fu_used[1] >= available {
-                    return false;
-                }
-                let pipelined = match kind {
-                    FuKind::Multiply => self.config.multiply_pipelined,
-                    FuKind::Divide => self.config.divide_pipelined,
-                    _ => unreachable!(),
-                };
-                if !pipelined {
-                    let latency = match kind {
-                        FuKind::Multiply => self.config.multiply_latency.get(),
-                        FuKind::Divide => self.config.divide_latency.get(),
-                        _ => unreachable!(),
-                    };
-                    let Some(unit) = self
-                        .multiply_divide_busy
-                        .iter_mut()
-                        .find(|busy| **busy <= at)
-                    else {
-                        return false;
-                    };
-                    *unit = at.saturating_add(self.cycle.period().0.saturating_mul(latency as u64));
-                }
-                self.fu_used[1] += 1;
-                true
-            }
+        let (units, pipelined, latency) = match kind {
+            FuKind::Alu => (
+                &mut self.alu_busy,
+                self.config.alu_pipelined,
+                self.config.alu_latency,
+            ),
+            FuKind::Multiply => (
+                &mut self.multiply_divide_busy,
+                self.config.multiply_pipelined,
+                self.config.multiply_latency,
+            ),
+            FuKind::Divide => (
+                &mut self.multiply_divide_busy,
+                self.config.divide_pipelined,
+                self.config.divide_latency,
+            ),
             FuKind::MemoryLoad | FuKind::MemoryStore | FuKind::MemoryAtomic => {
-                if self.fu_used[2] >= self.config.memory_units.get() {
+                if self.memory_units_used >= self.config.memory_units.get() {
                     return false;
                 }
                 if matches!(kind, FuKind::MemoryLoad | FuKind::MemoryAtomic)
@@ -1359,16 +1189,22 @@ impl OutOfOrderCore {
                 {
                     return false;
                 }
-                self.fu_used[2] += 1;
+                self.memory_units_used += 1;
                 if matches!(kind, FuKind::MemoryLoad | FuKind::MemoryAtomic) {
                     self.load_ports_used += 1;
                 }
                 if matches!(kind, FuKind::MemoryStore | FuKind::MemoryAtomic) {
                     self.store_ports_used += 1;
                 }
-                true
+                return true;
             }
-        }
+        };
+        let Some(unit) = units.iter_mut().find(|busy| **busy <= at) else {
+            return false;
+        };
+        let interval = if pipelined { 1 } else { latency.get() as u64 };
+        *unit = at.saturating_add(self.cycle.period().0.saturating_mul(interval));
+        true
     }
 
     fn fu_latency(&self, class: Class) -> usize {
@@ -1409,6 +1245,7 @@ impl OutOfOrderCore {
                     entry.effect = writeback.effect;
                     entry.exit_code = writeback.exit_code;
                 }
+                self.metrics.writebacks += 1;
                 written += 1;
             }
         }
@@ -1954,6 +1791,7 @@ impl Source for OutOfOrderCore {
                     actions.push(self.arch.stop_on_fault(fault));
                     return actions;
                 }
+                let before = self.metrics.committed;
                 let waiting = match self.commit_step(at, &mut actions) {
                     Ok(waiting) => waiting,
                     Err(fault) => {
@@ -1962,6 +1800,8 @@ impl Source for OutOfOrderCore {
                         true
                     }
                 };
+                self.metrics.commit_wait_cycles +=
+                    u64::from(before == self.metrics.committed && !self.rob.is_empty());
                 self.reclaim_step();
                 if !self.stopped
                     && let Some(action) = self.drain_buffer(at)

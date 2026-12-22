@@ -90,7 +90,9 @@ load/store 队列按程序顺序分配、按年龄跟踪别名。首版 load 在
 
 ### 统计与观察
 
-不把 OOO 行为塞进五级核的 `PipelineStatistics`。`CpuStatistics.out_of_order` 暴露独立类型 `OutOfOrderStatistics`，实现见 [ooo.rs](../src/cpu/ooo.rs)，Python 解码见 [_wire.py](../python/gem5rs/_wire.py)。当前字段来自每个有效 `Wake` 边沿的真实状态：`cycles`、已派发/已提交指令、取指等待与 walk 等待、ROB/发射队列/物理寄存器满停顿、取指队列空/满与串行停顿、发射空闲/停顿、访存排序/store buffer 等待事件、load 越序违规重放、功能单元等待事件、写回停顿周期、store-set 预测/等待事件、load 前递/发送/完成、store 提交与写回、分支重定向，以及 ROB、发射队列、LQ、SQ、store buffer、取指缓冲的占用直方图。ROI 分层统计沿用现有 `region_layers`；OOO 的 `pipeline` 保持 `None`。
+[统计定义与桶名](../src/cpu/ooo/metrics.rs) · [逐拍采样](../src/cpu/ooo.rs) · [发射及单元占用](../src/cpu/ooo/iew.rs) · [公开类型](../python/gem5rs/_types.py) · [全程与 ROI 验收](../tests/e2e/pipeline.py)
+
+`dispatched` 计 ROB 分配，`iew_dispatched` 计进入 IQ 或 LSQ。`invalidated` 在冲刷边界计数，`squashed` 在实际回收时计数。`*_unit_cycles` 按不可再次启动的单元累计，流水化单元一次启动计一拍。WFI 睡眠沿用[架构层](../src/cpu/arch.rs)的 tick 统计，不计入活动采样。
 
 ## 实施顺序与验收
 

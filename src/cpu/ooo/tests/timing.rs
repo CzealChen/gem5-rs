@@ -207,6 +207,8 @@ fn squash_reclaims_at_most_one_destination_per_edge() {
     let mut cpu = one_block(config, 1, &[0x00000863, 0x00100093, 0x00200093, 0x00300093]);
     for at in 1..=3 {
         cpu.on_event(at, SourceEvent::Wake);
+        assert_eq!(cpu.metrics.invalidated, 3);
+        assert_eq!(cpu.metrics.squashed, at);
         assert_eq!(cpu.free_list.len(), 29 + at as usize);
         assert_eq!(cpu.checkpoint_ready(), at == 3);
         assert_eq!(cpu.rename_map[0], 0);
@@ -314,4 +316,47 @@ fn older_redirect_extends_recovery_and_ignores_invalid_sources() {
     assert_eq!(cpu.free_list.len(), 30);
     assert_eq!(cpu.rob_order, VecDeque::from([20, 21]));
     assert!(cpu.reclaim.is_empty());
+}
+
+#[test]
+fn parallel_dividers_accept_one_instruction_each() {
+    let config = OutOfOrderConfig {
+        divide_latency: NonZeroUsize::new(3).unwrap(),
+        multiply_divide_units: NonZeroUsize::new(2).unwrap(),
+        issue_width: NonZeroUsize::new(4).unwrap(),
+        ..wide_config(4, 4)
+    };
+    let mut cpu = one_block(config, 1, &[0x020040b3; 4]);
+    for edge in 1..=7 {
+        cpu.on_event(edge, SourceEvent::Wake);
+        assert_eq!(cpu.iq.len(), if edge < 4 { 2 } else { 0 });
+    }
+    assert_eq!(cpu.metrics.committed, 4);
+    assert_eq!(cpu.metrics.multiply_divide_unit_cycles, 12);
+    assert_eq!(cpu.metrics.issued, 4);
+    assert_eq!(cpu.metrics.iew_dispatched, 4);
+    assert_eq!(cpu.metrics.decoded, 4);
+    assert_eq!(cpu.metrics.fetched, 4);
+    assert_eq!(cpu.metrics.issue_idle_cycles, 4);
+    assert_eq!(cpu.metrics.issue_stalled_cycles, 2);
+}
+
+#[test]
+fn occupancy_buckets_partition_every_sample() {
+    let mut metrics = OutOfOrderMetrics::default();
+    for count in [0, 1, 2, 3, 4, 5, 8, 9, 16, 17, 32, 33, 64, 65, usize::MAX] {
+        metrics.cycles += 1;
+        metrics.observe(count, count, count, count, count, count);
+    }
+    for bins in [
+        metrics.rob_occupancy,
+        metrics.issue_queue_occupancy,
+        metrics.load_queue_occupancy,
+        metrics.store_queue_occupancy,
+        metrics.store_buffer_occupancy,
+        metrics.fetch_queue_occupancy,
+    ] {
+        assert_eq!(bins, [1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+        assert_eq!(bins.iter().sum::<u64>(), metrics.cycles);
+    }
 }

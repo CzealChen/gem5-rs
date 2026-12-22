@@ -2,6 +2,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Literal, get_args
 
+from ._native import OUT_OF_ORDER_BUCKETS
 from ._types import (
     AccessKind,
     Address,
@@ -358,11 +359,11 @@ def _pipeline(stats: Mapping[str, int]) -> PipelineStatistics | None:
 
 
 def _ooo_histogram(stats: Mapping[str, int], name: str) -> CycleHistogram:
-    buckets = ("0", "1", "2", "3", "4", "5_8", "9_16", "17_32", "33_64", "65_plus")
-    return CycleHistogram(
-        buckets={bucket: stats[f"ooo.{name}.{bucket}"] for bucket in buckets},
-        total_cycles=stats[f"ooo.{name}_cycles"],
-    )
+    buckets = {bucket: stats[f"ooo.{name}.{bucket}"] for bucket in OUT_OF_ORDER_BUCKETS}
+    cycles = stats[f"ooo.{name}_cycles"]
+    if cycles != stats["ooo.cycles"] or sum(buckets.values()) != cycles:
+        raise ValueError(f"inconsistent sample count for ooo.{name}")
+    return CycleHistogram(buckets=buckets, total_cycles=cycles)
 
 
 def _out_of_order(stats: Mapping[str, int]) -> OutOfOrderStatistics | None:
@@ -401,6 +402,20 @@ def _out_of_order(stats: Mapping[str, int]) -> OutOfOrderStatistics | None:
         load_forwarded=stats["ooo.load_forwarded"],
         loads_sent=stats["ooo.loads_sent"],
         loads_completed=stats["ooo.loads_completed"],
+        fetched=stats["ooo.fetched"],
+        invalidated=stats["ooo.invalidated"],
+        restart_wait_cycles=stats["ooo.restart_wait_cycles"],
+        loads_cancelled=stats["ooo.loads_cancelled"],
+        alu_unit_cycles=stats["ooo.alu_unit_cycles"],
+        multiply_divide_unit_cycles=stats["ooo.multiply_divide_unit_cycles"],
+        memory_unit_cycles=stats["ooo.memory_unit_cycles"],
+        decoded=stats["ooo.decoded"],
+        iew_dispatched=stats["ooo.iew_dispatched"],
+        issued=stats["ooo.issued"],
+        writebacks=stats["ooo.writebacks"],
+        decode_blocked_cycles=stats["ooo.decode_blocked_cycles"],
+        dispatch_full_cycles=stats["ooo.dispatch_full_cycles"],
+        commit_wait_cycles=stats["ooo.commit_wait_cycles"],
         stores_committed=stats["ooo.stores_committed"],
         store_writes_sent=stats["ooo.store_writes_sent"],
         store_writes_completed=stats["ooo.store_writes_completed"],
