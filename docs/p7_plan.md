@@ -266,7 +266,9 @@ A2 需分别检查普通与机器模式。[串行提交](../src/cpu/ooo/commit.r
 
 ## 验证与完成判据
 
-在仓库根目录按改动选择以下入口。第一行是本次基线，其他命令用于后续实现。
+在仓库根目录按改动选择以下入口。macOS 和 Linux 均可验证本地乱序核及其预设。官方 O3 的复现按[平台与对照范围](workflows.md#am-单核对照)单独执行，保留原始测量的版本身份。
+
+[板级恢复测试](../src/board/tests/access.rs)按暂停时的事件数和 tick 重放确定性前缀，先核对分批回收、陷入等待、写应答、阶段延迟、取指页表遍历或指令同步的状态，再检查未排空保存被拒绝及同边界续跑一致性。
 
 ```sh
 devenv shell -- cargo test --locked --all-features --lib -- cpu::ooo restores_out_of_order_core_at_a_drained_boundary

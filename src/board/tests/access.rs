@@ -839,6 +839,48 @@ fn ooo_ram_board(words: &[u32]) -> Value {
 }
 
 #[test]
+fn out_of_order_fetch_walk_counts_only_blocked_edges() {
+    for latency in [1, 9] {
+        let mut board = ooo_ram_board(&[
+            0xfff00193, 0x3b019073, 0x01f00193, 0x3a019073, 0x00100193, 0x03f19193, 0x00118193,
+            0x18019073, 0x13000193, 0x30519073, 0x30001073, 0x30200073, 0x20000193, 0x02a00213,
+            0x0041b023,
+        ]);
+        board["nodes"][0]["machine_mode"] = json!(true);
+        board["nodes"][0]["sv39"] = json!({});
+        board["nodes"][0]["cycle"] = json!(1);
+        board["nodes"][0]["stack_pointer"] = json!(0x180);
+        board["nodes"][1]["ranges"][0]["size_bytes"] = json!(128);
+        board["nodes"][2]["size_bytes"] = json!(128);
+        board["nodes"][1]["ranges"][2]["start"] = json!(0x1000);
+        board["nodes"][4]["latency"] = json!(latency);
+        let result = run_board(&board, 5000);
+        assert_eq!(result["exit_code"], 42);
+        let walk = result["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["addr"] == 0x1000)
+            .expect("Sv39 root PTE read");
+        assert_eq!(
+            walk["delivered_at"].as_u64().unwrap() - walk["accepted_at"].as_u64().unwrap(),
+            latency
+        );
+        assert_eq!(
+            result["layers"]["cpu/core"]["ooo.fetch_walk_wait_cycles"],
+            latency - 1
+        );
+        if latency == 9 {
+            let at = walk["accepted_at"].as_u64().unwrap() + 4;
+            let resumed = drain_and_resume(&board, at, |stats| {
+                assert_eq!(stats["ooo.fetch_walk_wait_cycles"], 4);
+            });
+            assert_eq!(resumed["exit_code"], 42);
+        }
+    }
+}
+
+#[test]
 fn out_of_order_rejects_request_window_overflow_before_graph_sizing() {
     let mut board = cpu_board(&[0x13]);
     board["nodes"][0]["out_of_order"] = json!({"rob_entries":usize::MAX - 1});
@@ -1159,7 +1201,10 @@ fn out_of_order_late_load_cannot_overwrite_reused_register() {
         let stats = &result["layers"]["cpu/core"];
         assert_eq!(stats["ooo.squashed"], stats["ooo.squash_cycles"]);
         assert!(stats["ooo.squashed"].as_u64().unwrap() >= 2);
-        let drained = drain_and_resume(&board, issued + 10);
+        let drained = drain_and_resume(&board, issued + 10, |stats| {
+            let released = stats["ooo.squashed"].as_u64().unwrap();
+            assert!(released > 0 && released < stats["ooo.invalidated"].as_u64().unwrap());
+        });
         assert_eq!(drained["exit_code"], 42);
         assert_eq!(
             drained["layers"]["cpu/core"]["ooo.squashed"],
@@ -1168,13 +1213,17 @@ fn out_of_order_late_load_cannot_overwrite_reused_register() {
     }
 }
 
-fn drain_and_resume(board: &Value, pause: u64) -> Value {
+fn drain_and_resume(board: &Value, pause: u64, check: impl FnOnce(&Value)) -> Value {
     let config = Configuration::build(&board.to_string()).unwrap();
     let mut sim = config.start(true, 1000).unwrap();
-    assert!(matches!(
-        sim.advance(5000, Tick(pause)).unwrap(),
-        Outcome::Paused { .. }
-    ));
+    let Outcome::Paused { events, tick } = sim.advance(5000, Tick(pause)).unwrap() else {
+        panic!("expected a paused CPU");
+    };
+    assert_eq!(tick, Tick(pause));
+    let prefix: Value =
+        serde_json::from_str(&config.run_with_options(events, pause, true).unwrap()).unwrap();
+    assert_eq!(prefix["measurement_end"], pause);
+    check(&prefix["layers"]["cpu/core"]);
     assert!(sim.checkpoint().is_err());
     assert!(matches!(sim.drain(1).unwrap(), Outcome::Paused { .. }));
     assert!(matches!(sim.drain(5000).unwrap(), Outcome::Paused { .. }));
@@ -1230,7 +1279,7 @@ fn out_of_order_pauses_during_trap_store_and_stage_waits() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|t| t["addr"] == addr)
+            .rfind(|t| t["addr"] == addr)
             .unwrap();
         let response = request["delivered_at"].as_u64().unwrap();
         let anchor = if addr == 0x138 {
@@ -1241,7 +1290,18 @@ fn out_of_order_pauses_during_trap_store_and_stage_waits() {
         } else {
             response
         };
-        let drained = drain_and_resume(&board, anchor + offset);
+        let drained = drain_and_resume(&board, anchor + offset, |stats| match addr {
+            0x108 => assert!((1..8).contains(&stats["ooo.trap_wait_cycles"].as_u64().unwrap())),
+            0x138 => {
+                assert_eq!(stats["ooo.store_writes_sent"], 1);
+                assert_eq!(stats["ooo.store_writes_completed"], 0);
+            }
+            0x100 => {
+                assert!(stats["ooo.dispatched"].as_u64().unwrap() > 0);
+                assert_eq!(stats["ooo.iew_dispatched"], 0);
+            }
+            _ => unreachable!(),
+        });
         assert_eq!(drained["exit_code"], 42);
         if addr == 0x108 {
             assert_eq!(drained["layers"]["cpu/core"]["ooo.trap_wait_cycles"], 8);
@@ -1253,17 +1313,12 @@ fn out_of_order_pauses_during_trap_store_and_stage_waits() {
 fn out_of_order_drains_inflight_instruction_sync() {
     let mut board = split_l1_board(&[0x0000100f, 0x20000093, 0x02a00193, 0x0030b023], false);
     board["nodes"][0]["out_of_order"] = json!({});
-    let config = Configuration::build(&board.to_string()).unwrap();
     let result = run_board(&board, 5000);
     let at = result["commits"][0]["at"].as_u64().unwrap() - 2;
-    let partial: Value =
-        serde_json::from_str(&config.run_with_options(5000, at, true).unwrap()).unwrap();
-    assert_eq!(partial["layers"]["cpu/core"]["instruction_syncs"], 1);
-    assert_eq!(
-        partial["layers"]["cpu/core"]["instruction_sync_completed"],
-        0
-    );
-    let drained = drain_and_resume(&board, at);
+    let drained = drain_and_resume(&board, at, |stats| {
+        assert_eq!(stats["instruction_syncs"], 1);
+        assert_eq!(stats["instruction_sync_completed"], 0);
+    });
     assert_eq!(drained["exit_code"], 42);
     assert_eq!(
         drained["layers"]["cpu/core"]["instruction_sync_completed"],

@@ -551,14 +551,7 @@ impl OutOfOrderCore {
             return Ok(());
         }
         let mut budget = self.config.fetch_width.get();
-        self.complete_fetches(at);
-        self.drain_fetch_targets(at, &mut budget);
-        if self
-            .fetch_pending
-            .front()
-            .is_some_and(|p| p.fault_due.is_some_and(|due| at < due))
-        {
-            self.metrics.fetch_trap_wait_cycles += 1;
+        if self.deliver_fetches(at, &mut budget) {
             return Ok(());
         }
         if self.fetch_paused {
@@ -575,6 +568,11 @@ impl OutOfOrderCore {
         }
         if !self.fetch_pending.is_empty() || !self.request_slot_available() {
             self.metrics.fetch_wait_cycles += 1;
+            self.metrics.fetch_walk_wait_cycles += u64::from(
+                self.fetch_pending
+                    .front()
+                    .is_some_and(|pending| pending.walk.is_some()),
+            );
             return Ok(());
         }
         let available = self.config.fetch_depth.get().saturating_sub(
@@ -616,12 +614,12 @@ impl OutOfOrderCore {
         {
             self.fetch_pc = prediction.next;
         }
-        self.complete_fetches(at);
-        self.drain_fetch_targets(at, &mut budget);
+        self.deliver_fetches(at, &mut budget);
         Ok(())
     }
 
-    fn drain_fetch_targets(&mut self, at: u64, budget: &mut usize) {
+    fn deliver_fetches(&mut self, at: u64, budget: &mut usize) -> bool {
+        self.complete_fetches(at);
         while *budget > 0 {
             if !self.fetch_queue.has_space() {
                 break;
@@ -640,6 +638,12 @@ impl OutOfOrderCore {
             self.ftq.remove_empty_front();
             *budget -= 1;
         }
+        let waiting = self
+            .fetch_pending
+            .front()
+            .is_some_and(|pending| pending.fault_due.is_some_and(|due| at < due));
+        self.metrics.fetch_trap_wait_cycles += u64::from(waiting);
+        waiting
     }
 
     fn fetch_block_size(pc: u64, max_instructions: usize, max_buffer_bytes: usize) -> usize {

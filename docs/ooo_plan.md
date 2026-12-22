@@ -101,6 +101,8 @@ gem5 的 `issueToExecuteDelay`、`renameToROBDelay`、双向时间缓冲、独�
 
 ### 统计与观察
 
+`fetch_trap_wait_cycles` 从取指故障已知后的首个可计费 CPU 边沿起算，包含同步故障的发现边沿，到期边沿不计。`fetch_walk_wait_cycles` 是 `fetch_wait_cycles` 中因取指页表遍历未完成而阻塞的部分，统计时不能重复相加。见[同步与异步故障](../src/cpu/ooo/tests/traps.rs)及[真实页表读取](../src/board/tests/access.rs)。
+
 [统计定义与桶名](../src/cpu/ooo/metrics.rs) · [逐拍采样](../src/cpu/ooo.rs) · [发射及单元占用](../src/cpu/ooo/iew.rs) · [公开类型](../python/gem5rs/_types.py) · [全程与 ROI 验收](../tests/e2e/pipeline.py)
 
 `dispatched` 计 ROB 分配，`iew_dispatched` 计进入 IQ 或 LSQ。`invalidated` 在冲刷边界计数，`squashed` 在实际回收时计数。`*_unit_cycles` 按不可再次启动的单元累计，流水化单元一次启动计一拍。WFI 睡眠沿用[架构层](../src/cpu/arch.rs)的 tick 统计，不计入活动采样。

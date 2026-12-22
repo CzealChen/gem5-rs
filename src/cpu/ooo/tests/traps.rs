@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn immediate_fetch_fault_counts_the_detection_edge() {
+    for latency in [0, 1, 3] {
+        let mut arch = ArchState::new(2, 256).with_trace(true);
+        arch.machine = Some(crate::machine::Machine::default());
+        let mut cpu = OutOfOrderCore::configured(
+            arch,
+            CpuClock::new(Tick(3)).unwrap(),
+            OutOfOrderConfig {
+                fetch_trap_latency: latency,
+                ..OutOfOrderConfig::default()
+            },
+        );
+        for edge in 0..=latency {
+            let actions = cpu.on_event(edge as u64 * 3, SourceEvent::Wake);
+            cpu.pause_fetch(true);
+            assert_eq!(
+                actions
+                    .iter()
+                    .any(|a| matches!(a, SourceAction::ClearReservation)),
+                edge == latency
+            );
+            assert_eq!(
+                cpu.metrics.fetch_trap_wait_cycles,
+                (edge + 1).min(latency) as u64
+            );
+        }
+    }
+}
+
+#[test]
 fn fetch_fault_latency_precedes_trap_and_feedback() {
     for period in [1, 3] {
         for (fetch, trap, feedback) in [(0, 0, 0), (2, 0, 0), (0, 3, 0), (2, 3, 2)] {
