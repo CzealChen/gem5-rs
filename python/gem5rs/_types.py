@@ -305,8 +305,10 @@ class OutOfOrderConfig:
     iew_to_commit_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_COMMIT_DELAY
     iew_to_fetch_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_FETCH_DELAY
     commit_to_fetch_delay: int = _defaults.OUT_OF_ORDER_COMMIT_TO_FETCH_DELAY
-    trap_latency: int = _defaults.OUT_OF_ORDER_TRAP_LATENCY
-    fetch_trap_latency: int = _defaults.OUT_OF_ORDER_FETCH_TRAP_LATENCY
+    trap_latency: int = field(default=_defaults.OUT_OF_ORDER_TRAP_LATENCY, kw_only=True)
+    fetch_trap_latency: int = field(
+        default=_defaults.OUT_OF_ORDER_FETCH_TRAP_LATENCY, kw_only=True
+    )
     wb_width: int = _defaults.OUT_OF_ORDER_WB_WIDTH
     alu_units: int = _defaults.OUT_OF_ORDER_ALU_UNITS
     alu_latency: int = _defaults.OUT_OF_ORDER_ALU_LATENCY
@@ -326,7 +328,9 @@ class OutOfOrderConfig:
     physical_registers: int = _defaults.OUT_OF_ORDER_PHYSICAL_REGISTERS
     issue_width: int = _defaults.OUT_OF_ORDER_ISSUE_WIDTH
     commit_width: int = _defaults.OUT_OF_ORDER_COMMIT_WIDTH
-    squash_width: int | None = _defaults.OUT_OF_ORDER_SQUASH_WIDTH
+    squash_width: int | None = field(
+        default=_defaults.OUT_OF_ORDER_SQUASH_WIDTH, kw_only=True
+    )
     btb_entries: int = _defaults.OUT_OF_ORDER_BTB_ENTRIES
     direction_entries: int = _defaults.OUT_OF_ORDER_DIRECTION_ENTRIES
     direction_predictor: DirectionPredictor = field(

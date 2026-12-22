@@ -30,6 +30,19 @@ def check_configuration_defaults() -> None:
     }
 
 
+def check_out_of_order_positional_arguments() -> None:
+    frontend = (8, 16, 8, 4, 4, 4, 4)
+    delays = (1, 1, 2, 1, 1, 1)
+    execution = (3, 2, 1, True, 1, 3, True, 20, False, 2, 2, 2)
+    window = (32, 16, 8, 8, 64, 4, 2)
+    args = frontend + delays + execution + window + (128,)
+    config = OutOfOrderConfig(*args)
+    assert config.wb_width == 3
+    assert config.btb_entries == 128
+    assert (config.trap_latency, config.fetch_trap_latency) == (0, 0)
+    assert config.squash_width is None
+
+
 def check_out_of_order_boundaries() -> None:
     elf = (ROOT / "tests/baselines/p2/microbench-test.elf").read_bytes()
     platform = am_test_platform()
@@ -67,4 +80,5 @@ def check_out_of_order_boundaries() -> None:
 
 if __name__ == "__main__":
     check_configuration_defaults()
+    check_out_of_order_positional_arguments()
     check_out_of_order_boundaries()
