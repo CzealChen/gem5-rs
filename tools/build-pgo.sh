@@ -24,6 +24,8 @@ for phase in generate optimized; do
     RUSTFLAGS="${RUSTFLAGS:-} $flag" CARGO_TARGET_DIR="$work/build-$phase" \
         bash tools/install-wheel.sh "$package" --release --target "$host"
     cp tools/{benchmark,am_benchmark,memory_experiments,check_am_baseline}.py tests/e2e/{dma,installed,checkpoint_steps}.py "$package/"
+    mkdir -p "$package/reference"
+    cp tools/reference/frozen_microbench.py "$package/reference/"
     (
         cd "$package"
         if [[ "$phase" == generate ]]; then

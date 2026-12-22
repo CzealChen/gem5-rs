@@ -6,10 +6,13 @@ trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 unset PYTHONPATH PYTHONHOME PYTHONOPTIMIZE MYPYPATH
 cd "$root"
+python -m unittest discover -s tools/reference -p test_frozen_microbench.py
 bash tools/build-spike-adapter.sh
 py="${VIRTUAL_ENV:?Run inside devenv shell}/bin/python"
 bash tools/install-wheel.sh "$work" --release
 cp tools/am_benchmark.py tools/memory_experiments.py tools/benchmark.py tools/check_am_baseline.py tests/e2e/am.py tests/e2e/frozen_am.py tests/e2e/experiments.py tests/e2e/performance_profile.py "$work/"
+mkdir -p "$work/reference"
+cp tools/reference/frozen_microbench.py "$work/reference/"
 cd "$work"
 printf '[mypy]\n' > mypy.ini
 mypy --strict --python-executable "$py" -p gem5rs

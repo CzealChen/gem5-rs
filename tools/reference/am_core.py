@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 from pathlib import Path
 
 import m5
 import m5.stats
 import m5.ticks
+from frozen_microbench import FROZEN_INPUTS, reference_input
 from m5.objects import (
     AddrRange,
     BadAddr,
@@ -36,23 +35,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("cpu", choices=("simple", "o3", *feedback))
     parser.add_argument("latency", choices=("10", "50"))
-    parser.add_argument("--input", choices=("test", "train"), default="test")
+    parser.add_argument("--input", choices=FROZEN_INPUTS, default="test")
     args = parser.parse_args()
     cpu, latency = args.cpu, args.latency
-    baselines = Path(__file__).resolve().parents[2] / "tests/baselines"
-    test = baselines / "p2/microbench-test.elf"
-    elf = test if args.input == "test" else baselines / "p5/microbench-train.elf"
-    manifest: object = json.loads(elf.with_suffix(".json").read_text())
-    digest = hashlib.sha256(elf.read_bytes()).hexdigest()
-    if not isinstance(manifest, dict) or manifest.get("elf_sha256") != digest:
-        raise ValueError("frozen MicroBench ELF digest mismatch")
-    items: object = json.loads(test.with_suffix(".json").read_text())["expected_items"]
-    if (
-        not isinstance(items, list)
-        or not items
-        or not all(isinstance(name, str) for name in items)
-    ):
-        raise ValueError("invalid MicroBench item list")
+    elf, digest, item_count = reference_input(
+        Path(__file__).resolve().parents[2], args.input
+    )
 
     print("AM_ELF", digest, flush=True)
     m5.ticks.setGlobalFrequency("1THz")
@@ -127,7 +115,7 @@ def main() -> None:
     _root = Root(full_system=True, system=system)
     m5.instantiate()
     markers = [
-        (edge, i) for i in range(1, len(items) + 1) for edge in ("workbegin", "workend")
+        (edge, i) for i in range(1, item_count + 1) for edge in ("workbegin", "workend")
     ]
     for expected in [*markers, ("m5_exit instruction encountered", 0)]:
         event = m5.simulate(

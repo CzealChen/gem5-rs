@@ -61,6 +61,10 @@ with machine.start() as simulation:
 
 ## AM 单核对照
 
+`--core out-of-order` 在 macOS 和 Linux 上均运行本地 Rust 乱序核，使用[默认配置](ooo_plan.md#outoforderconfig)。两端都检查配置、架构结果、ROI 退休数和统计守恒。可在默认 devenv 中运行 `python -m tests.e2e.workflows benchmark`。同一模拟模型和确定性输入的 tick 差异需要调查。宿主耗时只在可比的构建与机器环境下评估。
+
+官方 `RiscvO3CPU` 的[固定构建](../tools/gem5.nix)仅支持 Linux。macOS 本地验收无需构建或运行官方 O3。跨模型对照先核对 ELF、输出和 ROI 边界，再按[已知模型差异](observations/p7-ooo.md)解释 IPC 和 tick，不要求数值相等。
+
 在 Linux 的 `devenv --profile gem5 shell` 中，从仓库根目录运行[裸机参考](../tools/reference/am_core.py)。使用[冻结输入](../tests/baselines/p2/microbench-test.json)，每组保留 `log`、`stats.txt`、`config.ini` 和 `system.uart.device`。
 
 ```bash
@@ -74,9 +78,11 @@ for cpu in simple minor; do
 done
 ```
 
-gem5 O3 的单独对照使用 `gem5 -d "$out" tools/reference/am_core.py o3 50 --input train >"$out/log" 2>&1`。省略 `--input` 时使用 test。每种输入使用独立输出目录。
+在仓库根目录运行 `bash tools/run-am-o3.sh`。[官方 O3 入口](../tools/run-am-o3.sh)先判断平台，仅在 Linux 上进入 gem5 profile。test 和 train 分别写入 `target/am-reference/o3-50-test` 和 `target/am-reference/o3-50-train`，与 Simple 和 Minor 的四组结果分开。
 
-[对照工具](../tools/am_comparison.py)读取这四组输出并运行本地 Rust 模型。可将整个 `target/am-reference` 复制到另一台机器。在相同源码的仓库根目录执行以下命令。
+本地与参考机使用[同一组冻结输入](../tools/reference/frozen_microbench.py)。本地报告记录 ELF 摘要，参考机对照相应清单验证摘要，并用 test 清单中的项目列表确定两种输入共用的 ROI 标记数量。
+
+[对照工具](../tools/am_comparison.py)读取 Simple 和 Minor 的四组输出并运行本地 Rust 模型。可将整个 `target/am-reference` 复制到另一台机器。在相同源码的仓库根目录执行以下命令。
 
 ```bash
 devenv shell -- bash -ec '

@@ -16,6 +16,8 @@ ruff format --check python tools/{am_benchmark,benchmark,pipeline_search}.py tes
 bash tools/install-wheel.sh "$work" --release --offline
 bash workloads/build.sh "$work/elf"
 cp tests/e2e/{pipeline_timing,pipeline_prediction,pipeline,bare_metal}.py tools/{am_benchmark,spike_trace,check_am_baseline,memory_experiments,benchmark,pipeline_search}.py "$work/"
+mkdir -p "$work/reference"
+cp tools/reference/frozen_microbench.py "$work/reference/"
 cd "$work"
 export GEM5RS_REPO_ROOT="$root"
 mypy --strict -p gem5rs

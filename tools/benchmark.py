@@ -28,6 +28,7 @@ from gem5rs import (
     am_test_platform,
 )
 from memory_experiments import reference_models, sweep_models
+from reference.frozen_microbench import FROZEN_INPUTS, frozen_elf
 
 
 def main() -> None:
@@ -40,7 +41,7 @@ def main() -> None:
     )
     parser.add_argument("--l2-next-line-prefetch", action="store_true")
     parser.add_argument("--elf", type=Path)
-    parser.add_argument("--input", choices=("test", "train"), default="train")
+    parser.add_argument("--input", choices=FROZEN_INPUTS, default="train")
     parser.add_argument(
         "--output", type=Path, default=ROOT / "target/benchmark/report.json"
     )
@@ -106,9 +107,7 @@ def main() -> None:
     model = reference_models(platform)["five-stage"]
     if args.l2_next_line_prefetch:
         model = sweep_models(model)["l2-next-line-prefetch"]
-    elf_path = args.elf or ROOT / "tests/baselines" / (
-        "p2/microbench-test.elf" if mainargs == "test" else "p5/microbench-train.elf"
-    )
+    elf_path = args.elf or frozen_elf(ROOT, mainargs)
     elf = elf_path.read_bytes()
     first: RunResult | None = None
     record: dict[str, object] = {}
