@@ -878,7 +878,7 @@ impl Graph {
                             )));
                         }
                         if let Some(config) = out_of_order {
-                            config.validate().map_err(|reason| {
+                            config.validate(*cycle).map_err(|reason| {
                                 ConfigError::from(format!("{label}: {reason}"))
                             })?;
                             if !pipeline_config.is_reference() {

@@ -178,3 +178,22 @@ fn redirect_cancels_undispatched_reservations() {
     assert_eq!(cpu.arch.pc, 16);
     assert!(cpu.checkpoint_ready());
 }
+
+#[test]
+fn fetch_backlog_shares_one_delivery_budget() {
+    let mut cpu = one_block(OutOfOrderConfig::default(), 1, &[0x13]);
+    assert!(cpu.ftq.push(FetchTarget {
+        instructions: VecDeque::from([Fetched {
+            pc: 4,
+            prediction: cpu.predictor.lookup(4),
+            word: Ok(0x13),
+            branch_history: None,
+            history_before: 0
+        }])
+    }));
+    for at in 1..=2 {
+        cpu.fetch_step(at, &mut Vec::new()).unwrap();
+        assert_eq!(cpu.fetch_queue.len(), at as usize);
+        assert_eq!(cpu.ftq.instructions_len(), 2 - at as usize);
+    }
+}

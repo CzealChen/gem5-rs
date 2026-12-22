@@ -159,6 +159,8 @@ A2 需分别检查普通与机器模式。[串行提交](../src/cpu/ooo.rs#L1666
 
 若某个窗口值改变不了读写行为，也没有可触发的边界校验，保留内部派生值并标明差距。未落地的参数不能出现在可用预设中。
 
+固定版本的 [O3 连接](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/cpu.cc#L104-L108)使用 `[-backComSize, forwardComSize]`。这六条路径写当前槽，消费端索引为负延迟。见 [Fetch](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/fetch.cc#L250-L253) 与 [Commit](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L262)。本项目以[到期队列](../src/cpu/ooo/stages.rs)、ROB 可见时间和取指解除时间保留事件，不读取未来槽。最大回看量由有效延迟决定，不公开两个独立窗口参数。环形时间槽并非本项目的存储结构。
+
 ### D 按年龄分批冲刷
 
 由恢复状态统一持有原因、边界序号、是否包含边界、目标 PC 与剩余回收量。分支保留自身，访存违规从最老违规 load 开始重放。立即阻止失效项发射、写回、训练或提交，按 ROB 从新到旧撤销映射并释放资源。已提交 store 继续排空。更老重定向到达时扩大失效范围，不能重复释放或恢复旧路径。
@@ -300,7 +302,7 @@ devenv shell -- just benchmark --core out-of-order --input test --warmups 0 --re
 | B2 | [安装包构图与快照边界](../tests/e2e/configuration_defaults.py)、[接线正反例](../tests/typing/check.py) | 隔离 wheel 默认值检查及 26 条预期类型诊断通过 |
 | C1 | [逐边沿时序](../src/cpu/ooo/tests/timing.rs)在 `ce9b4c9` 复现同 tick 重复消耗预算。周期 1、3 的四条前向与两条反馈延迟 0–2 已逐边沿核对 | A5 命令，89 项通过。独立调度见 C3 |
 | C2 | `b5dd34d` 的 4→1 首拍仅分配一项，1→4 积压未清空。[逐拍占用、混合派发和冲刷](../src/cpu/ooo/tests/timing.rs)均符合预期 | A5 命令，92 项通过 |
-| C3 | 阶段通信 | 核查窗口与背压 |
+| C3 | `4405a61` 单宽取指可在一拍交付两项，延迟换算溢出可通过构图。[FTQ 预算](../src/cpu/ooo/tests/timing.rs)、[六条路径周期换算边界](../src/board/tests/access.rs)及恢复已通过 | A5 命令，94 项通过。保留共用 CPU 边沿调度 |
 | D1–D3 | 有一次性冲刷用例 | 先验证恢复边界和各资源释放次数 |
 | E1–E3 | 既有板级排空恢复通过 | 在部分回收和陷入等待等边界补暂停 |
 | F1–F3 | 已有历史手配数据 | 先完成采样口径和有效配置检查 |

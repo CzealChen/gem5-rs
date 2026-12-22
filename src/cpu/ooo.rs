@@ -252,7 +252,19 @@ impl Default for OutOfOrderConfig {
 }
 
 impl OutOfOrderConfig {
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self, period: u64) -> Result<(), &'static str> {
+        for (cycles, field) in [
+            (self.fetch_to_decode_delay, "fetch_to_decode_delay"),
+            (self.decode_to_rename_delay, "decode_to_rename_delay"),
+            (self.rename_to_iew_delay, "rename_to_iew_delay"),
+            (self.iew_to_commit_delay, "iew_to_commit_delay"),
+            (self.iew_to_fetch_delay, "iew_to_fetch_delay"),
+            (self.commit_to_fetch_delay, "commit_to_fetch_delay"),
+        ] {
+            if period.checked_mul(cycles as u64).is_none() {
+                return Err(field);
+            }
+        }
         if self.physical_registers.get() <= 32 {
             return Err("physical_registers must exceed the 32 architectural registers");
         }
@@ -624,9 +636,9 @@ impl OutOfOrderCore {
         if self.stopped {
             return Ok(());
         }
-        self.drain_fetch_targets(at);
+        let mut budget = self.config.fetch_width.get();
         self.complete_fetches();
-        self.drain_fetch_targets(at);
+        self.drain_fetch_targets(at, &mut budget);
         if self.fetch_paused {
             self.metrics.fetch_paused_cycles += 1;
             return Ok(());
@@ -683,13 +695,12 @@ impl OutOfOrderCore {
             self.fetch_pc = prediction.next;
         }
         self.complete_fetches();
-        self.drain_fetch_targets(at);
+        self.drain_fetch_targets(at, &mut budget);
         Ok(())
     }
 
-    fn drain_fetch_targets(&mut self, at: u64) {
-        let mut delivered = 0;
-        while delivered < self.config.fetch_width.get() {
+    fn drain_fetch_targets(&mut self, at: u64, budget: &mut usize) {
+        while *budget > 0 {
             if !self.fetch_queue.has_space() {
                 break;
             }
@@ -703,9 +714,9 @@ impl OutOfOrderCore {
                 fetched
             };
             assert!(self.fetch_queue.push(at, fetched), "fetch queue capacity");
-            delivered += 1;
+            self.ftq.remove_empty_front();
+            *budget -= 1;
         }
-        self.ftq.remove_empty_front();
     }
 
     fn fetch_block_size(pc: u64, max_instructions: usize, max_buffer_bytes: usize) -> usize {
@@ -2082,81 +2093,17 @@ impl crate::memory::CpuSource for OutOfOrderCore {
         saved
             .arch
             .rebind(&mut self.arch, saved.last_event.unwrap_or_default())?;
-        let physical = self.config.physical_registers.get();
-        let mut restored = Self {
-            arch: saved.arch,
-            cycle: self.cycle,
-            config: self.config,
-            requests: Requests {
-                next_id: saved.next_request,
-            },
-            timing: saved.timing,
-            metrics: saved.metrics,
-            last_event: saved.last_event,
-            predictor: saved.predictor,
-            committed_history: 0,
-            stopped: false,
-            fetch_paused: false,
-            serial_pending: false,
-            fetch_pc: 0,
-            fetch_queue: StageQueue::new(
-                self.cycle
-                    .period()
-                    .0
-                    .saturating_mul(self.config.fetch_to_decode_delay as u64),
-                self.config.fetch_queue_entries.get(),
-            ),
-            decode_queue: StageQueue::new(
-                self.cycle
-                    .period()
-                    .0
-                    .saturating_mul(self.config.decode_to_rename_delay as u64),
-                self.config.fetch_depth.get(),
-            ),
-            fetch_buffer: FetchBuffer::new(self.config.fetch_buffer_bytes.get()),
-            ftq: FetchTargetQueue::new(self.config.fetch_depth.get()),
-            fetch_generation: saved.fetch_generation,
-            fetch_pending: VecDeque::new(),
-            stale_fetches: Vec::new(),
-            fetch_lookup_ready: None,
-            fetch_hold_until: 0,
-            rename_map: [0; 32],
-            phys_values: vec![0; physical],
-            phys_ready: vec![false; physical],
-            phys_refs: vec![0; physical],
-            free_list: Vec::new(),
-            rob: BTreeMap::new(),
-            rob_order: VecDeque::new(),
-            next_seq: 0,
-            iq: IssueQueue::new(),
-            dispatch_queue: StageQueue::new(
-                self.cycle
-                    .period()
-                    .0
-                    .saturating_mul(self.config.rename_to_iew_delay as u64),
-                self.config.dispatch_queue_entries(),
-            ),
-            pending_memory: BTreeMap::new(),
-            pending_writebacks: BTreeMap::new(),
-            fu_used: [0; 3],
-            alu_busy: vec![0; self.config.alu_units.get()],
-            multiply_divide_busy: vec![0; self.config.multiply_divide_units.get()],
-            load_ports_used: 0,
-            store_ports_used: 0,
-            pending_sync: None,
-            stores: Stores::default(),
-            lsq: Lsq::new(
-                self.config.load_queue_entries.get(),
-                self.config.store_queue_entries.get(),
-            ),
-            store_set: saved.store_set,
-            exit: None,
-            roi_boundary: saved.roi_boundary,
-            access: self.access.clone(),
-        };
-        restored.committed_history = restored.predictor.history_value();
-        restored.reset_window();
+        let mut restored = Self::configured(saved.arch, self.cycle, self.config);
+        restored.requests.next_id = saved.next_request;
+        restored.timing = saved.timing;
+        restored.metrics = saved.metrics;
+        restored.last_event = saved.last_event;
+        restored.committed_history = saved.predictor.history_value();
+        restored.predictor = saved.predictor;
         restored.fetch_generation = saved.fetch_generation;
+        restored.store_set = saved.store_set;
+        restored.roi_boundary = saved.roi_boundary;
+        restored.access = self.access.clone();
         *self = restored;
         Ok(())
     }
@@ -2777,24 +2724,24 @@ mod tests {
     #[test]
     fn configuration_rejects_invalid_resource_sizes() {
         let mut config = OutOfOrderConfig::default();
-        assert!(config.validate().is_ok());
+        assert!(config.validate(1).is_ok());
         config.physical_registers = NonZeroUsize::new(32).unwrap();
-        assert!(config.validate().is_err());
+        assert!(config.validate(1).is_err());
         let mut config = OutOfOrderConfig {
             history_bits: 4,
             ..Default::default()
         };
-        assert!(config.validate().is_err());
+        assert!(config.validate(1).is_err());
         config.direction_entries = 16;
-        assert!(config.validate().is_ok());
+        assert!(config.validate(1).is_ok());
         let mut config = OutOfOrderConfig {
             lfst_entries: NonZeroUsize::new(3).unwrap(),
             ..Default::default()
         };
-        assert!(config.validate().is_err());
+        assert!(config.validate(1).is_err());
         config.lfst_entries = NonZeroUsize::new(1024).unwrap();
         config.ssit_assoc = NonZeroUsize::new(3).unwrap();
-        assert!(config.validate().is_err());
+        assert!(config.validate(1).is_err());
         let mut zero_load_queue = serde_json::to_value(OutOfOrderConfig::default()).unwrap();
         zero_load_queue["load_queue_entries"] = serde_json::json!(0);
         assert!(serde_json::from_value::<OutOfOrderConfig>(zero_load_queue).is_err());
@@ -2805,7 +2752,7 @@ mod tests {
             fetch_buffer_bytes: NonZeroUsize::new(3).unwrap(),
             ..OutOfOrderConfig::default()
         };
-        assert!(small_fetch_buffer.validate().is_err());
+        assert!(small_fetch_buffer.validate(1).is_err());
     }
 
     #[test]

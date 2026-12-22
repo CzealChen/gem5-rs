@@ -919,3 +919,27 @@ fn out_of_order_fence_i_replaces_a_trained_jump() {
         }
     }
 }
+
+#[test]
+fn out_of_order_rejects_unrepresentable_stage_delays() {
+    let mut board = cpu_board(&[0x13]);
+    for field in [
+        "fetch_to_decode_delay",
+        "decode_to_rename_delay",
+        "rename_to_iew_delay",
+        "iew_to_commit_delay",
+        "iew_to_fetch_delay",
+        "commit_to_fetch_delay",
+    ] {
+        board["nodes"][0]["out_of_order"] = json!({(field): u64::MAX/2});
+        validate(&board.to_string()).unwrap();
+        board["nodes"][0]["out_of_order"][field] = json!(u64::MAX / 2 + 1);
+        assert!(
+            validate(&board.to_string())
+                .unwrap_err()
+                .to_string()
+                .contains(field),
+            "{field}"
+        );
+    }
+}
