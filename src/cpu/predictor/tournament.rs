@@ -1,13 +1,15 @@
 use super::{
-    DirectionDecision, DirectionPredictor, DirectionState, PredictionContext, WEAKLY_NOT_TAKEN,
-    trained_counter,
+    DirectionDecision, DirectionPredictor, DirectionState, PredictionContext, trained_counter,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Tournament {
-    entries: usize,
-    bimodal: BTreeMap<usize, u8>,
-    gshare: BTreeMap<usize, u8>,
+    pub(super) entries: usize,
+    local_history: BTreeMap<usize, usize>,
+    local: BTreeMap<usize, u8>,
+    global: BTreeMap<usize, u8>,
     chooser: BTreeMap<usize, u8>,
 }
 
@@ -15,104 +17,96 @@ impl Tournament {
     pub(super) fn new(entries: usize) -> Self {
         Self {
             entries,
-            bimodal: BTreeMap::new(),
-            gshare: BTreeMap::new(),
-            chooser: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
-    pub(super) fn from_state(
-        entries: usize,
-        bimodal: BTreeMap<usize, u8>,
-        gshare: BTreeMap<usize, u8>,
-        chooser: BTreeMap<usize, u8>,
-    ) -> Self {
-        Self {
-            entries,
-            bimodal,
-            gshare,
-            chooser,
-        }
+    fn local_entries(&self) -> usize {
+        self.entries.min(2048)
     }
 
-    fn bimodal_index(&self, pc: u64) -> Option<usize> {
-        (self.entries != 0).then(|| ((pc >> 2) as usize) % self.entries)
+    pub(super) fn valid(&self) -> bool {
+        let size = self.local_entries();
+        self.local_history
+            .iter()
+            .all(|(&index, &history)| index < size && history < size)
+            && self
+                .local
+                .iter()
+                .all(|(&index, &value)| index < size && value <= 3)
+            && [&self.global, &self.chooser].iter().all(|table| {
+                table
+                    .iter()
+                    .all(|(&index, &value)| index < self.entries && value <= 3)
+            })
     }
+}
 
-    fn gshare_index(&self, pc: u64, history: u64) -> Option<usize> {
-        (self.entries != 0).then(|| (((pc >> 2) ^ history) % self.entries as u64) as usize)
-    }
-
-    fn chooser_index(&self, pc: u64) -> Option<usize> {
-        self.bimodal_index(pc)
-    }
+fn update(table: &mut BTreeMap<usize, u8>, index: usize, taken: bool) {
+    let counter = table.entry(index).or_default();
+    *counter = trained_counter(*counter, taken);
 }
 
 impl DirectionPredictor for Tournament {
     fn predict(&self, pc: u64, history: u64) -> DirectionDecision {
-        let Some(bimodal) = self.bimodal_index(pc) else {
+        if self.entries == 0 {
             return DirectionDecision {
                 taken: None,
                 context: PredictionContext::None,
             };
-        };
-        let gshare = self
-            .gshare_index(pc, history)
-            .expect("tournament table exists");
-        let chooser = self.chooser_index(pc).expect("tournament table exists");
-        let bimodal_taken = *self.bimodal.get(&bimodal).unwrap_or(&WEAKLY_NOT_TAKEN) >= 2;
-        let gshare_taken = *self.gshare.get(&gshare).unwrap_or(&WEAKLY_NOT_TAKEN) >= 2;
-        let use_gshare = *self.chooser.get(&chooser).unwrap_or(&WEAKLY_NOT_TAKEN) >= 2;
+        }
+        let slot = (pc >> 2) as usize % self.local_entries();
+        let local = *self.local_history.get(&slot).unwrap_or(&0);
+        let global = (history % self.entries as u64) as usize;
+        let local_taken = *self.local.get(&local).unwrap_or(&0) >= 2;
+        let global_taken = *self.global.get(&global).unwrap_or(&0) >= 2;
+        let use_global = *self.chooser.get(&global).unwrap_or(&0) >= 2;
         DirectionDecision {
-            taken: Some(if use_gshare {
-                gshare_taken
+            taken: Some(if use_global {
+                global_taken
             } else {
-                bimodal_taken
+                local_taken
             }),
             context: PredictionContext::Tournament {
-                bimodal,
-                gshare,
-                chooser,
+                local,
+                global,
+                local_taken,
+                global_taken,
             },
         }
     }
 
-    fn train(&mut self, _: u64, taken: bool, context: PredictionContext) {
+    fn train(&mut self, pc: u64, taken: bool, context: PredictionContext) {
         let PredictionContext::Tournament {
-            bimodal,
-            gshare,
-            chooser,
+            local,
+            global,
+            local_taken,
+            global_taken,
         } = context
         else {
             return;
         };
-        if bimodal >= self.entries || gshare >= self.entries || chooser >= self.entries {
+        let size = self.local_entries();
+        if local >= size || global >= self.entries {
             return;
         }
-        let bimodal_taken = *self.bimodal.get(&bimodal).unwrap_or(&WEAKLY_NOT_TAKEN) >= 2;
-        let gshare_taken = *self.gshare.get(&gshare).unwrap_or(&WEAKLY_NOT_TAKEN) >= 2;
-        if bimodal_taken != gshare_taken {
-            let counter = self.chooser.entry(chooser).or_insert(WEAKLY_NOT_TAKEN);
-            *counter = trained_counter(*counter, gshare_taken == taken);
+        if local_taken != global_taken {
+            update(&mut self.chooser, global, global_taken == taken);
         }
-        let bimodal_counter = self.bimodal.entry(bimodal).or_insert(WEAKLY_NOT_TAKEN);
-        *bimodal_counter = trained_counter(*bimodal_counter, taken);
-        let gshare_counter = self.gshare.entry(gshare).or_insert(WEAKLY_NOT_TAKEN);
-        *gshare_counter = trained_counter(*gshare_counter, taken);
+        update(&mut self.local, local, taken);
+        update(&mut self.global, global, taken);
+        let history = self
+            .local_history
+            .entry((pc >> 2) as usize % size)
+            .or_default();
+        *history = ((*history << 1) | usize::from(taken)) % size;
     }
 
     fn reset(&mut self) {
-        self.bimodal.clear();
-        self.gshare.clear();
-        self.chooser.clear();
+        *self = Self::new(self.entries);
     }
 
     fn state(&self) -> DirectionState {
-        DirectionState::Tournament {
-            entries: self.entries,
-            bimodal: self.bimodal.clone(),
-            gshare: self.gshare.clone(),
-            chooser: self.chooser.clone(),
-        }
+        DirectionState::Tournament(self.clone())
     }
 }

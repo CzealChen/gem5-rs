@@ -19,6 +19,13 @@ pub(crate) enum MemoryKind {
     Atomic,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IssueStatus {
+    Pending,
+    InFlight,
+    Complete,
+}
+
 #[derive(Clone)]
 struct IssueState {
     pc: u64,
@@ -26,7 +33,7 @@ struct IssueState {
     sources: [Option<usize>; 2],
     walking: bool,
     translation: Option<Result<PhysicalAddress, Fault>>,
-    issued: bool,
+    status: IssueStatus,
 }
 
 #[derive(Clone)]
@@ -38,10 +45,17 @@ pub(crate) struct MemoryIssue {
     pub translation: Option<Result<PhysicalAddress, Fault>>,
 }
 
+#[derive(Clone, Copy)]
+enum LoadState {
+    Unknown,
+    Partial(PhysicalAddress, usize),
+    Accessed(PhysicalAddress, usize),
+    Resolved,
+}
+
 struct LoadEntry {
     issue: IssueState,
-    resolved: bool,
-    access: Option<(PhysicalAddress, usize)>,
+    state: LoadState,
     dependency: Option<u64>,
 }
 
@@ -129,10 +143,9 @@ impl Lsq {
                     sources,
                     walking: false,
                     translation: None,
-                    issued: false,
+                    status: IssueStatus::Pending,
                 },
-                resolved: false,
-                access: None,
+                state: LoadState::Unknown,
                 dependency,
             },
         );
@@ -156,7 +169,7 @@ impl Lsq {
                     sources,
                     walking: false,
                     translation: None,
-                    issued: false,
+                    status: IssueStatus::Pending,
                 },
                 ordered: false,
                 data: None,
@@ -181,7 +194,7 @@ impl Lsq {
                     sources,
                     walking: false,
                     translation: None,
-                    issued: false,
+                    status: IssueStatus::Pending,
                 },
             },
         );
@@ -213,7 +226,10 @@ impl Lsq {
         let stores = self.stores.iter().map(|(&seq, entry)| (seq, &entry.issue));
         let atomics = self.atomics.iter().map(|(&seq, entry)| (seq, &entry.issue));
         for (entry_seq, issue) in loads.chain(stores).chain(atomics) {
-            if after.is_some_and(|after| entry_seq <= after) || issue.issued || issue.walking {
+            if after.is_some_and(|after| entry_seq <= after)
+                || issue.status != IssueStatus::Pending
+                || issue.walking
+            {
                 continue;
             }
             let ready = issue
@@ -244,15 +260,36 @@ impl Lsq {
         })
     }
 
+    fn issue_states(&self) -> impl Iterator<Item = &IssueState> {
+        self.loads
+            .values()
+            .map(|entry| &entry.issue)
+            .chain(self.stores.values().map(|entry| &entry.issue))
+            .chain(self.atomics.values().map(|entry| &entry.issue))
+    }
+
+    pub(crate) fn iq_occupancy(&self) -> usize {
+        self.issue_states()
+            .filter(|issue| issue.status != IssueStatus::Complete)
+            .count()
+    }
+
     pub(crate) fn has_pending_issue(&self) -> bool {
-        self.loads.values().any(|entry| !entry.issue.issued)
-            || self.stores.values().any(|entry| !entry.issue.issued)
-            || self.atomics.values().any(|entry| !entry.issue.issued)
+        self.issue_states()
+            .any(|issue| issue.status == IssueStatus::Pending)
     }
 
     pub(crate) fn mark_issued(&mut self, seq: u64) {
+        let issue = self
+            .issue_entry_mut(seq)
+            .expect("issued memory instruction");
+        debug_assert!(issue.status == IssueStatus::Pending);
+        issue.status = IssueStatus::InFlight;
+    }
+
+    pub(crate) fn complete_issue(&mut self, seq: u64) {
         if let Some(issue) = self.issue_entry_mut(seq) {
-            issue.issued = true;
+            issue.status = IssueStatus::Complete;
         }
     }
 
@@ -321,7 +358,29 @@ impl Lsq {
     }
 
     pub(crate) fn older_unresolved_load(&self, seq: u64) -> bool {
-        self.loads.range(..seq).any(|(_, entry)| !entry.resolved)
+        self.loads
+            .range(..seq)
+            .any(|(_, entry)| matches!(entry.state, LoadState::Unknown))
+    }
+
+    pub(crate) fn wait_for_partial_store(
+        &mut self,
+        seq: u64,
+        address: PhysicalAddress,
+        size: usize,
+    ) {
+        self.loads.get_mut(&seq).expect("load slot").state = LoadState::Partial(address, size);
+    }
+
+    pub(crate) fn older_partial_load(
+        &self,
+        seq: u64,
+        address: PhysicalAddress,
+        size: usize,
+    ) -> bool {
+        self.loads.range(..seq).any(|(_, entry)| {
+            matches!(entry.state, LoadState::Partial(start, len) if overlaps(address.0,size,start.0,len))
+        })
     }
 
     pub(crate) fn older_ordered_store(&self, seq: u64) -> bool {
@@ -335,14 +394,16 @@ impl Lsq {
     }
 
     pub(crate) fn resolve_load(&mut self, seq: u64) {
-        if let Some(entry) = self.loads.get_mut(&seq) {
-            entry.resolved = true;
+        if let Some(entry) = self.loads.get_mut(&seq)
+            && matches!(entry.state, LoadState::Unknown)
+        {
+            entry.state = LoadState::Resolved;
         }
     }
 
     pub(crate) fn set_load_access(&mut self, seq: u64, physical: PhysicalAddress, size: usize) {
         if let Some(entry) = self.loads.get_mut(&seq) {
-            entry.access = Some((physical, size));
+            entry.state = LoadState::Accessed(physical, size);
         }
     }
 
@@ -367,7 +428,10 @@ impl Lsq {
 
     #[cfg(test)]
     pub(crate) fn load_access(&self, seq: u64) -> Option<(PhysicalAddress, usize)> {
-        self.loads.get(&seq).and_then(|entry| entry.access)
+        match self.loads.get(&seq)?.state {
+            LoadState::Accessed(address, size) => Some((address, size)),
+            _ => None,
+        }
     }
 
     pub(crate) fn older_store_load(
@@ -390,15 +454,10 @@ impl Lsq {
         address: u64,
         size: usize,
     ) -> Option<(u64, u64)> {
-        let start = u128::from(address);
-        let end = start + size as u128;
         self.loads
             .range((Bound::Excluded(store_seq), Bound::Unbounded))
             .find_map(|(&seq, entry)| {
-                let (load_address, load_size) = entry.access?;
-                let load_start = u128::from(load_address.0);
-                let load_end = load_start + load_size as u128;
-                (start < load_end && load_start < end).then_some((seq, entry.issue.pc))
+                matches!(entry.state, LoadState::Accessed(start,len) if overlaps(address,size,start.0,len)).then_some((seq,entry.issue.pc))
             })
     }
 
@@ -424,7 +483,7 @@ impl Lsq {
             if remove(entry_seq) {
                 removed.push(SquashedMemory {
                     sources: std::mem::take(&mut entry.issue.sources),
-                    unissued: !entry.issue.issued,
+                    unissued: entry.issue.status == IssueStatus::Pending,
                 });
                 false
             } else {
@@ -435,7 +494,7 @@ impl Lsq {
             if remove(entry_seq) {
                 removed.push(SquashedMemory {
                     sources: std::mem::take(&mut entry.issue.sources),
-                    unissued: !entry.issue.issued,
+                    unissued: entry.issue.status == IssueStatus::Pending,
                 });
                 false
             } else {
@@ -446,7 +505,7 @@ impl Lsq {
             if remove(entry_seq) {
                 removed.push(SquashedMemory {
                     sources: std::mem::take(&mut entry.issue.sources),
-                    unissued: !entry.issue.issued,
+                    unissued: entry.issue.status == IssueStatus::Pending,
                 });
                 false
             } else {
@@ -461,6 +520,10 @@ impl Lsq {
         self.stores.clear();
         self.atomics.clear();
     }
+}
+
+fn overlaps(a: u64, size_a: usize, b: u64, size_b: usize) -> bool {
+    u128::from(a) < u128::from(b) + size_b as u128 && u128::from(b) < u128::from(a) + size_a as u128
 }
 
 #[cfg(test)]
@@ -570,6 +633,25 @@ mod tests {
         lsq.mark_issued(1);
         assert_eq!(lsq.next_ready_after(None, &ready), Some(2));
         assert_eq!(lsq.issue(1).unwrap().kind, MemoryKind::Load);
+    }
+
+    #[test]
+    fn memory_iq_ownership_ends_at_completion_or_squash() {
+        let mut lsq = Lsq::new(1, 1);
+        lsq.allocate_load(1, 0, 0, [None; 2], None);
+        lsq.allocate_store(2, 4, 0, [None; 2], None);
+        lsq.allocate_atomic(3, 8, 0, [None; 2]);
+        lsq.set_walking(1, true);
+        assert_eq!(lsq.iq_occupancy(), 3);
+        lsq.mark_issued(2);
+        lsq.mark_issued(3);
+        assert_eq!(lsq.iq_occupancy(), 3);
+        lsq.complete_issue(3);
+        assert_eq!(lsq.iq_occupancy(), 2);
+        lsq.squash(2, true);
+        assert_eq!(lsq.iq_occupancy(), 1);
+        lsq.clear();
+        assert_eq!(lsq.iq_occupancy(), 0);
     }
 
     #[test]

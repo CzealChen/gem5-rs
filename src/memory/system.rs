@@ -857,16 +857,16 @@ impl<'a> System<'a> {
                         id,
                         address,
                         operation,
-                        ..
+                        at,
                     }) = source.as_cpu_mut().and_then(|cpu| cpu.drain_store(tick))
                     {
-                        writes.push((owner, id, address, operation));
+                        writes.push((owner, id, address, operation, at));
                     }
                 }
-                for (owner, id, address, operation) in writes {
+                for (owner, id, address, operation, at) in writes {
                     self.send_request(
                         owner,
-                        tick.checked_add(1).ok_or("store drain tick overflow")?,
+                        at.max(tick.checked_add(1).ok_or("store drain tick overflow")?),
                         id,
                         address,
                         operation,
@@ -1421,7 +1421,7 @@ impl<'a> System<'a> {
         self.sources
             .get(&owner)
             .and_then(|s| s.as_cpu())
-            .is_some_and(|s| s.buffered_writes().1 == Some(id))
+            .is_some_and(|s| s.is_buffered_write(id))
     }
 
     fn reserve(&mut self, request: Request, at: u64) -> Result<usize, String> {

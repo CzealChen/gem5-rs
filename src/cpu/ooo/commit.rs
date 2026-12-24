@@ -42,7 +42,7 @@ impl OutOfOrderCore {
         let mut committed = 0;
         let mut waiting_interrupt = false;
         while committed < self.config.commit_width.get() && !self.stopped {
-            let Some(&seq) = self.rob_order.front() else {
+            let Some(seq) = self.rob_head(at) else {
                 break;
             };
             let Some(mut entry) = self.rob.remove(&seq) else {
@@ -116,15 +116,15 @@ impl OutOfOrderCore {
                         .advance_history(self.committed_history, training.taken);
                 }
             }
-            if let Some(arch) = entry.rd_arch
-                && let Some(old_phys) = entry.old_phys
-            {
-                let _ = arch;
-                self.release_phys(old_phys);
+            if let Some(old_phys) = entry.old_phys {
+                self.retire_mapping(at, old_phys);
             }
+            let loads = self.lsq.len_loads();
             if let Some(store) = self.lsq.commit(seq) {
                 self.metrics.stores_committed += 1;
                 self.stores.push(at, store.physical.0, store.data);
+            } else if self.lsq.len_loads() < loads {
+                self.retire_load(at);
             }
             self.rob_order.pop_front();
             if let Some((begin, mut counters)) = self.arch.roi_boundary.take() {

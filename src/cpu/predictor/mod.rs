@@ -34,9 +34,10 @@ pub(super) enum PredictionContext {
         index: Option<usize>,
     },
     Tournament {
-        bimodal: usize,
-        gshare: usize,
-        chooser: usize,
+        local: usize,
+        global: usize,
+        local_taken: bool,
+        global_taken: bool,
     },
 }
 
@@ -51,14 +52,14 @@ pub(super) struct Prediction {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DirectionDecision {
+struct DirectionDecision {
     pub taken: Option<bool>,
     pub context: PredictionContext,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum DirectionState {
+enum DirectionState {
     Static,
     Bimodal {
         entries: usize,
@@ -68,15 +69,10 @@ pub(super) enum DirectionState {
         entries: usize,
         counters: BTreeMap<usize, u8>,
     },
-    Tournament {
-        entries: usize,
-        bimodal: BTreeMap<usize, u8>,
-        gshare: BTreeMap<usize, u8>,
-        chooser: BTreeMap<usize, u8>,
-    },
+    Tournament(tournament::Tournament),
 }
 
-pub(super) trait DirectionPredictor: Send {
+trait DirectionPredictor: Send {
     fn predict(&self, pc: u64, history: u64) -> DirectionDecision;
     fn train(&mut self, pc: u64, taken: bool, context: PredictionContext);
     fn reset(&mut self);
@@ -101,14 +97,7 @@ fn restore_direction(state: DirectionState) -> Box<dyn DirectionPredictor> {
         DirectionState::Gshare { entries, counters } => {
             Box::new(gshare::Gshare::from_state(entries, counters))
         }
-        DirectionState::Tournament {
-            entries,
-            bimodal,
-            gshare,
-            chooser,
-        } => Box::new(tournament::Tournament::from_state(
-            entries, bimodal, gshare, chooser,
-        )),
+        DirectionState::Tournament(state) => Box::new(state),
     }
 }
 
@@ -219,6 +208,30 @@ impl Predictor {
             return_stack: VecDeque::new(),
             pending_history: VecDeque::new(),
         }
+    }
+
+    pub(super) fn matches_config(
+        &self,
+        kind: DirectionPredictorKind,
+        btb_entries: usize,
+        direction_entries: usize,
+        history_bits: u8,
+        return_stack_entries: usize,
+    ) -> bool {
+        self.capacity == btb_entries
+            && self.history_mask == history_mask(history_bits)
+            && self.return_stack_entries == return_stack_entries
+            && match (kind, self.direction.state()) {
+                (DirectionPredictorKind::Static, DirectionState::Static) => true,
+                (DirectionPredictorKind::Bimodal, DirectionState::Bimodal { entries, .. })
+                | (DirectionPredictorKind::Gshare, DirectionState::Gshare { entries, .. }) => {
+                    entries == direction_entries
+                }
+                (DirectionPredictorKind::Tournament, DirectionState::Tournament(state)) => {
+                    state.entries == direction_entries
+                }
+                _ => false,
+            }
     }
 
     pub(super) fn lookup(&self, pc: u64) -> Prediction {
@@ -392,6 +405,23 @@ impl Serialize for Predictor {
 impl<'de> Deserialize<'de> for Predictor {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let snapshot = PredictorSnapshot::deserialize(deserializer)?;
+        let mask = snapshot.history_mask;
+        if mask & mask.wrapping_add(1) != 0
+            || snapshot.history > mask
+            || snapshot
+                .pending_history
+                .iter()
+                .any(|&history| history > mask)
+        {
+            return Err(serde::de::Error::custom("invalid predictor history"));
+        }
+        if let DirectionState::Tournament(state) = &snapshot.direction
+            && !state.valid()
+        {
+            return Err(serde::de::Error::custom(
+                "invalid tournament predictor state",
+            ));
+        }
         Ok(Self {
             capacity: snapshot.capacity,
             entries: snapshot.entries,
@@ -609,6 +639,104 @@ mod tests {
             assert_eq!(restored.lookup(4).taken, predictor.lookup(4).taken);
             assert_eq!(restored.return_stack, predictor.return_stack);
             assert_eq!(restored.history, predictor.history);
+        }
+    }
+
+    #[test]
+    fn tournament_indexes_local_counters_by_per_pc_history() {
+        let mut p = Predictor::with_kind(DirectionPredictorKind::Tournament, 4096, 8192, 13, 16);
+        for (pc, taken) in [(4, true), (8, false), (4, false)] {
+            p.train(pc, taken, 128, true, p.lookup(pc), ReturnStackAction::None);
+        }
+        let saved = serde_json::to_value(&p).unwrap();
+        let state = &saved["direction"]["tournament"];
+        assert_eq!(state["local_history"]["1"], 2);
+        assert_eq!(state["local"]["0"], 0);
+        assert_eq!(state["local"]["1"], 0);
+        assert_eq!(state["global"]["0"], 1);
+        assert_eq!(state["global"]["1"], 0);
+        assert_eq!(state["global"]["2"], 0);
+        let mut restored: Predictor = serde_json::from_value(saved).unwrap();
+        for _ in 0..15 {
+            let pc = 4 + 2048 * 4;
+            restored.train(
+                pc,
+                true,
+                64,
+                true,
+                restored.lookup(pc),
+                ReturnStackAction::None,
+            );
+        }
+        let state = serde_json::to_value(&restored).unwrap();
+        let state = &state["direction"]["tournament"];
+        assert_eq!(state["local_history"]["1"], 2047);
+        assert_eq!(state["local"]["2047"], 3);
+        assert_eq!(state["global"]["8191"], 2);
+    }
+
+    #[test]
+    fn tournament_uses_lookup_votes_even_when_training_is_delayed() {
+        let mut p = Predictor::with_kind(DirectionPredictorKind::Tournament, 64, 8192, 13, 0);
+        for _ in 0..2 {
+            p.train_without_history(4, true, 64, true, p.lookup(4), ReturnStackAction::None);
+        }
+        let pending = p.lookup(4);
+        assert!(!pending.taken);
+        for _ in 0..3 {
+            p.train_without_history(4, true, 64, true, pending, ReturnStackAction::None);
+        }
+        let state = serde_json::to_value(&p).unwrap();
+        let tables = &state["direction"]["tournament"];
+        assert_eq!(tables["chooser"]["0"], 3);
+        assert_eq!(tables["local"]["3"], 3);
+        assert_eq!(tables["local_history"]["1"], 31);
+        assert!(p.lookup(4).taken);
+        let mut restored: Predictor = serde_json::from_value(state).unwrap();
+        assert!(restored.lookup(4).taken);
+        restored.restore_history(1);
+        assert!(!restored.lookup(4).taken);
+        restored.reset();
+        assert!(!restored.lookup(4).taken);
+    }
+
+    #[test]
+    fn tournament_snapshot_checks_configuration_and_history_bounds() {
+        let kind = DirectionPredictorKind::Tournament;
+        let p = Predictor::with_kind(kind, 64, 8192, 13, 16);
+        assert!(p.matches_config(kind, 64, 8192, 13, 16));
+        assert!(!p.matches_config(kind, 64, 4096, 13, 16));
+        assert!(!p.matches_config(DirectionPredictorKind::Gshare, 64, 8192, 13, 16));
+        for (field, value) in [
+            ("history", serde_json::json!(8192)),
+            ("pending_history", serde_json::json!([8192])),
+            ("history_mask", serde_json::json!(5)),
+        ] {
+            let mut saved = serde_json::to_value(&p).unwrap();
+            saved[field] = value;
+            assert!(
+                serde_json::from_value::<Predictor>(saved).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn tournament_rejects_corrupt_table_values_and_indices() {
+        let p = Predictor::with_kind(DirectionPredictorKind::Tournament, 4096, 8192, 13, 16);
+        for (table, key, value) in [
+            ("local_history", "2048", 1),
+            ("local_history", "0", 2048),
+            ("local", "2048", 1),
+            ("global", "8192", 0),
+            ("chooser", "0", 4),
+        ] {
+            let mut saved = serde_json::to_value(&p).unwrap();
+            saved["direction"]["tournament"][table][key] = value.into();
+            assert!(
+                serde_json::from_value::<Predictor>(saved).is_err(),
+                "{table}"
+            );
         }
     }
 

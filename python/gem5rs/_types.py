@@ -302,6 +302,18 @@ class OutOfOrderConfig:
     fetch_to_decode_delay: int = _defaults.OUT_OF_ORDER_FETCH_TO_DECODE_DELAY
     decode_to_rename_delay: int = _defaults.OUT_OF_ORDER_DECODE_TO_RENAME_DELAY
     rename_to_iew_delay: int = _defaults.OUT_OF_ORDER_RENAME_TO_IEW_DELAY
+    rename_to_rob_delay: int = field(
+        default=_defaults.OUT_OF_ORDER_RENAME_TO_ROB_DELAY, kw_only=True
+    )
+    iew_to_rename_delay: int = field(
+        default=_defaults.OUT_OF_ORDER_IEW_TO_RENAME_DELAY, kw_only=True
+    )
+    commit_to_rename_delay: int = field(
+        default=_defaults.OUT_OF_ORDER_COMMIT_TO_RENAME_DELAY, kw_only=True
+    )
+    commit_to_iew_delay: int = field(
+        default=_defaults.OUT_OF_ORDER_COMMIT_TO_IEW_DELAY, kw_only=True
+    )
     iew_to_commit_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_COMMIT_DELAY
     iew_to_fetch_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_FETCH_DELAY
     commit_to_fetch_delay: int = _defaults.OUT_OF_ORDER_COMMIT_TO_FETCH_DELAY
@@ -361,6 +373,10 @@ class OutOfOrderConfig:
             fetch_to_decode_delay=_defaults.MINIMAL_OUT_OF_ORDER_FETCH_TO_DECODE_DELAY,
             decode_to_rename_delay=_defaults.MINIMAL_OUT_OF_ORDER_DECODE_TO_RENAME_DELAY,
             rename_to_iew_delay=_defaults.MINIMAL_OUT_OF_ORDER_RENAME_TO_IEW_DELAY,
+            rename_to_rob_delay=_defaults.MINIMAL_OUT_OF_ORDER_RENAME_TO_ROB_DELAY,
+            iew_to_rename_delay=_defaults.MINIMAL_OUT_OF_ORDER_IEW_TO_RENAME_DELAY,
+            commit_to_rename_delay=_defaults.MINIMAL_OUT_OF_ORDER_COMMIT_TO_RENAME_DELAY,
+            commit_to_iew_delay=_defaults.MINIMAL_OUT_OF_ORDER_COMMIT_TO_IEW_DELAY,
             iew_to_commit_delay=_defaults.MINIMAL_OUT_OF_ORDER_IEW_TO_COMMIT_DELAY,
             iew_to_fetch_delay=_defaults.MINIMAL_OUT_OF_ORDER_IEW_TO_FETCH_DELAY,
             commit_to_fetch_delay=_defaults.MINIMAL_OUT_OF_ORDER_COMMIT_TO_FETCH_DELAY,

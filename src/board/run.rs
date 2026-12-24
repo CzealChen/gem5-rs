@@ -68,6 +68,9 @@ impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
     fn buffered_writes(&self) -> (usize, Option<u64>) {
         self.source.buffered_writes()
     }
+    fn is_buffered_write(&self, id: u64) -> bool {
+        self.source.is_buffered_write(id)
+    }
     fn drain_store(&mut self, at: u64) -> Option<memory::SourceAction> {
         self.source.drain_store(at)
     }

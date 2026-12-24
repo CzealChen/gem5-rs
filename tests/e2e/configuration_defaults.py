@@ -42,6 +42,13 @@ def check_out_of_order_positional_arguments() -> None:
     assert config.btb_entries == 128
     assert (config.trap_latency, config.fetch_trap_latency) == (13, 1)
     assert config.squash_width is None
+    for preset, delay in ((config, 1), (OutOfOrderConfig.minimal(), 0)):
+        assert (
+            preset.rename_to_rob_delay,
+            preset.iew_to_rename_delay,
+            preset.commit_to_rename_delay,
+            preset.commit_to_iew_delay,
+        ) == (delay, delay, delay, delay)
 
 
 def check_out_of_order_boundaries() -> None:
@@ -50,6 +57,10 @@ def check_out_of_order_boundaries() -> None:
     valid = OutOfOrderConfig(
         physical_registers=33,
         squash_width=1,
+        rename_to_rob_delay=0,
+        iew_to_rename_delay=2,
+        commit_to_rename_delay=3,
+        commit_to_iew_delay=4,
         trap_latency=3,
         fetch_trap_latency=2,
         fetch_buffer_bytes=4,
@@ -66,6 +77,10 @@ def check_out_of_order_boundaries() -> None:
         ("physical_registers", replace(valid, physical_registers=32)),
         ("fetch_buffer_bytes", replace(valid, fetch_buffer_bytes=3)),
         ("history_bits", replace(valid, direction_entries=0)),
+        ("rename_to_rob_delay", replace(valid, rename_to_rob_delay=2**63)),
+        ("iew_to_rename_delay", replace(valid, iew_to_rename_delay=2**63)),
+        ("commit_to_rename_delay", replace(valid, commit_to_rename_delay=2**63)),
+        ("commit_to_iew_delay", replace(valid, commit_to_iew_delay=2**63)),
         ("trap_latency", replace(valid, trap_latency=2**63)),
         ("fetch_trap_latency", replace(valid, fetch_trap_latency=2**63)),
         ("squash_width", replace(valid, squash_width=0)),

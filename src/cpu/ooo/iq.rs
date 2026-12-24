@@ -11,6 +11,8 @@ pub(crate) enum IqClass {
 }
 
 impl IqClass {
+    const ALL: [Self; 3] = [Self::Alu, Self::Multiply, Self::Divide];
+
     pub(crate) fn classify(class: Class, atomic: bool) -> Option<Self> {
         if atomic {
             return None;
@@ -24,11 +26,7 @@ impl IqClass {
     }
 
     fn index(self) -> usize {
-        match self {
-            Self::Alu => 0,
-            Self::Multiply => 1,
-            Self::Divide => 2,
-        }
+        self as usize
     }
 }
 
@@ -43,24 +41,38 @@ pub(crate) struct IqEntry {
     pub branch_history: Option<u64>,
 }
 
+#[derive(Default)]
+pub(super) struct IssueCursor {
+    positions: [usize; IqClass::ALL.len()],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Candidate {
+    pub seq: u64,
+    pub class: IqClass,
+    position: usize,
+}
+
+impl IssueCursor {
+    pub fn skip(&mut self, class: IqClass) {
+        self.positions[class.index()] = usize::MAX;
+    }
+}
+
 pub(crate) struct IssueQueue {
-    buckets: [VecDeque<IqEntry>; 3],
+    buckets: [VecDeque<IqEntry>; IqClass::ALL.len()],
 }
 
 impl IssueQueue {
     pub(crate) fn new() -> Self {
         Self {
-            buckets: [VecDeque::new(), VecDeque::new(), VecDeque::new()],
+            buckets: Default::default(),
         }
     }
 
-    fn class_of(class: Class) -> IqClass {
-        IqClass::classify(class, false).expect("non-memory issue class")
-    }
-
     pub(crate) fn push(&mut self, entry: IqEntry) {
-        let bucket = Self::class_of(entry.class).index();
-        self.buckets[bucket].push_back(entry);
+        let class = IqClass::classify(entry.class, false).expect("non-memory issue class");
+        self.buckets[class.index()].push_back(entry);
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -71,39 +83,41 @@ impl IssueQueue {
         self.len() == 0
     }
 
-    pub(crate) fn next_ready_after(&self, after: Option<u64>, phys_ready: &[bool]) -> Option<u64> {
-        let mut best: Option<u64> = None;
-        for bucket in &self.buckets {
-            for entry in bucket {
-                if after.is_some_and(|after| entry.seq <= after) {
-                    continue;
+    pub(super) fn oldest_ready(
+        &self,
+        cursor: &mut IssueCursor,
+        phys_ready: &[bool],
+    ) -> Option<Candidate> {
+        IqClass::ALL
+            .into_iter()
+            .filter_map(|class| {
+                let position = &mut cursor.positions[class.index()];
+                let bucket = &self.buckets[class.index()];
+                while let Some(entry) = bucket.get(*position) {
+                    if entry
+                        .sources
+                        .iter()
+                        .all(|source| source.is_none_or(|phys| phys_ready[phys]))
+                    {
+                        return Some(Candidate {
+                            seq: entry.seq,
+                            class,
+                            position: *position,
+                        });
+                    }
+                    *position += 1;
                 }
-                let ready = entry
-                    .sources
-                    .iter()
-                    .all(|source| source.is_none_or(|phys| phys_ready[phys]));
-                if ready && best.is_none_or(|best_seq| entry.seq < best_seq) {
-                    best = Some(entry.seq);
-                }
-            }
-        }
-        best
+                None
+            })
+            .min_by_key(|candidate| candidate.seq)
     }
 
-    pub(crate) fn get(&self, seq: u64) -> Option<&IqEntry> {
-        self.buckets
-            .iter()
-            .flat_map(|bucket| bucket.iter())
-            .find(|entry| entry.seq == seq)
-    }
-
-    pub(crate) fn take(&mut self, seq: u64) -> Option<IqEntry> {
-        for bucket in &mut self.buckets {
-            if let Some(index) = bucket.iter().position(|entry| entry.seq == seq) {
-                return bucket.remove(index);
-            }
-        }
-        None
+    pub(super) fn take(&mut self, candidate: Candidate) -> IqEntry {
+        let entry = self.buckets[candidate.class.index()]
+            .remove(candidate.position)
+            .expect("ready instruction");
+        debug_assert_eq!(entry.seq, candidate.seq);
+        entry
     }
 
     pub(crate) fn squash(&mut self, seq: u64, include: bool) -> Vec<IqEntry> {
@@ -175,17 +189,24 @@ mod tests {
     }
 
     #[test]
-    fn next_ready_after_merges_classes_in_program_order() {
+    fn oldest_ready_merges_classes_in_program_order() {
         let mut iq = IssueQueue::new();
         iq.push(entry(1, Class::Multiply, [Some(9), None]));
         iq.push(entry(2, Class::Alu, [Some(8), None]));
         iq.push(entry(3, Class::Divide, [Some(8), None]));
         let mut ready = [false; 10];
         ready[8] = true;
-        assert_eq!(iq.next_ready_after(None, &ready), Some(2));
-        assert_eq!(iq.next_ready_after(Some(2), &ready), Some(3));
+        let mut cursor = IssueCursor::default();
+        assert_eq!(iq.oldest_ready(&mut cursor, &ready).unwrap().seq, 2);
+        cursor.skip(IqClass::Alu);
+        assert_eq!(iq.oldest_ready(&mut cursor, &ready).unwrap().seq, 3);
         ready[9] = true;
-        assert_eq!(iq.next_ready_after(None, &ready), Some(1));
+        assert_eq!(
+            iq.oldest_ready(&mut IssueCursor::default(), &ready)
+                .unwrap()
+                .seq,
+            1
+        );
     }
 
     #[test]
@@ -194,14 +215,22 @@ mod tests {
         iq.push(entry(1, Class::Alu, [None; 2]));
         iq.push(entry(2, Class::Multiply, [None; 2]));
         iq.push(entry(3, Class::Alu, [None; 2]));
-        assert_eq!(iq.take(2).map(|entry| entry.seq), Some(2));
+        let mut cursor = IssueCursor::default();
+        cursor.skip(IqClass::Alu);
+        let candidate = iq.oldest_ready(&mut cursor, &[]).unwrap();
+        assert_eq!(iq.take(candidate).seq, 2);
         let removed = iq.squash(2, true);
         assert_eq!(
             removed.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
             [3]
         );
         assert_eq!(iq.len(), 1);
-        assert!(iq.get(1).is_some());
+        assert_eq!(
+            iq.oldest_ready(&mut IssueCursor::default(), &[])
+                .unwrap()
+                .seq,
+            1
+        );
         iq.clear();
         assert!(iq.is_empty());
     }

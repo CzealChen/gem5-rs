@@ -10,7 +10,7 @@
 - 取指按对齐的多指令块请求，字节块大小受 `fetch_buffer_bytes`、`fetch_width` 与对齐约束，按预测路径拆分；字节经 `FetchBuffer` 暂存、以取指块进入 FTQ，再逐指令进入 `fetch_queue`；`decode_queue` 保存已译码指令，`rename_width` 与 `dispatch_width` 共同限制派发。
 - 结果进入延迟写回队列；writeback 宽度限制每周期写回数量。
 - 阶段队列实现位于 [src/cpu/ooo/stages.rs](../src/cpu/ooo/stages.rs)：`StageQueue` 组合延迟槽（time buffer）与有序 `SkidBuffer`，队列满时对上游形成背压；`fetch_queue`、`decode_queue`、`dispatch_queue` 分别连接 fetch→decode→dispatch(rename)→IEW→commit 边界，其中 `dispatch_queue` 容量为 `(rename_to_iew_delay + 1) * rename_width`，阶段方法仍在同一 Wake 内顺序调用。
-- 支持 `fetch_to_decode_delay`、`decode_to_rename_delay`、`rename_to_iew_delay`、`iew_to_commit_delay`、`iew_to_fetch_delay`、`commit_to_fetch_delay`（对应 gem5 `*To*Delay`），默认均为 0 以保持基线行为；`iew_to_commit_delay` 通过 ROB 的 `commit_visible_at` 延迟提交可见时间，`iew_to_fetch_delay`/`commit_to_fetch_delay` 通过 `fetch_hold_until` 延迟重定向后的新取指。尚未公开 `trap_latency`、`fetch_trap_latency`、`back_com_size`、`forward_com_size`，也未拆成每阶段独立 tick 事件。实现位于 [src/cpu/ooo.rs](../src/cpu/ooo.rs)。
+- [阶段时序](ooo_plan.md#重命名与资源反馈)分别约束 ROB 到达、IEW 派发、空槽可见时间和提交授权。默认值与 `minimal()` 的区别见[配置表](ooo_plan.md#outoforderconfig)。
 - 前端由 [src/cpu/ooo/frontend.rs](../src/cpu/ooo/frontend.rs) 的按字节 `FetchBuffer`、`FetchTargetQueue`（FTQ）和按指令 `fetch_queue` 组成：`fetch_buffer_bytes` 限制取指字节缓冲与块大小，`fetch_queue_entries` 限制逐指令取指队列，`fetch_depth` 保持前端在途指令总窗口；取指块按预测路径拆分并保留每条指令的 `history_before`/`branch_history`，预测器投机历史在取指阶段推进，分支、访存违规与陷入冲刷回滚到对应快照。
 
 ### 执行资源
@@ -24,9 +24,9 @@
 - load、store 的地址、数据、前递、StoreSet 预测和顺序违规重放已接入 OOO 核。
 - load/store 槽位、容量、前递、排序、违规检测和提交后释放由 [src/cpu/ooo/lsq.rs](../src/cpu/ooo/lsq.rs) 的独立 `Lsq` 承担；ROB 不再保存 store 数据或 load 访问记录，只保留原子/串行指令的排序标记。
 - LSQ 同时持有 load/store/原子指令的操作数标签、发射就绪判定、翻译缓存和 walk 请求状态；`DataWalk` 与 `translated` 状态已迁出统一发射队列。LR/SC/AMO 仍按串行化内存指令在 ROB 队头经 LSQ 有序槽位执行，不占 LQ/SQ 槽位。
-- `load_queue_entries`、`store_queue_entries` 默认 16，派发时把 `dispatch_queue` 中已预留的同类请求一并计入容量；load 与 store 分别在提交时释放 LQ/SQ 槽位，store 从 SQ 移入 store buffer。分支冲刷、陷入和 `reset_window` 同步清理 LSQ（walk 请求由响应侧取消）。
+- 历史基线在提交时释放 SQ。当前[写回与容量规则](ooo_plan.md#存储队列与写回)将提交后的写入也计入 SQ。分支冲刷、陷入和 `reset_window` 同步清理 LSQ（walk 请求由响应侧取消）。
 - StoreSet 的派发依赖过滤、store 解析、违规训练和冲刷已接入 LSQ；`lfst_entries`、`ssit_entries`、`ssit_assoc`、`store_set_clear_period` 已公开并校验，SSIT 支持组相联和轮转替换，实现位于 [src/cpu/ooo/store_set.rs](../src/cpu/ooo/store_set.rs)。
-- IEW 结构位于 [src/cpu/ooo/iew.rs](../src/cpu/ooo/iew.rs)：`dispatch_queue` 经 `iew_dispatch_step` 路由，非访存指令进入 [IQ](../src/cpu/ooo/iq.rs)（按 ALU/乘/除运算类分组，分支/Other 归 ALU），load/store/原子指令进入 LSQ；`issue_step` 按程序顺序在 IQ 各分组与 LSQ 就绪候选中仲裁最老指令，受 `issue_width` 限制。`issue_queue_entries` 现在仅限制非访存 IQ 槽位（含已预留的 dispatch queue 条目），写回通过共享物理寄存器 ready/value 数组广播唤醒 ROB、IQ 与 LSQ。
+- IEW 结构位于 [src/cpu/ooo/iew.rs](../src/cpu/ooo/iew.rs)：`dispatch_queue` 经 `iew_dispatch_step` 路由，非访存指令进入 [IQ](../src/cpu/ooo/iq.rs)（按 ALU/乘/除运算类分组，分支/Other 归 ALU），load/store/原子指令进入 LSQ；`issue_step` 按程序顺序在 IQ 各分组与 LSQ 就绪候选中仲裁最老指令，受 `issue_width` 限制。`issue_queue_entries` 限制全部运算与访存的发射容量，写回通过共享物理寄存器 ready/value 数组广播唤醒 ROB、IQ 与 LSQ。
 
 ### 分支预测与投机历史
 
@@ -37,9 +37,9 @@
 
 ### 配置、统计与工具
 
-- Rust 配置字段、默认值和校验位于 [src/cpu/ooo.rs](../src/cpu/ooo.rs) 的 `OutOfOrderConfig`；`load_queue_entries` 与 `store_queue_entries` 为非零容量配置，`fetch_buffer_bytes`（至少 4 字节）与 `fetch_queue_entries` 为非零前端缓冲配置，六个 `*_delay` 字段为阶段延迟周期数。
+- Rust 配置字段、默认值和校验位于 [src/cpu/ooo.rs](../src/cpu/ooo.rs) 的 `OutOfOrderConfig`；`load_queue_entries` 与 `store_queue_entries` 为非零容量配置，`fetch_buffer_bytes`（至少 4 字节）与 `fetch_queue_entries` 为非零前端缓冲配置，`*_delay` 字段为阶段延迟周期数。
 - Python 类型与解码见 [python/gem5rs/_types.py](../python/gem5rs/_types.py)、[python/gem5rs/_wire.py](../python/gem5rs/_wire.py)；默认值由 [tools/config_defaults.py](../tools/config_defaults.py) 从 Rust 生成到 [python/gem5rs/_defaults.py](../python/gem5rs/_defaults.py)。
-- OOO 统计类与 wire 字段包含停顿、占用、访存、前递、违规、store-set 预测、`fu_wait_events`、`writeback_stalled_cycles` 以及 `load_queue_full_cycles`、`store_queue_full_cycles`、`load_queue_occupancy`、`store_queue_occupancy`；`issue_queue_occupancy` 统计非访存 IQ 占用，访存调度由 LSQ 统计覆盖。
+- OOO 统计类与 wire 字段包含停顿、占用、访存、前递、违规、store-set 预测、`fu_wait_events`、`writeback_stalled_cycles` 以及 `load_queue_full_cycles`、`store_queue_full_cycles`、`load_queue_occupancy`、`store_queue_occupancy`；`issue_queue_occupancy` 按[统一发射容量](ooo_plan.md#重命名与资源反馈)采样。
 - [tools/benchmark.py](../tools/benchmark.py) 提供宽度、ROB/IQ/LQ/SQ/物理寄存器、取指缓冲、阶段延迟、功能单元、store-set 和 cache 端口选项。
 - 配置契约和路线图见 [docs/ooo_plan.md](ooo_plan.md)。
 

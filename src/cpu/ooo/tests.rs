@@ -140,6 +140,28 @@ fn mispredicted_branch_squashes_younger_instructions_and_refetches_target() {
 }
 
 #[test]
+fn checkpoint_rejects_mismatched_predictor_tables() {
+    let make = |config| {
+        OutOfOrderCore::configured(
+            ArchState::new(0, 256),
+            CpuClock::new(Tick(1)).unwrap(),
+            config,
+        )
+    };
+    let config = OutOfOrderConfig::default();
+    let mut cpu = make(config);
+    let original = cpu.save_cpu().unwrap();
+    let mut saved = original.clone();
+    let other = make(OutOfOrderConfig {
+        direction_entries: config.direction_entries / 2,
+        ..config
+    });
+    saved["predictor"] = other.save_cpu().unwrap()["predictor"].clone();
+    assert!(cpu.restore_cpu(saved).is_err());
+    assert_eq!(cpu.save_cpu().unwrap(), original);
+}
+
+#[test]
 fn equal_target_branches_repair_history_before_younger_predictions() {
     for (word, taken) in [(0x00001263, false), (0x00000263, true)] {
         let config = OutOfOrderConfig {
@@ -385,6 +407,40 @@ fn writeback_width_limits_ready_results() {
 }
 
 #[test]
+fn forwarded_load_leaves_the_cache_port_for_an_independent_read() {
+    for (units, overlap) in [(3, true), (2, false)] {
+        let config = OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(4).unwrap(),
+            fetch_depth: NonZeroUsize::new(8).unwrap(),
+            decode_width: NonZeroUsize::new(4).unwrap(),
+            rename_width: NonZeroUsize::new(4).unwrap(),
+            dispatch_width: NonZeroUsize::new(4).unwrap(),
+            issue_width: NonZeroUsize::new(4).unwrap(),
+            memory_units: NonZeroUsize::new(units).unwrap(),
+            cache_load_ports: NonZeroUsize::MIN,
+            ..OutOfOrderConfig::minimal()
+        };
+        let mut forwarded = None;
+        let (cpu, requests) =
+            drive_with_config(&[0x00013023, 0x00013183, 0x00813203, 0], config, |cpu| {
+                if cpu.metrics.load_forwarded == 1 && forwarded.is_none() {
+                    forwarded = cpu.last_event;
+                }
+            });
+        let reads: Vec<_> = requests
+            .iter()
+            .filter(|(_, _, op)| matches!(op, Operation::Read { .. }))
+            .collect();
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].1, 264);
+        assert_eq!(reads[0].0, forwarded.unwrap() + u64::from(!overlap));
+        assert_eq!((cpu.arch.registers[3], cpu.arch.registers[4]), (0, 41));
+        assert_eq!(cpu.metrics.loads_sent, 1);
+        assert_eq!(cpu.metrics.load_forwarded, 1);
+    }
+}
+
+#[test]
 fn cache_load_ports_limit_concurrent_loads() {
     let config = OutOfOrderConfig {
         fetch_width: NonZeroUsize::new(4).unwrap(),
@@ -411,7 +467,7 @@ fn cache_load_ports_limit_concurrent_loads() {
 }
 
 #[test]
-fn cache_store_ports_limit_concurrent_stores() {
+fn cache_store_ports_limit_writeback_not_store_execution() {
     let config = OutOfOrderConfig {
         fetch_width: NonZeroUsize::new(4).unwrap(),
         fetch_depth: NonZeroUsize::new(16).unwrap(),
@@ -425,11 +481,19 @@ fn cache_store_ports_limit_concurrent_stores() {
         ..OutOfOrderConfig::minimal()
     };
     let (cpu, requests) = drive_with_config(
-        &[0x00700293, 0x00900313, 0x00512023, 0x00612423, 0],
+        &[
+            0x00700293, 0x00900313, 0x00512023, 0x00612423, 0x0330000f, 0, 0, 0,
+        ],
         config,
         |_| {},
     );
-    assert!(cpu.metrics.fu_wait_events > 0);
+    assert_eq!(cpu.metrics.fu_wait_events, 0);
+    let writes: Vec<_> = requests
+        .iter()
+        .filter_map(|(at, _, op)| matches!(op, Operation::Write { .. }).then_some(*at))
+        .collect();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[1], writes[0] + 1);
     assert!(requests.iter().any(|(_, address, operation)| {
         *address == 256 && matches!(operation, Operation::Write { data } if data == &[7, 0, 0, 0])
     }));
@@ -437,9 +501,9 @@ fn cache_store_ports_limit_concurrent_stores() {
     assert_eq!(cpu.arch.registers[6], 9);
     assert_eq!(
         cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
-        [0, 4, 8, 12]
+        [0, 4, 8, 12, 16]
     );
-    assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 16);
+    assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 20);
 }
 
 #[test]
@@ -749,7 +813,7 @@ fn load_queue_capacity_stalls_dispatch_until_commit() {
 }
 
 #[test]
-fn store_queue_capacity_releases_slot_at_commit_before_write_ack() {
+fn store_queue_capacity_is_held_until_write_ack() {
     let config = OutOfOrderConfig {
         fetch_width: NonZeroUsize::new(4).unwrap(),
         fetch_depth: NonZeroUsize::new(16).unwrap(),
@@ -761,17 +825,22 @@ fn store_queue_capacity_releases_slot_at_commit_before_write_ack() {
         store_queue_entries: NonZeroUsize::new(1).unwrap(),
         ..OutOfOrderConfig::minimal()
     };
-    let mut reused_before_ack = false;
+    let mut held = false;
     let (cpu, requests) = drive_with_config(
         &[0x00700293, 0x00900313, 0x00512023, 0x00612423, 0],
         config,
         |cpu| {
-            if cpu.metrics.stores_committed == 2 && cpu.metrics.store_writes_completed == 0 {
-                reused_before_ack = true;
-            }
+            let occupied =
+                cpu.stores.len() + cpu.lsq.len_stores() + cpu.queued_memory(MemoryKind::Store);
+            assert!(
+                occupied <= 1,
+                "single SQ entry reused before acknowledgment"
+            );
+            held |= cpu.stores.len() == 1 && cpu.metrics.store_queue_full_cycles > 0;
         },
     );
-    assert!(reused_before_ack);
+    assert!(held);
+    assert_eq!(cpu.metrics.store_writes_completed, 1);
     assert!(cpu.metrics.store_queue_full_cycles > 0);
     assert_eq!(
         cpu.metrics.store_queue_occupancy.iter().sum::<u64>(),
@@ -927,7 +996,7 @@ fn squashing_delayed_issue_entries_releases_source_registers() {
 }
 
 #[test]
-fn memory_dispatch_separates_iq_and_lsq_capacity() {
+fn memory_dispatch_reserves_both_iq_and_lsq_capacity() {
     let config = OutOfOrderConfig {
         fetch_width: NonZeroUsize::new(2).unwrap(),
         fetch_depth: NonZeroUsize::new(16).unwrap(),
@@ -941,7 +1010,7 @@ fn memory_dispatch_separates_iq_and_lsq_capacity() {
         ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&[0x00013083, 0x00500193, 0x0000100f, 0], config, |_| {});
-    assert_eq!(cpu.metrics.issue_queue_full_cycles, 0);
+    assert!(cpu.metrics.issue_queue_full_cycles > 0);
     assert_eq!(cpu.arch.registers[1], 41);
     assert_eq!(cpu.arch.registers[3], 5);
     assert_eq!(

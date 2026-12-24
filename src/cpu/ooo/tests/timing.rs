@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "feedback.rs"]
+mod feedback;
+
 #[test]
 fn empty_ooo_configuration_uses_the_riscv_o3_profile() {
     let cfg: OutOfOrderConfig = serde_json::from_str("{}").unwrap();
@@ -187,6 +190,72 @@ fn wide_config(rename: usize, dispatch: usize) -> OutOfOrderConfig {
 }
 
 #[test]
+fn busy_alu_is_skipped_once_while_an_independent_multiply_issues() {
+    let config = OutOfOrderConfig {
+        issue_width: NonZeroUsize::new(4).unwrap(),
+        alu_units: NonZeroUsize::MIN,
+        ..wide_config(4, 4)
+    };
+    let mut cpu = one_block(config, 1, &[0x00100093, 0x00200113, 0x00300193, 0x02000233]);
+    for (edge, issued, waits, queued) in [(1, 2, 1, 2), (2, 3, 2, 1), (3, 4, 2, 0)] {
+        cpu.on_event(edge, SourceEvent::Wake);
+        assert_eq!(cpu.metrics.issued, issued);
+        assert_eq!(cpu.metrics.fu_wait_events, waits);
+        assert_eq!(cpu.iq.len(), queued);
+    }
+    cpu.on_event(4, SourceEvent::Wake);
+    assert_eq!(cpu.arch.registers[1..4], [1, 2, 3]);
+    assert!(cpu.checkpoint_ready());
+}
+
+#[test]
+fn issue_width_and_age_apply_again_when_a_multiply_wakes_both_sources() {
+    for period in [1, 3] {
+        let config = OutOfOrderConfig {
+            issue_width: NonZeroUsize::MIN,
+            multiply_latency: NonZeroUsize::new(2).unwrap(),
+            ..wide_config(4, 4)
+        };
+        let mut cpu = one_block(
+            config,
+            period,
+            &[0x022100b3, 0x001081b3, 0x02215233, 0x00700293],
+        );
+        for (edge, issued, written, retired) in [
+            (1, 1, 0, 0),
+            (2, 2, 0, 0),
+            (3, 3, 2, 1),
+            (4, 4, 3, 3),
+            (5, 4, 4, 4),
+        ] {
+            cpu.on_event(edge * period, SourceEvent::Wake);
+            assert_eq!(cpu.metrics.issued, issued);
+            assert_eq!(cpu.metrics.writebacks, written);
+            assert_eq!(cpu.metrics.committed, retired);
+        }
+        assert_eq!(cpu.arch.registers[3..6], [131072, 1, 7]);
+        assert!(cpu.checkpoint_ready());
+    }
+}
+
+#[test]
+fn blocked_store_does_not_consume_width_or_retry_after_younger_alu_issue() {
+    let config = OutOfOrderConfig {
+        memory_units: NonZeroUsize::MIN,
+        issue_width: NonZeroUsize::new(4).unwrap(),
+        ..wide_config(4, 4)
+    };
+    let mut cpu = one_block(config, 1, &[0x00213023, 0x00213423, 0x00100093, 0x00300193]);
+    cpu.on_event(1, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.issued, 3);
+    assert_eq!(cpu.metrics.fu_wait_events, 1);
+    assert!(cpu.iq.is_empty());
+    cpu.on_event(2, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.issued, 4);
+    assert_eq!(cpu.metrics.fu_wait_events, 1);
+}
+
+#[test]
 fn asymmetric_stage_widths() {
     for (rename, dispatch, expected) in [(4, 1, [3, 2, 1, 0]), (1, 4, [0, 0, 0, 0])] {
         let mut cpu = one_block(wide_config(rename, dispatch), 1, &[0x13; 4]);
@@ -217,7 +286,7 @@ fn dispatch_consumes_mature_backlog_across_iq_and_lsq() {
     assert!(!cpu.dispatch_queue.has_space());
     assert_eq!(cpu.queued_memory(MemoryKind::Load), 1);
     assert_eq!(cpu.queued_memory(MemoryKind::Store), 1);
-    assert_eq!(cpu.queued_iq(), 2);
+    assert_eq!(cpu.iq_used(), 4);
     cpu.iew_dispatch_step(7);
     assert!(cpu.dispatch_queue.is_empty());
     assert_eq!(cpu.iq.len(), 2);
@@ -426,4 +495,110 @@ fn occupancy_buckets_partition_every_sample() {
         assert_eq!(bins, [1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
         assert_eq!(bins.iter().sum::<u64>(), metrics.cycles);
     }
+}
+
+#[test]
+fn one_iq_slot_blocks_independent_alu_until_load_writeback() {
+    let config = OutOfOrderConfig {
+        issue_queue_entries: NonZeroUsize::MIN,
+        issue_width: NonZeroUsize::new(4).unwrap(),
+        iew_to_commit_delay: 3,
+        ..wide_config(4, 4)
+    };
+    let mut cpu = one_block(config, 1, &[0x00013083, 0x00500193, 0x00600213, 0x00700293]);
+    let actions = cpu.on_event(1, SourceEvent::Wake);
+    let id = actions
+        .iter()
+        .find_map(|action| match action {
+            SourceAction::Send {
+                id,
+                operation: Operation::Read { .. },
+                ..
+            } => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    for edge in 2..=4 {
+        cpu.on_event(edge, SourceEvent::Wake);
+        assert_eq!(cpu.metrics.dispatched, 1);
+        assert_eq!(cpu.metrics.issued, 1);
+    }
+    cpu.on_event(
+        5,
+        SourceEvent::Response(Response {
+            source: 0,
+            id,
+            result: ResponseResult::ReadData(41u64.to_le_bytes().to_vec().into()),
+        }),
+    );
+    cpu.on_event(5, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.issued, 2);
+    assert_eq!(cpu.metrics.committed, 0);
+    assert_eq!(cpu.lsq.len_loads(), 1);
+    for edge in 6..=12 {
+        cpu.on_event(edge, SourceEvent::Wake);
+    }
+    assert_eq!(cpu.arch.registers[1], 41);
+    assert_eq!(cpu.arch.registers[3..6], [5, 6, 7]);
+    assert!(cpu.checkpoint_ready());
+}
+
+#[test]
+fn buffered_store_releases_iq_before_forwarded_load_writes_back() {
+    let config = OutOfOrderConfig {
+        issue_queue_entries: NonZeroUsize::new(2).unwrap(),
+        issue_width: NonZeroUsize::new(4).unwrap(),
+        memory_units: NonZeroUsize::new(2).unwrap(),
+        iew_to_commit_delay: 4,
+        ..wide_config(4, 4)
+    };
+    let mut cpu = one_block(config, 1, &[0x00213023, 0x00013183, 0x00100213, 0x00200293]);
+    cpu.on_event(1, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.load_forwarded, 1);
+    assert_eq!(cpu.lsq.iq_occupancy(), 1);
+    assert_eq!(cpu.lsq.len_stores(), 1);
+    cpu.on_event(2, SourceEvent::Wake);
+    assert_eq!(cpu.lsq.iq_occupancy(), 0);
+    assert_eq!(cpu.lsq.len_loads(), 1);
+    assert_eq!(cpu.lsq.len_stores(), 1);
+    assert_eq!(cpu.metrics.committed, 0);
+}
+
+#[test]
+fn atomic_holds_iq_while_waiting_for_rob_arrival_and_response() {
+    let config = OutOfOrderConfig {
+        rename_to_rob_delay: 2,
+        ..OutOfOrderConfig::minimal()
+    };
+    let mut cpu = one_block(config, 1, &[0x0001232f]);
+    for edge in 1..=2 {
+        cpu.on_event(edge, SourceEvent::Wake);
+        assert_eq!(cpu.metrics.issued, 0);
+        assert_eq!(cpu.lsq.iq_occupancy(), 1);
+    }
+    let actions = cpu.on_event(3, SourceEvent::Wake);
+    let id = actions
+        .iter()
+        .find_map(|action| match action {
+            SourceAction::Send {
+                id,
+                operation: Operation::Atomic { .. },
+                ..
+            } => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(cpu.lsq.iq_occupancy(), 1);
+    cpu.on_event(
+        4,
+        SourceEvent::Response(Response {
+            source: 0,
+            id,
+            result: ResponseResult::ReadData(41u32.to_le_bytes().to_vec().into()),
+        }),
+    );
+    assert_eq!(cpu.lsq.iq_occupancy(), 1);
+    cpu.on_event(4, SourceEvent::Wake);
+    assert_eq!(cpu.lsq.iq_occupancy(), 0);
+    assert_eq!(cpu.arch.registers[6], 41);
 }

@@ -1417,7 +1417,7 @@ impl FiveStageCore {
             .frontend
             .has_capacity(self.config.fetch_depth.get(), self.config.fetch_slots());
         let store_wait = self.blocked_writeback(stage_wb.as_ref())
-            && self.stores.inflight.is_some()
+            && self.stores.inflight().is_some()
             && !has_frontend_capacity
             && !self.frontend.predicting(at)
             && self.fetch_translations.lookups.is_empty()
@@ -1521,7 +1521,7 @@ impl FiveStageCore {
         if self.stopped
             || self.exit.is_some()
             || self.stores.len() != 0
-            || self.stores.inflight.is_some()
+            || self.stores.inflight().is_some()
             || self.fetch_translations.walking()
             || matches!(
                 self.stages.memory.current(),
@@ -1568,20 +1568,18 @@ impl crate::memory::CpuSource for FiveStageCore {
         self.stores.byte(address, None)
     }
     fn buffered_writes(&self) -> (usize, Option<u64>) {
-        (self.stores.len(), self.stores.inflight)
+        (self.stores.len(), self.stores.inflight())
     }
 
     fn drain_store(&mut self, at: u64) -> Option<SourceAction> {
-        if self.arch.instruction_limit || self.stores.inflight.is_some() {
+        if self.arch.instruction_limit || self.stores.inflight().is_some() {
             return None;
         }
-        let store = self.stores.front()?.clone();
-        self.stores.inflight = Some(self.requests.next_id);
-        Some(self.requests.send(
-            at,
-            PhysicalAddress(store.address),
-            Operation::Write { data: store.data },
-        ))
+        let (address, data) = self.stores.issue(self.requests.next_id)?;
+        Some(
+            self.requests
+                .send(at, PhysicalAddress(address), Operation::Write { data }),
+        )
     }
 
     fn take_roi_boundary(&mut self) -> Option<(bool, crate::memory::Counters)> {
@@ -1649,9 +1647,9 @@ impl Source for FiveStageCore {
             }
         }
         match event {
-            SourceEvent::Response(response) if self.stores.inflight == Some(response.id) => {
+            SourceEvent::Response(response) if self.stores.inflight() == Some(response.id) => {
                 if response.result == ResponseResult::WriteAck {
-                    let ticks = self.stores.acknowledge(at);
+                    let ticks = self.stores.acknowledge(response.id, at);
                     self.metrics.store_completed(ticks, self.cycle.period().0);
                 } else {
                     let address = self.stores.front().expect("outstanding store").address;

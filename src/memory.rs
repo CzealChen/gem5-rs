@@ -235,6 +235,10 @@ pub trait CpuSource: Source {
         (0, None)
     }
 
+    fn is_buffered_write(&self, id: u64) -> bool {
+        self.buffered_writes().1 == Some(id)
+    }
+
     fn drain_store(&mut self, _at: u64) -> Option<SourceAction> {
         None
     }
@@ -307,6 +311,10 @@ impl<S: CpuSource + ?Sized> CpuSource for &mut S {
 
     fn buffered_writes(&self) -> (usize, Option<u64>) {
         (**self).buffered_writes()
+    }
+
+    fn is_buffered_write(&self, id: u64) -> bool {
+        (**self).is_buffered_write(id)
     }
 
     fn drain_store(&mut self, at: u64) -> Option<SourceAction> {

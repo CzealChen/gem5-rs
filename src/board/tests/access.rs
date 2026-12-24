@@ -953,6 +953,106 @@ fn out_of_order_cancelled_loads_keep_their_request_slots_until_delivery() {
 }
 
 #[test]
+fn out_of_order_replays_only_executed_overlaps_after_late_store_address() {
+    for (capacity, late, intervening, expected, violations, cancelled) in [
+        (1, 0x0074a023, 0x00000013, 7, 1, 1),
+        (2, 0x0074a023, 0x00000013, 7, 1, 0),
+        (2, 0x0074a223, 0x00000013, 0, 0, 0),
+        (2, 0x0074a023, 0x00032023, 0, 1, 0),
+        (2, 0x0074a023, 0x00031023, 0, 0, 0),
+    ] {
+        let mut board = ooo_ram_board(&[
+            0x30000313,
+            0x02032283,
+            0x00700393,
+            0x005304b3,
+            late,
+            intervening,
+            0x00032403,
+            0x20000513,
+            0x00853023,
+        ]);
+        board["nodes"][4]["capacity"] = json!(capacity);
+        let result = run_board(&board, 5000);
+        assert_eq!(result["exit_code"], expected);
+        assert_eq!(result["drain_complete"], true);
+        let stats = &result["layers"]["cpu/core"];
+        assert_eq!(stats["ooo.memory_order_violations"], violations);
+        assert_eq!(stats["ooo.loads_cancelled"], cancelled);
+        assert_eq!(
+            stats["ooo.loads_sent"].as_u64().unwrap(),
+            stats["ooo.loads_completed"].as_u64().unwrap() + cancelled
+        );
+        let pcs: Vec<_> = result["commits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["pc"].as_u64().unwrap())
+            .collect();
+        assert_eq!(pcs, (0x100..0x124).step_by(4).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn out_of_order_partial_overlap_holds_only_aliasing_loads() {
+    for (word, addr) in [(0x0080b203, 0x308), (0x0040a203, 0x304)] {
+        let board = ooo_ram_board(&[
+            0x30000093, 0x0020a023, 0x0000b183, word, 0x20000293, 0x0002b023,
+        ]);
+        let result = run_board(&board, 5000);
+        assert_eq!(result["exit_code"], 0);
+        let tx = result["transactions"].as_array().unwrap();
+        let ack = tx
+            .iter()
+            .find(|t| t["kind"] == "write" && t["addr"] == 0x300)
+            .unwrap()["delivered_at"]
+            .as_u64()
+            .unwrap();
+        let arrival = |address: u64| {
+            tx.iter()
+                .find(|t| t["kind"] == "read" && t["addr"] == address)
+                .unwrap()["arrived_at"]
+                .as_u64()
+                .unwrap()
+        };
+        assert!(arrival(0x300) >= ack);
+        assert_eq!(arrival(addr) < ack, addr == 0x308);
+        let cpu = &result["layers"]["cpu/core"];
+        assert_eq!(cpu["ooo.loads_sent"], 2);
+        assert_eq!(cpu["ooo.loads_completed"], 2);
+        assert_eq!(cpu["ooo.memory_order_violations"], 0);
+    }
+}
+
+#[test]
+fn out_of_order_cache_miss_retry_preserves_one_load_per_instruction() {
+    for mshrs in [1, 2] {
+        let mut board =
+            ooo_ram_board(&[0x30000093, 0x0000b183, 0x0080b203, 0x20000293, 0x0042b023]);
+        board["nodes"][0]["out_of_order"] = json!({"load_queue_entries":2,"cache_load_ports":2});
+        board["nodes"].as_array_mut().unwrap().push(json!({"kind":"cache","name":"data_cache","config":{
+            "read_only":false,"start":0x300,"size_bytes":64,"line_bytes":8,"sets":2,"mshrs":mshrs,"demand_slots":2,
+            "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,"observe":[]}}));
+        board["connections"][1] = edge(0, 1, 5, 0);
+        board["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(edge(5, 0, 1, 1));
+        let result = run_board(&board, 5000);
+        assert_eq!(result["exit_code"], 0);
+        assert_eq!(result["outstanding"], 0);
+        assert_eq!(result["stats"]["committed"], 5);
+        let cache = &result["caches"]["data_cache"];
+        assert_eq!(cache["mshr_full"], u64::from(mshrs == 1));
+        assert_eq!(cache["fill_bytes"], 16);
+        let stats = &result["layers"]["cpu/core"];
+        assert_eq!(stats["ooo.loads_sent"], 2);
+        assert_eq!(stats["ooo.loads_completed"], 2);
+        assert_eq!(stats["ooo.loads_cancelled"], 0);
+    }
+}
+
+#[test]
 fn out_of_order_load_retries_preserve_single_completion_and_retirement_order() {
     for reverse in [true, false] {
         let second = if reverse { 0x0400b203 } else { 0x0080b203 };
@@ -1007,8 +1107,157 @@ fn out_of_order_load_retries_preserve_single_completion_and_retirement_order() {
 }
 
 #[test]
+fn out_of_order_store_capacity_limits_retirement_until_real_ram_ack() {
+    let mut board = ooo_ram_board(&[0x30000093, 0x0020b023, 0x0020b423, 0]);
+    board["nodes"][0]["out_of_order"] = json!({"store_queue_entries": 1});
+    let result = run_board(&board, 5000);
+    let stats = &result["layers"]["cpu/core"];
+    let first = result["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tx| tx["kind"] == "write")
+        .unwrap();
+    assert!(
+        result["commits"][2]["at"].as_u64().unwrap() >= first["delivered_at"].as_u64().unwrap()
+    );
+    assert_eq!(stats["ooo.stores_committed"], 2);
+    assert_eq!(stats["ooo.store_writes_completed"], 1);
+    assert!(stats["ooo.store_queue_full_cycles"].as_u64().unwrap() > 0);
+    assert_eq!(result["outstanding"], 0);
+}
+
+#[test]
+fn out_of_order_store_writeback_waits_for_commit_feedback() {
+    for (cycle, config, gap) in [
+        (1, json!({}), 2),
+        (3, json!({}), 6),
+        (3, minimal_ooo(json!({})), 0),
+        (3, json!({"commit_to_iew_delay": 0}), 0),
+        (3, json!({"commit_to_iew_delay": 3}), 12),
+    ] {
+        let mut board = ooo_ram_board(&[0x30000093, 0x0020b023, 0x0020b423, 0x0330000f, 0]);
+        board["nodes"][0]["cycle"] = json!(cycle);
+        board["nodes"][0]["out_of_order"] = config;
+        let result = run_board(&board, 5000);
+        let writes: Vec<_> = result["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tx| tx["kind"] == "write")
+            .collect();
+        assert_eq!(writes.len(), 2);
+        for (index, tx) in writes.iter().enumerate() {
+            let retired = result["commits"][index + 1]["at"].as_u64().unwrap();
+            assert_eq!(tx["addr"], 0x300 + 8 * index);
+            assert_eq!(tx["arrived_at"], retired + gap);
+        }
+        assert_eq!(
+            result["layers"]["cpu/core"]["ooo.store_writes_completed"],
+            2
+        );
+        assert_eq!(result["outstanding"], 0);
+    }
+}
+
+#[test]
+fn out_of_order_store_writeback_obeys_ports_and_overlap() {
+    for (ports, second) in [(1, 0x0020b423), (2, 0x0020b423), (2, 0x0020a223)] {
+        let mut board = ooo_ram_board(&[0x30000093, 0x0020b023, second, 0x0330000f, 0]);
+        board["nodes"][0]["out_of_order"] = json!({"cache_store_ports":ports});
+        let result = run_board(&board, 5000);
+        let writes: Vec<_> = result["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["kind"] == "write")
+            .collect();
+        assert_eq!(writes.len(), 2);
+        let first = writes[0]["arrived_at"].as_u64().unwrap();
+        let next = writes[1]["arrived_at"].as_u64().unwrap();
+        let ack = writes[0]["delivered_at"].as_u64().unwrap();
+        if second == 0x0020a223 {
+            assert!(next >= ack);
+        } else {
+            assert!(next < ack);
+            assert_eq!(next == first, ports == 2);
+        }
+        assert_eq!(
+            result["layers"]["cpu/core"]["ooo.store_writes_completed"],
+            2
+        );
+    }
+}
+
+#[test]
+fn out_of_order_reversed_store_responses_release_only_a_completed_prefix() {
+    let mut board = ooo_ram_board(&[
+        0x30000093, 0x0020b023, 0x0420b023, 0x0020b423, 0x0330000f, 0,
+    ]);
+    board["nodes"][0]["out_of_order"] = json!({"store_queue_entries":2});
+    board["nodes"][1]["ranges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"start":0x340,"size_bytes":64}));
+    board["nodes"].as_array_mut().unwrap().push(fix_ram("fast"));
+    board["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(1, 3, 5, 0));
+    let result = run_board(&board, 5000);
+    let writes: Vec<_> = result["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["kind"] == "write")
+        .collect();
+    assert_eq!(writes.len(), 3);
+    let first = writes.iter().find(|t| t["addr"] == 0x300).unwrap()["delivered_at"]
+        .as_u64()
+        .unwrap();
+    let fast = writes.iter().find(|t| t["addr"] == 0x340).unwrap()["delivered_at"]
+        .as_u64()
+        .unwrap();
+    assert!(fast < first);
+    assert!(result["commits"][3]["at"].as_u64().unwrap() >= first);
+    assert_eq!(
+        result["layers"]["cpu/core"]["ooo.store_writes_completed"],
+        3
+    );
+    assert_eq!(result["outstanding"], 0);
+}
+
+#[test]
+fn out_of_order_stop_respects_pending_store_feedback() {
+    let mut board = ooo_ram_board(&[0x30000093, 0x0020b023, 0x0020b423, 0]);
+    board["nodes"][0]["cycle"] = json!(3);
+    board["nodes"][0]["out_of_order"] = json!({"trap_latency": 0});
+    let result = run_board(&board, 5000);
+    let end = result["measurement_end"].as_u64().unwrap();
+    assert_eq!(result["layers"]["cpu/core"]["ooo.stores_committed"], 2);
+    assert_eq!(result["layers"]["cpu/core"]["ooo.store_writes_sent"], 0);
+    assert_eq!(result["outstanding"], 0);
+    assert_eq!(result["drain_complete"], true);
+    let writes: Vec<_> = result["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tx| tx["kind"] == "write")
+        .collect();
+    assert_eq!(writes.len(), 2);
+    for (index, tx) in writes.iter().enumerate() {
+        let earliest = result["commits"][index + 1]["at"].as_u64().unwrap() + 6;
+        assert!(end < earliest);
+        assert_eq!(tx["addr"], 0x300 + 8 * index);
+        assert!(tx["arrived_at"].as_u64().unwrap() >= earliest);
+        assert!(tx["delivered_at"].as_u64().unwrap() > end);
+    }
+}
+
+#[test]
 fn out_of_order_stop_drains_both_retired_stores() {
-    let board = ooo_ram_board(&[0x30000093, 0x0020b023, 0x0020b423, 0]);
+    let mut board = ooo_ram_board(&[0x30000093, 0x0020b023, 0x0020b423, 0]);
+    board["nodes"][4]["capacity"] = json!(1);
     let result = run_board(&board, 5000);
     let stats = &result["layers"]["cpu/core"];
     assert_eq!(stats["ooo.stores_committed"], 2);
@@ -1025,6 +1274,11 @@ fn out_of_order_stop_drains_both_retired_stores() {
     assert!(
         writes
             .iter()
+            .any(|tx| !tx["retries"].as_array().unwrap().is_empty())
+    );
+    assert!(
+        writes
+            .iter()
             .all(|t| t["delivered_at"].as_u64().unwrap()
                 > result["measurement_end"].as_u64().unwrap())
     );
@@ -1037,7 +1291,7 @@ fn out_of_order_real_ram_waits_for_the_youngest_partial_store() {
             0x30000093, 0x02a00193, 0x0030a023, 0x00700313, store, 0x0000a203, 0x20000293,
             0x0042b023,
         ]);
-        board["nodes"][0]["out_of_order"] = json!({"store_queue_entries":1});
+        board["nodes"][0]["out_of_order"] = json!({"store_queue_entries":2});
         let result = run_board(&board, 5000);
         assert_eq!(result["exit_code"], expected);
         assert_eq!(result["drain_complete"], true);
@@ -1158,6 +1412,10 @@ fn out_of_order_rejects_unrepresentable_stage_delays() {
         "fetch_to_decode_delay",
         "decode_to_rename_delay",
         "rename_to_iew_delay",
+        "rename_to_rob_delay",
+        "iew_to_rename_delay",
+        "commit_to_rename_delay",
+        "commit_to_iew_delay",
         "iew_to_commit_delay",
         "iew_to_fetch_delay",
         "commit_to_fetch_delay",

@@ -2,7 +2,6 @@ use super::*;
 
 enum IssueOutcome {
     Issued,
-    WalkStarted,
     Blocked,
 }
 
@@ -59,20 +58,17 @@ impl OutOfOrderCore {
         }
     }
 
-    fn issue_iq_entry(&mut self, at: u64, seq: u64) -> Result<IssueOutcome, Fault> {
-        let Some(entry) = self.iq.get(seq).cloned() else {
-            return Ok(IssueOutcome::Blocked);
-        };
-        let fu_kind = match entry.class {
-            Class::Multiply => FuKind::Multiply,
-            Class::Divide => FuKind::Divide,
-            _ => FuKind::Alu,
+    fn issue_iq_entry(&mut self, at: u64, candidate: iq::Candidate) -> Result<IssueOutcome, Fault> {
+        let fu_kind = match candidate.class {
+            IqClass::Multiply => FuKind::Multiply,
+            IqClass::Divide => FuKind::Divide,
+            IqClass::Alu => FuKind::Alu,
         };
         if !self.acquire_fu(fu_kind, at) {
             self.metrics.fu_wait_events += 1;
             return Ok(IssueOutcome::Blocked);
         }
-        let entry = self.iq.take(seq).expect("iq candidate");
+        let entry = self.iq.take(candidate);
         let operands = entry
             .sources
             .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
@@ -82,7 +78,7 @@ impl OutOfOrderCore {
     }
 
     fn fault_memory_entry(&mut self, at: u64, seq: u64, pc: u64, word: u32, fault: riscv::Fault) {
-        self.lsq.mark_issued(seq);
+        self.lsq.complete_issue(seq);
         let sources = self.lsq.take_sources(seq);
         self.release_sources(sources);
         self.complete_register(
@@ -109,7 +105,7 @@ impl OutOfOrderCore {
             return Ok(IssueOutcome::Blocked);
         };
         let kind = entry.kind;
-        let head = self.rob_order.front().copied() == Some(seq);
+        let head = self.rob_head(at) == Some(seq);
         if self.lsq.dependency_blocked(seq) {
             self.metrics.store_set_wait_events += 1;
             return Ok(IssueOutcome::Blocked);
@@ -144,7 +140,7 @@ impl OutOfOrderCore {
         let pending = match instruction.execute(entry.pc, operands) {
             Ok(Step::Memory(pending)) => pending,
             Ok(Step::Commit(commit)) => {
-                self.lsq.mark_issued(seq);
+                self.lsq.complete_issue(seq);
                 let sources = self.lsq.take_sources(seq);
                 self.release_sources(sources);
                 self.complete_register(at, seq, &commit, None);
@@ -183,7 +179,7 @@ impl OutOfOrderCore {
                         operation,
                     });
                     self.lsq.start_walk(id, seq, walk);
-                    return Ok(IssueOutcome::WalkStarted);
+                    return Ok(IssueOutcome::Issued);
                 }
                 Translation::Busy | Translation::Stale => {
                     return Ok(IssueOutcome::Blocked);
@@ -207,16 +203,21 @@ impl OutOfOrderCore {
             }
         }
         if kind == MemoryKind::Load {
+            if self.lsq.older_partial_load(seq, physical, size) {
+                self.metrics.memory_order_wait_events += 1;
+                return Ok(IssueOutcome::Blocked);
+            }
             let resolution = self
                 .lsq
                 .older_store_load(seq, physical.0, size, &self.stores);
             match resolution {
                 stores::Load::Wait => {
+                    self.lsq.wait_for_partial_store(seq, physical, size);
                     self.metrics.store_buffer_wait_events += 1;
                     return Ok(IssueOutcome::Blocked);
                 }
                 stores::Load::Forward { data, .. } => {
-                    if !self.acquire_fu(memory_fu, at) {
+                    if !self.acquire_fu(FuKind::MemoryLocal, at) {
                         self.metrics.fu_wait_events += 1;
                         return Ok(IssueOutcome::Blocked);
                     }
@@ -250,7 +251,6 @@ impl OutOfOrderCore {
                     }
                     self.metrics.loads_sent += 1;
                     self.lsq.set_load_access(seq, physical, size);
-                    self.lsq.resolve_load(seq);
                     self.lsq.mark_issued(seq);
                     let sources = self.lsq.take_sources(seq);
                     self.release_sources(sources);
@@ -263,7 +263,7 @@ impl OutOfOrderCore {
             if policy.write == WritePolicy::Buffered
                 && let Access::Write { data, .. } = pending.access()
             {
-                if !self.acquire_fu(memory_fu, at) {
+                if !self.acquire_fu(FuKind::MemoryLocal, at) {
                     self.metrics.fu_wait_events += 1;
                     return Ok(IssueOutcome::Blocked);
                 }
@@ -273,7 +273,7 @@ impl OutOfOrderCore {
                 let commit = pending
                     .complete(riscv::Response::WriteAck)
                     .expect("buffered store completes");
-                self.lsq.mark_issued(seq);
+                self.lsq.complete_issue(seq);
                 let sources = self.lsq.take_sources(seq);
                 self.release_sources(sources);
                 self.complete_register(at, seq, &commit, None);
@@ -305,34 +305,30 @@ impl OutOfOrderCore {
         actions: &mut Vec<SourceAction>,
     ) -> Result<(), Fault> {
         let mut issued = 0;
-        let mut cursor = None;
+        let mut cursor = iq::IssueCursor::default();
+        let mut memory_cursor = None;
         self.memory_units_used = 0;
         self.load_ports_used = 0;
         self.store_ports_used = 0;
         while issued < self.config.issue_width.get() {
-            let iq_seq = self.iq.next_ready_after(cursor, &self.phys_ready);
-            let lsq_seq = self.lsq.next_ready_after(cursor, &self.phys_ready);
-            let seq = match (iq_seq, lsq_seq) {
-                (Some(iq), Some(memory)) => iq.min(memory),
-                (Some(iq), None) => iq,
-                (None, Some(memory)) => memory,
-                (None, None) => break,
-            };
-            let outcome = if iq_seq == Some(seq) {
-                self.issue_iq_entry(at, seq)?
-            } else {
+            let candidate = self.iq.oldest_ready(&mut cursor, &self.phys_ready);
+            let memory = self.lsq.next_ready_after(memory_cursor, &self.phys_ready);
+            let outcome = if let Some(entry) = candidate
+                && memory.is_none_or(|seq| entry.seq < seq)
+            {
+                let outcome = self.issue_iq_entry(at, entry)?;
+                if matches!(outcome, IssueOutcome::Blocked) {
+                    cursor.skip(entry.class);
+                }
+                outcome
+            } else if let Some(seq) = memory {
+                memory_cursor = Some(seq);
                 self.issue_memory_entry(at, seq, actions)?
+            } else {
+                break;
             };
-            match outcome {
-                IssueOutcome::Issued => {
-                    issued += 1;
-                    cursor = None;
-                }
-                IssueOutcome::WalkStarted => {
-                    issued += 1;
-                    cursor = Some(seq);
-                }
-                IssueOutcome::Blocked => cursor = Some(seq),
+            if !matches!(outcome, IssueOutcome::Blocked) {
+                issued += 1;
             }
         }
         self.metrics.issued += issued as u64;

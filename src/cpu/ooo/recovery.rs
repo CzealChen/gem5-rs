@@ -1,5 +1,10 @@
 use super::*;
 
+pub(super) struct Squashed {
+    pub(super) resident: bool,
+    mapping: Option<(usize, usize, usize)>,
+}
+
 pub(super) enum Redirect {
     Branch { target: u64, history: u64 },
     Replay,
@@ -40,8 +45,15 @@ impl OutOfOrderCore {
             }
             self.metrics.invalidated += 1;
             self.rob_order.pop_back();
-            self.reclaim
-                .push_back(self.rob.remove(&back).expect("ROB order"));
+            let entry = self.rob.remove(&back).expect("ROB order");
+            self.reclaim.push_back(Squashed {
+                resident: entry.arrives_at <= at,
+                mapping: match (entry.rd_arch, entry.old_phys, entry.rd_phys) {
+                    (Some(arch), Some(old), Some(new)) => Some((arch, old, new)),
+                    (None, None, None) => None,
+                    _ => unreachable!("incomplete rename mapping"),
+                },
+            });
         }
         self.pending_memory.retain(|&id, memory| {
             let live = keep(memory.seq);
@@ -88,12 +100,10 @@ impl OutOfOrderCore {
         self.metrics.squashed += count as u64;
         for _ in 0..count {
             let entry = self.reclaim.pop_front().expect("pending squash");
-            if let (Some(arch), Some(old), Some(new)) =
-                (entry.rd_arch, entry.old_phys, entry.rd_phys)
-            {
+            if let Some((arch, old, new)) = entry.mapping {
                 debug_assert_eq!(self.rename_map[arch], new);
                 self.rename_map[arch] = old;
-                self.release_phys(new);
+                self.squash_mapping(new);
             }
         }
     }

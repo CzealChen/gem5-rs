@@ -12,6 +12,7 @@ use std::sync::Arc;
 use super::stores::{self, Stores};
 
 mod commit;
+mod feedback;
 mod frontend;
 mod iew;
 mod iq;
@@ -43,6 +44,10 @@ pub(crate) struct OutOfOrderConfig {
     pub fetch_to_decode_delay: usize,
     pub decode_to_rename_delay: usize,
     pub rename_to_iew_delay: usize,
+    pub rename_to_rob_delay: usize,
+    pub iew_to_rename_delay: usize,
+    pub commit_to_rename_delay: usize,
+    pub commit_to_iew_delay: usize,
     pub iew_to_commit_delay: usize,
     pub iew_to_fetch_delay: usize,
     pub commit_to_fetch_delay: usize,
@@ -96,6 +101,10 @@ impl Default for OutOfOrderConfig {
             fetch_to_decode_delay: 1,
             decode_to_rename_delay: 1,
             rename_to_iew_delay: 2,
+            rename_to_rob_delay: 1,
+            iew_to_rename_delay: 1,
+            commit_to_rename_delay: 1,
+            commit_to_iew_delay: 1,
             iew_to_commit_delay: 1,
             iew_to_fetch_delay: 1,
             commit_to_fetch_delay: 1,
@@ -134,6 +143,10 @@ impl OutOfOrderConfig {
             fetch_to_decode_delay: 0,
             decode_to_rename_delay: 0,
             rename_to_iew_delay: 0,
+            rename_to_rob_delay: 0,
+            iew_to_rename_delay: 0,
+            commit_to_rename_delay: 0,
+            commit_to_iew_delay: 0,
             iew_to_commit_delay: 0,
             iew_to_fetch_delay: 0,
             commit_to_fetch_delay: 0,
@@ -188,6 +201,10 @@ impl OutOfOrderConfig {
             (self.fetch_to_decode_delay, "fetch_to_decode_delay"),
             (self.decode_to_rename_delay, "decode_to_rename_delay"),
             (self.rename_to_iew_delay, "rename_to_iew_delay"),
+            (self.rename_to_rob_delay, "rename_to_rob_delay"),
+            (self.iew_to_rename_delay, "iew_to_rename_delay"),
+            (self.commit_to_rename_delay, "commit_to_rename_delay"),
+            (self.commit_to_iew_delay, "commit_to_iew_delay"),
             (self.iew_to_commit_delay, "iew_to_commit_delay"),
             (self.iew_to_fetch_delay, "iew_to_fetch_delay"),
             (self.commit_to_fetch_delay, "commit_to_fetch_delay"),
@@ -237,7 +254,8 @@ impl OutOfOrderConfig {
 
     pub(crate) fn request_window(&self) -> Result<NonZeroUsize, &'static str> {
         self.rob_entries
-            .checked_add(2)
+            .checked_add(1)
+            .and_then(|window| window.checked_add(self.store_queue_entries.get()))
             .ok_or("CPU request window overflow")
     }
 
@@ -280,6 +298,7 @@ struct FetchPending {
 }
 
 struct RobEntry {
+    arrives_at: u64,
     pc: u64,
     word: u32,
     rd_arch: Option<usize>,
@@ -334,6 +353,7 @@ enum FuKind {
     Multiply,
     Divide,
     MemoryLoad,
+    MemoryLocal,
     MemoryStore,
     MemoryAtomic,
 }
@@ -374,9 +394,10 @@ pub(crate) struct OutOfOrderCore {
     phys_ready: Vec<bool>,
     phys_refs: Vec<usize>,
     free_list: Vec<usize>,
+    feedback: feedback::Feedback,
     rob: BTreeMap<u64, RobEntry>,
     rob_order: VecDeque<u64>,
-    reclaim: VecDeque<RobEntry>,
+    reclaim: VecDeque<recovery::Squashed>,
     next_seq: u64,
     iq: IssueQueue,
     dispatch_queue: StageQueue<DispatchEntry>,
@@ -446,6 +467,7 @@ impl OutOfOrderCore {
             phys_ready: vec![false; physical],
             phys_refs: vec![0; physical],
             free_list: Vec::new(),
+            feedback: feedback::Feedback::default(),
             rob: BTreeMap::new(),
             rob_order: VecDeque::new(),
             reclaim: VecDeque::new(),
@@ -517,6 +539,7 @@ impl OutOfOrderCore {
     }
 
     fn reset_window(&mut self) {
+        self.feedback.reset_mappings();
         self.predictor.restore_history(self.committed_history);
         self.store_set.clear_inflight();
         self.pending_writebacks.clear();
@@ -571,15 +594,14 @@ impl OutOfOrderCore {
         }
     }
 
-    fn queued_iq(&self) -> usize {
-        self.dispatch_queue
-            .count_where(|entry| matches!(entry, DispatchEntry::Iq(_)))
-    }
-
     fn queued_memory(&self, kind: MemoryKind) -> usize {
         self.dispatch_queue.count_where(
             |entry| matches!(entry, DispatchEntry::Memory(entry) if entry.kind == kind),
         )
+    }
+
+    fn store_queue_used(&self) -> usize {
+        self.queued_memory(MemoryKind::Store) + self.lsq.len_stores() + self.stores.len()
     }
 
     fn request_slot_available(&self) -> bool {
@@ -591,7 +613,7 @@ impl OutOfOrderCore {
             + self.lsq.walk_count()
             + self.cancelled_requests.len()
             + usize::from(fetch)
-            < self.request_window().get() - 1
+            <= self.config.rob_entries.get()
     }
 
     fn fetch_step(&mut self, at: u64, actions: &mut Vec<SourceAction>) -> Result<(), Fault> {
@@ -914,13 +936,14 @@ impl OutOfOrderCore {
     }
 
     fn rename_step(&mut self, at: u64) {
+        let arrives_at = self.after(at, self.config.rename_to_rob_delay);
         let limit = self.config.rename_width.get();
         let mut renamed = 0;
         while renamed < limit {
             if self.stopped || self.serial_pending {
                 break;
             }
-            if self.rob.len() >= self.config.rob_entries.get() {
+            if self.rename_rob() >= self.config.rob_entries.get() {
                 self.metrics.rob_full_cycles += 1;
                 break;
             }
@@ -942,6 +965,7 @@ impl OutOfOrderCore {
                 self.rob.insert(
                     seq,
                     RobEntry {
+                        arrives_at,
                         pc: fetched.pc,
                         word: 0,
                         rd_arch: None,
@@ -979,6 +1003,7 @@ impl OutOfOrderCore {
                 self.rob.insert(
                     seq,
                     RobEntry {
+                        arrives_at,
                         pc: fetched.pc,
                         word,
                         rd_arch: None,
@@ -1019,21 +1044,16 @@ impl OutOfOrderCore {
                 break;
             }
             if memory {
-                if load
-                    && self.lsq.len_loads() + self.queued_memory(MemoryKind::Load)
-                        >= self.config.load_queue_entries.get()
-                {
+                if load && self.rename_lq() >= self.config.load_queue_entries.get() {
                     self.metrics.load_queue_full_cycles += 1;
                     break;
                 }
-                if store_instruction
-                    && self.lsq.len_stores() + self.queued_memory(MemoryKind::Store)
-                        >= self.config.store_queue_entries.get()
-                {
+                if store_instruction && self.rename_sq() >= self.config.store_queue_entries.get() {
                     self.metrics.store_queue_full_cycles += 1;
                     break;
                 }
-            } else if self.iq.len() + self.queued_iq() >= self.config.issue_queue_entries.get() {
+            }
+            if self.rename_iq() >= self.config.issue_queue_entries.get() {
                 self.metrics.issue_queue_full_cycles += 1;
                 break;
             }
@@ -1071,6 +1091,7 @@ impl OutOfOrderCore {
             self.rob.insert(
                 seq,
                 RobEntry {
+                    arrives_at,
                     pc: fetched.pc,
                     word,
                     rd_arch: destination,
@@ -1216,7 +1237,10 @@ impl OutOfOrderCore {
                 self.config.divide_pipelined,
                 self.config.divide_latency,
             ),
-            FuKind::MemoryLoad | FuKind::MemoryStore | FuKind::MemoryAtomic => {
+            FuKind::MemoryLoad
+            | FuKind::MemoryLocal
+            | FuKind::MemoryStore
+            | FuKind::MemoryAtomic => {
                 if self.memory_units_used >= self.config.memory_units.get() {
                     return false;
                 }
@@ -1281,6 +1305,7 @@ impl OutOfOrderCore {
             if self.rob.get(&seq).is_some_and(|entry| !entry.ready) {
                 let failed = writeback.fault.is_some();
                 self.complete_register(at, seq, &writeback.commit, writeback.fault);
+                self.lsq.complete_issue(seq);
                 self.lsq.resolve_load(seq);
                 if !failed && let Some(entry) = self.rob.get_mut(&seq) {
                     entry.effect = writeback.effect;
@@ -1379,32 +1404,34 @@ impl OutOfOrderCore {
         Ok(())
     }
 
+    fn next_store_writeback(&self) -> Option<u64> {
+        let retired = self.stores.next_retired_at()?;
+        let delay = self.config.commit_to_iew_delay;
+        Some(if delay == 0 {
+            retired
+        } else {
+            self.after(retired, delay.saturating_add(1))
+        })
+    }
+
     fn drain_buffer(&mut self, at: u64) -> Option<SourceAction> {
-        if self.stores.inflight.is_some() {
-            return None;
-        }
-        let store = self.stores.front()?.clone();
-        let action = self.requests.send(
+        let (address, data) = self.stores.issue(self.requests.next_id)?;
+        self.metrics.store_writes_sent += 1;
+        Some(self.requests.send(
             at,
-            crate::address::PhysicalAddress(store.address),
-            Operation::Write {
-                data: store.data.clone(),
-            },
-        );
-        if let SourceAction::Send { id, .. } = &action {
-            self.stores.inflight = Some(*id);
-            self.metrics.store_writes_sent += 1;
-        }
-        Some(action)
+            crate::address::PhysicalAddress(address),
+            Operation::Write { data },
+        ))
     }
 
     fn response(&mut self, at: u64, r: crate::memory::Response, actions: &mut Vec<SourceAction>) {
-        if self.stores.inflight == Some(r.id) {
+        if let Some(address) = self.stores.address_for(r.id) {
             if r.result == ResponseResult::WriteAck {
                 self.metrics.store_writes_completed += 1;
-                self.stores.acknowledge(at);
+                let before = self.stores.len();
+                self.stores.acknowledge(r.id, at);
+                self.report_store_release(at, before - self.stores.len());
             } else {
-                let address = self.stores.front().map_or(0, |store| store.address);
                 actions.push(SourceAction::WriteFailure {
                     id: r.id,
                     address,
@@ -1629,6 +1656,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
         !self.stopped
             && self.exit.is_none()
             && self.trap_ready_at.is_none()
+            && self.feedback.is_empty()
             && self.reclaim.is_empty()
             && self.rob.is_empty()
             && self.iq.is_empty()
@@ -1652,7 +1680,6 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.pending_writebacks.is_empty()
             && self.pending_sync.is_none()
             && self.stores.len() == 0
-            && self.stores.inflight.is_none()
             && !self.serial_pending
             && self.predictor.history_value() == self.committed_history
     }
@@ -1669,11 +1696,15 @@ impl crate::memory::CpuSource for OutOfOrderCore {
     }
 
     fn buffered_writes(&self) -> (usize, Option<u64>) {
-        (self.stores.len(), self.stores.inflight)
+        (self.stores.outstanding(), self.stores.inflight())
+    }
+
+    fn is_buffered_write(&self, id: u64) -> bool {
+        self.stores.address_for(id).is_some()
     }
 
     fn drain_store(&mut self, at: u64) -> Option<SourceAction> {
-        self.drain_buffer(at)
+        self.drain_buffer(at.max(self.next_store_writeback()?))
     }
 
     fn save_cpu(&self) -> Result<serde_json::Value, String> {
@@ -1700,7 +1731,16 @@ impl crate::memory::CpuSource for OutOfOrderCore {
     fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
         let mut saved: Snapshot =
             serde_json::from_value(state).map_err(|error| error.to_string())?;
-        if saved.config != self.config || saved.cycle != self.cycle {
+        if saved.config != self.config
+            || saved.cycle != self.cycle
+            || !saved.predictor.matches_config(
+                self.config.direction_predictor,
+                self.config.btb_entries,
+                self.config.direction_entries,
+                self.config.history_bits,
+                self.config.return_stack_entries,
+            )
+        {
             return Err("out-of-order configuration mismatch".into());
         }
         saved
@@ -1772,12 +1812,13 @@ impl Source for OutOfOrderCore {
                     return actions;
                 }
                 self.last_event = Some(at);
+                self.advance_feedback(at);
                 self.metrics.cycles += 1;
                 self.metrics.observe(
-                    self.rob.len() + self.reclaim.len(),
-                    self.iq.len(),
-                    self.lsq.len_loads(),
-                    self.lsq.len_stores(),
+                    self.resident_rob(at),
+                    self.iq_used(),
+                    self.load_queue_used(),
+                    self.store_queue_used(),
                     self.stores.len(),
                     self.fetch_queue.len(),
                 );
@@ -1812,7 +1853,9 @@ impl Source for OutOfOrderCore {
                         }
                     }
                 }
+                let before_wb = self.iq_used();
                 self.writeback_step(at);
+                self.report_issue_completion(at, before_wb - self.iq_used());
                 if let Err(fault) = self.fetch_step(at, &mut actions) {
                     self.stopped = true;
                     actions.push(self.arch.stop_on_fault(fault));
@@ -1822,6 +1865,8 @@ impl Source for OutOfOrderCore {
                 if !drain_for_interrupt && self.reclaim.is_empty() {
                     self.rename_step(at);
                 }
+                self.return_registers(at);
+                let usage = self.stage_usage();
                 self.iew_dispatch_step(at);
                 if let Err(fault) = self.issue_step(at, &mut actions) {
                     self.stopped = true;
@@ -1840,9 +1885,19 @@ impl Source for OutOfOrderCore {
                 self.metrics.commit_wait_cycles +=
                     u64::from(before == self.metrics.committed && !self.rob.is_empty());
                 self.reclaim_step();
-                if !self.stopped
+                self.finish_squash(at);
+                self.authorize_loads(at);
+                if waiting && self.arch.waiting_since.is_some() {
+                    self.feedback = feedback::Feedback::default();
+                } else {
+                    self.report_releases(at, usage);
+                }
+                while !self.stopped
+                    && self.store_ports_used < self.config.cache_store_ports.get()
+                    && self.next_store_writeback().is_some_and(|ready| ready <= at)
                     && let Some(action) = self.drain_buffer(at)
                 {
+                    self.store_ports_used += 1;
                     actions.push(action);
                 }
                 if !self.stopped && !waiting {

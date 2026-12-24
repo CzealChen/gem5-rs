@@ -51,6 +51,12 @@ def check_ooo_statistics() -> None:
             <= stats.cycles * config.multiply_divide_units
         )
         assert stats.memory_unit_cycles <= stats.cycles * config.memory_units
+        sq = stats.store_queue_occupancy.buckets
+        buffered = stats.store_buffer_occupancy.buckets
+        assert config.store_queue_entries == 32
+        assert sq["33_64"] == sq["65_plus"] == 0
+        assert buffered["33_64"] == buffered["65_plus"] == 0
+        assert sq["0"] <= buffered["0"]
         assert stats.issue_idle_cycles + stats.issue_stalled_cycles < stats.cycles
     for region, layers in zip(result.regions, result.region_layers, strict=True):
         stats = layers.cpus["cpu"].out_of_order
@@ -58,6 +64,15 @@ def check_ooo_statistics() -> None:
     stats = result.layers.cpus["cpu"].out_of_order
     assert stats is not None
     assert stats.loads_sent == stats.loads_completed + stats.loads_cancelled
+    assert (
+        stats.store_writes_completed
+        <= stats.store_writes_sent
+        <= stats.stores_committed
+    )
+    assert (
+        stats.stores_committed - stats.store_writes_completed
+        <= config.store_queue_entries
+    )
     counters = {
         f"ooo.rob.{key}": value for key, value in stats.rob_occupancy.buckets.items()
     }
