@@ -1406,6 +1406,49 @@ fn out_of_order_fence_i_replaces_a_trained_jump() {
 }
 
 #[test]
+fn out_of_order_load_request_waits_for_execute() {
+    for cycle in [1u64, 3] {
+        for (config, edges) in [
+            (minimal_ooo(json!({})), 0),
+            (minimal_ooo(json!({"issue_to_execute_delay":3})), 3),
+            (json!({"issue_to_execute_delay":0}), 4),
+            (json!({}), 5),
+        ] {
+            let mut board = ooo_ram_board(&[0x30003083, 0]);
+            board["nodes"][0]["cycle"] = json!(cycle);
+            board["nodes"][0]["out_of_order"] = config;
+            let result = run_board(&board, 5000);
+            let tx = result["transactions"].as_array().unwrap();
+            let fetch = tx[0]["delivered_at"].as_u64().unwrap();
+            let mut reads = tx
+                .iter()
+                .filter(|t| t["kind"] == "read" && t["addr"] == 0x300);
+            let read = reads.next().unwrap();
+            assert_eq!(read["arrived_at"], (fetch.div_ceil(cycle) + edges) * cycle);
+            assert!(reads.next().is_none());
+            assert_eq!(result["commits"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn out_of_order_retirement_waits_for_commit_ready_edge() {
+    for cycle in [1u64, 3] {
+        for (delay, extra) in [(0, 0), (1, 2), (3, 4)] {
+            let mut board = ooo_ram_board(&[0x00100093, 0]);
+            board["nodes"][0]["cycle"] = json!(cycle);
+            board["nodes"][0]["out_of_order"] = minimal_ooo(json!({"iew_to_commit_delay":delay}));
+            let result = run_board(&board, 5000);
+            let fetch = result["transactions"][0]["delivered_at"].as_u64().unwrap();
+            assert_eq!(
+                result["commits"][0]["at"],
+                (fetch.div_ceil(cycle) + 1 + extra) * cycle
+            );
+        }
+    }
+}
+
+#[test]
 fn out_of_order_rejects_unrepresentable_stage_delays() {
     let mut board = cpu_board(&[0x13]);
     for field in [
@@ -1416,6 +1459,7 @@ fn out_of_order_rejects_unrepresentable_stage_delays() {
         "iew_to_rename_delay",
         "commit_to_rename_delay",
         "commit_to_iew_delay",
+        "issue_to_execute_delay",
         "iew_to_commit_delay",
         "iew_to_fetch_delay",
         "commit_to_fetch_delay",
@@ -1574,6 +1618,35 @@ fn out_of_order_pauses_during_trap_store_and_stage_waits() {
         if addr == 0x108 {
             assert_eq!(drained["layers"]["cpu/core"]["ooo.trap_wait_cycles"], 8);
         }
+    }
+}
+
+#[test]
+fn out_of_order_drains_issued_and_commit_ready_loads() {
+    let mut board = ooo_ram_board(&[0x30003183, 0x02a18193, 0x20000093, 0x0030b023]);
+    board["nodes"][0]["cycle"] = json!(1);
+    board["nodes"][2]["latency"] = json!(80);
+    board["nodes"][0]["out_of_order"] = minimal_ooo(json!({
+        "issue_to_execute_delay":4,"iew_to_commit_delay":3
+    }));
+    let result = run_board(&board, 5000);
+    let tx = result["transactions"].as_array().unwrap();
+    let fetch = tx[0]["delivered_at"].as_u64().unwrap();
+    let load = tx
+        .iter()
+        .find(|t| t["kind"] == "read" && t["addr"] == 0x300)
+        .unwrap();
+    let ready = load["delivered_at"].as_u64().unwrap() + 3;
+    assert_eq!(result["commits"][0]["at"], ready + 1);
+    for (pause, completed) in [(fetch + 2, 0), (ready, 1)] {
+        let drained = drain_and_resume(&board, pause, |stats| {
+            assert!(stats["ooo.issued"].as_u64().unwrap() > 0);
+            assert_eq!(stats["ooo.loads_sent"], completed);
+            assert_eq!(stats["ooo.loads_completed"], completed);
+            assert_eq!(stats["ooo.committed"], 0);
+        });
+        assert_eq!(drained["exit_code"], 42);
+        assert_eq!(drained["layers"]["cpu/core"]["ooo.loads_completed"], 1);
     }
 }
 

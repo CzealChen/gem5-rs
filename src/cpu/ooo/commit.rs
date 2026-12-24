@@ -34,6 +34,13 @@ impl OutOfOrderCore {
         self.fetch_hold_until = self.fetch_hold_until.max(hold);
     }
 
+    pub(super) fn mark_completed(&mut self, at: u64) {
+        while self.completions.front().is_some_and(|&(due, _)| due <= at) {
+            let (_, seq) = self.completions.pop_front().unwrap();
+            self.rob.get_mut(&seq).expect("live completion").ready = true;
+        }
+    }
+
     pub(super) fn commit_step(
         &mut self,
         at: u64,
@@ -61,7 +68,7 @@ impl OutOfOrderCore {
                     SerializedOutcome::Ready => (),
                 }
             }
-            if entry.ready && entry.commit_visible_at > at {
+            if !entry.ready {
                 self.rob.insert(seq, entry);
                 break;
             }
@@ -78,10 +85,6 @@ impl OutOfOrderCore {
                     self.stopped = true;
                     actions.push(self.arch.stop_on_fault(fault));
                 }
-                break;
-            }
-            if !entry.ready {
-                self.rob.insert(seq, entry);
                 break;
             }
             let commit = entry.commit.take().expect("ready entry has a commit");

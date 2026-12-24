@@ -4,6 +4,75 @@ use super::*;
 mod feedback;
 
 #[test]
+fn branch_cancels_younger_execution_before_memory_side_effects() {
+    let mut cpu = one_block(
+        OutOfOrderConfig {
+            issue_to_execute_delay: 2,
+            issue_width: NonZeroUsize::new(4).unwrap(),
+            ..wide_config(4, 4)
+        },
+        3,
+        &[0x00000863, 0x00013083, 0x00213023, 0x00100113],
+    );
+    for edge in 1..=3 {
+        let actions = cpu.on_event(edge * 3, SourceEvent::Wake);
+        assert!(actions.is_empty() || actions.iter().all(|a| matches!(a, SourceAction::WakeAt(_))));
+        assert_eq!(cpu.metrics.issued, 4);
+        assert_eq!(cpu.metrics.branch_redirects, u64::from(edge == 3));
+        assert_eq!(cpu.metrics.loads_sent, 0);
+        assert_eq!(cpu.pending_writebacks.len(), usize::from(edge == 3));
+    }
+    cpu.on_event(12, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.committed, 1);
+    assert!(cpu.checkpoint_ready());
+}
+
+#[test]
+fn load_rechecks_store_order_when_execution_becomes_due() {
+    let mut cpu = one_block(
+        OutOfOrderConfig {
+            fetch_width: NonZeroUsize::new(2).unwrap(),
+            issue_to_execute_delay: 2,
+            issue_width: NonZeroUsize::new(2).unwrap(),
+            memory_units: NonZeroUsize::new(2).unwrap(),
+            ..wide_config(2, 2)
+        },
+        1,
+        &[0x00213023, 0x00813183],
+    );
+    cpu.on_event(1, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.issued, 2);
+    cpu.lsq.mark_store_ordered(0);
+    cpu.on_event(2, SourceEvent::Wake);
+    cpu.on_event(3, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.loads_sent, 0);
+    assert_eq!(cpu.metrics.committed, 1);
+    for at in 4..=6 {
+        cpu.on_event(at, SourceEvent::Wake);
+    }
+    assert_eq!(cpu.metrics.loads_sent, 1);
+}
+
+#[test]
+fn issued_load_keeps_its_slot_until_execution_and_writeback() {
+    let mut cpu = one_block(
+        OutOfOrderConfig {
+            issue_to_execute_delay: 3,
+            ..OutOfOrderConfig::minimal()
+        },
+        3,
+        &[0x00013083],
+    );
+    for edge in 1..=4 {
+        cpu.on_event(edge * 3, SourceEvent::Wake);
+        assert_eq!(cpu.metrics.issued, 1);
+        assert_eq!(cpu.metrics.loads_sent, u64::from(edge == 4));
+        assert_eq!(cpu.iq_used(), 1);
+        assert!(!cpu.checkpoint_ready());
+    }
+}
+
+#[test]
 fn empty_ooo_configuration_uses_the_riscv_o3_profile() {
     let cfg: OutOfOrderConfig = serde_json::from_str("{}").unwrap();
     assert_eq!(cfg.fetch_width.get(), 8);
@@ -132,7 +201,7 @@ fn forward_visibility_at_each_edge() {
                 let decoded = 1 + fetch;
                 let renamed = decoded + decode;
                 let issued = renamed + rename;
-                let retired = issued + 1 + commit;
+                let retired = issued + 1 + commit + usize::from(commit > 0);
                 for edge in 1..=retired {
                     cpu.on_event(edge as u64 * period, SourceEvent::Wake);
                     assert_eq!(cpu.fetch_queue.len(), usize::from(edge < decoded));

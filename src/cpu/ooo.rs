@@ -48,6 +48,7 @@ pub(crate) struct OutOfOrderConfig {
     pub iew_to_rename_delay: usize,
     pub commit_to_rename_delay: usize,
     pub commit_to_iew_delay: usize,
+    pub issue_to_execute_delay: usize,
     pub iew_to_commit_delay: usize,
     pub iew_to_fetch_delay: usize,
     pub commit_to_fetch_delay: usize,
@@ -105,6 +106,7 @@ impl Default for OutOfOrderConfig {
             iew_to_rename_delay: 1,
             commit_to_rename_delay: 1,
             commit_to_iew_delay: 1,
+            issue_to_execute_delay: 1,
             iew_to_commit_delay: 1,
             iew_to_fetch_delay: 1,
             commit_to_fetch_delay: 1,
@@ -147,6 +149,7 @@ impl OutOfOrderConfig {
             iew_to_rename_delay: 0,
             commit_to_rename_delay: 0,
             commit_to_iew_delay: 0,
+            issue_to_execute_delay: 0,
             iew_to_commit_delay: 0,
             iew_to_fetch_delay: 0,
             commit_to_fetch_delay: 0,
@@ -205,6 +208,7 @@ impl OutOfOrderConfig {
             (self.iew_to_rename_delay, "iew_to_rename_delay"),
             (self.commit_to_rename_delay, "commit_to_rename_delay"),
             (self.commit_to_iew_delay, "commit_to_iew_delay"),
+            (self.issue_to_execute_delay, "issue_to_execute_delay"),
             (self.iew_to_commit_delay, "iew_to_commit_delay"),
             (self.iew_to_fetch_delay, "iew_to_fetch_delay"),
             (self.commit_to_fetch_delay, "commit_to_fetch_delay"),
@@ -307,7 +311,6 @@ struct RobEntry {
     serializing: bool,
     atomic_memory: bool,
     ready: bool,
-    commit_visible_at: u64,
     commit: Option<riscv::Commit>,
     fault: Option<Fault>,
     effect: Option<MemoryEffect>,
@@ -401,6 +404,8 @@ pub(crate) struct OutOfOrderCore {
     next_seq: u64,
     iq: IssueQueue,
     dispatch_queue: StageQueue<DispatchEntry>,
+    completions: VecDeque<(u64, u64)>,
+    executing: VecDeque<iew::Execution>,
     pending_memory: BTreeMap<u64, PendingMemory>,
     pending_writebacks: BTreeMap<(u64, u64), PendingWriteback>,
     memory_units_used: usize,
@@ -477,6 +482,8 @@ impl OutOfOrderCore {
                 period.saturating_mul(config.rename_to_iew_delay as u64),
                 config.dispatch_queue_entries(),
             ),
+            completions: VecDeque::new(),
+            executing: VecDeque::new(),
             pending_memory: BTreeMap::new(),
             pending_writebacks: BTreeMap::new(),
             memory_units_used: 0,
@@ -542,6 +549,8 @@ impl OutOfOrderCore {
         self.feedback.reset_mappings();
         self.predictor.restore_history(self.committed_history);
         self.store_set.clear_inflight();
+        self.completions.clear();
+        self.executing.clear();
         self.pending_writebacks.clear();
         self.memory_units_used = 0;
         self.alu_busy.fill(0);
@@ -974,7 +983,6 @@ impl OutOfOrderCore {
                         serializing: false,
                         atomic_memory: false,
                         ready: true,
-                        commit_visible_at: 0,
                         commit: None,
                         fault: Some(fault),
                         effect: None,
@@ -1012,7 +1020,6 @@ impl OutOfOrderCore {
                         serializing: true,
                         atomic_memory: false,
                         ready: false,
-                        commit_visible_at: 0,
                         commit: None,
                         fault: None,
                         effect: None,
@@ -1100,7 +1107,6 @@ impl OutOfOrderCore {
                     serializing: false,
                     atomic_memory,
                     ready: false,
-                    commit_visible_at: 0,
                     commit: None,
                     fault: None,
                     effect: None,
@@ -1195,19 +1201,17 @@ impl OutOfOrderCore {
         commit: &riscv::Commit,
         fault: Option<Fault>,
     ) {
-        let visible_at = at.saturating_add(
-            self.cycle
-                .period()
-                .0
-                .saturating_mul(self.config.iew_to_commit_delay as u64),
-        );
+        let delay = self.config.iew_to_commit_delay;
+        let due = self.after(at, delay);
         let Some(entry) = self.rob.get_mut(&seq) else {
             return;
         };
-        entry.commit_visible_at = visible_at;
+        entry.ready = delay == 0;
+        if delay > 0 {
+            self.completions.push_back((due, seq));
+        }
         if let Some(fault) = fault {
             entry.fault = Some(fault);
-            entry.ready = true;
             return;
         }
         if let Some(phys) = entry.rd_phys
@@ -1217,7 +1221,6 @@ impl OutOfOrderCore {
             self.phys_ready[phys] = true;
         }
         entry.commit = Some(commit.clone());
-        entry.ready = true;
     }
 
     fn acquire_fu(&mut self, kind: FuKind, at: u64) -> bool {
@@ -1241,7 +1244,8 @@ impl OutOfOrderCore {
             | FuKind::MemoryLocal
             | FuKind::MemoryStore
             | FuKind::MemoryAtomic => {
-                if self.memory_units_used >= self.config.memory_units.get() {
+                let reserve_unit = self.config.issue_to_execute_delay == 0;
+                if reserve_unit && self.memory_units_used >= self.config.memory_units.get() {
                     return false;
                 }
                 if matches!(kind, FuKind::MemoryLoad | FuKind::MemoryAtomic)
@@ -1254,7 +1258,7 @@ impl OutOfOrderCore {
                 {
                     return false;
                 }
-                self.memory_units_used += 1;
+                self.memory_units_used += usize::from(reserve_unit);
                 if matches!(kind, FuKind::MemoryLoad | FuKind::MemoryAtomic) {
                     self.load_ports_used += 1;
                 }
@@ -1677,6 +1681,8 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.fetch_lookup_ready.is_none()
             && self.lsq.walk_count() == 0
             && self.pending_memory.is_empty()
+            && self.completions.is_empty()
+            && self.executing.is_empty()
             && self.pending_writebacks.is_empty()
             && self.pending_sync.is_none()
             && self.stores.len() == 0
@@ -1882,6 +1888,7 @@ impl Source for OutOfOrderCore {
                         true
                     }
                 };
+                self.mark_completed(at);
                 self.metrics.commit_wait_cycles +=
                     u64::from(before == self.metrics.committed && !self.rob.is_empty());
                 self.reclaim_step();

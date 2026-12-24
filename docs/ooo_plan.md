@@ -56,7 +56,8 @@
 | `numPhysIntRegs` | 256 个 | `physical_registers` | 仅整数，含架构映射 | 时序 |
 | `fetchToDecodeDelay` | 1 拍 | `fetch_to_decode_delay` | 同延迟，使用到期队列 | 时序 |
 | `decodeToRenameDelay` | 1 拍 | `decode_to_rename_delay` | 同延迟，使用到期队列 | 时序 |
-| `iewToCommitDelay` | 1 拍 | `iew_to_commit_delay` | 同延迟，使用到期队列 | 时序 |
+| `iewToCommitDelay` | 1 拍 | `iew_to_commit_delay` | 到达拍末标记完成，下拍开始可退休 | 时序 |
+| `issueToExecuteDelay` | 1 拍 | `issue_to_execute_delay` | 发射后到执行阶段的独立延迟 | 时序 |
 | `renameToIEWDelay` | 2 拍 | `rename_to_iew_delay` | 同延迟，按目的队列预留 | 时序 |
 | `renameToROBDelay` | 1 拍 | `rename_to_rob_delay` | 从预留到 ROB 驻留 | 时序 |
 | `iewToRenameDelay` | 1 拍 | `iew_to_rename_delay` | IQ、LQ、SQ 空槽反馈 | 时序 |
@@ -89,7 +90,7 @@
 | `SimpleBTB.numEntries` | 4096 项 | `btb_entries` | 同容量 | 预测 |
 | `ReturnAddrStack.numEntries` | 16 项 | `return_stack_entries` | 同容量 | 预测 |
 
-gem5 的 `issueToExecuteDelay`、双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
+gem5 的 双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
 
 [构图校验](../src/board/graph.rs) · [接线与类型检查](../tests/typing/check.py) · [检查点契约](checkpoint.md)
 
@@ -103,6 +104,12 @@ gem5 的 `issueToExecuteDelay`、双向时间缓冲、独立 System 单元、`LS
 | 派发、发射与功能单元 | [IEW](../src/cpu/ooo/iew.rs) · [IQ](../src/cpu/ooo/iq.rs) |
 | 访存、重放与排序 | [LSQ](../src/cpu/ooo/lsq.rs) · [Store Set](../src/cpu/ooo/store_set.rs) · [板级访存](../src/board/tests/access.rs) |
 | 提交、陷入和重定向 | [提交阶段](../src/cpu/ooo/commit.rs) · [回收](../src/cpu/ooo/recovery.rs) · [异常与中断](../src/cpu/ooo/tests/traps.rs) |
+
+### 发射、执行与退休
+
+参考 [IEW 的执行与写回](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc#L1511-L1526)和 [Commit 的阶段顺序](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L608-L631)。[本地发射](../src/cpu/ooo/iew.rs)先分配功能单元，运算保存操作数，访存保留 LSQ 源标签。执行到期后才能解析分支、翻译地址或发送请求。访存受阻后重新参加仲裁，缓存端口按实际执行拍计。冲刷立即取消受影响的待执行项和完成通知。
+
+第 N 拍发射、执行延迟 d 拍的 ALU 在 N+d 拍执行，随后按功能单元延迟写回。第 W 拍写回的结果可唤醒依赖指令。若 `iew_to_commit_delay` 为 c 且 c 大于零，[提交阶段](../src/cpu/ooo/commit.rs)在 W+c 拍选择退休项之后接收完成通知，最早 W+c+1 拍退休。显式零延迟保留当拍可见性。`minimal()` 将两个延迟均设为零。见[逐拍验证](../src/cpu/ooo/tests/timing.rs)和[板级请求与排空](../src/board/tests/access.rs)。
 
 ### 重命名与资源反馈
 

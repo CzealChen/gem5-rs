@@ -39,6 +39,8 @@ impl OutOfOrderCore {
             self.release_sources(entry.sources());
         }
         let keep = |id: u64| id < seq || (!include && id == seq);
+        self.completions.retain(|&(_, seq)| keep(seq));
+        self.executing.retain(|item| keep(item.seq));
         while let Some(&back) = self.rob_order.back() {
             if keep(back) {
                 break;

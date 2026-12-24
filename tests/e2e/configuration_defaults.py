@@ -48,7 +48,8 @@ def check_out_of_order_positional_arguments() -> None:
             preset.iew_to_rename_delay,
             preset.commit_to_rename_delay,
             preset.commit_to_iew_delay,
-        ) == (delay, delay, delay, delay)
+            preset.issue_to_execute_delay,
+        ) == (delay, delay, delay, delay, delay)
 
 
 def check_out_of_order_boundaries() -> None:
@@ -61,6 +62,7 @@ def check_out_of_order_boundaries() -> None:
         iew_to_rename_delay=2,
         commit_to_rename_delay=3,
         commit_to_iew_delay=4,
+        issue_to_execute_delay=5,
         trap_latency=3,
         fetch_trap_latency=2,
         fetch_buffer_bytes=4,
@@ -81,6 +83,7 @@ def check_out_of_order_boundaries() -> None:
         ("iew_to_rename_delay", replace(valid, iew_to_rename_delay=2**63)),
         ("commit_to_rename_delay", replace(valid, commit_to_rename_delay=2**63)),
         ("commit_to_iew_delay", replace(valid, commit_to_iew_delay=2**63)),
+        ("issue_to_execute_delay", replace(valid, issue_to_execute_delay=2**63)),
         ("trap_latency", replace(valid, trap_latency=2**63)),
         ("fetch_trap_latency", replace(valid, fetch_trap_latency=2**63)),
         ("squash_width", replace(valid, squash_width=0)),

@@ -22,6 +22,7 @@ pub(crate) enum MemoryKind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IssueStatus {
     Pending,
+    Scheduled,
     InFlight,
     Complete,
 }
@@ -277,6 +278,22 @@ impl Lsq {
     pub(crate) fn has_pending_issue(&self) -> bool {
         self.issue_states()
             .any(|issue| issue.status == IssueStatus::Pending)
+    }
+
+    pub(super) fn schedule(&mut self, seq: u64) {
+        let issue = self
+            .issue_entry_mut(seq)
+            .expect("scheduled memory instruction");
+        debug_assert!(issue.status == IssueStatus::Pending);
+        issue.status = IssueStatus::Scheduled;
+    }
+
+    pub(super) fn begin_execution(&mut self, seq: u64) {
+        let issue = self
+            .issue_entry_mut(seq)
+            .expect("scheduled memory instruction");
+        debug_assert!(issue.status == IssueStatus::Scheduled);
+        issue.status = IssueStatus::Pending;
     }
 
     pub(crate) fn mark_issued(&mut self, seq: u64) {

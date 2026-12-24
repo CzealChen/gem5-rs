@@ -1,5 +1,16 @@
 use super::*;
 
+pub(super) struct Execution {
+    due: u64,
+    pub(super) seq: u64,
+    operation: ExecutionOp,
+}
+
+enum ExecutionOp {
+    Compute(IqEntry, [u64; 2]),
+    Memory,
+}
+
 enum IssueOutcome {
     Issued,
     Blocked,
@@ -73,7 +84,15 @@ impl OutOfOrderCore {
             .sources
             .map(|source| source.map_or(0, |phys| self.phys_values[phys]));
         self.release_sources(entry.sources);
-        self.execute_entry(at, entry, operands)?;
+        if self.config.issue_to_execute_delay == 0 {
+            self.execute_entry(at, entry, operands)?;
+        } else {
+            self.executing.push_back(Execution {
+                due: self.after(at, self.config.issue_to_execute_delay),
+                seq: entry.seq,
+                operation: ExecutionOp::Compute(entry, operands),
+            });
+        }
         Ok(IssueOutcome::Issued)
     }
 
@@ -126,6 +145,36 @@ impl OutOfOrderCore {
                 return Ok(IssueOutcome::Blocked);
             }
         } else if !head && (kind == MemoryKind::Atomic || self.arch.machine.is_some()) {
+            return Ok(IssueOutcome::Blocked);
+        }
+        if self.config.issue_to_execute_delay > 0 {
+            if self.memory_units_used >= self.config.memory_units.get() {
+                self.metrics.fu_wait_events += 1;
+                return Ok(IssueOutcome::Blocked);
+            }
+            self.memory_units_used += 1;
+            self.lsq.schedule(seq);
+            self.executing.push_back(Execution {
+                due: self.after(at, self.config.issue_to_execute_delay),
+                seq,
+                operation: ExecutionOp::Memory,
+            });
+            return Ok(IssueOutcome::Issued);
+        }
+        self.execute_memory(at, seq, entry, actions)
+    }
+
+    fn execute_memory(
+        &mut self,
+        at: u64,
+        seq: u64,
+        entry: lsq::MemoryIssue,
+        actions: &mut Vec<SourceAction>,
+    ) -> Result<IssueOutcome, Fault> {
+        let kind = entry.kind;
+        let head = self.rob_head(at) == Some(seq);
+        if kind == MemoryKind::Load && self.lsq.older_ordered_store(seq) {
+            self.metrics.memory_order_wait_events += 1;
             return Ok(IssueOutcome::Blocked);
         }
         let instruction = Decoded::new(entry.word);
@@ -310,6 +359,18 @@ impl OutOfOrderCore {
         self.memory_units_used = 0;
         self.load_ports_used = 0;
         self.store_ports_used = 0;
+        while self.executing.front().is_some_and(|e| e.due <= at) {
+            let execution = self.executing.pop_front().unwrap();
+            match execution.operation {
+                ExecutionOp::Compute(entry, operands) => self.execute_entry(at, entry, operands)?,
+                ExecutionOp::Memory => {
+                    let seq = execution.seq;
+                    self.lsq.begin_execution(seq);
+                    let entry = self.lsq.issue(seq).expect("scheduled memory instruction");
+                    self.execute_memory(at, seq, entry, actions)?;
+                }
+            }
+        }
         while issued < self.config.issue_width.get() {
             let candidate = self.iq.oldest_ready(&mut cursor, &self.phys_ready);
             let memory = self.lsq.next_ready_after(memory_cursor, &self.phys_ready);
