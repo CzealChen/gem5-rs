@@ -371,6 +371,9 @@ impl OutOfOrderCore {
                 }
             }
         }
+        if self.config.issue_to_execute_delay > 0 {
+            self.writeback_step(at);
+        }
         while issued < self.config.issue_width.get() {
             let candidate = self.iq.oldest_ready(&mut cursor, &self.phys_ready);
             let memory = self.lsq.next_ready_after(memory_cursor, &self.phys_ready);

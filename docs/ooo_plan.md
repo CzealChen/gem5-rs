@@ -90,7 +90,7 @@
 | `SimpleBTB.numEntries` | 4096 项 | `btb_entries` | 同容量 | 预测 |
 | `ReturnAddrStack.numEntries` | 16 项 | `return_stack_entries` | 同容量 | 预测 |
 
-gem5 的 双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
+gem5 的双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
 
 [构图校验](../src/board/graph.rs) · [接线与类型检查](../tests/typing/check.py) · [检查点契约](checkpoint.md)
 
@@ -109,7 +109,7 @@ gem5 的 双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCh
 
 参考 [IEW 的执行与写回](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc#L1511-L1526)和 [Commit 的阶段顺序](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L608-L631)。[本地发射](../src/cpu/ooo/iew.rs)先分配功能单元，运算保存操作数，访存保留 LSQ 源标签。执行到期后才能解析分支、翻译地址或发送请求。访存受阻后重新参加仲裁，缓存端口按实际执行拍计。冲刷立即取消受影响的待执行项和完成通知。
 
-第 N 拍发射、执行延迟 d 拍的 ALU 在 N+d 拍执行，随后按功能单元延迟写回。第 W 拍写回的结果可唤醒依赖指令。若 `iew_to_commit_delay` 为 c 且 c 大于零，[提交阶段](../src/cpu/ooo/commit.rs)在 W+c 拍选择退休项之后接收完成通知，最早 W+c+1 拍退休。显式零延迟保留当拍可见性。`minimal()` 将两个延迟均设为零。见[逐拍验证](../src/cpu/ooo/tests/timing.rs)和[板级请求与排空](../src/board/tests/access.rs)。
+第 N 拍发射、执行延迟 d 大于零的 ALU 在 N+d 拍执行。执行拍计入功能单元延迟 L，最早在 N+d+L−1 拍争用写回端口，参见 [单拍操作与多拍完成事件](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L1016-L1051)。d 为零时沿用原先先写回再发射的顺序，最早在 N+L 拍写回。第 W 拍写回的结果可唤醒依赖指令。若 `iew_to_commit_delay` 为 c 且 c 大于零，[提交阶段](../src/cpu/ooo/commit.rs)在 W+c 拍选择退休项之后接收完成通知，最早 W+c+1 拍退休。显式零延迟保留当拍可见性。`minimal()` 将两个延迟均设为零。见[逐拍验证](../src/cpu/ooo/tests/timing.rs)和[板级请求与排空](../src/board/tests/access.rs)。
 
 ### 重命名与资源反馈
 
@@ -119,7 +119,7 @@ gem5 的 双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCh
 
 [资源反馈](../src/cpu/ooo/feedback.rs)用当前占用加已释放但尚未反馈的数量实现 [Rename 的在途扣减](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L1212-L1255)。每项预留只扣一次。若第 N 拍释放，延迟 d 拍，最早在 N+d 拍的 Rename 复用。零延迟仍受本拍阶段顺序约束。`load_queue_occupancy` 包括预留和已退休但仍等候 IEW 授权的读。所有队列的占用统计均排除空槽反馈。
 
-[旧映射回收](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L446-L490)在收到提交反馈的当拍 Rename 之后进行。默认第 N 拍提交，N+2 拍可重用旧物理寄存器。[冲刷](../src/cpu/ooo/recovery.rs)按宽度逆序恢复映射，最后一批完成后再经同一延迟归还错误路径的目的寄存器。四个新增延迟在 `minimal()` 中均为零，映射随提交或逐批回滚同步释放。见[逐拍测试](../src/cpu/ooo/tests/feedback.rs)。
+[旧映射回收](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L446-L490)在收到提交反馈的当拍 Rename 之后进行。默认第 N 拍提交，N+2 拍可重用旧物理寄存器。[冲刷](../src/cpu/ooo/recovery.rs)按宽度逆序恢复映射，最后一批完成后再经同一延迟归还错误路径的目的寄存器。`minimal()` 将 ROB 到达和资源反馈延迟均设为零，映射随提交或逐批回滚同步释放。见[逐拍测试](../src/cpu/ooo/tests/feedback.rs)。
 
 ### ROB 冲刷与移除
 

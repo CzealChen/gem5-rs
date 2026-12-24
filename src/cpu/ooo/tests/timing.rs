@@ -4,6 +4,34 @@ use super::*;
 mod feedback;
 
 #[test]
+fn execution_edge_wakes_dependents_and_shares_writeback_bandwidth() {
+    for delay in [1, 3] {
+        for latency in [1, 3] {
+            let config = OutOfOrderConfig {
+                issue_to_execute_delay: delay,
+                alu_latency: NonZeroUsize::new(latency).unwrap(),
+                wb_width: NonZeroUsize::MIN,
+                ..wide_config(4, 4)
+            };
+            let mut cpu = one_block(config, 3, &[0x00100093, 0x00200113, 0x00408193, 0x00810213]);
+            let first = (delay + latency) as u64;
+            for edge in 1..=first {
+                cpu.on_event(edge * 3, SourceEvent::Wake);
+                assert_eq!(cpu.metrics.writebacks, u64::from(edge == first));
+                assert_eq!(cpu.metrics.issued, 2 + u64::from(edge == first));
+            }
+            assert_eq!(cpu.metrics.writeback_stalled_cycles, 1);
+            for edge in first + 1..=first * 2 + 3 {
+                cpu.on_event(edge * 3, SourceEvent::Wake);
+            }
+            assert_eq!(cpu.arch.registers[1..5], [1, 2, 5, 10]);
+            assert_eq!(cpu.metrics.writebacks, 4);
+            assert!(cpu.checkpoint_ready());
+        }
+    }
+}
+
+#[test]
 fn branch_cancels_younger_execution_before_memory_side_effects() {
     let mut cpu = one_block(
         OutOfOrderConfig {
@@ -20,7 +48,7 @@ fn branch_cancels_younger_execution_before_memory_side_effects() {
         assert_eq!(cpu.metrics.issued, 4);
         assert_eq!(cpu.metrics.branch_redirects, u64::from(edge == 3));
         assert_eq!(cpu.metrics.loads_sent, 0);
-        assert_eq!(cpu.pending_writebacks.len(), usize::from(edge == 3));
+        assert_eq!(cpu.metrics.writebacks, u64::from(edge == 3));
     }
     cpu.on_event(12, SourceEvent::Wake);
     assert_eq!(cpu.metrics.committed, 1);

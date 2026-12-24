@@ -1334,7 +1334,8 @@ impl OutOfOrderCore {
     fn execute_entry(&mut self, at: u64, entry: IqEntry, operands: [u64; 2]) -> Result<(), Fault> {
         let instruction = Decoded::new(entry.word);
         let result = instruction.execute(entry.pc, operands);
-        let latency = self.fu_latency(entry.class);
+        let latency =
+            self.fu_latency(entry.class) - usize::from(self.config.issue_to_execute_delay > 0);
         match result {
             Ok(Step::Commit(commit)) => {
                 self.timing.branches += u64::from(entry.class.control());
@@ -1864,9 +1865,11 @@ impl Source for OutOfOrderCore {
                         }
                     }
                 }
-                let before_wb = self.iq_used();
-                self.writeback_step(at);
-                self.report_issue_completion(at, before_wb - self.iq_used());
+                if self.config.issue_to_execute_delay == 0 {
+                    let before_wb = self.iq_used();
+                    self.writeback_step(at);
+                    self.report_issue_completion(at, before_wb - self.iq_used());
+                }
                 if let Err(fault) = self.fetch_step(at, &mut actions) {
                     self.stopped = true;
                     actions.push(self.arch.stop_on_fault(fault));
