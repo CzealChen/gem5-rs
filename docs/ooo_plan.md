@@ -65,7 +65,7 @@
 | `commitToIEWDelay` | 1 拍 | `commit_to_iew_delay` | 读队列回收和缓冲写授权 | 访存 |
 | `iewToFetchDelay` | 1 拍 | `iew_to_fetch_delay` | 重定向反馈，回收可能重叠 | 时序 |
 | `commitToFetchDelay` | 1 拍 | `commit_to_fetch_delay` | 重定向反馈，回收可能重叠 | 时序 |
-| `squashWidth` | 未指定 | `squash_width` | 默认一拍全回收 | 时序 |
+| `squashWidth` | 未指定 | `squash_width` | 默认一拍完成标记，队头按序移除 | 时序 |
 | `trapLatency` | 13 拍 | `trap_latency` | 相同数值，起算边沿见 E1 | 陷入 |
 | `fetchTrapLatency` | 1 拍 | `fetch_trap_latency` | 相同数值，起算边沿见 E1 | 陷入 |
 | `IntALU.count` | 6 个 | `alu_units` | 同启动间隔，控制流共享 | 执行 |
@@ -121,6 +121,12 @@ gem5 的 双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCh
 
 [旧映射回收](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L446-L490)在收到提交反馈的当拍 Rename 之后进行。默认第 N 拍提交，N+2 拍可重用旧物理寄存器。[冲刷](../src/cpu/ooo/recovery.rs)按宽度逆序恢复映射，最后一批完成后再经同一延迟归还错误路径的目的寄存器。四个新增延迟在 `minimal()` 中均为零，映射随提交或逐批回滚同步释放。见[逐拍测试](../src/cpu/ooo/tests/feedback.rs)。
 
+### ROB 冲刷与移除
+
+参照 [从队尾分批标记](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rob.cc#L307-L381)和 [从队头跳过失效项](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L940-L970)。[重定向](../src/cpu/ooo/recovery.rs)立即撤销错误路径的执行、写回、完成通知与访存请求资格。每拍按 `squash_width` 从新到旧恢复映射，标记期间暂停退休。未到达的预留在处理时撤销，已驻留项仅保留序号，仍占 ROB。更老的重定向可以扩大撤销范围。
+
+标记完成后，[提交阶段](../src/cpu/ooo/commit.rs)按序号合并有效队头和已标记项。移除失效项不消耗有效退休宽度，不提交架构状态。只有槽位真正腾出后才向 Rename 反馈。见[不同提交宽度下的逐拍容量测试](../src/cpu/ooo/tests/timing.rs)。
+
 ### 存储队列与写回
 
 对照 gem5 26.0 的 [commitStores](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc#L832-L854)、[writebackStores](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc#L868-L886) 和 [completeStore](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc#L1218-L1244)。普通 RAM 写入在重命名时预留 SQ，提交后等待授权。已提交的数据转入[写缓冲](../src/cpu/stores.rs)，仍占原来的 SQ 槽位。应答按请求 ID 匹配，队首连续完成的项一起回收。错误路径的未提交项随冲刷撤销。
@@ -149,7 +155,7 @@ gem5 的 双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCh
 
 [统计定义与桶名](../src/cpu/ooo/metrics.rs) · [逐拍采样](../src/cpu/ooo.rs) · [发射及单元占用](../src/cpu/ooo/iew.rs) · [公开类型](../python/gem5rs/_types.py) · [全程与 ROI 验收](../tests/e2e/pipeline.py)
 
-`dispatched` 计 ROB 分配，`iew_dispatched` 计进入 IQ 或 LSQ。`invalidated` 在冲刷边界计数，`squashed` 在实际回收时计数。`*_unit_cycles` 按不可再次启动的单元累计，流水化单元一次启动计一拍。WFI 睡眠沿用[架构层](../src/cpu/arch.rs)的 tick 统计，不计入活动采样。
+`dispatched` 计 ROB 分配，`iew_dispatched` 计进入 IQ 或 LSQ。`invalidated` 在冲刷边界计数，`squashed` 在分批标记和回滚时计数，已标记的驻留项在移除前继续计入 `rob_occupancy`。`*_unit_cycles` 按不可再次启动的单元累计，流水化单元一次启动计一拍。WFI 睡眠沿用[架构层](../src/cpu/arch.rs)的 tick 统计，不计入活动采样。
 
 ## 实施顺序与验收
 

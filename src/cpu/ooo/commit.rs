@@ -46,19 +46,22 @@ impl OutOfOrderCore {
         at: u64,
         actions: &mut Vec<SourceAction>,
     ) -> Result<bool, Fault> {
+        if !self.reclaim.is_empty() {
+            return Ok(false);
+        }
         let mut committed = 0;
         let mut waiting_interrupt = false;
         while committed < self.config.commit_width.get() && !self.stopped {
+            if self.marked_head() {
+                self.marked_rob.pop_first();
+                continue;
+            }
             let Some(seq) = self.rob_head(at) else {
                 break;
             };
             let Some(mut entry) = self.rob.remove(&seq) else {
                 break;
             };
-            if !self.reclaim.is_empty() && entry.serializing {
-                self.rob.insert(seq, entry);
-                break;
-            }
             if entry.fault.is_none() && entry.serializing && !entry.ready {
                 match self.serialized_commit(at, seq, &mut entry, actions)? {
                     SerializedOutcome::Pending => {

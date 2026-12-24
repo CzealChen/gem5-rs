@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) struct Squashed {
-    pub(super) resident: bool,
+    pub(super) resident_seq: Option<u64>,
     mapping: Option<(usize, usize, usize)>,
 }
 
@@ -49,7 +49,7 @@ impl OutOfOrderCore {
             self.rob_order.pop_back();
             let entry = self.rob.remove(&back).expect("ROB order");
             self.reclaim.push_back(Squashed {
-                resident: entry.arrives_at <= at,
+                resident_seq: (entry.arrives_at <= at).then_some(back),
                 mapping: match (entry.rd_arch, entry.old_phys, entry.rd_phys) {
                     (Some(arch), Some(old), Some(new)) => Some((arch, old, new)),
                     (None, None, None) => None,
@@ -102,6 +102,10 @@ impl OutOfOrderCore {
         self.metrics.squashed += count as u64;
         for _ in 0..count {
             let entry = self.reclaim.pop_front().expect("pending squash");
+            if let Some(seq) = entry.resident_seq {
+                let inserted = self.marked_rob.insert(seq);
+                debug_assert!(inserted);
+            }
             if let Some((arch, old, new)) = entry.mapping {
                 debug_assert_eq!(self.rename_map[arch], new);
                 self.rename_map[arch] = old;

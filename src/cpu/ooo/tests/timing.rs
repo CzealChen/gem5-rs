@@ -404,6 +404,42 @@ fn fetch_backlog_shares_one_delivery_budget() {
 }
 
 #[test]
+fn marked_rob_entries_wait_behind_live_head_without_spending_commit_width() {
+    for width in [1, 2] {
+        let config = OutOfOrderConfig {
+            commit_width: NonZeroUsize::new(width).unwrap(),
+            alu_latency: NonZeroUsize::new(3).unwrap(),
+            rob_entries: NonZeroUsize::new(4).unwrap(),
+            commit_to_rename_delay: 2,
+            ..wide_config(4, 4)
+        };
+        let mut cpu = one_block(config, 1, &[0x00000863, 0x00100093, 0x00200093, 0x00300093]);
+        let removed = if width == 1 { 5 } else { 4 };
+        for edge in 1..=removed + 2 {
+            cpu.on_event(edge, SourceEvent::Wake);
+            assert_eq!(cpu.metrics.squashed, 3);
+            assert_eq!(cpu.metrics.committed, u64::from(edge >= 4));
+            assert_eq!(
+                cpu.resident_rob(edge),
+                if edge < 4 {
+                    4
+                } else if edge < removed {
+                    3
+                } else {
+                    0
+                }
+            );
+            assert_eq!(
+                cpu.rename_rob(),
+                usize::from(edge < 6) + 3 * usize::from(edge < removed + 2)
+            );
+            assert_eq!(cpu.checkpoint_ready(), edge == removed + 2);
+        }
+        assert_eq!(cpu.arch.registers[1], 0);
+    }
+}
+
+#[test]
 fn squash_reclaims_at_most_one_destination_per_edge() {
     let config = OutOfOrderConfig {
         squash_width: NonZeroUsize::new(1),
@@ -415,12 +451,14 @@ fn squash_reclaims_at_most_one_destination_per_edge() {
         assert_eq!(cpu.metrics.invalidated, 3);
         assert_eq!(cpu.metrics.squashed, at);
         assert_eq!(cpu.free_list.len(), 29 + at as usize);
-        assert_eq!(cpu.checkpoint_ready(), at == 3);
+        assert_eq!(cpu.metrics.committed, 0);
+        assert_eq!(cpu.resident_rob(at), 4);
         assert_eq!(cpu.rename_map[0], 0);
-        if at < 3 {
-            assert!(cpu.save_cpu().is_err());
-        }
+        assert!(cpu.save_cpu().is_err());
     }
+    cpu.on_event(4, SourceEvent::Wake);
+    assert_eq!(cpu.metrics.committed, 1);
+    assert_eq!(cpu.resident_rob(4), 0);
     assert_eq!(cpu.rename_map[1], 1);
     assert_eq!(cpu.arch.pc, 16);
     assert_eq!(cpu.arch.registers[1], 0);

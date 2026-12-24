@@ -5,7 +5,7 @@ use crate::memory::access::{AccessPolicy, AccessSpan, PortAccess, ReadPolicy, Wr
 use crate::memory::{Operation, ResponseResult, Source, SourceAction, SourceEvent};
 use crate::observation::MemoryEffect;
 use crate::riscv::{self, Access, Class, Decoded, Pending, ReturnStackAction, Step};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -400,6 +400,7 @@ pub(crate) struct OutOfOrderCore {
     feedback: feedback::Feedback,
     rob: BTreeMap<u64, RobEntry>,
     rob_order: VecDeque<u64>,
+    marked_rob: BTreeSet<u64>,
     reclaim: VecDeque<recovery::Squashed>,
     next_seq: u64,
     iq: IssueQueue,
@@ -475,6 +476,7 @@ impl OutOfOrderCore {
             feedback: feedback::Feedback::default(),
             rob: BTreeMap::new(),
             rob_order: VecDeque::new(),
+            marked_rob: BTreeSet::new(),
             reclaim: VecDeque::new(),
             next_seq: 0,
             iq: IssueQueue::new(),
@@ -558,6 +560,7 @@ impl OutOfOrderCore {
         self.load_ports_used = 0;
         self.store_ports_used = 0;
         self.rob.clear();
+        debug_assert!(self.marked_rob.is_empty() && self.reclaim.is_empty());
         self.rob_order.clear();
         self.iq.clear();
         self.dispatch_queue.clear();
@@ -1662,6 +1665,7 @@ impl crate::memory::CpuSource for OutOfOrderCore {
             && self.trap_ready_at.is_none()
             && self.feedback.is_empty()
             && self.reclaim.is_empty()
+            && self.marked_rob.is_empty()
             && self.rob.is_empty()
             && self.iq.is_empty()
             && self.dispatch_queue.is_empty()
@@ -1831,6 +1835,7 @@ impl Source for OutOfOrderCore {
                 let level = self.arch.interrupt_lines(at);
                 let boundary = self.arch.needs_interrupt_boundary(level);
                 let drained = self.reclaim.is_empty()
+                    && self.marked_rob.is_empty()
                     && self.rob.is_empty()
                     && self.pending_memory.is_empty()
                     && self.pending_sync.is_none();
@@ -1890,7 +1895,7 @@ impl Source for OutOfOrderCore {
                 };
                 self.mark_completed(at);
                 self.metrics.commit_wait_cycles +=
-                    u64::from(before == self.metrics.committed && !self.rob.is_empty());
+                    u64::from(before == self.metrics.committed && self.rob_slots_used() != 0);
                 self.reclaim_step();
                 self.finish_squash(at);
                 self.authorize_loads(at);

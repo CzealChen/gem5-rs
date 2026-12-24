@@ -65,10 +65,21 @@ impl OutOfOrderCore {
         at.saturating_add(self.cycle.period().0.saturating_mul(cycles as u64))
     }
 
+    pub(super) fn rob_slots_used(&self) -> usize {
+        self.rob.len() + self.reclaim.len() + self.marked_rob.len()
+    }
+
+    pub(super) fn marked_head(&self) -> bool {
+        self.marked_rob
+            .first()
+            .is_some_and(|marked| self.rob_order.front().is_none_or(|live| marked < live))
+    }
+
     pub(super) fn rob_head(&self, at: u64) -> Option<u64> {
         self.rob_order
             .front()
             .copied()
+            .filter(|_| !self.marked_head())
             .filter(|seq| self.rob[seq].arrives_at <= at)
     }
 
@@ -80,7 +91,12 @@ impl OutOfOrderCore {
                 .rev()
                 .take_while(|seq| self.rob[seq].arrives_at > at)
                 .count()
-            + self.reclaim.iter().filter(|entry| entry.resident).count()
+            + self
+                .reclaim
+                .iter()
+                .filter(|entry| entry.resident_seq.is_some())
+                .count()
+            + self.marked_rob.len()
     }
 
     pub(super) fn load_queue_used(&self) -> usize {
@@ -94,7 +110,7 @@ impl OutOfOrderCore {
     }
 
     pub(super) fn rename_rob(&self) -> usize {
-        self.rob.len() + self.reclaim.len() + self.feedback.rob.count
+        self.rob_slots_used() + self.feedback.rob.count
     }
     pub(super) fn rename_iq(&self) -> usize {
         self.iq_used() + self.feedback.iq.count
@@ -161,7 +177,7 @@ impl OutOfOrderCore {
 
     pub(super) fn stage_usage(&self) -> Usage {
         Usage {
-            rob: self.rob.len() + self.reclaim.len(),
+            rob: self.rob_slots_used(),
             iq: self.iq_used(),
             lq: self.load_queue_used(),
             sq: self.store_queue_used(),
