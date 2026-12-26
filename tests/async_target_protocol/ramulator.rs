@@ -197,17 +197,26 @@ fn ramulator_preserves_row_bank_and_refresh_timing() {
 
 #[test]
 fn ramulator_rejected_write_leaves_functional_memory_untouched() {
-    let mut source = ScriptSource {
+    let mut writer = ScriptSource {
         actions: (0..33)
             .map(|id| write(0, id, id * 64, &[0x42; 64]))
-            .chain([read(0, 33, 32 * 64, 64), read(1_000_000, 34, 32 * 64, 64)])
             .collect(),
         ..ScriptSource::default()
     };
-    let mut system = System::new(vec![0]).unwrap();
+    let mut source = ScriptSource {
+        actions: vec![read(1, 33, 32 * 64, 64), read(1_000_000, 34, 32 * 64, 64)],
+        ..ScriptSource::default()
+    };
+    let mut system = System::new(vec![0, 1]).unwrap();
     system.mount(ramulator_ram(4096)).unwrap();
-    system.add_source(0, 0, &mut source).unwrap();
-    assert!(system.run(DRAM_LIMITS).unwrap().drain_complete);
+    system.add_source(0, 0, &mut writer).unwrap();
+    system.add_source(1, 0, &mut source).unwrap();
+    let run = system.run(DRAM_LIMITS).unwrap();
+    assert!(run.drain_complete);
+    let rejected = &run.transactions[32];
+    assert_eq!(rejected.attempts[0], 0);
+    assert!(!rejected.retries.is_empty());
+    assert!(rejected.accepted_at.unwrap() > run.transactions[33].accepted_at.unwrap());
     assert_eq!(
         source
             .received
