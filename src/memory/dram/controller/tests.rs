@@ -324,13 +324,19 @@ fn refresh_recurrence_overflow_leaves_open_device_unchanged() {
         direction: Direction::Read,
     };
     let before_hit = controller
-        .device
+        .medium
+        .device()
         .row_hit_at(burst)
         .expect("open bank row should be a legal candidate");
     assert!(before_hit.is_some());
-    let before_preparation = controller.device.bank_preparation(burst, due, due).unwrap();
+    let before_preparation = controller
+        .medium
+        .device()
+        .bank_preparation(burst, due, due)
+        .unwrap();
     let before_refresh = controller
-        .device
+        .medium
+        .device()
         .earliest(Command::Refresh { rank: RankSlot(0) }, due);
     assert_eq!(
         before_refresh,
@@ -347,11 +353,16 @@ fn refresh_recurrence_overflow_leaves_open_device_unchanged() {
     assert!(error.contains("refresh"), "unexpected error: {error}");
 
     assert_eq!(
-        controller.device.bank_preparation(burst, due, due).unwrap(),
+        controller
+            .medium
+            .device()
+            .bank_preparation(burst, due, due)
+            .unwrap(),
         before_preparation
     );
     let after_hit = controller
-        .device
+        .medium
+        .device()
         .row_hit_at(burst)
         .expect("open bank row should still be a legal candidate");
     assert_eq!(
@@ -360,7 +371,8 @@ fn refresh_recurrence_overflow_leaves_open_device_unchanged() {
     );
     assert_eq!(
         controller
-            .device
+            .medium
+            .device()
             .earliest(Command::Refresh { rank: RankSlot(0) }, due),
         before_refresh,
         "failed refresh must not disturb refresh command legality"
@@ -1781,7 +1793,8 @@ fn scheduled_read_response_overflow_keeps_request_and_device_legality() {
         direction: Direction::Read,
     };
     let legality = controller
-        .device
+        .medium
+        .device()
         .bank_preparation(burst, now, now)
         .expect("row one should be a legal candidate after precharging");
 
@@ -1794,7 +1807,8 @@ fn scheduled_read_response_overflow_keeps_request_and_device_legality() {
     assert_eq!(controller.state.read_queue_len(), 1);
     assert_eq!(
         controller
-            .device
+            .medium
+            .device()
             .bank_preparation(burst, now, now)
             .expect("failed preparation must not disturb the device"),
         legality

@@ -1,7 +1,6 @@
 use super::config::{Config, DecodedAddress, QosPolicyState, QosPriority, RankSlot, RequestorId};
-use super::power::PowerModel;
+use super::medium::{Medium, RankState};
 use super::qos::{QosPolicy, build_policy, restore_policy};
-use super::refresh::Refresh;
 use super::scheduler::choose_with_policy;
 mod settings;
 #[cfg(test)]
@@ -341,39 +340,17 @@ pub(crate) struct Advance<Payload> {
 
 pub(crate) struct Controller<Payload> {
     config: Config,
-    device: Device,
+    medium: Medium,
     settings: ControllerSettings,
     response: ResponseLatency,
     read_device_latency: Tick,
     state: ControllerState<Payload>,
-    ranks: Vec<ControllerRankState>,
     command_offset: Tick,
     t_burst: Tick,
     read_to_write_gap: Tick,
     write_to_read_gap: Tick,
-    tck: Tick,
-    t_xp: Tick,
-    t_xs: Tick,
-    powerdown: bool,
     qos_priorities: usize,
     qos_policy: Box<dyn QosPolicy>,
-    power: PowerModel,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum PowerState {
-    #[default]
-    Awake,
-    ActivePowerdown,
-    PrechargePowerdown,
-    SelfRefresh,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct ControllerRankState {
-    refresh: Refresh,
-    power: PowerState,
-    power_tick: Tick,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -381,7 +358,7 @@ pub(crate) struct ControllerCheckpoint {
     device: Device,
     stats: Statistics,
     next_seq: u64,
-    ranks: Vec<ControllerRankState>,
+    ranks: Vec<RankState>,
     channels: Vec<ChannelCheckpoint>,
     qos_policy: QosPolicyState,
 }
@@ -409,11 +386,12 @@ impl<Payload> Controller<Payload> {
     pub(crate) fn save(&self) -> Result<ControllerCheckpoint, String> {
         self.require_drained()?;
         let state = &self.state;
+        let (device, ranks) = self.medium.save();
         Ok(ControllerCheckpoint {
-            device: self.device.clone(),
+            device,
             stats: state.stats.clone(),
             next_seq: state.next_seq,
-            ranks: self.ranks.clone(),
+            ranks,
             channels: state
                 .channels
                 .iter()
@@ -453,15 +431,11 @@ impl<Payload> Controller<Payload> {
         {
             return Err("invalid drained DRAM controller accounting".into());
         }
-        self.device.validate_checkpoint(&saved.device)?;
-        if saved.ranks.len() != self.ranks.len() {
-            return Err("DRAM rank state count mismatch".into());
-        }
         if saved.channels.len() != self.state.channels.len() {
             return Err("DRAM channel state count mismatch".into());
         }
-        restore_contents()?;
-        self.device = saved.device;
+        self.medium
+            .restore(saved.device, saved.ranks, restore_contents)?;
         self.state = ControllerState {
             stats: saved.stats,
             next_seq: saved.next_seq,
@@ -472,7 +446,6 @@ impl<Payload> Controller<Payload> {
                 .collect(),
             ..ControllerState::default()
         };
-        self.ranks = saved.ranks;
         self.qos_policy = restore_policy(&saved.qos_policy, self.qos_priorities);
         Ok(())
     }
@@ -492,44 +465,26 @@ impl<Payload> Controller<Payload> {
         let response = ResponseLatency::new(&settings)?;
         let next_burst_at = checked_add(start_tick, command_offset)
             .ok_or_else(|| format!("DRAM startup tick overflow at {}", start_tick.0))?;
-        let mut device = Device::new(&config);
-        device.start_energy(start_tick);
-        let total_ranks = snapshot.geometry.ranks_per_channel * snapshot.geometry.channels;
-        let ranks = (0..total_ranks)
-            .map(|_| {
-                Ok(ControllerRankState {
-                    refresh: Refresh::new(start_tick, &timing)?,
-                    power: PowerState::Awake,
-                    power_tick: Tick(0),
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let medium = Medium::new(&config, start_tick)?;
         let state = ControllerState {
             channels: (0..snapshot.geometry.channels)
                 .map(|_| ChannelState::new(next_burst_at))
                 .collect(),
             ..ControllerState::default()
         };
-        let power = PowerModel::new(snapshot.power, timing, snapshot.ticks_per_second);
         Ok(Self {
             config,
-            device,
+            medium,
             settings,
             response,
             read_device_latency,
             state,
-            ranks,
             command_offset,
             t_burst: timing.t_burst,
             read_to_write_gap: timing.t_rtw.min(timing.t_cs),
             write_to_read_gap: timing.t_wtr.min(timing.t_cs),
-            tck: timing.tck,
-            t_xp: timing.t_xp,
-            t_xs: timing.t_xs,
-            powerdown: snapshot.enable_dram_powerdown,
             qos_priorities: snapshot.qos_priorities as usize,
             qos_policy: build_policy(&snapshot.qos_policy, snapshot.qos_priorities as usize),
-            power,
         })
     }
 
@@ -675,10 +630,7 @@ impl<Payload> Controller<Payload> {
 
     pub(crate) fn begin_drain(&mut self, now: Tick) -> Result<(), String> {
         self.state.draining = true;
-        let power_pending = self
-            .ranks
-            .iter()
-            .any(|rank| rank.power != PowerState::Awake);
+        let power_pending = self.medium.sleeping();
         for index in 0..self.state.channels.len() {
             if self.state.channels[index].request_event.is_none()
                 && (power_pending || self.channel_arbitration_pending(index))
@@ -728,22 +680,14 @@ impl<Payload> Controller<Payload> {
                 .read_queue
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| {
-                    self.ranks[self.device.rank_of(entry.burst.bank).index()]
-                        .refresh
-                        .is_idle()
-                })
+                .filter(|(_, entry)| self.medium.available(entry.burst.bank))
                 .map(|(index, entry)| (index, entry.burst, entry.priority))
                 .collect(),
             Direction::Write => channel
                 .write_queue
                 .iter()
                 .enumerate()
-                .filter(|(_, fragment)| {
-                    self.ranks[self.device.rank_of(fragment.decoded.bank).index()]
-                        .refresh
-                        .is_idle()
-                })
+                .filter(|(_, fragment)| self.medium.available(fragment.decoded.bank))
                 .map(|(index, fragment)| (index, fragment.burst(direction), fragment.priority))
                 .collect(),
         };
@@ -760,7 +704,7 @@ impl<Payload> Controller<Payload> {
             .filter(|(_, _, priority)| *priority == max_priority)
             .collect();
         choose_with_policy(
-            &self.device,
+            self.medium.device(),
             tick,
             selection_min,
             candidates.iter().map(|(_, burst, _)| *burst),
@@ -768,80 +712,6 @@ impl<Payload> Controller<Payload> {
         )
         .map_err(|error| format!("DRAM burst scheduling failed: {error:?}"))
         .map(|selected| selected.map(|position| candidates[position].0))
-    }
-
-    fn rank_has_queued_work(&self, rank: usize) -> bool {
-        let channel = self.device.channel_of_rank(RankSlot(rank as u32));
-        let queues = &self.state.channels[channel];
-        queues
-            .read_queue
-            .iter()
-            .any(|entry| self.device.rank_of(entry.burst.bank).index() == rank)
-            || queues
-                .write_queue
-                .iter()
-                .any(|fragment| self.device.rank_of(fragment.decoded.bank).index() == rank)
-    }
-
-    fn wake_rank(&mut self, rank: usize, tick: Tick) -> Result<(), String> {
-        let state = self.ranks[rank].power;
-        if state == PowerState::Awake {
-            return Ok(());
-        }
-        let delay = if state == PowerState::SelfRefresh {
-            self.t_xs
-        } else {
-            self.t_xp
-        };
-        let wake_allowed = checked_add(self.ranks[rank].power_tick, self.tck)
-            .ok_or_else(|| format!("DRAM wake-up tick overflow at rank {rank}"))?;
-        let wake_tick = Tick(tick.0.max(wake_allowed.0));
-        self.device
-            .wake_rank(RankSlot(rank as u32), wake_tick, delay)
-            .map_err(|error| format!("DRAM wake timing failed: {error:?}"))?;
-        let elapsed = wake_tick
-            .0
-            .checked_sub(self.ranks[rank].power_tick.0)
-            .ok_or_else(|| format!("DRAM low-power duration underflow at rank {rank}"))?;
-        match state {
-            PowerState::Awake => unreachable!(),
-            PowerState::ActivePowerdown => self.state.stats.active_powerdown_ticks += elapsed,
-            PowerState::PrechargePowerdown => {
-                self.state.stats.precharge_powerdown_ticks += elapsed;
-            }
-            PowerState::SelfRefresh => {
-                self.state.stats.self_refresh_ticks += elapsed;
-                self.ranks[rank].refresh.restore_idle(wake_tick);
-            }
-        }
-        self.ranks[rank].power = PowerState::Awake;
-        self.ranks[rank].power_tick = wake_tick;
-        self.device
-            .resume_energy_rank(RankSlot(rank as u32), wake_tick);
-        Ok(())
-    }
-
-    fn sleep_ranks(&mut self, tick: Tick) -> Result<(), String> {
-        if !self.powerdown || self.state.draining {
-            return Ok(());
-        }
-        for rank in 0..self.ranks.len() {
-            if self.ranks[rank].power != PowerState::Awake {
-                continue;
-            }
-            let open = self
-                .device
-                .rank_has_open_bank(RankSlot(rank as u32))
-                .map_err(|error| format!("DRAM power state rank lookup failed: {error:?}"))?;
-            self.ranks[rank].power = if open {
-                PowerState::ActivePowerdown
-            } else {
-                PowerState::PrechargePowerdown
-            };
-            self.ranks[rank].power_tick = tick;
-            self.device.pause_energy_rank(RankSlot(rank as u32), tick);
-        }
-        Ok(())
     }
 
     pub(crate) fn advance(&mut self, now: Tick) -> Result<Advance<Payload>, String> {
@@ -978,75 +848,33 @@ impl<Payload> Controller<Payload> {
                 && self.state.write_data_end.is_empty()
                 && self.state.next_request_event().is_none()
                 && !self.state.draining;
-            if self.powerdown {
-                for rank in 0..self.ranks.len() {
-                    if self.ranks[rank].power != PowerState::Awake
-                        && (self.state.draining || self.rank_has_queued_work(rank))
-                    {
-                        self.wake_rank(rank, tick)?;
+            let channels = &self.state.channels;
+            for channel in self.medium.maintain(
+                tick,
+                global_idle,
+                |device, rank| {
+                    if self.state.draining {
+                        return true;
                     }
-                }
-                if global_idle {
-                    for rank in 0..self.ranks.len() {
-                        if self.ranks[rank].power == PowerState::PrechargePowerdown
-                            && self.ranks[rank].refresh.is_idle()
-                            && self.ranks[rank]
-                                .refresh
-                                .event_at()
-                                .is_some_and(|at| at.0 <= tick.0)
-                        {
-                            let elapsed = tick
-                                .0
-                                .checked_sub(self.ranks[rank].power_tick.0)
-                                .ok_or_else(|| {
-                                    format!("DRAM low-power duration underflow at rank {rank}")
-                                })?;
-                            self.state.stats.precharge_powerdown_ticks += elapsed;
-                            self.ranks[rank].power = PowerState::SelfRefresh;
-                            self.ranks[rank].power_tick = tick;
-                        }
-                    }
-                }
-                for rank in 0..self.ranks.len() {
-                    if !matches!(
-                        self.ranks[rank].power,
-                        PowerState::Awake | PowerState::SelfRefresh
-                    ) && self.ranks[rank]
-                        .refresh
-                        .event_at()
-                        .is_some_and(|at| at.0 <= tick.0)
-                    {
-                        self.wake_rank(rank, tick)?;
-                    }
-                }
-            }
-            for rank in 0..self.ranks.len() {
-                if self.ranks[rank].power != PowerState::SelfRefresh {
-                    self.ranks[rank].refresh.prepare_if_due(tick);
-                }
-            }
-            for rank in 0..self.ranks.len() {
-                if let Some(due) = self.ranks[rank].refresh.waiting_to_start() {
-                    let plan = self
-                        .device
-                        .prepare_refresh_rank(tick, RankSlot(rank as u32))
-                        .map_err(|error| format!("DRAM refresh preparation failed: {error:?}"))?;
-                    let next_refresh = self.ranks[rank]
-                        .refresh
-                        .started(due, plan.completion_at())?;
-                    self.state.stats.refreshes += 1;
-                    self.state.stats.refresh_ticks += plan.completion_at().0 - due.0;
-                    #[cfg(test)]
-                    commands.extend(plan.commands());
-                    plan.commit();
-                    self.ranks[rank].refresh = next_refresh;
-                } else if self.ranks[rank].refresh.finish_if_done(tick) {
-                    let channel = self.device.channel_of_rank(RankSlot(rank as u32));
-                    if self.state.channels[channel].request_event.is_none()
-                        && self.channel_arbitration_pending(channel)
-                    {
-                        self.state.channels[channel].request_event = Some(tick);
-                    }
+                    let channel = device.channel_of_rank(RankSlot(rank as u32));
+                    let queues = &channels[channel];
+                    queues
+                        .read_queue
+                        .iter()
+                        .any(|entry| device.rank_of(entry.burst.bank).index() == rank)
+                        || queues
+                            .write_queue
+                            .iter()
+                            .any(|fragment| device.rank_of(fragment.decoded.bank).index() == rank)
+                },
+                &mut self.state.stats,
+                #[cfg(test)]
+                &mut commands,
+            )? {
+                if self.state.channels[channel].request_event.is_none()
+                    && self.channel_arbitration_pending(channel)
+                {
+                    self.state.channels[channel].request_event = Some(tick);
                 }
             }
 
@@ -1100,11 +928,10 @@ impl<Payload> Controller<Payload> {
             && self.state.write_data_end.is_empty()
             && !self.state.draining
         {
-            self.sleep_ranks(last_tick.unwrap_or(now))?;
+            self.medium.sleep_ranks(last_tick.unwrap_or(now))?;
         }
 
-        self.device.advance(now);
-        self.update_power_statistics();
+        self.medium.advance(now, &mut self.state.stats);
         Ok(Advance {
             due,
             #[cfg(test)]
@@ -1230,14 +1057,13 @@ impl<Payload> Controller<Payload> {
                     (hits, conflict)
                 }
             };
-            let auto_precharge = self
-                .device
-                .auto_precharge_after(burst, got_more_hits, got_bank_conflict)
-                .map_err(|error| format!("DRAM page policy failed: {error:?}"))?;
-            let plan = self
-                .device
-                .prepare_burst_with(burst, tick, burst_min_column, auto_precharge)
-                .map_err(|error| format!("DRAM burst preparation failed: {error:?}"))?;
+            let plan = self.medium.prepare_burst(
+                burst,
+                tick,
+                burst_min_column,
+                got_more_hits,
+                got_bank_conflict,
+            )?;
             let column_issue = plan
                 .commands()
                 .rev()
@@ -1384,20 +1210,10 @@ impl<Payload> Controller<Payload> {
         Ok(released_write)
     }
 
-    fn update_power_statistics(&mut self) {
-        let usage = self.device.power_usage();
-        self.power.update(&mut self.state.stats, usage);
-    }
-
     pub(crate) fn next_wake(&self) -> Option<Tick> {
         let mut next = self.state.next_request_event();
-        for rank in &self.ranks {
-            if rank.power == PowerState::SelfRefresh {
-                continue;
-            }
-            if let Some(at) = rank.refresh.event_at() {
-                next = Some(next.map_or(at, |tick| tick.min(at)));
-            }
+        if let Some(at) = self.medium.next_wake() {
+            next = Some(next.map_or(at, |tick| tick.min(at)));
         }
         if let Some(Reverse(ready)) = self.state.device_ready.peek() {
             next = Some(next.map_or(ready.at, |tick| tick.min(ready.at)));
@@ -1419,11 +1235,7 @@ impl<Payload> Controller<Payload> {
         self.state.parent_count
             + self.state.write_queue_len()
             + self.state.write_data_end.len()
-            + self
-                .ranks
-                .iter()
-                .map(|rank| rank.refresh.pending())
-                .sum::<usize>()
+            + self.medium.pending()
     }
 }
 

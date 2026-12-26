@@ -1,11 +1,31 @@
 use super::*;
 
 #[test]
+fn sleeping_medium_cannot_restore_into_an_always_awake_device() {
+    let mut source =
+        Controller::<u8>::new(config().with_powerdown(true), settings(), Tick(0)).unwrap();
+    source.advance(Tick(0)).unwrap();
+    let saved = source.save().unwrap();
+    let mut target =
+        Controller::<u8>::new(config().with_powerdown(false), settings(), Tick(0)).unwrap();
+    let mut restored = false;
+    let result = target.restore(saved, || {
+        restored = true;
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(!restored);
+    target.advance(Tick(1000)).unwrap();
+    assert_eq!(target.statistics().precharge_ticks, 1000);
+}
+
+#[test]
 fn active_powerdown_wakes_with_txp_and_records_state_time() {
     let mut controller =
         Controller::new(config().with_powerdown(true), settings(), Tick(0)).unwrap();
     controller
-        .device
+        .medium
+        .device_mut()
         .commit(
             Command::Activate {
                 bank: Bank(0),
@@ -113,7 +133,8 @@ fn energy_statistics_cover_precharge_and_active_standby() {
 
     let mut active = Controller::<u8>::new(config(), settings(), Tick(0)).unwrap();
     active
-        .device
+        .medium
+        .device_mut()
         .commit(
             Command::Activate {
                 bank: Bank(0),
