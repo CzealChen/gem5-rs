@@ -1,8 +1,14 @@
 mod bimodal;
 mod gshare;
+mod indirect;
+#[cfg(test)]
+mod prediction;
+mod speculation;
 mod tournament;
+pub(super) use speculation::HistoryMark;
 
-use crate::riscv::ReturnStackAction;
+use crate::riscv::{Class, Decoded, ReturnStackAction};
+use indirect::SimpleIndirectPredictor;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -73,6 +79,12 @@ enum DirectionState {
 }
 
 trait DirectionPredictor: Send {
+    fn advance_local(&mut self, _pc: u64, _taken: bool) -> Option<speculation::LocalHistory> {
+        None
+    }
+    fn restore_local(&mut self, _history: speculation::LocalHistory) {
+        unreachable!()
+    }
     fn predict(&self, pc: u64, history: u64) -> DirectionDecision;
     fn train(&mut self, pc: u64, taken: bool, context: PredictionContext);
     fn reset(&mut self);
@@ -131,6 +143,8 @@ struct Entry {
 
 #[derive(Serialize)]
 struct PredictorRef<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    indirect: Option<&'a SimpleIndirectPredictor>,
     capacity: usize,
     entries: &'a BTreeMap<usize, Entry>,
     direction: DirectionState,
@@ -143,6 +157,7 @@ struct PredictorRef<'a> {
 
 #[derive(Deserialize)]
 struct PredictorSnapshot {
+    indirect: Option<SimpleIndirectPredictor>,
     capacity: usize,
     entries: BTreeMap<usize, Entry>,
     direction: DirectionState,
@@ -154,6 +169,9 @@ struct PredictorSnapshot {
 }
 
 pub(super) struct Predictor {
+    indirect: Option<SimpleIndirectPredictor>,
+    retired_branches: u64,
+    speculation: VecDeque<speculation::Speculation>,
     capacity: usize,
     entries: BTreeMap<usize, Entry>,
     direction: Box<dyn DirectionPredictor>,
@@ -162,6 +180,10 @@ pub(super) struct Predictor {
     return_stack_entries: usize,
     return_stack: VecDeque<u64>,
     pending_history: VecDeque<u64>,
+}
+
+fn pops_stack(action: ReturnStackAction) -> bool {
+    matches!(action, ReturnStackAction::Pop | ReturnStackAction::PopPush)
 }
 
 fn history_mask(history_bits: u8) -> u64 {
@@ -200,6 +222,7 @@ impl Predictor {
     ) -> Self {
         Self {
             capacity: btb_entries,
+            indirect: None,
             entries: BTreeMap::new(),
             direction: build_direction(kind, direction_entries),
             history: 0,
@@ -207,7 +230,46 @@ impl Predictor {
             return_stack_entries,
             return_stack: VecDeque::new(),
             pending_history: VecDeque::new(),
+            retired_branches: 0,
+            speculation: VecDeque::new(),
         }
+    }
+
+    pub(super) fn ooo(
+        kind: DirectionPredictorKind,
+        btb_entries: usize,
+        direction_entries: usize,
+        history_bits: u8,
+        return_stack_entries: usize,
+    ) -> Self {
+        Self {
+            indirect: Some(SimpleIndirectPredictor::default()),
+            ..Self::with_kind(
+                kind,
+                btb_entries,
+                direction_entries,
+                history_bits,
+                return_stack_entries,
+            )
+        }
+    }
+
+    pub(super) fn matches_ooo_config(
+        &self,
+        kind: DirectionPredictorKind,
+        btb_entries: usize,
+        direction_entries: usize,
+        history_bits: u8,
+        return_stack_entries: usize,
+    ) -> bool {
+        self.indirect.is_some()
+            && self.matches_config(
+                kind,
+                btb_entries,
+                direction_entries,
+                history_bits,
+                return_stack_entries,
+            )
     }
 
     pub(super) fn matches_config(
@@ -234,21 +296,63 @@ impl Predictor {
             }
     }
 
+    fn index_pc(&self, pc: u64) -> u64 {
+        if self.indirect.is_some() { pc } else { pc >> 2 }
+    }
+
+    fn btb_key(&self, pc: u64) -> Option<(usize, u64)> {
+        let size = self.capacity as u64;
+        let index = self.index_pc(pc).checked_rem(size)? as usize;
+        let tag = if self.indirect.is_some() {
+            (pc / size) & 0xffff
+        } else {
+            pc
+        };
+        Some((index, tag))
+    }
+
     pub(super) fn lookup(&self, pc: u64) -> Prediction {
-        let entry = (pc >> 2)
-            .checked_rem(self.capacity as u64)
-            .and_then(|index| self.entries.get(&(index as usize)).copied())
-            .filter(|entry| entry.pc == pc);
-        let decision = self.direction.predict(pc, self.history);
-        let taken = entry
-            .filter(|entry| !entry.conditional || decision.taken.unwrap_or(entry.counter >= 2));
-        let returned = taken
-            .filter(|entry| entry.returning)
-            .and_then(|_| self.return_stack.back().copied());
+        self.predict(pc, None)
+    }
+
+    pub(super) fn lookup_decoded(&self, pc: u64, inst: &Decoded) -> Prediction {
+        self.predict(pc, Some(inst))
+    }
+
+    fn predict(&self, pc: u64, inst: Option<&Decoded>) -> Prediction {
+        let entry = self.btb_key(pc).and_then(|(index, tag)| {
+            self.entries
+                .get(&index)
+                .copied()
+                .filter(|entry| entry.pc == tag)
+        });
+        let decision = self.direction.predict(self.index_pc(pc), self.history);
+        let (conditional, returning) = match inst {
+            Some(inst) => (
+                inst.class == Class::Branch,
+                pops_stack(inst.return_stack_action()),
+            ),
+            None => (
+                entry.is_some_and(|e| e.conditional),
+                entry.is_some_and(|e| e.returning),
+            ),
+        };
+        let returned = if returning {
+            self.return_stack.back().copied()
+        } else {
+            None
+        };
+        let indirect = inst
+            .filter(|i| i.class == Class::Jalr && !returning)
+            .and_then(|_| self.indirect.as_ref()?.lookup(pc));
+        let btb = entry.filter(|e| {
+            inst.is_none_or(|i| i.class.control())
+                && (!conditional || decision.taken.unwrap_or(e.counter >= 2))
+        });
+        let target = returned.or(indirect).or_else(|| btb.map(|e| e.target));
         Prediction {
-            next: returned
-                .unwrap_or_else(|| taken.map_or(pc.wrapping_add(4), |entry| entry.target)),
-            taken: taken.is_some(),
+            next: target.unwrap_or_else(|| pc.wrapping_add(4)),
+            taken: target.is_some(),
             hit: entry.is_some(),
             ras: returned.is_some(),
             context: decision.context,
@@ -267,7 +371,7 @@ impl Predictor {
         if conditional && self.pending_history.pop_front().is_none() {
             self.update_history(taken);
         }
-        self.train_tables(pc, taken, target, conditional, prediction, return_action);
+        self.train_without_history(pc, taken, target, conditional, prediction, return_action);
     }
 
     pub(super) fn train_without_history(
@@ -279,43 +383,26 @@ impl Predictor {
         prediction: Prediction,
         return_action: ReturnStackAction,
     ) {
-        self.train_tables(pc, taken, target, conditional, prediction, return_action);
+        self.update_stack(pc, return_action);
+        if conditional {
+            self.direction.advance_local(self.index_pc(pc), taken);
+            self.direction.train(pc, taken, prediction.context);
+        }
+        self.update_btb(pc, taken, target, conditional, return_action);
     }
 
-    fn train_tables(
+    fn update_btb(
         &mut self,
         pc: u64,
         taken: bool,
         target: u64,
         conditional: bool,
-        prediction: Prediction,
         return_action: ReturnStackAction,
     ) {
-        let returning = matches!(
-            return_action,
-            ReturnStackAction::Pop | ReturnStackAction::PopPush
-        );
-        if returning {
-            self.return_stack.pop_back();
-        }
-        if self.return_stack_entries != 0
-            && matches!(
-                return_action,
-                ReturnStackAction::Push | ReturnStackAction::PopPush
-            )
-        {
-            if self.return_stack.len() == self.return_stack_entries {
-                self.return_stack.pop_front();
-            }
-            self.return_stack.push_back(pc.wrapping_add(4));
-        }
-        if conditional {
-            self.direction.train(pc, taken, prediction.context);
-        }
-        let Some(index) = (pc >> 2).checked_rem(self.capacity as u64) else {
+        let returning = pops_stack(return_action);
+        let Some((index, pc)) = self.btb_key(pc) else {
             return;
         };
-        let index = index as usize;
         let previous = self.entries.get_mut(&index).filter(|entry| entry.pc == pc);
         if !taken {
             if let Some(entry) = previous {
@@ -359,6 +446,7 @@ impl Predictor {
         ((history << 1) | u64::from(taken)) & self.history_mask
     }
 
+    #[cfg(test)]
     pub(super) fn speculate_branch(&mut self, taken: bool) -> u64 {
         let previous = self.history;
         self.update_history(taken);
@@ -378,6 +466,11 @@ impl Predictor {
     }
 
     pub(super) fn reset(&mut self) {
+        if let Some(indirect) = &mut self.indirect {
+            *indirect = SimpleIndirectPredictor::default();
+        }
+        self.speculation.clear();
+        self.retired_branches = 0;
         self.entries.clear();
         self.direction.reset();
         self.history = 0;
@@ -389,6 +482,7 @@ impl Predictor {
 impl Serialize for Predictor {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         PredictorRef {
+            indirect: self.indirect.as_ref(),
             capacity: self.capacity,
             entries: &self.entries,
             direction: self.direction.state(),
@@ -415,6 +509,16 @@ impl<'de> Deserialize<'de> for Predictor {
         {
             return Err(serde::de::Error::custom("invalid predictor history"));
         }
+        if let Some(indirect) = &snapshot.indirect
+            && (!indirect.valid()
+                || !snapshot.pending_history.is_empty()
+                || snapshot.return_stack.len() > snapshot.return_stack_entries
+                || snapshot.entries.iter().any(|(&index, entry)| {
+                    index >= snapshot.capacity || entry.pc > 0xffff || entry.counter > 3
+                }))
+        {
+            return Err(serde::de::Error::custom("invalid OOO predictor state"));
+        }
         if let DirectionState::Tournament(state) = &snapshot.direction
             && !state.valid()
         {
@@ -424,6 +528,7 @@ impl<'de> Deserialize<'de> for Predictor {
         }
         Ok(Self {
             capacity: snapshot.capacity,
+            indirect: snapshot.indirect,
             entries: snapshot.entries,
             direction: restore_direction(snapshot.direction),
             history: snapshot.history,
@@ -431,6 +536,8 @@ impl<'de> Deserialize<'de> for Predictor {
             return_stack_entries: snapshot.return_stack_entries,
             return_stack: snapshot.return_stack,
             pending_history: snapshot.pending_history,
+            retired_branches: 0,
+            speculation: VecDeque::new(),
         })
     }
 }
@@ -673,6 +780,52 @@ mod tests {
         assert_eq!(state["local_history"]["1"], 2047);
         assert_eq!(state["local"]["2047"], 3);
         assert_eq!(state["global"]["8191"], 2);
+    }
+
+    #[test]
+    fn direction_repair_preserves_younger_marks_and_stack_operations() {
+        let mut p = Predictor::with_kind(DirectionPredictorKind::Tournament, 64, 8, 3, 1);
+        p.train_without_history(64, true, 4, false, p.lookup(64), ReturnStackAction::Pop);
+        let first = p.history_mark();
+        p.speculate_control(4, false, true, ReturnStackAction::None);
+        let younger = p.history_mark();
+        p.speculate_control(36, false, true, ReturnStackAction::None);
+        p.speculate_control(8, true, false, ReturnStackAction::Push);
+        p.correct_direction(first, true);
+        assert_eq!(p.history_value(), 5);
+        assert_eq!(p.lookup(64).next, 12);
+        assert!(matches!(
+            p.lookup(4).context,
+            PredictionContext::Tournament { local: 2, .. }
+        ));
+        p.rewind(younger);
+        assert_eq!(p.history_value(), 1);
+        assert!(!p.lookup(64).ras);
+        assert!(matches!(
+            p.lookup(4).context,
+            PredictionContext::Tournament { local: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn speculative_local_history_rewinds_aliases_and_survives_retirement() {
+        let mut p = Predictor::with_kind(DirectionPredictorKind::Tournament, 64, 8, 3, 0);
+        let local = |p: &Predictor| match p.lookup(4).context {
+            PredictionContext::Tournament { local, .. } => local,
+            _ => panic!(),
+        };
+        let prediction = p.lookup(4);
+        p.speculate_control(4, true, true, ReturnStackAction::None);
+        assert_eq!(local(&p), 1);
+        let mark = p.history_mark();
+        p.speculate_control(36, false, true, ReturnStackAction::None);
+        assert_eq!(local(&p), 2);
+        p.retire_control(4, true, 32, true, prediction, ReturnStackAction::None);
+        assert_eq!(local(&p), 2);
+        p.rewind(mark);
+        assert_eq!(local(&p), 1);
+        assert_eq!(p.history_value(), 1);
+        assert!(p.speculation_empty());
     }
 
     #[test]

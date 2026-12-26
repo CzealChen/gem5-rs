@@ -39,6 +39,45 @@ pub(crate) mod predictor;
 pub(crate) use predictor::DirectionPredictorKind;
 pub(crate) mod stores;
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum CpuLifecycle {
+    #[default]
+    Running,
+    Draining,
+    Stopped,
+}
+
+impl CpuLifecycle {
+    fn pause_fetch(&mut self, paused: bool) {
+        if !self.stopped() {
+            *self = if paused {
+                Self::Draining
+            } else {
+                Self::Running
+            };
+        }
+    }
+
+    fn paused(self) -> bool {
+        self != Self::Running
+    }
+
+    fn stopped(self) -> bool {
+        self == Self::Stopped
+    }
+
+    fn stop(&mut self) {
+        *self = Self::Stopped;
+    }
+
+    fn check_restore(self, cpu: &dyn CpuSource) -> Result<(), String> {
+        if self.stopped() || !cpu.checkpoint_ready() {
+            return Err("CPU restore requires a drained execution boundary".into());
+        }
+        Ok(())
+    }
+}
+
 enum Phase {
     Start,
     WaitingForInterrupt,
@@ -117,7 +156,7 @@ impl Requests {
 
 pub struct BlockingCore {
     arch: ArchState,
-    fetch_paused: bool,
+    lifecycle: CpuLifecycle,
     cycle: crate::clock::CpuClock,
     requests: Requests,
     timing: Timing,
@@ -157,7 +196,7 @@ impl BlockingCore {
     pub(crate) fn from_arch(arch: ArchState, cycle: crate::clock::CpuClock) -> Self {
         Self {
             arch,
-            fetch_paused: false,
+            lifecycle: CpuLifecycle::default(),
             cycle,
             requests: Requests::default(),
             timing: Timing::default(),
@@ -233,7 +272,7 @@ impl BlockingCore {
     }
 
     fn fetch(&mut self, at: u64) -> SourceAction {
-        if self.fetch_paused {
+        if self.lifecycle.paused() {
             self.phase = Phase::Start;
             return match self.cycle.after_cycles(crate::clock::Tick(at), 1) {
                 Some(next) => SourceAction::WakeAt(next.0),
@@ -427,7 +466,7 @@ struct BlockingState<A> {
 
 impl CpuSource for BlockingCore {
     fn pause_fetch(&mut self, paused: bool) {
-        self.fetch_paused = paused;
+        self.lifecycle.pause_fetch(paused);
     }
 
     fn defer_exit(&mut self, code: u64) -> bool {
@@ -457,6 +496,7 @@ impl CpuSource for BlockingCore {
     }
 
     fn restore_cpu(&mut self, state: serde_json::Value) -> Result<(), String> {
+        self.lifecycle.check_restore(self)?;
         let mut state: BlockingState<ArchState> =
             serde_json::from_value(state).map_err(|e| e.to_string())?;
         if state.cycle != self.cycle {
@@ -503,6 +543,7 @@ impl CpuSource for BlockingCore {
 
 impl Source for BlockingCore {
     fn on_stop(&mut self) {
+        self.lifecycle.stop();
         let phase = std::mem::replace(&mut self.phase, Phase::Stopped);
         self.timing.discarded_fetches +=
             u64::from(matches!(phase, Phase::Fetch(_) | Phase::FetchWalk(..)));
@@ -651,6 +692,24 @@ mod tests {
     const LD: u32 = 0x0001_3183; // ld x3, 0(x2)
     const ADDI: u32 = 0x0011_8013; // addi x0, x3, 1
     const SD: u32 = 0x0430_3023; // sd x3, 64(x0)
+
+    #[test]
+    fn restore_cannot_discard_inflight_fetch() {
+        let cycle = crate::clock::CpuClock::new(crate::clock::Tick(1)).unwrap();
+        let mut blocking = BlockingCore::new(0, 64, cycle);
+        let mut ooo =
+            OutOfOrderCore::configured(ArchState::new(0, 64), cycle, OutOfOrderConfig::minimal());
+        for cpu in [&mut blocking as &mut dyn CoreModel, &mut ooo] {
+            let snapshot = cpu.save_cpu().unwrap();
+            assert!(
+                cpu.on_event(0, SourceEvent::Wake)
+                    .iter()
+                    .any(|event| matches!(event, SourceAction::Send { .. }))
+            );
+            assert!(cpu.restore_cpu(snapshot).is_err());
+            assert!(!cpu.checkpoint_ready());
+        }
+    }
 
     #[test]
     fn blocking_drain_finishes_the_latched_instruction_and_defers_the_next_fetch() {

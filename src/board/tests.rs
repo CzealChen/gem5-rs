@@ -83,7 +83,7 @@ fn ingress_priority_controls_read_visibility_and_backpressure() {
 }
 
 #[test]
-fn separate_banks_complete_concurrently_while_the_busy_bank_retries() {
+fn separate_banks_overlap_after_the_blocked_port_reopens() {
     let board = graph(
         vec![
             traffic(
@@ -105,11 +105,14 @@ fn separate_banks_complete_concurrently_while_the_busy_bank_retries() {
         trace,
         vec![
             json!([0, 3, 8, null]),
-            json!([2, 3, 8, null]),
             json!([1, 8, 13, [42]]),
-            json!([3, 8, 13, [99]])
+            json!([2, 8, 13, null]),
+            json!([3, 13, 18, [99]])
         ]
     );
+    assert_eq!(result["transactions"][1]["attempts"], json!([3, 8]));
+    assert_eq!(result["transactions"][2]["attempts"], json!([8]));
+    assert_eq!(result["transactions"][3]["attempts"], json!([8, 13]));
     assert_eq!(result["stats"]["rejected"], 2);
     assert_eq!(result["stats"]["retries"], 2);
 }
@@ -759,7 +762,7 @@ fn hit_under_miss_and_finite_merge_and_miss_slots() {
 }
 
 #[test]
-fn independent_banks_can_return_fills_out_of_issue_order() {
+fn rejected_fill_blocks_the_cache_output_but_not_root_admission() {
     let mut board = cache_traffic(
         vec![read(0, 0), read(0, 8), read(0, 16)],
         json!({"ways":3,"mshrs":3,"demand_slots":3}),
@@ -768,12 +771,20 @@ fn independent_banks_can_return_fills_out_of_issue_order() {
         json!({"kind":"dual_bank_ram","name":"ram","latency":10,"size_bytes":128,"bank_bytes":16});
     let run = run_board(&board, 200);
     let tx = run["transactions"].as_array().unwrap();
-    assert_eq!(
+    assert_eq!(tx.len(), 3);
+    assert!(
         tx.iter()
-            .map(|t| t["id"].as_u64().unwrap())
-            .collect::<Vec<_>>(),
-        vec![0, 2, 1]
+            .all(|t| t["accepted_at"] == 0 && t["attempts"] == json!([0]))
     );
+    let fills = run["cache_transfers"].as_array().unwrap();
+    assert_eq!(fills.len(), 3);
+    let fill = |addr| fills.iter().find(|t| t["addr"] == addr).unwrap();
+    assert_eq!(fill(0)["attempts"], json!([1]));
+    assert_eq!(fill(8)["attempts"], json!([1, 11]));
+    assert_eq!(fill(16)["attempts"], json!([11]));
+    assert_eq!(run["caches"]["cache"]["fill_bytes"], 24);
+    assert_eq!(tx[0]["completed_at"], 11);
+    assert_eq!(tx[1]["completed_at"], 21);
     assert_eq!(tx[2]["completed_at"], 21);
     let mut serial = board;
     serial["nodes"][1]["config"]["mshrs"] = json!(1);

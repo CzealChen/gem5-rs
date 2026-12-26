@@ -6,7 +6,13 @@
 
 ## 已验证范围
 
-[OOO 恢复](../src/cpu/ooo.rs)在替换架构状态前核验预测器种类、表容量、历史掩码和返回栈容量。[预测器](../src/cpu/predictor/mod.rs)检查历史范围及 Tournament 表项。旧版 Tournament 快照缺少局部历史表，恢复会失败。使用当前构建重新生成快照可保留完整训练状态。
+P5 的[整机格式](../src/board/checkpoint.rs)为 v2，保存各输出端口和后续跳的累计计数以及进行中的 ROI 起点。[恢复](../src/memory/system/checkpoint.rs)核对端口集合与排空守恒。v1 缺少这些计数，加载时返回 `unsupported checkpoint format`。跨进程恢复要求保存者与恢复者使用相同格式。
+
+OOO 只保存已退休的预测历史。保存前[投机撤销队列](../src/cpu/predictor/speculation.rs)必须为空，全局历史必须与退休历史相同。恢复时从空撤销队列开始。配置核对包括 `lsq_dep_check_shift`，不同粒度的模型不能互相恢复。恢复边界还要求冲刷反馈和已撤销请求排空。三条反向反馈延迟参与配置匹配。多路 [Store Set](../src/cpu/ooo/store_set.rs) 保存插入时刻。缺少时刻的旧表项按原替换游标顺序淘汰，新表项按插入时刻和路号决定顺序。此兼容性只覆盖表项格式。
+
+保存前，[访存依赖单元](../src/cpu/ooo/mem_dep.rs)的屏障、等待者和在途写必须排空。恢复时校验 SSIT 表形状、替换游标、SSID 范围及清表周期，拒绝带有待发射写的快照。旧快照可能在 LFST 里残留早已发射的写序号。恢复到排空边界时清空 LFST，保留 SSIT 训练数据和清表计数，避免新指令复用旧序号后等待自身。见[恢复后重新派发](../src/cpu/ooo/tests.rs)。
+
+[OOO 恢复](../src/cpu/ooo.rs)在替换架构状态前核验预测器种类、表容量、历史掩码和返回栈容量。[预测器](../src/cpu/predictor/mod.rs)检查历史范围及 Tournament 表项。旧版 Tournament 快照缺少局部历史表，恢复会失败。使用当前构建重新生成快照可保留完整训练状态。 OOO 还保存[间接预测器](../src/cpu/predictor/indirect.rs)的表项、历史、路径和替换状态。缺少这些状态的旧 OOO 快照需要重新生成。
 
 [有限容量互连验收](../src/board/tests/checkpoint.rs)在连续执行和逐个排空点恢复时比较完整报告。请求和响应均已交付时，发送端口仍可能占用到下一个时钟边沿。测试在 tick 26 保存，恢复后保留响应端口到 tick 39 的占用。[互连](../src/memory/fabric.rs)按配置检查端口、仲裁游标、峰值占用和收发计数，响应数据必须在保存时交付完毕。[目标仲裁](../src/memory/system/checkpoint.rs)拒绝越界的轮转游标。
 

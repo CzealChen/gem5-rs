@@ -2,7 +2,7 @@ use gem5rs::clock::Tick;
 use gem5rs::memory::{
     Fault, FixedDevice, FixedTarget, MemoryMount, Operation, Request, ResponseResult, Route,
     RunLimits, RunResult, Source, SourceAction, SourceEvent, SourceId, StopReason, System, Target,
-    TargetCompletion, Transaction,
+    TargetCompletion, TargetSend, Transaction,
 };
 use std::num::NonZeroU64;
 
@@ -17,10 +17,16 @@ const LIMITS: RunLimits = RunLimits {
 #[derive(Default)]
 struct Probe {
     actions: Vec<SourceAction>,
+    admissions: Vec<(Tick, SourceId, u64, TargetSend)>,
     received: Vec<(u64, SourceId, u64, ResponseResult)>,
 }
 
 impl Source for Probe {
+    fn on_admission(&mut self, at: Tick, request: &Request, outcome: TargetSend) {
+        self.admissions
+            .push((at, request.source, request.id, outcome));
+    }
+
     fn request_window(&self) -> std::num::NonZeroUsize {
         std::num::NonZeroUsize::new(self.actions.len().max(1)).unwrap()
     }
@@ -303,6 +309,35 @@ fn two_sources_contend_at_zero_in_explicit_port_order() {
 }
 
 #[test]
+fn retry_waits_for_sender_edge_without_holding_an_idle_target() {
+    let mut sender = Probe {
+        actions: vec![read(0, 0, 0, 1), read(0, 1, 0, 1)],
+        ..Probe::default()
+    };
+    let mut other = Probe {
+        actions: vec![read(6, 0, 0, 1)],
+        ..Probe::default()
+    };
+    let mut system = System::new(vec![0, 1]).unwrap();
+    system
+        .mount(Route {
+            base: 0,
+            target: fixed(8, 5, 1),
+        })
+        .unwrap();
+    system.add_source(0, 0, &mut sender).unwrap();
+    system.add_source(1, 0, &mut other).unwrap();
+    system
+        .set_input_clock(0, gem5rs::clock::CpuClock::new(Tick(4)).unwrap())
+        .unwrap();
+    let run = system.run(LIMITS).unwrap();
+    assert_eq!(record(&run, 1, 0).accepted_at, Some(6));
+    assert_eq!(record(&run, 0, 1).attempts, [0, 8, 12]);
+    assert_eq!(record(&run, 0, 1).delivered_at, Some(20));
+    assert!(run.drain_complete);
+}
+
+#[test]
 fn retry_can_lose_again_and_round_robin_rotates_between_ports() {
     // The first two grants are A's write and B's read. A's pending write
     // changes the byte only at tick 30, so B still reads A at tick 20.
@@ -328,7 +363,11 @@ fn retry_can_lose_again_and_round_robin_rotates_between_ports() {
     assert_eq!(pending_write.attempts, [0, 10, 20]);
     assert_eq!(pending_write.retries, [10, 20]);
     assert_eq!(pending_write.accepted_at, Some(20));
-    assert_eq!(record(&run, 1, 1).attempts, [0, 10, 20, 30]);
+    let queued_read = record(&run, 1, 1);
+    assert_eq!(queued_read.attempts, [10, 20, 30]);
+    assert_eq!(queued_read.retries, [20, 30]);
+    assert_eq!(run.stats.rejected, 5);
+    assert_eq!(run.stats.retries, 5);
     assert_eq!(
         a.received,
         [
@@ -546,7 +585,11 @@ fn exit_latches_once_and_accepted_transactions_still_get_responses() {
         ],
         ..Probe::default()
     };
-    let mut machine = System::new(vec![0]).unwrap();
+    let mut other = Probe {
+        actions: vec![write(0, 4, 32, &[10, 0])],
+        ..Probe::default()
+    };
+    let mut machine = System::new(vec![0, 1]).unwrap();
     for (base, latency) in [(16, 3), (32, 4)] {
         machine
             .mount(Route {
@@ -556,16 +599,22 @@ fn exit_latches_once_and_accepted_transactions_still_get_responses() {
             .unwrap();
     }
     machine.add_source(0, 0, &mut source).unwrap();
+    machine.add_source(1, 0, &mut other).unwrap();
     let run = machine.run(LIMITS).unwrap();
     assert_eq!((run.stop.clone(), run.tick), (StopReason::Exit(7), 4));
     assert_eq!(record(&run, 0, 2).attempts, [0]);
     assert_eq!(record(&run, 0, 2).accepted_at, None);
+    assert!(record(&run, 0, 3).attempts.is_empty());
+    assert_eq!(record(&run, 0, 3).withdrawn_at, Some(3));
+    assert_eq!(
+        other.received,
+        [(4, 1, 4, ResponseResult::Fault(Fault::ExitAlreadyRequested))]
+    );
     assert_eq!(
         source.received,
         [
             (1, 0, 0, ResponseResult::Fault(Fault::InvalidMmioAccess)),
             (3, 0, 1, ResponseResult::WriteAck),
-            (4, 0, 3, ResponseResult::Fault(Fault::ExitAlreadyRequested)),
         ]
     );
 }
@@ -711,7 +760,14 @@ fn withdrawn_future_arrival_cannot_become_the_reused_request() {
         fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
             match event {
                 SourceEvent::Wake if at == 0 => {
-                    vec![write(10, 0, 0, b"X"), SourceAction::WakeAt(5)]
+                    vec![
+                        write(110, 0, 0, b"X"),
+                        SourceAction::WithdrawAt {
+                            id: 0,
+                            at: Tick(90),
+                        },
+                        SourceAction::WakeAt(5),
+                    ]
                 }
                 SourceEvent::Wake => vec![
                     SourceAction::Withdraw { id: 0, output: 0 },
@@ -746,6 +802,445 @@ fn withdrawn_future_arrival_cannot_become_the_reused_request() {
             );
         }
     }
+}
+
+#[test]
+fn direct_source_gets_one_decision_per_attempt_even_without_trace() {
+    let mut source = Probe {
+        actions: vec![read(0, 0, 0, 1), read(1, 1, 0, 1), read(12, 2, 8, 1)],
+        ..Probe::default()
+    };
+    let mut system = System::new(vec![3]).unwrap().with_trace(false);
+    system
+        .mount(Route {
+            base: 0,
+            target: fixed(8, 10, 1),
+        })
+        .unwrap();
+    system.add_source(3, 0, &mut source).unwrap();
+    let run = system.run(LIMITS).unwrap();
+    assert_eq!(
+        source.admissions,
+        [
+            (Tick(0), 3, 0, TargetSend::Accepted),
+            (Tick(1), 3, 1, TargetSend::Rejected),
+            (Tick(10), 3, 1, TargetSend::Accepted),
+            (Tick(12), 3, 2, TargetSend::Fault(Fault::Unmapped)),
+        ]
+    );
+    assert_eq!(source.received.len(), 3);
+    assert_eq!(run.stats.accepted, 3);
+    assert_eq!(run.outstanding, 0);
+}
+
+#[test]
+fn response_retry_is_not_delivery_and_cannot_release_a_window_early() {
+    use gem5rs::memory::{ResponseAdmission, ResponseOffer};
+    struct Busy;
+    impl Source for Busy {
+        fn try_response(&mut self, _: Tick, _: ResponseOffer<'_>) -> ResponseAdmission {
+            ResponseAdmission::RetryAt(Tick(20))
+        }
+        fn on_event(&mut self, _: u64, event: SourceEvent) -> Vec<SourceAction> {
+            assert!(matches!(event, SourceEvent::Wake));
+            vec![read(0, 1, 0, 1)]
+        }
+    }
+    let mut system = System::new(vec![0]).unwrap();
+    system.add_source(0, 0, Busy).unwrap();
+    system
+        .mount(Route {
+            base: 0,
+            target: fixed(4, 2, 1),
+        })
+        .unwrap();
+    let result = system
+        .run(RunLimits {
+            events: 100,
+            ticks: 10,
+        })
+        .unwrap();
+    assert_eq!(result.stop, StopReason::TickLimit);
+    assert!(!result.drain_complete);
+    assert_eq!(result.outstanding, 1);
+    let p = &result.transport_totals["port/0.0"];
+    assert_eq!(p["completed"], 1);
+    assert_eq!(p["returning_end"], 1);
+    assert_eq!(p["delivered"], 0);
+    assert_eq!(p["response_rejected"], 1);
+    assert_eq!(p["response_retries"], 0);
+}
+
+#[test]
+fn rejected_responses_preserve_payload_and_block_only_their_return_port() {
+    use gem5rs::memory::{ResponseAdmission, ResponseOffer};
+
+    #[derive(Default)]
+    struct Receiver {
+        attempts: Vec<(u64, u64, bool)>,
+        delivered: Vec<(u64, u64, ResponseResult)>,
+    }
+
+    impl Source for Receiver {
+        fn request_window(&self) -> std::num::NonZeroUsize {
+            3.try_into().unwrap()
+        }
+
+        fn output(&self, op: &Operation) -> usize {
+            usize::from(matches!(op, Operation::Write { .. }))
+        }
+
+        fn try_response(&mut self, at: Tick, offer: ResponseOffer<'_>) -> ResponseAdmission {
+            self.attempts.push((at.0, offer.request.id, offer.retry));
+            if offer.request.id == 1 {
+                assert_eq!(offer.result, &ResponseResult::ReadData(vec![0x41].into()));
+                if at.0 < 12 {
+                    return ResponseAdmission::RetryAt(Tick(at.0 + 1));
+                }
+            }
+            ResponseAdmission::Accepted
+        }
+
+        fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+            match event {
+                SourceEvent::Wake => {
+                    vec![read(0, 1, 0, 1), read(1, 2, 1, 1), write(2, 3, 0, &[0x43])]
+                }
+                SourceEvent::Response(r) => {
+                    self.delivered.push((at, r.id, r.result));
+                    Vec::new()
+                }
+            }
+        }
+    }
+
+    for trace in [false, true] {
+        let mut receiver = Receiver::default();
+        let mut system = System::new(vec![0, 1]).unwrap().with_trace(trace);
+        system.add_source(0, 0, &mut receiver).unwrap();
+        system.bind_output(0, 1, 1).unwrap();
+        system
+            .set_input_clock(0, gem5rs::clock::CpuClock::new(Tick(4)).unwrap())
+            .unwrap();
+        system
+            .mount(Route {
+                base: 0,
+                target: fixed(8, 3, 3),
+            })
+            .unwrap();
+        system.load_ram(0, &[0x41, 0x42]).unwrap();
+        let run = system
+            .run_with_pauses(
+                RunLimits {
+                    events: 1,
+                    ticks: 100,
+                },
+                |_, _| {
+                    Ok(Some(RunLimits {
+                        events: 1,
+                        ticks: 100,
+                    }))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            receiver.attempts,
+            [
+                (4, 1, false),
+                (8, 1, true),
+                (8, 3, false),
+                (12, 1, true),
+                (12, 2, false)
+            ]
+        );
+        assert_eq!(
+            receiver.delivered,
+            [
+                (8, 3, ResponseResult::WriteAck),
+                (12, 1, ResponseResult::ReadData(vec![0x41].into())),
+                (12, 2, ResponseResult::ReadData(vec![0x42].into())),
+            ]
+        );
+        assert_eq!(run.stats.accepted, 3);
+        assert_eq!(run.stats.retries, 0);
+        assert_eq!(run.transport_totals["port/0.0"]["delivery_ticks"], 17);
+        assert_eq!(run.transport_totals["port/0.0"]["response_rejected"], 2);
+        assert_eq!(run.transport_totals["port/0.0"]["response_retries"], 2);
+        assert_eq!(run.outstanding, 0);
+        assert!(run.drain_complete);
+    }
+}
+
+#[test]
+fn admission_probes_are_observational_and_independent_of_tracing() {
+    let run = |observe: bool| {
+        let mut seen = Vec::new();
+        let mut system = System::new(vec![0]).unwrap().with_trace(false);
+        if observe {
+            system.observe_admissions(|event| {
+                seen.push((
+                    event.at,
+                    event.request.id,
+                    event.depth,
+                    event.retry,
+                    event.outcome,
+                ));
+            });
+        }
+        system
+            .add_source(
+                0,
+                0,
+                Probe {
+                    actions: vec![read(0, 4, 0, 1), read(1, 7, 1, 1)],
+                    ..Probe::default()
+                },
+            )
+            .unwrap();
+        system
+            .mount(Route {
+                base: 0,
+                target: fixed(4, 5, 1),
+            })
+            .unwrap();
+        (system.run(LIMITS).unwrap(), seen)
+    };
+    let (observed, seen) = run(true);
+    assert_eq!(observed, run(false).0);
+    assert_eq!(
+        seen,
+        [
+            (Tick(0), 4, 0, false, TargetSend::Accepted),
+            (Tick(1), 7, 0, false, TargetSend::Rejected),
+            (Tick(5), 7, 0, true, TargetSend::Accepted),
+        ]
+    );
+}
+
+#[test]
+fn conditional_withdrawal_and_retry_are_independent_of_tracing() {
+    let execute = |trace| {
+        let mut source = Probe {
+            actions: vec![
+                read(0, 1, 0, 1),
+                SourceAction::WithdrawIfPending { id: 1 },
+                read(8, 2, 0, 1),
+                SourceAction::WithdrawIfPending { id: 2 },
+                read(0, 5, 0, 1),
+                SourceAction::WithdrawIfPending { id: 5 },
+                write(1, 3, 0, b"A"),
+                read(2, 4, 0, 1),
+            ],
+            ..Probe::default()
+        };
+        let mut system = System::new(vec![0]).unwrap().with_trace(trace);
+        system
+            .mount(Route {
+                base: 0,
+                target: fixed(8, 10, 1),
+            })
+            .unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        (system.run(LIMITS).unwrap(), source.received)
+    };
+    let (mut run, responses) = execute(true);
+    assert_eq!(record(&run, 0, 1).attempts, [0]);
+    assert_eq!(record(&run, 0, 1).accepted_at, Some(0));
+    assert_eq!(record(&run, 0, 1).withdrawn_at, None);
+    assert!(record(&run, 0, 2).attempts.is_empty());
+    assert_eq!(record(&run, 0, 2).withdrawn_at, Some(0));
+    assert_eq!(record(&run, 0, 5).attempts, [0]);
+    assert_eq!(record(&run, 0, 5).withdrawn_at, Some(0));
+    assert_eq!(record(&run, 0, 3).attempts, [1, 10]);
+    assert_eq!(record(&run, 0, 4).attempts, [10, 20]);
+    assert_eq!(record(&run, 0, 4).retries, [20]);
+    let port = &run.layers["port/0.0"];
+    assert_eq!(port["submitted"], 5);
+    assert_eq!(port["first_attempts"], 4);
+    assert_eq!(port["accepted"], 3);
+    assert_eq!(port["withdrawn"], 2);
+    assert_eq!(port["rejected"], 3);
+    assert_eq!(port["retries"], 2);
+    assert_eq!(port["completed"], 3);
+    assert_eq!(port["delivered"], 3);
+    assert_eq!(port["invalidated"], 1);
+    assert_eq!(port["late_responses"], 1);
+    assert_eq!(port["admission_ticks"], 30);
+    assert_eq!(port["service_ticks"], 30);
+    assert_eq!(port["delivery_ticks"], 0);
+    assert_eq!(
+        responses,
+        [
+            (10, 0, 1, ResponseResult::ReadData(vec![0].into())),
+            (20, 0, 3, ResponseResult::WriteAck),
+            (30, 0, 4, ResponseResult::ReadData(b"A".to_vec().into()))
+        ]
+    );
+    assert!(run.drain_complete);
+    assert_eq!(run.outstanding, 0);
+    run.transactions.clear();
+    assert_eq!(execute(false), (run, responses));
+}
+
+#[test]
+fn delayed_withdrawal_keeps_the_port_until_cleanup_across_pauses() {
+    let execute = |step| {
+        let mut source = Probe {
+            actions: vec![
+                read(0, 1, 0, 1),
+                read(0, 2, 0, 1),
+                SourceAction::WithdrawAt { id: 2, at: Tick(8) },
+                read(1, 3, 0, 1),
+            ],
+            ..Probe::default()
+        };
+        let mut system = System::new(vec![0]).unwrap();
+        system
+            .mount(Route {
+                base: 0,
+                target: fixed(8, 3, 1),
+            })
+            .unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        let limits = RunLimits {
+            events: step,
+            ticks: 100,
+        };
+        let run = system
+            .run_with_pauses(limits, |events, _| {
+                assert!(events < 100);
+                Ok(Some(RunLimits {
+                    events: step,
+                    ticks: 100,
+                }))
+            })
+            .unwrap();
+        (run, source.admissions)
+    };
+    let (run, admissions) = execute(100);
+    assert_eq!(record(&run, 0, 2).attempts, [0]);
+    assert_eq!(record(&run, 0, 2).withdrawn_at, Some(8));
+    assert_eq!(record(&run, 0, 3).attempts, [8]);
+    assert_eq!(run.stats.retries, 0);
+    assert!(run.drain_complete);
+    assert_eq!(admissions.len(), 3);
+    assert_eq!(execute(1), (run, admissions));
+}
+
+struct PendingWithdrawal {
+    split: bool,
+    write_id: u64,
+    withdrawn: Vec<(Tick, u64)>,
+}
+
+impl Source for PendingWithdrawal {
+    fn request_window(&self) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(2).unwrap()
+    }
+
+    fn output(&self, op: &Operation) -> usize {
+        if self.split && matches!(op, Operation::Write { .. }) {
+            7
+        } else {
+            0
+        }
+    }
+
+    fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+        match event {
+            SourceEvent::Wake if at == 0 => vec![
+                read(0, 1, 0, 1),
+                write(1, self.write_id, 0, b"X"),
+                SourceAction::WakeAt(5),
+            ],
+            SourceEvent::Wake => vec![
+                SourceAction::WithdrawIfPending { id: 1 },
+                SourceAction::WithdrawIfPending { id: self.write_id },
+            ],
+            SourceEvent::Response(_) => vec![],
+        }
+    }
+
+    fn on_withdraw(&mut self, at: Tick, id: u64) {
+        self.withdrawn.push((at, id));
+    }
+}
+
+#[test]
+fn pending_withdrawal_uses_the_live_send_route_for_this_source() {
+    for split in [false, true] {
+        let mut source = PendingWithdrawal {
+            split,
+            write_id: 2,
+            withdrawn: vec![],
+        };
+        let ports = if split { vec![0, 1, 2] } else { vec![0, 1] };
+        let mut system = System::new(ports).unwrap();
+        system.add_source(0, 0, &mut source).unwrap();
+        if split {
+            system.bind_output(0, 7, 2).unwrap();
+        }
+        system
+            .add_source(
+                1,
+                0,
+                Probe {
+                    actions: vec![read(2, 2, 0, 1)],
+                    ..Probe::default()
+                },
+            )
+            .unwrap();
+        system
+            .mount(Route {
+                base: 0,
+                target: fixed(8, 10, 1),
+            })
+            .unwrap();
+        let run = system.run(LIMITS).unwrap();
+        assert_eq!(run.stats.reads, 2);
+        assert_eq!(run.stats.writes, 0);
+        assert_eq!(run.outstanding, 0);
+        let write = run
+            .transactions
+            .iter()
+            .find(|tx| tx.withdrawn_at.is_some())
+            .unwrap();
+        assert_eq!(write.request.source, if split { 2 } else { 0 });
+        let label = if split { "port/0.7" } else { "port/0.0" };
+        assert_eq!(run.transport_totals[label]["withdrawn"], 1);
+        assert_eq!(run.transport_totals["port/1.0"]["withdrawn"], 0);
+        assert_eq!(write.withdrawn_at, Some(5));
+        assert_eq!(source.withdrawn, [(Tick(5), 2)]);
+    }
+}
+
+#[test]
+fn pending_withdrawal_rejects_ambiguous_ids_across_outputs() {
+    let mut system = System::new(vec![0, 2]).unwrap();
+    system
+        .add_source(
+            0,
+            0,
+            PendingWithdrawal {
+                split: true,
+                write_id: 1,
+                withdrawn: vec![],
+            },
+        )
+        .unwrap();
+    system.bind_output(0, 7, 2).unwrap();
+    system
+        .mount(Route {
+            base: 0,
+            target: fixed(8, 10, 1),
+        })
+        .unwrap();
+    assert!(
+        system
+            .run(LIMITS)
+            .unwrap_err()
+            .contains("ambiguous withdrawal")
+    );
 }
 
 #[test]

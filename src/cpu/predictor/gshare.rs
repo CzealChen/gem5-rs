@@ -22,7 +22,7 @@ impl Gshare {
     }
 
     fn index(&self, pc: u64, history: u64) -> Option<usize> {
-        (self.entries != 0).then(|| (((pc >> 2) ^ history) % self.entries as u64) as usize)
+        (self.entries != 0).then(|| ((pc ^ history) % self.entries as u64) as usize)
     }
 }
 

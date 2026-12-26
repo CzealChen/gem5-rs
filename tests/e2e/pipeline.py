@@ -27,7 +27,26 @@ def check_ooo_statistics() -> None:
     result = machine.run(limit)
     assert result.exit_code == 0 and result.fault is None
     assert len(result.region_layers) == len(result.regions) == 10
+    for port in result.transport_totals.ports.values():
+        assert port.submitted == port.accepted + port.withdrawn
+        assert port.accepted == port.completed == port.delivered
+        assert port.invalidated == port.late_responses
+        assert port.response_rejected == port.response_retries == 0
     for layers in (result.layers, *result.region_layers):
+        assert {"cpu.0", "cpu.1"} <= layers.ports.keys()
+        for port in layers.ports.values():
+            assert (
+                port.pending_begin + port.submitted
+                == port.accepted + port.withdrawn + port.pending_end
+            )
+            assert (
+                port.inflight_begin + port.accepted
+                == port.delivered + port.inflight_end
+            )
+            assert (
+                port.returning_begin + port.completed
+                == port.delivered + port.returning_end
+            )
         cpu = layers.cpus["cpu"]
         stats = cpu.out_of_order
         assert cpu.pipeline is None and stats is not None

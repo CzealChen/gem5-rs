@@ -233,11 +233,24 @@ def check_multihop() -> None:
             assert counters.request_bytes == counters.response_bytes == 2
             assert counters.peak_occupied == 4
         if not banked:
-            assert run.stats.rejected == run.stats.retries == 6
-            for index, tx in enumerate(run.transactions):
-                assert tx.arrived_at == 0
-                assert tx.retries == (7, 12, 17)[:index]
-                assert tx.attempts == (0, 1, 2, *tx.retries)
+            assert run.stats.rejected == run.stats.retries == 3
+            totals = run.transport_totals
+            assert totals.ports == run.layers.ports
+            for label in ("A.0", "B.0"):
+                port = totals.ports[label]
+                assert port.submitted == port.accepted == port.delivered == 2
+                assert port.rejected == port.retries == 0
+                assert port.delivery_ticks == 10
+                assert totals.hops[f"{label}/1"].responses == 2
+                assert totals.hops[f"{label}/2"].responses == 2
+            assert sum(h.retries for h in totals.hops.values()) == 3
+            assert all(tx.arrived_at == 0 for tx in run.transactions)
+            assert [(tx.attempts, tx.retries) for tx in run.transactions] == [
+                ((0, 1, 2), ()),
+                ((0, 1, 2, 7), (7,)),
+                ((0, 1, 7, 12), (12,)),
+                ((0, 1, 12, 17), (17,)),
+            ]
 
     # Three upstream buffers converge on one slot. Each source keeps its own ID 0.
     board = Board()
@@ -701,6 +714,59 @@ def check_prefetch_bandwidth() -> None:
         assert summary.interconnects == run.interconnects
 
 
+def check_previous_line_prefetch() -> None:
+    board = Board()
+    span = AddressRange(Address(0), 128)
+    probe = board.add(
+        Traffic([Read(Tick(0), Address(8), 1), Read(Tick(40), Address(0), 1)])
+    )
+    cache = board.add(
+        Cache(span, sets=4, line_bytes=8, mshrs=3, prefetcher="previous_line"),
+        name="data",
+    )
+    ram = board.add(FixedRam(128, Tick(4), 2))
+    board.connect(probe.requests, cache.input)
+    board.connect(cache.requests, ram.input)
+    result = board.build().run(LIMIT)
+    stats = result.caches["data"]
+    assert result.drain_complete
+    assert (stats.misses, stats.hits, stats.prefetch_hits) == (1, 1, 1)
+
+
+def check_cache_replacement() -> None:
+    for fifo in (False, True):
+        board = Board()
+        span = AddressRange(Address(0), 64)
+        probe = board.add(
+            Traffic(
+                [
+                    Read(Tick(i * 20), Address(addr), 1)
+                    for i, addr in enumerate((0, 8, 0, 16, 0))
+                ]
+            )
+        )
+        cache = board.add(
+            Cache(
+                span,
+                sets=1,
+                ways=2,
+                line_bytes=8,
+                replacement="fifo" if fifo else "lru",
+            ),
+            name="data",
+        )
+        ram = board.add(FixedRam(64, Tick(4), 1))
+        board.connect(probe.requests, cache.input)
+        board.connect(cache.requests, ram.input)
+        machine = board.build()
+        instances = machine.snapshot()["instances"]
+        assert isinstance(instances, dict)
+        assert instances["data"]["replacement"] == ("fifo" if fifo else "lru")
+        run = machine.run(RunLimit(events=500))
+        assert run.drain_complete
+        assert run.caches["data"].misses == (4 if fifo else 3)
+
+
 def check_nonblocking_cache() -> None:
     board = Board()
     source = board.add(
@@ -801,6 +867,8 @@ def check_ramulator() -> None:
 
 
 if __name__ == "__main__":
+    check_previous_line_prefetch()
+    check_cache_replacement()
     check_nonblocking_cache()
     check_prefetch_bandwidth()
     check_ramulator()

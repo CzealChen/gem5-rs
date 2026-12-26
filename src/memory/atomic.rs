@@ -1,4 +1,4 @@
-use super::{Operation, ResponseResult, SourceId};
+use super::{Operation, PhysicalAddress, ResponseResult, SourceId};
 use std::{cell::RefCell, collections::BTreeMap, ops::RangeInclusive, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -130,27 +130,64 @@ mod tests {
     }
 }
 
+struct Invalidation {
+    initiator: Option<SourceId>,
+    address: PhysicalAddress,
+    size: usize,
+}
+
 #[derive(Clone, Default)]
-pub(super) struct StorageDomain(Rc<RefCell<Reservations>>);
+pub(super) struct StorageDomain {
+    reservations: Rc<RefCell<Reservations>>,
+    invalidations: Option<Rc<RefCell<Vec<Invalidation>>>>,
+}
 
 impl StorageDomain {
+    pub fn monitored() -> Self {
+        Self {
+            invalidations: Some(Default::default()),
+            ..Self::default()
+        }
+    }
+
+    pub fn drain_invalidations(
+        &self,
+        mut snoop: impl FnMut(Option<SourceId>, PhysicalAddress, usize),
+    ) {
+        if let Some(queue) = &self.invalidations {
+            for write in queue.borrow_mut().drain(..) {
+                snoop(write.initiator, write.address, write.size);
+            }
+        }
+    }
+
     pub fn save(&self) -> Reservations {
-        self.0.borrow().clone()
+        self.reservations.borrow().clone()
     }
     pub fn restore(&self, state: Reservations) {
-        self.0.replace(state);
+        self.reservations.replace(state);
     }
 
     pub fn counters(&self) -> AtomicCounters {
-        self.0.borrow().counters
+        self.reservations.borrow().counters
     }
 
-    pub fn invalidate(&self, address: u64, size: usize) {
-        self.0.borrow_mut().invalidate(address, size);
+    pub fn invalidate(&self, initiator: Option<SourceId>, address: u64, size: usize) {
+        if size == 0 {
+            return;
+        }
+        self.reservations.borrow_mut().invalidate(address, size);
+        if let Some(queue) = &self.invalidations {
+            queue.borrow_mut().push(Invalidation {
+                initiator,
+                address: PhysicalAddress(address),
+                size,
+            });
+        }
     }
 
     pub fn clear(&self, source: SourceId) {
-        self.0.borrow_mut().clear(source);
+        self.reservations.borrow_mut().clear(source);
     }
 
     pub fn access(
@@ -167,7 +204,7 @@ impl StorageDomain {
             Operation::Write { ref data } => {
                 bytes.copy_from_slice(data);
                 if initiator.is_some() {
-                    self.invalidate(address, bytes.len());
+                    self.invalidate(initiator, address, bytes.len());
                 }
                 (ResponseResult::WriteAck, true)
             }
@@ -179,7 +216,7 @@ impl StorageDomain {
                 let matched = bytes == expected.to_le_bytes();
                 if matched {
                     bytes.copy_from_slice(&replacement.to_le_bytes());
-                    self.invalidate(address, bytes.len());
+                    self.invalidate(initiator, address, bytes.len());
                 }
                 (ResponseResult::ReadData(observed), matched)
             }
@@ -189,7 +226,7 @@ impl StorageDomain {
                 operand,
             } => {
                 let source = initiator.expect("atomic demand has an initiator");
-                let mut state = self.0.borrow_mut();
+                let mut state = self.reservations.borrow_mut();
                 let last = address + (width.bytes() - 1) as u64;
                 let mut old = [0; 8];
                 old[..width.bytes()].copy_from_slice(bytes);
@@ -213,10 +250,11 @@ impl StorageDomain {
                         old
                     }
                 };
+                drop(state);
                 let written = kind.stored_value(width, returned, operand);
                 if let Some(value) = written {
                     bytes.copy_from_slice(&value.to_le_bytes()[..width.bytes()]);
-                    state.invalidate(address, width.bytes());
+                    self.invalidate(initiator, address, width.bytes());
                 }
                 (
                     ResponseResult::ReadData((&returned.to_le_bytes()[..width.bytes()]).into()),

@@ -494,13 +494,13 @@ impl Machine {
                 commit.next_pc = self.supervisor.epc;
                 Change::Return(Privilege::Supervisor)
             }
-            0x1050_0073
+            crate::riscv::WFI_WORD
                 if self.mode == Privilege::Machine
                     || (self.mode == Privilege::Supervisor && self.status & TW == 0) =>
             {
                 Change::None
             }
-            0x0000_0073 | 0x0010_0073 => return None,
+            crate::riscv::ECALL_WORD | crate::riscv::EBREAK_WORD => return None,
             _ if instruction & 0xfe00_7fff == 0x1200_0073
                 && self.mmu.is_some()
                 && (self.mode == Privilege::Machine

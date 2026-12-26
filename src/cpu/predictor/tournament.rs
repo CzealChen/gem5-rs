@@ -1,3 +1,4 @@
+use super::speculation::LocalHistory;
 use super::{
     DirectionDecision, DirectionPredictor, DirectionState, PredictionContext, trained_counter,
 };
@@ -55,7 +56,7 @@ impl DirectionPredictor for Tournament {
                 context: PredictionContext::None,
             };
         }
-        let slot = (pc >> 2) as usize % self.local_entries();
+        let slot = pc as usize % self.local_entries();
         let local = *self.local_history.get(&slot).unwrap_or(&0);
         let global = (history % self.entries as u64) as usize;
         let local_taken = *self.local.get(&local).unwrap_or(&0) >= 2;
@@ -76,7 +77,7 @@ impl DirectionPredictor for Tournament {
         }
     }
 
-    fn train(&mut self, pc: u64, taken: bool, context: PredictionContext) {
+    fn train(&mut self, _: u64, taken: bool, context: PredictionContext) {
         let PredictionContext::Tournament {
             local,
             global,
@@ -95,11 +96,23 @@ impl DirectionPredictor for Tournament {
         }
         update(&mut self.local, local, taken);
         update(&mut self.global, global, taken);
-        let history = self
-            .local_history
-            .entry((pc >> 2) as usize % size)
-            .or_default();
-        *history = ((*history << 1) | usize::from(taken)) % size;
+    }
+
+    fn advance_local(&mut self, pc: u64, taken: bool) -> Option<LocalHistory> {
+        let size = self.local_entries();
+        let slot = (pc as usize).checked_rem(size)?;
+        let previous = self.local_history.get(&slot).copied();
+        let next = ((previous.unwrap_or_default() << 1) | usize::from(taken)) % size;
+        self.local_history.insert(slot, next);
+        Some(LocalHistory { slot, previous })
+    }
+
+    fn restore_local(&mut self, history: LocalHistory) {
+        if let Some(previous) = history.previous {
+            self.local_history.insert(history.slot, previous);
+        } else {
+            self.local_history.remove(&history.slot);
+        }
     }
 
     fn reset(&mut self) {

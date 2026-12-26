@@ -1,5 +1,99 @@
 use std::collections::VecDeque;
 
+pub(super) struct TimeBuffer<T> {
+    entries: VecDeque<(u64, T)>,
+}
+
+impl<T> Default for TimeBuffer<T> {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::new(),
+        }
+    }
+}
+
+impl<T> TimeBuffer<T> {
+    pub(super) fn send(&mut self, due: u64, item: T) {
+        if self.entries.back().is_none_or(|(last, _)| *last <= due) {
+            self.entries.push_back((due, item));
+        } else {
+            let index = self.entries.partition_point(|(tick, _)| *tick <= due);
+            self.entries.insert(index, (due, item));
+        }
+    }
+
+    pub(super) fn ready(&self, at: u64) -> bool {
+        self.entries.front().is_some_and(|(tick, _)| *tick <= at)
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn last_at(&mut self, due: u64) -> Option<&mut T> {
+        self.entries
+            .back_mut()
+            .filter(|(last, _)| *last == due)
+            .map(|(_, item)| item)
+    }
+
+    pub(super) fn pop_ready(&mut self, at: u64) -> Option<T> {
+        if !self.ready(at) {
+            return None;
+        }
+        self.entries.pop_front().map(|(_, item)| item)
+    }
+
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        self.entries.retain(|(_, item)| keep(item));
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.entries.iter().map(|(_, item)| item)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Backpressure {
+    changes: TimeBuffer<bool>,
+    sent: bool,
+    visible: bool,
+}
+
+impl Backpressure {
+    pub(super) fn report(&mut self, due: u64, blocked: bool) {
+        if blocked != self.sent {
+            self.changes.send(due, blocked);
+            self.sent = blocked;
+        }
+    }
+
+    pub(super) fn blocked(&mut self, at: u64) -> bool {
+        while let Some(blocked) = self.changes.pop_ready(at) {
+            self.visible = blocked;
+        }
+        self.visible
+    }
+
+    pub(super) fn idle_at(&self, next_edge: u64) -> bool {
+        !self.sent
+            && self
+                .changes
+                .entries
+                .back()
+                .is_none_or(|(due, _)| *due <= next_edge)
+    }
+}
+
 pub(crate) struct SkidBuffer<T> {
     entries: VecDeque<T>,
     capacity: usize,
@@ -43,7 +137,7 @@ pub(crate) struct StageQueue<T> {
     delay: u64,
     capacity: usize,
     skid: SkidBuffer<T>,
-    delayed: VecDeque<(u64, T)>,
+    delayed: TimeBuffer<T>,
 }
 
 impl<T> StageQueue<T> {
@@ -53,7 +147,7 @@ impl<T> StageQueue<T> {
             delay,
             capacity,
             skid: SkidBuffer::new(capacity),
-            delayed: VecDeque::new(),
+            delayed: TimeBuffer::default(),
         }
     }
 
@@ -61,23 +155,25 @@ impl<T> StageQueue<T> {
         if self.len() >= self.capacity {
             return false;
         }
-        self.delayed
-            .push_back((at.saturating_add(self.delay), item));
+        self.delayed.send(at.saturating_add(self.delay), item);
         true
     }
 
     pub(crate) fn advance(&mut self, at: u64) {
-        while self.delayed.front().is_some_and(|(ready, _)| *ready <= at) {
-            let (_, item) = self.delayed.pop_front().expect("ready stage entry");
+        while let Some(item) = self.delayed.pop_ready(at) {
             if self.skid.push_back(item).is_err() {
                 panic!("stage queue skid capacity");
             }
         }
     }
 
+    pub(crate) fn has_backlog(&self) -> bool {
+        self.skid.front().is_some()
+    }
+
     pub(crate) fn front_ready(&mut self, at: u64) -> bool {
         self.advance(at);
-        self.skid.front().is_some()
+        self.has_backlog()
     }
 
     pub(crate) fn front(&mut self, at: u64) -> Option<&T> {
@@ -91,7 +187,7 @@ impl<T> StageQueue<T> {
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.delayed.len() + self.skid.len()
+        self.delayed.entries.len() + self.skid.len()
     }
 
     pub(crate) fn has_space(&self) -> bool {
@@ -104,11 +200,7 @@ impl<T> StageQueue<T> {
             .iter()
             .filter(|item| predicate(item))
             .count()
-            + self
-                .delayed
-                .iter()
-                .filter(|(_, item)| predicate(item))
-                .count()
+            + self.delayed.iter().filter(|item| predicate(item)).count()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -117,10 +209,7 @@ impl<T> StageQueue<T> {
 
     #[cfg(test)]
     pub(crate) fn items(&self) -> impl Iterator<Item = &T> {
-        self.skid
-            .entries
-            .iter()
-            .chain(self.delayed.iter().map(|(_, item)| item))
+        self.skid.entries.iter().chain(self.delayed.iter())
     }
 
     pub(crate) fn clear(&mut self) {
@@ -129,20 +218,49 @@ impl<T> StageQueue<T> {
     }
 
     pub(crate) fn drain(&mut self) -> Vec<T> {
-        let mut items = Vec::with_capacity(self.len());
-        while let Some(item) = self.skid.pop_front() {
-            items.push(item);
-        }
-        while let Some((_, item)) = self.delayed.pop_front() {
-            items.push(item);
-        }
-        items
+        self.drain_range(0..self.len())
+    }
+
+    pub(crate) fn drain_range(&mut self, range: std::ops::Range<usize>) -> Vec<T> {
+        let split = self.skid.len();
+        let ready = range.start.min(split)..range.end.min(split);
+        let delayed = range.start.saturating_sub(split)..range.end.saturating_sub(split);
+        self.skid
+            .entries
+            .drain(ready)
+            .chain(self.delayed.entries.drain(delayed).map(|(_, item)| item))
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_latency_messages_arrive_in_due_order_with_stable_ties() {
+        let mut messages = TimeBuffer::default();
+        messages.send(8, 1);
+        messages.send(4, 2);
+        messages.send(4, 3);
+        assert_eq!(messages.pop_ready(4), Some(2));
+        assert_eq!(messages.pop_ready(4), Some(3));
+        assert_eq!(messages.pop_ready(7), None);
+        assert_eq!(messages.pop_ready(8), Some(1));
+    }
+
+    #[test]
+    fn timed_messages_preserve_same_edge_order_and_cancel_in_flight() {
+        let mut messages = TimeBuffer::default();
+        messages.send(6, 1);
+        messages.send(6, 2);
+        messages.send(9, 3);
+        messages.retain(|seq| *seq < 3);
+        assert_eq!(messages.pop_ready(5), None);
+        assert_eq!(messages.pop_ready(6), Some(1));
+        assert_eq!(messages.pop_ready(8), Some(2));
+        assert!(messages.is_empty());
+    }
 
     #[test]
     fn delay_keeps_entries_unavailable_until_ready_tick() {

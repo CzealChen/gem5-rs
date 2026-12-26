@@ -1,21 +1,20 @@
 use std::collections::VecDeque;
 
 use crate::cpu::Fault;
-use crate::cpu::predictor::Prediction;
+use crate::cpu::predictor::{HistoryMark, Prediction};
 
 #[derive(Clone)]
 pub(crate) struct Fetched {
     pub pc: u64,
     pub prediction: Prediction,
     pub word: Result<u32, Fault>,
-    pub branch_history: Option<u64>,
-    pub history_before: u64,
+    pub history_before: HistoryMark,
 }
 
 pub(crate) struct FetchBuffer {
     capacity: usize,
     base: u64,
-    bytes: VecDeque<u8>,
+    bytes: Vec<u8>,
 }
 
 impl FetchBuffer {
@@ -24,7 +23,7 @@ impl FetchBuffer {
         Self {
             capacity,
             base: 0,
-            bytes: VecDeque::new(),
+            bytes: Vec::new(),
         }
     }
 
@@ -45,17 +44,11 @@ impl FetchBuffer {
         true
     }
 
-    pub(crate) fn take_word(&mut self) -> Option<(u64, u32)> {
-        if self.bytes.len() < 4 {
-            return None;
-        }
-        let mut word = [0u8; 4];
-        for byte in &mut word {
-            *byte = self.bytes.pop_front().expect("buffered fetch byte");
-        }
-        let pc = self.base;
-        self.base = self.base.wrapping_add(4);
-        Some((pc, u32::from_le_bytes(word)))
+    pub(crate) fn word(&self, pc: u64) -> Option<u32> {
+        let offset = usize::try_from(pc.checked_sub(self.base)?).ok()?;
+        Some(u32::from_le_bytes(
+            self.bytes.get(offset..)?.first_chunk::<4>().copied()?,
+        ))
     }
 }
 
@@ -138,8 +131,7 @@ mod tests {
             pc,
             prediction: prediction(),
             word: Ok(0),
-            branch_history: None,
-            history_before: 0,
+            history_before: HistoryMark::default(),
         }
     }
 
@@ -149,12 +141,13 @@ mod tests {
         assert!(!buffer.fill(0, &[0; 12]));
         assert!(buffer.fill(0x100, &[1, 0, 0, 0, 2, 0, 0, 0]));
         assert!(!buffer.fill(0, &[0; 4]));
-        assert_eq!(buffer.take_word(), Some((0x100, 1)));
-        assert_eq!(buffer.take_word(), Some((0x104, 2)));
-        assert_eq!(buffer.take_word(), None);
+        assert_eq!(buffer.word(0x100), Some(1));
+        assert_eq!(buffer.word(0x104), Some(2));
+        assert_eq!(buffer.word(0x100), Some(1));
+        assert_eq!(buffer.word(0x108), None);
         buffer.clear();
         assert!(buffer.fill(0x200, &[3, 0, 0, 0]));
-        assert_eq!(buffer.take_word(), Some((0x200, 3)));
+        assert_eq!(buffer.word(0x200), Some(3));
     }
 
     #[test]

@@ -2,7 +2,10 @@ pub mod arrays;
 
 use super::{Fault, Operation, ResponseResult};
 use foldhash::HashMap;
-use std::collections::BTreeMap;
+mod policy;
+mod queues;
+pub use policy::{Prefetcher, Replacement};
+use queues::{Miss, Mshrs, WriteQueue};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -14,6 +17,8 @@ pub struct Config {
     pub sets: usize,
     #[serde(default = "one")]
     pub ways: usize,
+    #[serde(default, skip_serializing_if = "Replacement::is_lru")]
+    pub replacement: Replacement,
     #[serde(default = "one")]
     pub demand_slots: usize,
     #[serde(default = "one")]
@@ -22,8 +27,14 @@ pub struct Config {
     pub targets_per_mshr: usize,
     #[serde(default = "one")]
     pub writeback_slots: usize,
-    #[serde(default = "next_line_prefetch")]
-    pub next_line_prefetch: bool,
+    #[serde(
+        default,
+        rename = "next_line_prefetch",
+        alias = "prefetcher",
+        deserialize_with = "Prefetcher::decode",
+        serialize_with = "Prefetcher::encode"
+    )]
+    pub prefetcher: Prefetcher,
 
     #[serde(default)]
     pub tag_ports: Option<arrays::ArrayPorts>,
@@ -45,9 +56,16 @@ impl Config {
 
     pub(crate) fn background_window(&self) -> Result<std::num::NonZeroUsize, String> {
         self.writeback_slots
-            .checked_add(usize::from(self.next_line_prefetch))
+            .checked_add(usize::from(self.prefetcher != Prefetcher::Disabled))
             .and_then(std::num::NonZeroUsize::new)
             .ok_or_else(|| "invalid cache request window".into())
+    }
+
+    pub(crate) fn output_limit(&self, upstream: usize) -> Result<usize, String> {
+        self.demand_slots
+            .min(upstream)
+            .checked_add(self.background_window()?.get())
+            .ok_or_else(|| "cache request window overflow".into())
     }
 
     pub(crate) fn capacity_bytes(&self) -> Result<usize, String> {
@@ -86,8 +104,9 @@ impl Config {
     }
 }
 
-pub(crate) const fn next_line_prefetch() -> bool {
-    false
+#[cfg(feature = "python")]
+pub(crate) fn next_line_prefetch() -> bool {
+    Prefetcher::default() == Prefetcher::NextLine
 }
 
 fn one() -> usize {
@@ -100,7 +119,8 @@ struct Line {
     data: Vec<u8>,
     dirty: bool,
     prefetched: bool,
-    last_used: u64,
+    #[serde(rename = "last_used")]
+    replacement_rank: u64,
 }
 
 struct Demand {
@@ -113,12 +133,6 @@ struct Demand {
 struct Victim {
     way: usize,
     dirty: bool,
-}
-
-struct Miss {
-    base: u64,
-    way: usize,
-    demands: Vec<(usize, Demand)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -205,12 +219,10 @@ pub struct Cache {
     bytes: usize,
     read_only: bool,
     ways: usize,
-    mshr_limit: usize,
-    target_limit: usize,
-    writeback_limit: usize,
+    replacement: Replacement,
     accesses: HashMap<usize, (usize, Demand)>,
-    misses: BTreeMap<usize, Miss>,
-    writebacks: BTreeMap<u64, Line>,
+    misses: Mshrs,
+    writebacks: WriteQueue,
     pub(super) bypass: Option<usize>,
     sequence: u64,
     pub stats: CacheStats,
@@ -257,7 +269,7 @@ impl Cache {
                 || line.data.len() != self.bytes
                 || !self.set(line.address).contains(&index)
                 || (self.read_only && line.dirty)
-                || line.last_used > state.sequence
+                || line.replacement_rank > state.sequence
                 || !seen.insert(line.address)
             {
                 return Err("invalid cache line in checkpoint".into());
@@ -341,13 +353,11 @@ impl Cache {
             lines,
             bytes,
             ways,
+            replacement: Replacement::default(),
             read_only,
-            mshr_limit: 1,
-            target_limit: 1,
-            writeback_limit: 1,
             accesses: HashMap::default(),
-            misses: BTreeMap::new(),
-            writebacks: BTreeMap::new(),
+            misses: Mshrs::new(1, 1),
+            writebacks: WriteQueue::new(1),
             bypass: None,
             sequence: 0,
             stats: CacheStats::default(),
@@ -366,9 +376,9 @@ impl Cache {
             config.read_only,
             domain,
         )?;
-        model.mshr_limit = config.mshrs;
-        model.target_limit = config.targets_per_mshr;
-        model.writeback_limit = config.writeback_slots;
+        model.replacement = config.replacement;
+        model.misses = Mshrs::new(config.mshrs, config.targets_per_mshr);
+        model.writebacks = WriteQueue::new(config.writeback_slots);
         Ok(model)
     }
 
@@ -380,10 +390,10 @@ impl Cache {
     fn victim(&self, address: u64) -> Option<Victim> {
         self.set(address)
             .filter(|&w| {
-                !self.misses.values().any(|m| m.way == w)
+                self.misses.reserving(w).is_none()
                     && !self.accesses.values().any(|(way, _)| *way == w)
             })
-            .min_by_key(|&w| self.lines[w].as_ref().map(|l| l.last_used))
+            .min_by_key(|&w| self.lines[w].as_ref().map(|l| l.replacement_rank))
             .map(|way| Victim {
                 way,
                 dirty: self.lines[way].as_ref().is_some_and(|line| line.dirty),
@@ -391,14 +401,14 @@ impl Cache {
     }
 
     fn can_evict(&self, dirty: bool) -> bool {
-        !dirty || self.writebacks.len() < self.writeback_limit
+        !dirty || self.writebacks.available()
     }
 
     pub(super) fn reserve_prefetch(&mut self, tx: usize, base: u64) -> bool {
         if !self.ready(&Stall::Bypass)
-            || self.misses.len() + 1 >= self.mshr_limit
+            || !self.misses.available(1)
             || self.resident_way(base).is_some()
-            || self.misses.values().any(|m| m.base == base)
+            || self.misses.leader(base).is_some()
             || !self.ready(&Stall::Writeback(base))
         {
             return false;
@@ -466,8 +476,8 @@ impl Cache {
         self.lines[self.set(address)]
             .iter()
             .flatten()
-            .chain(self.writebacks.values())
             .find(|line| line.address == address - offset as u64)
+            .or_else(|| self.writebacks.get(address - offset as u64))
             .map(|line| line.data[offset])
     }
 
@@ -492,13 +502,13 @@ impl Cache {
 
     pub(super) fn ready(&self, stall: &Stall) -> bool {
         match stall {
-            Stall::Mshr => self.misses.len() < self.mshr_limit,
+            Stall::Mshr => self.misses.available(0),
             Stall::Fill(leader) => !self.waiting_for_fill(*leader),
             Stall::Bypass => self.bypass.is_none(),
             Stall::Drain => {
                 self.misses.is_empty() && self.accesses.is_empty() && self.writebacks.is_empty()
             }
-            Stall::Writeback(base) => !self.writebacks.contains_key(base),
+            Stall::Writeback(base) => self.writebacks.get(*base).is_none(),
             Stall::Replacement(base) => self
                 .victim(*base)
                 .is_some_and(|victim| self.can_evict(victim.dirty)),
@@ -541,23 +551,20 @@ impl Cache {
         if size > self.bytes - offset {
             return Ok(Action::Respond(ResponseResult::Fault(Fault::CrossesRoute)));
         }
-        if let Some((&leader, miss)) = self.misses.iter_mut().find(|(_, m)| m.base == base) {
-            if miss.demands.len() == self.target_limit {
+        if let Some(leader) = self.misses.leader(base) {
+            let demand = Demand {
+                initiator,
+                address,
+                operation,
+                miss: true,
+            };
+            let Ok(prefetch) = self.misses.merge(leader, tx, demand) else {
                 self.stats.target_list_full += 1;
                 return Err(Stall::Fill(leader));
-            }
+            };
             self.stats.misses += 1;
             self.stats.merged += 1;
-            self.stats.prefetch_merges += u64::from(miss.demands.is_empty());
-            miss.demands.push((
-                tx,
-                Demand {
-                    initiator,
-                    address,
-                    operation,
-                    miss: true,
-                },
-            ));
+            self.stats.prefetch_merges += u64::from(prefetch);
             return Ok(Action::Merged(leader));
         }
         if !self.ready(&Stall::Writeback(base)) {
@@ -565,7 +572,7 @@ impl Cache {
             return Err(Stall::Writeback(base));
         }
         if let Some(way) = self.resident_way(base) {
-            if let Some((&leader, _)) = self.misses.iter().find(|(_, m)| m.way == way) {
+            if let Some(leader) = self.misses.reserving(way) {
                 self.stats.reserved_way_stalls += 1;
                 return Err(Stall::Fill(leader));
             }
@@ -635,7 +642,7 @@ impl Cache {
                 victim: victim.address,
                 data: victim.data.clone(),
             };
-            self.writebacks.insert(victim.address, victim);
+            self.writebacks.push(victim);
             action
         } else {
             Action::Send(base, Operation::Read { size: self.bytes })
@@ -646,7 +653,8 @@ impl Cache {
         let (way, demand) = self.accesses.remove(&tx).expect("pending data access");
         self.sequence += 1;
         let line = self.lines[way].as_mut().expect("reserved data line");
-        line.last_used = self.sequence;
+        self.replacement
+            .touch(&mut line.replacement_rank, self.sequence);
         let offset = (demand.address - line.address) as usize;
         let bytes = &mut line.data[offset..offset + demand.operation.size()];
         let (result, written) =
@@ -665,24 +673,14 @@ impl Cache {
         address: u64,
         response: &ResponseResult,
     ) -> Result<(), TransferError> {
-        let std::collections::btree_map::Entry::Occupied(entry) = self.writebacks.entry(address)
-        else {
-            return Err("unexpected writeback response".into());
-        };
-        if !matches!(response, ResponseResult::WriteAck) {
-            return Err(TransferError {
-                writeback_address: Some(address),
-                message: format!("writeback at {address:#x} failed: {response:?}"),
-            });
-        }
-        entry.remove();
+        self.writebacks.acknowledge(address, response)?;
         self.stats.writebacks += 1;
         self.stats.writeback_bytes += self.bytes as u64;
         Ok(())
     }
 
     pub(super) fn waiting_for_fill(&self, tx: usize) -> bool {
-        self.misses.contains_key(&tx)
+        self.misses.contains(tx)
     }
 
     pub fn complete(&mut self, response: ResponseResult) -> Result<Action, TransferError> {
@@ -706,17 +704,14 @@ impl Cache {
             self.bypass = None;
             return Ok(vec![(tx, Action::Respond(response))]);
         }
-        let miss = self
-            .misses
-            .remove(&tx)
-            .ok_or("unexpected cache downstream response")?;
+        let miss = self.misses.finish(tx, &response, self.bytes)?;
         match response {
             ResponseResult::Fault(fault) => Ok(miss
                 .demands
                 .into_iter()
                 .map(|(id, _)| (id, Action::Respond(ResponseResult::Fault(fault))))
                 .collect()),
-            ResponseResult::ReadData(data) if data.len() == self.bytes => {
+            ResponseResult::ReadData(data) => {
                 self.sequence += 1;
                 self.remove_line(miss.way);
                 self.lines[miss.way] = Some(Line {
@@ -724,7 +719,7 @@ impl Cache {
                     address: miss.base,
                     data: data.into_vec(),
                     dirty: false,
-                    last_used: self.sequence,
+                    replacement_rank: self.sequence,
                 });
                 self.stats.fill_bytes += self.bytes as u64;
                 Ok(miss
@@ -736,7 +731,7 @@ impl Cache {
                     })
                     .collect())
             }
-            _ => Err("invalid cache fill response".into()),
+            _ => unreachable!("validated fill"),
         }
     }
 }
@@ -744,6 +739,63 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_fill_keeps_the_outstanding_mshr() {
+        let mut model = Cache::new(4, 1, false).unwrap();
+        let read = Operation::Read { size: 1 };
+        assert!(matches!(
+            model.lookup(0, read.clone(), true),
+            Ok(Action::Send(..))
+        ));
+        assert!(
+            model
+                .complete(ResponseResult::ReadData(vec![0; 3].into()))
+                .is_err()
+        );
+        assert!(model.lookup(4, read, true).is_err());
+        assert_eq!(
+            model
+                .complete(ResponseResult::ReadData(vec![9; 4].into()))
+                .unwrap(),
+            Action::Respond(ResponseResult::ReadData(vec![9].into()))
+        );
+    }
+
+    #[test]
+    fn replacement_policy_survives_checkpoint_and_distinguishes_hits_from_inserts() {
+        for (policy, evicted, retained) in [("fifo", 0, 4), ("lru", 4, 0)] {
+            let config: Config = serde_json::from_value(serde_json::json!({
+                "read_only":false,"start":0,"size_bytes":16,"line_bytes":4,"sets":1,"ways":2,
+                "lookup_latency":1,"response_latency":0,"bypass_latency":0,
+                "install_latency":0,"observe":[],
+                "replacement":policy
+            }))
+            .unwrap();
+            let mut model = Cache::configured(&config, Default::default()).unwrap();
+            let read = Operation::Read { size: 1 };
+            for address in [0, 4] {
+                model.lookup(address, read.clone(), true).unwrap();
+                model
+                    .complete(ResponseResult::ReadData(vec![7; 4].into()))
+                    .unwrap();
+            }
+            assert!(matches!(
+                model.lookup(0, read.clone(), true),
+                Ok(Action::HitRespond(_))
+            ));
+            let mut restored = Cache::configured(&config, Default::default()).unwrap();
+            restored
+                .restore(model.save().unwrap(), config.coverage())
+                .unwrap();
+            restored.lookup(8, read, true).unwrap();
+            restored
+                .complete(ResponseResult::ReadData(vec![9; 4].into()))
+                .unwrap();
+            assert_eq!(restored.observe(evicted), None);
+            assert_eq!(restored.observe(retained), Some(7));
+        }
+    }
 
     #[test]
     fn config_rejects_empty_or_wrapping_coverage() {
@@ -762,8 +814,7 @@ mod tests {
     #[test]
     fn failed_prefetch_counts_one_merge_and_faults_every_waiter() {
         let mut cache = Cache::new(8, 1, false).unwrap();
-        cache.mshr_limit = 3;
-        cache.target_limit = 2;
+        cache.misses = Mshrs::new(3, 2);
         assert!(cache.reserve_prefetch(1, 0));
         for tx in [2, 3] {
             assert_eq!(
@@ -789,7 +840,7 @@ mod tests {
     #[test]
     fn unused_prefetch_survives_failed_replacement_and_checkpoint() {
         let mut cache = Cache::new(8, 1, false).unwrap();
-        cache.mshr_limit = 3;
+        cache.misses = Mshrs::new(3, 1);
         assert!(cache.reserve_prefetch(1, 0));
         cache
             .complete_for(1, ResponseResult::ReadData(vec![7; 8].into()))
@@ -802,7 +853,7 @@ mod tests {
         assert_eq!(cache.stats.prefetch_unused, 0);
         let saved = serde_json::to_vec(&cache.save().unwrap()).unwrap();
         let mut restored = Cache::new(8, 1, false).unwrap();
-        restored.mshr_limit = cache.mshr_limit;
+        restored.misses = Mshrs::new(3, 1);
         restored
             .restore(serde_json::from_slice(&saved).unwrap(), 0..16)
             .unwrap();
@@ -985,6 +1036,64 @@ mod transport_tests {
     }
 
     #[test]
+    fn prefetch_policy_issues_only_same_page_ram_transfers() {
+        use crate::memory::{Route, Target, fabric};
+        for (policy, address, expected) in [
+            ("previous_line", 16, Some(8)),
+            ("next_line", 16, Some(24)),
+            ("disabled", 16, None),
+            ("previous_line", 4096, None),
+            ("previous_line", 0, None),
+            ("next_line", 4088, None),
+        ] {
+            let mut network = fabric::Network::default();
+            network.entries.insert(0, fabric::Receiver::Cache(1));
+            network.entries.insert(1, fabric::Receiver::Target(0));
+            let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
+            system
+                .mount(Route {
+                    base: 0,
+                    target: Target::FixedRam {
+                        size_bytes: 8192,
+                        latency: 4,
+                        capacity: 2,
+                        issue_interval: Tick(0),
+                        bandwidth: None,
+                    },
+                })
+                .unwrap();
+            let config: Config = serde_json::from_value(serde_json::json!({
+                "read_only":false,"start":0,"size_bytes":8192,"line_bytes":8,"sets":4,"mshrs":3,
+                "lookup_latency":1,"response_latency":0,"bypass_latency":0,
+                "install_latency":0,"observe":[],
+                "prefetcher":policy
+            }))
+            .unwrap();
+            system.add_cache(1, "data".into(), config, 1).unwrap();
+            system
+                .add_source(0, 0, Burst(vec![(address, Operation::Read { size: 1 })]))
+                .unwrap();
+            let run = system
+                .run(RunLimits {
+                    events: 100,
+                    ticks: 100,
+                })
+                .unwrap();
+            assert_eq!(run.stop, StopReason::Idle);
+            assert_eq!(run.caches["data"].prefetches, u64::from(expected.is_some()));
+            let addresses: Vec<_> = run
+                .cache_transfers
+                .iter()
+                .map(|t| t.request.address.0)
+                .collect();
+            assert_eq!(
+                addresses,
+                std::iter::once(address).chain(expected).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn hit_response_does_not_charge_miss_response_latency() {
         struct Timed(Vec<SourceAction>);
         impl Source for Timed {
@@ -1139,7 +1248,8 @@ mod transport_tests {
                         mshrs: slots,
                         targets_per_mshr: slots,
                         writeback_slots: 1,
-                        next_line_prefetch: false,
+                        replacement: Replacement::default(),
+                        prefetcher: Prefetcher::default(),
 
                         tag_ports: None,
                         data_ports: None,
@@ -1390,7 +1500,8 @@ mod transport_tests {
                     mshrs: 1,
                     targets_per_mshr: 1,
                     writeback_slots: 1,
-                    next_line_prefetch: false,
+                    replacement: Replacement::default(),
+                    prefetcher: Prefetcher::default(),
                     tag_ports: None,
                     data_ports: None,
                     observe: vec![],
@@ -1489,6 +1600,37 @@ mod transport_tests {
         );
         assert_eq!(run.transactions[2].accepted_at, None);
         assert_eq!(run.caches["L1"].fill_bytes, 4);
+    }
+
+    #[test]
+    fn rejected_cache_head_holds_later_offers_until_its_grant() {
+        let run = system(
+            2,
+            1,
+            Burst(vec![(0, Operation::Read { size: 1 }); 3]),
+            FaultRam {
+                fail_fill: false,
+                fail_write: false,
+            },
+            0,
+            Burst(vec![]),
+        )
+        .run(RunLimits {
+            events: 100,
+            ticks: 100,
+        })
+        .unwrap();
+        assert!(run.drain_complete);
+        let reads = &run.transactions;
+        assert_eq!(reads.len(), 3);
+        assert_eq!(reads[0].attempts, [0]);
+        assert_eq!(reads[1].attempts, [0, 5]);
+        assert_eq!(reads[2].attempts, [5, 6]);
+        assert_eq!(reads[2].retries, [6]);
+        assert_eq!(run.caches["L1"].accepted, 3);
+        assert_eq!(run.caches["L1"].rejected, 2);
+        assert_eq!(run.caches["L2"].accepted, 1);
+        assert_eq!(run.cache_transfers.len(), 2);
     }
 
     #[test]

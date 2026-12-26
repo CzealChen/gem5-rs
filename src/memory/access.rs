@@ -83,6 +83,17 @@ pub(crate) struct PortAccess {
 }
 
 impl PortAccess {
+    #[cfg(test)]
+    pub(crate) fn test_ram(range: Range<u64>) -> Self {
+        Self {
+            regions: vec![Region {
+                range,
+                policy: MemoryKind::Ram.access_policy(),
+                path: RamPath::Direct,
+            }],
+        }
+    }
+
     pub fn compile(
         port: SourceId,
         network: &Network,
@@ -171,6 +182,18 @@ impl PortAccess {
             .map(|region| region.path)
     }
 
+    pub(crate) fn snoop_shift(&self, address: PhysicalAddress) -> u8 {
+        match self
+            .regions
+            .iter()
+            .find(|region| region.range.contains(&address.0))
+            .map(|region| region.path)
+        {
+            Some(RamPath::Cached { line_bytes, .. }) => line_bytes.trailing_zeros() as u8,
+            _ => 0,
+        }
+    }
+
     pub(crate) fn fetch_size(&self, address: PhysicalAddress, mut size: usize) -> usize {
         let Some(region) = self.regions.iter().find(|r| r.range.contains(&address.0)) else {
             return 4;
@@ -178,7 +201,11 @@ impl PortAccess {
         if let RamPath::Cached { line_bytes, .. } = region.path {
             size = size.min(line_bytes);
         }
-        while size > 4 && size as u64 > region.range.end - address.0 {
+        while size > 4 {
+            let base = address.0 & !(size as u64 - 1);
+            if base >= region.range.start && size as u64 <= region.range.end - base {
+                break;
+            }
             size /= 2;
         }
         size.max(4)

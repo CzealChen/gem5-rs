@@ -22,7 +22,7 @@ impl Bimodal {
     }
 
     fn index(&self, pc: u64) -> Option<usize> {
-        (self.entries != 0).then(|| ((pc >> 2) as usize) % self.entries)
+        (self.entries != 0).then(|| (pc as usize) % self.entries)
     }
 }
 

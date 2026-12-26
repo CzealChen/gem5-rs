@@ -27,33 +27,132 @@ impl<'a> Mounted<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Sender {
+    Port(SourceId),
+    Link { hop: usize, base: u64 },
+}
+
+pub(super) type SendPort = fabric::Sender<Result<u64, Fault>>;
+
 impl System<'_> {
     pub(super) fn enqueue_target(
         &mut self,
         tx: usize,
         target: Result<u64, Fault>,
     ) -> Result<(), String> {
-        let checked = target.and_then(|base| {
-            self.check_target_access(base, &self.transactions[&tx].record.request)?;
-            Ok(base)
+        let sender = match (self.transfers.get(&tx).and_then(|t| t.path.last()), target) {
+            (Some(path), Ok(base)) => Sender::Link {
+                hop: path.hop,
+                base,
+            },
+            _ => Sender::Port(self.transactions[&tx].record.request.source),
+        };
+        let port = self.target_senders.entry(sender).or_insert_with(|| {
+            let limit = match sender {
+                Sender::Link { hop, .. } => self.network.hops[hop].capacity,
+                Sender::Port(id) => self
+                    .caches
+                    .get(&id)
+                    .map_or_else(|| self.ports.window(id).get(), |cache| cache.output_limit),
+            };
+            SendPort::new(limit)
         });
-        match checked {
-            Ok(base) => {
-                self.routes.get_mut(&base).unwrap().pending.push(tx);
-                self.schedule_arbitration(base)
+        if port.offer(tx, target)? {
+            self.offer_head(sender, None)?;
+        }
+        Ok(())
+    }
+
+    fn offer_head(&mut self, sender: Sender, arbitrating: Option<u64>) -> Result<(), String> {
+        while let Some((tx, target, retry)) = self.target_senders[&sender].candidate() {
+            if self.suspended.contains(&tx) {
+                return Ok(());
             }
-            Err(fault) => {
-                if self.trace {
-                    self.transactions
-                        .get_mut(&tx)
-                        .expect("live transaction")
-                        .record
-                        .record_attempt(self.queue.now().0, false);
+            let checked = target.and_then(|base| {
+                self.check_target_access(base, &self.transactions[&tx].record.request)?;
+                Ok(base)
+            });
+            match checked {
+                Ok(base) => {
+                    self.routes.get_mut(&base).unwrap().ready.push_back(sender);
+                    if Some(base) != arbitrating {
+                        self.schedule_arbitration(base)?;
+                    }
+                    return Ok(());
                 }
-                self.record_direct_acceptance(tx, target.is_ok());
-                self.accept_fault(tx, fault)
+                Err(fault) => {
+                    self.record_direct_acceptance(tx, target.is_ok());
+                    self.accept_fault(tx, fault, retry)?;
+                    self.target_senders.get_mut(&sender).unwrap().decide(true);
+                }
             }
         }
+        self.target_senders.remove(&sender);
+        Ok(())
+    }
+
+    pub(super) fn withdraw_target(&mut self, port: SourceId, tx: usize) -> Result<(), String> {
+        let sender = Sender::Port(port);
+        let Some(output) = self.target_senders.get_mut(&sender) else {
+            return Ok(());
+        };
+        let head = output.head();
+        output.withdraw(tx);
+        if let Some((id, target)) = head
+            && tx == id
+        {
+            if let Ok(base) = target {
+                let route = self.routes.get_mut(&base).unwrap();
+                route.waiting.retain(|&p| p != sender);
+                route.ready.retain(|&p| p != sender);
+            }
+            if let Some(next) = output.schedule() {
+                self.queue.schedule_phase(
+                    self.retry_edge(next)?,
+                    self.target_phase,
+                    Event::ResumeTarget(sender, next),
+                )?;
+            } else {
+                self.target_senders.remove(&sender);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn resume_target(&mut self, sender: Sender, tx: usize) -> Result<(), String> {
+        if self
+            .target_senders
+            .get_mut(&sender)
+            .is_some_and(|port| port.resume(tx))
+        {
+            self.offer_head(sender, None)?;
+        }
+        Ok(())
+    }
+
+    fn notify_senders(&mut self, base: u64) -> Result<(), String> {
+        let now = self.queue.now();
+        while let Some(sender) = self.routes.get_mut(&base).unwrap().waiting.pop_front() {
+            let tx = self
+                .target_senders
+                .get_mut(&sender)
+                .unwrap()
+                .schedule()
+                .expect("waiting sender");
+            let edge = self.retry_edge(tx)?;
+            if edge > now {
+                self.queue.schedule_phase(
+                    edge,
+                    self.target_phase,
+                    Event::ResumeTarget(sender, tx),
+                )?;
+            } else {
+                assert!(self.target_senders.get_mut(&sender).unwrap().resume(tx));
+                self.routes.get_mut(&base).unwrap().ready.push_back(sender);
+            }
+        }
+        self.schedule_arbitration(base)
     }
 
     fn record_direct_acceptance(&mut self, tx: usize, forwarded: bool) {
@@ -68,7 +167,7 @@ impl System<'_> {
     fn schedule_arbitration(&mut self, base: u64) -> Result<(), String> {
         let now = self.queue.now();
         let route = self.routes.get_mut(&base).unwrap();
-        if !route.arbitrate_scheduled && !route.pending.is_empty() {
+        if !route.arbitrate_scheduled && !route.ready.is_empty() {
             let at = route.target.earliest_send(now)?;
             route.arbitrate_scheduled = true;
             self.queue
@@ -98,71 +197,55 @@ impl System<'_> {
 
     pub(super) fn arbitrate(&mut self, base: u64) -> Result<(), String> {
         let at = self.queue.now().0;
-        let (pending, retry_waiters, mut cursor) = {
-            let route = self.routes.get_mut(&base).unwrap();
-            route.arbitrate_scheduled = false;
-            (
-                std::mem::take(&mut route.pending),
-                std::mem::take(&mut route.retry_ready),
-                route.next_port,
-            )
-        };
-        let mut ready = BTreeMap::<usize, VecDeque<usize>>::new();
-        let mut blocked = Vec::new();
-        for tx in pending {
-            let record = &mut self
-                .transactions
-                .get_mut(&tx)
-                .expect("live transaction")
-                .record;
-            let retry = self.ram_waiters.contains(&tx);
-            if !retry || retry_waiters {
-                self.routes.get_mut(&base).unwrap().stats.retries += u64::from(retry);
-                if self.network.enters_direct_router(record.request.source) {
-                    self.direct_stats.retries += u64::from(retry);
-                }
-                self.stats.retries += u64::from(retry);
-                if self.trace {
-                    record.record_attempt(at, retry);
-                }
-                self.ram_waiters.insert(tx);
-                ready
-                    .entry(if self.network.hops.is_empty() {
-                        self.ranks[&record.request.source]
-                    } else {
-                        0
-                    })
-                    .or_default()
-                    .push_back(tx);
-            } else {
-                blocked.push(tx);
-            }
-        }
-
+        let route = self.routes.get_mut(&base).unwrap();
+        route.arbitrate_scheduled = false;
+        let mut cursor = route.next_port;
         let mut deferred_completions = Vec::new();
         let mut wake_at: Option<Tick> = None;
         let mut retry_signaled = false;
-        while !ready.is_empty() {
-            let (&rank, _) = ready
-                .range(cursor..)
-                .next()
-                .or_else(|| ready.first_key_value())
-                .unwrap();
-            let txs = ready.get_mut(&rank).unwrap();
-            let tx = txs.pop_front().unwrap();
-            if txs.is_empty() {
-                ready.remove(&rank);
+        loop {
+            let route = self.routes.get_mut(&base).unwrap();
+            let Some(index) = route
+                .ready
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, sender)| match sender {
+                    Sender::Port(port) if self.network.hops.is_empty() => {
+                        let rank = self.ports.rank(*port);
+                        (rank < cursor, rank)
+                    }
+                    _ => (false, 0),
+                })
+                .map(|(index, _)| index)
+            else {
+                break;
+            };
+            let sender = route.ready.remove(index).unwrap();
+            let output = &self.target_senders[&sender];
+            let (tx, _, retry) = output.candidate().expect("ready sender");
+            if self.suspended.contains(&tx) {
+                continue;
             }
-            let request = &self.transactions[&tx].record.request;
+            let record = &mut self.transactions.get_mut(&tx).unwrap().record;
+            if retry {
+                route.stats.retries += 1;
+                if self.network.enters_direct_router(record.request.source) {
+                    self.direct_stats.retries += 1;
+                }
+            }
+            let request = &record.request;
+            let rank = self.ports.rank(request.source);
             let offset = (request.address.0 - base) as usize;
             let id = TargetRequestId(tx as u64);
             let mut ctx = TargetContext::new(Tick(at));
-            let outcome = self
-                .routes
-                .get_mut(&base)
-                .unwrap()
-                .target
-                .try_send(id, offset, request, &mut ctx)?;
+            let packet = Packet {
+                id,
+                offset,
+                request,
+                depth: self.transfers.get(&tx).map_or(0, |t| t.path.len()),
+                retry,
+            };
+            let outcome = route.target.try_packet(packet, &mut ctx)?;
             if let Some(next) = ctx.next_wake {
                 wake_at = Some(match wake_at {
                     Some(current) => current.min(next),
@@ -172,45 +255,43 @@ impl System<'_> {
             retry_signaled |= ctx.retry_ready;
             match outcome {
                 TargetSend::Accepted => {
+                    self.record_admission(tx, TargetSend::Accepted, retry);
                     self.accept_target(tx, base, id, at)?;
                     deferred_completions.extend(ctx.completions);
-                    cursor = (rank + 1) % self.ranks.len();
+                    cursor = (rank + 1) % self.ports.ids().len();
                 }
                 TargetSend::Rejected => {
                     if !ctx.completions.is_empty() {
                         return Err("target emitted completion for a rejected request".into());
                     }
-                    let route = self.routes.get_mut(&base).unwrap();
                     route.stats.rejected += 1;
                     if self.network.enters_direct_router(request.source) {
                         self.direct_stats.rejected += 1;
                     }
-                    self.stats.rejected += 1;
-                    blocked.push(tx);
+                    route.waiting.push_back(sender);
+                    self.target_senders.get_mut(&sender).unwrap().decide(false);
+                    self.record_admission(tx, TargetSend::Rejected, retry);
                     continue;
                 }
                 TargetSend::Fault(fault) => {
                     if !ctx.completions.is_empty() {
                         return Err("target emitted completion for a faulted request".into());
                     }
-                    self.accept_fault(tx, fault)?;
+                    self.accept_fault(tx, fault, retry)?;
                 }
             }
-            self.ram_waiters.remove(&tx);
+            let output = self.target_senders.get_mut(&sender).unwrap();
+            output.decide(true);
+            self.offer_head(sender, Some(base))?;
             self.record_direct_acceptance(tx, true);
         }
-        {
-            let route = self.routes.get_mut(&base).unwrap();
-            route.pending = blocked;
-            route.next_port = cursor;
-        }
+        self.routes.get_mut(&base).unwrap().next_port = cursor;
         self.schedule_target_wake(base, wake_at, TargetPhase::Admission)?;
         for TargetCompletionEvent { id, completion } in deferred_completions {
             self.defer_target_completion(base, id, completion)?;
         }
         if retry_signaled {
-            self.routes.get_mut(&base).unwrap().retry_ready = true;
-            self.schedule_arbitration(base)?;
+            self.notify_senders(base)?;
         }
         Ok(())
     }
@@ -222,8 +303,7 @@ impl System<'_> {
         id: TargetRequestId,
         at: u64,
     ) -> Result<(), String> {
-        self.payloads.remove(&tx);
-        self.record_acceptance(tx, at);
+        self.take_request_delay(tx);
         if self
             .in_target
             .insert(
@@ -283,8 +363,7 @@ impl System<'_> {
             self.schedule_wake(self.queue.now(), Event::Wake(source))?;
         }
         if ctx.retry_ready {
-            self.routes.get_mut(&base).unwrap().retry_ready = true;
-            self.schedule_arbitration(base)?;
+            self.notify_senders(base)?;
         }
         Ok(())
     }

@@ -1887,6 +1887,58 @@ fn finish_input_waits_for_every_owner_and_accepts_duplicate_finishes() {
 }
 
 #[test]
+fn retry_notifications_coalesce_and_do_not_survive_the_attempt() {
+    struct Busy {
+        first: bool,
+    }
+
+    impl MemoryTarget for Busy {
+        fn try_send(
+            &mut self,
+            _: TargetRequestId,
+            _: usize,
+            _: &Request,
+            ctx: &mut TargetContext,
+        ) -> Result<TargetSend, String> {
+            if std::mem::take(&mut self.first) {
+                ctx.notify_retry();
+                ctx.notify_retry();
+            }
+            Ok(TargetSend::Rejected)
+        }
+
+        fn advance(&mut self, _: &mut TargetContext) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn pending_work(&self) -> usize {
+            0
+        }
+    }
+
+    let mut source = ScriptSource {
+        actions: vec![write(0, 0, 0, &[1]), write(5, 1, 0, &[2])],
+        ..ScriptSource::default()
+    };
+    let mut system = System::new(vec![0]).unwrap();
+    system
+        .mount(MemoryMount::device(
+            PhysicalAddress(0),
+            8,
+            Busy { first: true },
+        ))
+        .unwrap();
+    system.add_source(0, 0, &mut source).unwrap();
+    let run = system.run(LIMITS).unwrap();
+    assert_eq!(run.transactions[0].attempts, [0, 0]);
+    assert_eq!(run.transactions[0].retries, [0]);
+    assert!(run.transactions[1].attempts.is_empty());
+    assert_eq!(run.outstanding, 2);
+    assert!(!run.drain_complete);
+    assert!(source.received.is_empty());
+}
+
+#[test]
 fn retry_borrows_the_original_write_payload_until_acceptance() {
     struct RetryWrite {
         payload: *const u8,
@@ -1894,6 +1946,18 @@ fn retry_borrows_the_original_write_payload_until_acceptance() {
     }
 
     impl MemoryTarget for RetryWrite {
+        fn try_packet(
+            &mut self,
+            packet: gem5rs::memory::Packet<'_>,
+            ctx: &mut TargetContext,
+        ) -> Result<TargetSend, String> {
+            assert_eq!(packet.retry, self.ready);
+            assert_eq!(packet.depth, 0);
+            assert_eq!(packet.request.id, 1);
+            assert_eq!(packet.offset, 0);
+            self.try_send(packet.id, packet.offset, packet.request, ctx)
+        }
+
         fn try_send(
             &mut self,
             id: TargetRequestId,

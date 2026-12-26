@@ -274,6 +274,16 @@ impl ArchState {
         self.timer.is_some() || self.machine_external.is_some()
     }
 
+    pub(super) fn will_wait_for_interrupt(&self, instruction: u32, at: u64) -> bool {
+        instruction == riscv::WFI_WORD
+            && !self.budget_reached(1)
+            && self.can_wait_for_interrupt()
+            && self
+                .machine
+                .as_ref()
+                .is_some_and(|machine| !machine.wake_pending(self.interrupt_lines(at)))
+    }
+
     fn can_wait_for_interrupt(&self) -> bool {
         self.machine.is_some()
             && self.has_interrupt_sources()
@@ -442,14 +452,7 @@ impl ArchState {
             }
             _ => (),
         }
-        if commit.instruction == 0x1050_0073
-            && !self.budget_reached(1)
-            && self.can_wait_for_interrupt()
-            && self
-                .machine
-                .as_ref()
-                .is_some_and(|machine| !machine.wake_pending(self.interrupt_lines(at)))
-        {
+        if self.will_wait_for_interrupt(commit.instruction, at) {
             self.waiting_since = Some(at);
         }
         self.committed = self.committed.checked_add(1).ok_or_else(|| Fault {

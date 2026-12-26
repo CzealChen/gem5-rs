@@ -1,3 +1,8 @@
+pub mod component;
+
+pub type Counters = std::collections::BTreeMap<String, u64>;
+pub type Layers = std::collections::BTreeMap<String, Counters>;
+
 use crate::clock::Tick;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::cmp::Ordering;
@@ -185,6 +190,17 @@ impl<E> Queue<E> {
             .checked_add(delay.0)
             .ok_or_else(|| format!("event tick overflow: {} + {delay}", self.now))?;
         self.schedule(Tick(at), phase, event)
+    }
+
+    pub(crate) fn discard_while(&mut self, mut stale: impl FnMut(&E) -> bool) {
+        while self
+            .front
+            .as_ref()
+            .or_else(|| self.pending.peek())
+            .is_some_and(|entry| stale(&entry.event))
+        {
+            self.front.take().or_else(|| self.pending.pop());
+        }
     }
 
     pub fn pop(&mut self) -> Option<(Tick, E)> {

@@ -34,58 +34,64 @@ impl OutOfOrderCore {
         self.fetch_hold_until = self.fetch_hold_until.max(hold);
     }
 
-    pub(super) fn mark_completed(&mut self, at: u64) {
-        while self.completions.front().is_some_and(|&(due, _)| due <= at) {
-            let (_, seq) = self.completions.pop_front().unwrap();
-            self.rob.get_mut(&seq).expect("live completion").ready = true;
-        }
-    }
-
     pub(super) fn commit_step(
         &mut self,
         at: u64,
         actions: &mut Vec<SourceAction>,
     ) -> Result<bool, Fault> {
-        if !self.reclaim.is_empty() {
+        if self.accept_squash(at) || self.rob.squashing() {
             return Ok(false);
         }
         let mut committed = 0;
         let mut waiting_interrupt = false;
-        while committed < self.config.commit_width.get() && !self.stopped {
-            if self.marked_head() {
-                self.marked_rob.pop_first();
+        while committed < self.config.commit_width.get() && !self.lifecycle.stopped() {
+            if self.rob.skip_marked() {
                 continue;
             }
-            let Some(seq) = self.rob_head(at) else {
+            if self
+                .rob
+                .head(at)
+                .is_some_and(|seq| self.recovery.pending(seq))
+            {
+                break;
+            }
+            let Some((seq, mut entry)) = self.rob.take_head(at) else {
                 break;
             };
-            let Some(mut entry) = self.rob.remove(&seq) else {
-                break;
-            };
-            if entry.fault.is_none() && entry.serializing && !entry.ready {
+            if entry.fault.is_none()
+                && entry.serializing
+                && entry.gate == CommitGate::Open
+                && !entry.ready()
+            {
                 match self.serialized_commit(at, seq, &mut entry, actions)? {
                     SerializedOutcome::Pending => {
-                        self.rob.insert(seq, entry);
+                        self.rob.restore_head(seq, entry);
                         break;
                     }
                     SerializedOutcome::Ready => (),
                 }
             }
-            if !entry.ready {
-                self.rob.insert(seq, entry);
+            if !entry.ready() {
+                if let CommitGate::AwaitCommit(ready) = entry.gate
+                    && ready <= at
+                    && committed == 0
+                    && self.stores.len() == 0
+                {
+                    entry.gate = CommitGate::Authorized(self.after_commit_authorization(at));
+                }
+                self.rob.restore_head(seq, entry);
                 break;
             }
             if entry.fault.is_some() && self.trap_waiting(at) {
-                self.rob.insert(seq, entry);
+                self.rob.restore_head(seq, entry);
                 break;
             }
             if let Some(fault) = entry.fault.take() {
                 if self.arch.handle_fault(&fault)? {
-                    self.rob.insert(seq, entry);
+                    self.rob.restore_head(seq, entry);
                     self.redirect(seq, Redirect::Trap, at);
                 } else {
-                    self.rob_order.pop_front();
-                    self.stopped = true;
+                    self.lifecycle.stop();
                     actions.push(self.arch.stop_on_fault(fault));
                 }
                 break;
@@ -102,37 +108,29 @@ impl OutOfOrderCore {
                     .retire(at, commit.clone(), effect, &self.timing, service, clock)
             {
                 let action = self.arch.stop_on_fault(error);
-                self.stopped = true;
+                self.lifecycle.stop();
                 actions.push(action);
-                self.rob_order.pop_front();
                 break;
             }
             if let Some(training) = training {
-                self.predictor.train_without_history(
+                self.committed_history = self.predictor.retire_branch(
                     entry.pc,
-                    training.taken,
                     commit.next_pc,
-                    training.conditional,
-                    training.prediction,
-                    training.return_action,
+                    training,
+                    self.committed_history,
                 );
-                if training.conditional {
-                    self.committed_history = self
-                        .predictor
-                        .advance_history(self.committed_history, training.taken);
-                }
             }
-            if let Some(old_phys) = entry.old_phys {
-                self.retire_mapping(at, old_phys);
-            }
+            let delay = self.config.commit_to_rename_delay;
+            self.rename
+                .commit(seq, (delay != 0).then(|| self.after(at, delay)));
             let loads = self.lsq.len_loads();
+            self.mem_dep.retire(seq);
             if let Some(store) = self.lsq.commit(seq) {
                 self.metrics.stores_committed += 1;
                 self.stores.push(at, store.physical.0, store.data);
             } else if self.lsq.len_loads() < loads {
                 self.retire_load(at);
             }
-            self.rob_order.pop_front();
             if let Some((begin, mut counters)) = self.arch.roi_boundary.take() {
                 let mut boundary = self.metrics.clone();
                 boundary.committed += u64::from(begin);
@@ -148,7 +146,7 @@ impl OutOfOrderCore {
                 break;
             }
             if let Some(stop) = self.arch.retirement_stop(exit) {
-                self.stopped = true;
+                self.lifecycle.stop();
                 actions.push(stop);
                 if serial {
                     self.reset_window();
@@ -168,10 +166,13 @@ impl OutOfOrderCore {
         &mut self,
         at: u64,
         seq: u64,
-        entry: &mut RobEntry,
+        entry: &mut DynInst,
         actions: &mut Vec<SourceAction>,
     ) -> Result<SerializedOutcome, Fault> {
         let instruction = Decoded::new(entry.word);
+        if self.arch.will_wait_for_interrupt(entry.word, at) && !self.fu_pool.idle(at) {
+            return Ok(SerializedOutcome::Pending);
+        }
         if (self.arch.machine.is_some() || instruction.fence()) && self.stores.len() > 0 {
             return Ok(SerializedOutcome::Pending);
         }
@@ -181,7 +182,7 @@ impl OutOfOrderCore {
             let commit = self.arch.service(at, entry.pc, service)?;
             entry.commit = Some(commit);
             entry.service = Some(service);
-            entry.ready = true;
+            entry.make_ready();
             return Ok(SerializedOutcome::Ready);
         }
         if instruction.instruction_fence() {
@@ -194,7 +195,7 @@ impl OutOfOrderCore {
                         addr: None,
                         architectural: None,
                     });
-                    entry.ready = true;
+                    entry.make_ready();
                     return Ok(SerializedOutcome::Ready);
                 }
             };
@@ -225,15 +226,15 @@ impl OutOfOrderCore {
                         let next_pc = commit.next_pc;
                         entry.commit = Some(commit);
                         entry.clock = clock;
-                        entry.ready = true;
+                        entry.make_ready();
                         if refetch || next_pc != entry.pc.wrapping_add(4) {
-                            self.predictor.restore_history(self.committed_history);
+                            self.predictor.rewind_all(self.committed_history);
                         }
                         return Ok(SerializedOutcome::Ready);
                     }
                     Err(fault) => {
                         entry.fault = Some(isa_fault(fault, None));
-                        entry.ready = true;
+                        entry.make_ready();
                         return Ok(SerializedOutcome::Ready);
                     }
                 }
@@ -243,7 +244,7 @@ impl OutOfOrderCore {
         match instruction.execute(entry.pc, operands) {
             Ok(Step::Commit(commit)) => {
                 entry.commit = Some(commit);
-                entry.ready = true;
+                entry.make_ready();
             }
             Ok(Step::Memory(_)) => {
                 entry.fault = Some(Fault {
@@ -252,11 +253,11 @@ impl OutOfOrderCore {
                     addr: None,
                     architectural: None,
                 });
-                entry.ready = true;
+                entry.make_ready();
             }
             Err(fault) => {
                 entry.fault = Some(isa_fault(fault, None));
-                entry.ready = true;
+                entry.make_ready();
             }
         }
         Ok(SerializedOutcome::Ready)

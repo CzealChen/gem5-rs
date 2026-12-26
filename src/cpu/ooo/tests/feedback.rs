@@ -1,5 +1,32 @@
 use super::*;
 
+#[test]
+fn backpressure_crosses_rename_and_decode_on_separate_edges() {
+    let two = NonZeroUsize::new(2).unwrap();
+    let config = OutOfOrderConfig {
+        fetch_width: two,
+        decode_width: two,
+        fetch_depth: NonZeroUsize::new(16).unwrap(),
+        rename_to_decode_delay: 2,
+        decode_to_fetch_delay: 2,
+        ..OutOfOrderConfig::minimal()
+    };
+    let mut cpu = one_block(config, 3, &[0x13; 16]);
+    cpu.pause_fetch(false);
+    for (edge, (fetched, decoded)) in [(2, 2), (4, 4), (6, 4), (8, 4), (8, 4), (8, 6)]
+        .into_iter()
+        .enumerate()
+    {
+        cpu.on_event((edge as u64 + 1) * 3, SourceEvent::Wake);
+        assert_eq!(
+            (cpu.metrics.fetched, cpu.metrics.decoded),
+            (fetched, decoded),
+            "edge {}",
+            edge + 1
+        );
+    }
+}
+
 fn pair(extra: serde_json::Value, words: &[u32]) -> OutOfOrderCore {
     let mut cfg = serde_json::to_value(OutOfOrderConfig::minimal()).unwrap();
     cfg["fetch_width"] = words.len().into();
@@ -95,7 +122,7 @@ fn pending_returns_keep_a_paused_window_out_of_checkpoint() {
         assert_eq!(cpu.checkpoint_ready(), edge == 5);
     }
     assert_eq!(
-        cpu.free_list.len(),
+        cpu.rename.available(),
         cpu.config.physical_registers.get() - 32
     );
 }
@@ -141,16 +168,16 @@ fn squash_waits_for_the_last_batch_before_recycling_destinations() {
         &[0x00100093, 0x00208093],
     );
     cpu.on_event(3, SourceEvent::Wake);
-    let free = cpu.free_list.len();
-    assert_eq!(cpu.resident_rob(3), 0);
+    let free = cpu.rename.available();
+    assert_eq!(cpu.rob.resident(3), 0);
     assert_eq!(cpu.rename_rob(), 2);
     cpu.redirect(0, Redirect::Replay, 3);
     for edge in 2..=5 {
         cpu.on_event(edge * 3, SourceEvent::Wake);
-        assert_eq!(cpu.free_list.len(), free + if edge == 5 { 2 } else { 0 });
+        assert_eq!(cpu.rename.available(), free + if edge == 5 { 2 } else { 0 });
         assert_eq!(cpu.metrics.committed, 0);
-        assert_eq!(cpu.resident_rob(edge * 3), 0);
+        assert_eq!(cpu.rob.resident(edge * 3), 0);
     }
-    assert_eq!(cpu.rename_map[1], 1);
+    assert_eq!(cpu.rename.mapping(1), 1);
     assert!(cpu.checkpoint_ready());
 }

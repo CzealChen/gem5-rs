@@ -1,11 +1,215 @@
 use super::*;
 use std::io;
 
+#[derive(Clone, Copy)]
+struct Window {
+    start: u64,
+    last: u64,
+    latency: u128,
+    hit: bool,
+    read_only: bool,
+    crosses_line: bool,
+}
+
 struct Functional<'s, 'a> {
     system: &'s mut System<'a>,
 }
 
 impl System<'_> {
+    pub fn functional_access(&mut self, request: &Request) -> Result<ResponseResult, String> {
+        self.synchronous_access(request, false)
+            .map(|(response, _)| response)
+    }
+
+    pub fn atomic_access(&mut self, request: &Request) -> Result<(ResponseResult, Tick), String> {
+        self.synchronous_access(request, true)
+    }
+
+    fn synchronous_access(
+        &mut self,
+        request: &Request,
+        atomic: bool,
+    ) -> Result<(ResponseResult, Tick), String> {
+        let fault = |reason| Ok((ResponseResult::Fault(reason), Tick(0)));
+        let span = match access::AccessSpan::new(request.address, request.operation.size()) {
+            Ok(span) => span,
+            Err(reason) => return fault(reason),
+        };
+        let ranges = self.windows(request.source, atomic.then_some(span))?;
+        let Some((base, range)) = ranges
+            .into_iter()
+            .find(|(_, range)| range.start <= span.start.0 && span.start.0 <= range.last)
+        else {
+            return fault(Fault::Unmapped);
+        };
+        if span.last.0 > range.last {
+            return fault(Fault::CrossesRoute);
+        }
+        if range.read_only && request.operation.carries_write_data() {
+            return fault(Fault::InvalidMmioAccess);
+        }
+        if range.crosses_line {
+            return fault(Fault::RequestTooLarge);
+        }
+        let latency = if atomic {
+            let target = self.routes[&base]
+                .target
+                .atomic_latency()
+                .ok_or("target does not support atomic mode")?;
+            if let Err(reason) = self.check_target_access(base, request) {
+                return fault(reason);
+            }
+            let total = range.latency + if range.hit { 0 } else { u128::from(target.0) };
+            Tick(u64::try_from(total).map_err(|_| "atomic latency overflow")?)
+        } else {
+            Tick(0)
+        };
+        if self.routes[&base].kind != MemoryKind::Ram {
+            return fault(Fault::InvalidMmioAccess);
+        }
+        let mut memory = self.guest_memory()?;
+        let response = match &request.operation {
+            Operation::Write { data } => {
+                memory
+                    .write(request.address, data)
+                    .map_err(|e| e.to_string())?;
+                ResponseResult::WriteAck
+            }
+            Operation::Read { .. } | Operation::Fetch { .. } | Operation::PageTableRead => {
+                let mut data = vec![0; request.operation.size()];
+                memory
+                    .read(request.address, &mut data)
+                    .map_err(|e| e.to_string())?;
+                ResponseResult::ReadData(data.into())
+            }
+            Operation::Atomic { .. } | Operation::CompareExchange { .. } => {
+                return Err("synchronous access does not execute ISA atomic operations".into());
+            }
+        };
+        Ok((response, latency))
+    }
+
+    pub fn address_ranges(
+        &self,
+        port: SourceId,
+    ) -> Result<Vec<std::ops::RangeInclusive<PhysicalAddress>>, String> {
+        let mut ranges = self.windows(port, None)?;
+        ranges.sort_unstable_by_key(|(_, range)| range.start);
+        Ok(ranges
+            .into_iter()
+            .map(|(_, range)| PhysicalAddress(range.start)..=PhysicalAddress(range.last))
+            .collect())
+    }
+
+    fn windows(
+        &self,
+        port: SourceId,
+        access: Option<access::AccessSpan>,
+    ) -> Result<Vec<(u64, Window)>, String> {
+        if !self.ports.ids().any(|id| id == port) {
+            return Err(format!("unknown request port {port}"));
+        }
+        let mut ranges = Vec::new();
+        let mut pending = vec![(
+            self.network.entries.get(&port).copied(),
+            Window {
+                start: 0,
+                last: u64::MAX,
+                latency: 0,
+                hit: false,
+                read_only: false,
+                crosses_line: false,
+            },
+        )];
+        while let Some((receiver, mut window)) = pending.pop() {
+            match receiver {
+                Some(Receiver::Router(input)) => {
+                    let hop = &self.network.hops[input.hop];
+                    if !window.hit {
+                        window.latency += u128::from(hop.forward) + u128::from(hop.response);
+                    }
+                    for link in &hop.links {
+                        if access.is_some_and(|span| !link.range.contains(&span.start.0)) {
+                            continue;
+                        }
+                        let start = window.start.max(link.range.start);
+                        if start < link.range.end && start <= window.last {
+                            pending.push((
+                                Some(link.receiver),
+                                Window {
+                                    start,
+                                    last: window.last.min(link.range.end - 1),
+                                    ..window
+                                },
+                            ));
+                        }
+                    }
+                }
+                Some(Receiver::Cache(id)) => {
+                    let next = *self
+                        .network
+                        .entries
+                        .get(&id)
+                        .ok_or("cache output is unbound")?;
+                    let cache = &self.caches[&id];
+                    let cfg = &cache.config;
+                    window.read_only |= cfg.read_only;
+                    if let Some(span) = access
+                        && !window.hit
+                    {
+                        let addr = span.start.0;
+                        window.latency += u128::from(cfg.lookup_latency);
+                        let coverage = cfg.coverage();
+                        if addr < coverage.start {
+                            window.last = window.last.min(coverage.start - 1);
+                        }
+                        if coverage.contains(&addr) {
+                            window.last = window.last.min(coverage.end - 1);
+                            let line = cfg.line_bytes as u64;
+                            window.crosses_line |= addr / line != span.last.0 / line;
+                            window.hit = cache.model.observe(addr).is_some();
+                            window.latency += u128::from(cfg.data_latency);
+                            if !window.hit {
+                                window.latency += u128::from(cfg.install_latency)
+                                    + u128::from(cfg.response_latency);
+                            }
+                        } else {
+                            window.latency +=
+                                u128::from(cfg.bypass_latency) + u128::from(cfg.response_latency);
+                        }
+                    }
+                    pending.push((Some(next), window));
+                }
+                terminal => {
+                    for (&base, route) in self.routes.range(..=window.last) {
+                        let connected = match terminal {
+                            None => true,
+                            Some(Receiver::Target(target)) => target == base,
+                            Some(Receiver::DirectRouter) => {
+                                self.network.direct_targets.contains(&base)
+                            }
+                            _ => unreachable!(),
+                        };
+                        if connected && route.end >= window.start {
+                            let mut result = Window {
+                                start: base.max(window.start),
+                                last: route.end.min(window.last),
+                                ..window
+                            };
+                            if !result.hit
+                                && matches!(terminal, None | Some(Receiver::DirectRouter))
+                            {
+                                result.latency += u128::from(self.response_latency);
+                            }
+                            ranges.push((base, result));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(ranges)
+    }
+
     pub fn guest_memory(&mut self) -> Result<impl GuestMemory + '_, String> {
         if self.live.values().any(|requests| !requests.is_empty()) {
             return Err("functional memory requires completed memory requests".into());
@@ -81,7 +285,7 @@ impl GuestMemory for Functional<'_, '_> {
         for cache in self.system.caches.values_mut() {
             cache.model.patch_resident(address.0, bytes);
         }
-        self.system.storage.invalidate(address.0, bytes.len());
+        self.system.storage.invalidate(None, address.0, bytes.len());
         Ok(())
     }
 }
@@ -91,6 +295,114 @@ mod tests {
     use super::*;
     use cache::Action;
 
+    #[test]
+    fn atomic_mode_rejects_multi_line_and_read_only_writes_before_mutation() {
+        let mut system = hierarchy();
+        let mut request = Request {
+            source: 3,
+            initiator: Some(3),
+            id: 0,
+            address: PhysicalAddress(0),
+            operation: Operation::Write { data: vec![0; 16] },
+            priority: 0,
+        };
+        assert_eq!(
+            system.atomic_access(&request).unwrap(),
+            (ResponseResult::Fault(Fault::RequestTooLarge), Tick(0))
+        );
+        request.source = 4;
+        request.initiator = Some(4);
+        request.operation = Operation::Write { data: vec![0; 4] };
+        assert_eq!(
+            system.atomic_access(&request).unwrap(),
+            (ResponseResult::Fault(Fault::InvalidMmioAccess), Tick(0))
+        );
+        assert_eq!(
+            system.functional_access(&request).unwrap(),
+            ResponseResult::Fault(Fault::InvalidMmioAccess)
+        );
+        let mut bytes = [0; 16];
+        system
+            .guest_memory()
+            .unwrap()
+            .read(PhysicalAddress(0), &mut bytes)
+            .unwrap();
+        assert_eq!(bytes, [3; 16]);
+    }
+
+    #[test]
+    fn atomic_latency_follows_the_request_to_the_first_hit_or_ram() {
+        let mut system = routed();
+        let mut request = Request {
+            source: 5,
+            initiator: Some(5),
+            id: 1,
+            address: PhysicalAddress(4),
+            operation: Operation::Read { size: 4 },
+            priority: 0,
+        };
+        assert_eq!(
+            system.atomic_access(&request).unwrap(),
+            (ResponseResult::ReadData([3; 4].into()), Tick(8))
+        );
+        request.address = PhysicalAddress(24);
+        assert_eq!(
+            system.atomic_access(&request).unwrap(),
+            (ResponseResult::ReadData([0; 4].into()), Tick(11))
+        );
+        request.address = PhysicalAddress(0);
+        assert_eq!(
+            system.functional_access(&request).unwrap(),
+            ResponseResult::Fault(Fault::Unmapped)
+        );
+    }
+
+    fn routed() -> System<'static> {
+        let mut system = hierarchy();
+        let mut network = system.network.clone();
+        network.direct_targets.insert(0);
+        network.entries.insert(1, Receiver::DirectRouter);
+        network
+            .entries
+            .insert(5, Receiver::Router(fabric::Ingress { hop: 0, rank: 0 }));
+        network.hops.push(fabric::Hop {
+            name: "bus".into(),
+            depth: 0,
+            capacity: 1,
+            bandwidth: None,
+            forward: 3,
+            response: 4,
+            offer_limits: vec![1],
+            links: vec![fabric::Link {
+                range: 4..80,
+                receiver: Receiver::Cache(3),
+            }],
+        });
+        system
+            .mount(Route {
+                base: 64,
+                target: Target::ExitMmio {
+                    width: 8,
+                    latency: 1,
+                },
+            })
+            .unwrap();
+        system.with_network(network)
+    }
+
+    #[test]
+    fn ranges_propagate_through_cache_and_intersect_router_windows() {
+        let system = routed();
+        assert_eq!(
+            system.address_ranges(5).unwrap(),
+            [PhysicalAddress(4)..=PhysicalAddress(63)]
+        );
+        assert_eq!(
+            system.address_ranges(2).unwrap(),
+            [PhysicalAddress(0)..=PhysicalAddress(63)]
+        );
+    }
+
     fn hierarchy() -> System<'static> {
         let mut network = fabric::Network {
             functional_path: Some(vec![3, 1]),
@@ -98,8 +410,11 @@ mod tests {
         };
         network.entries.insert(3, fabric::Receiver::Cache(1));
         network.entries.insert(2, fabric::Receiver::Cache(1));
+        network.entries.insert(4, fabric::Receiver::Cache(2));
         network.entries.insert(1, fabric::Receiver::Target(0));
-        let mut system = System::new(vec![1, 2, 3]).unwrap().with_network(network);
+        let mut system = System::new(vec![1, 2, 3, 4, 5])
+            .unwrap()
+            .with_network(network);
         system
             .mount(Route {
                 base: 0,

@@ -61,6 +61,11 @@ fn restore_blocking_board_after_a_store_in_another_process() {
         .unwrap();
     child.stdin.take().unwrap().write_all(&data).unwrap();
     assert!(child.wait().unwrap().success());
+    let mut legacy = data.clone();
+    legacy[b"gem5-rs\0".len()] = 1;
+    assert!(
+        matches!(config.restore(&legacy), Err(err) if err.to_string().contains("unsupported checkpoint format"))
+    );
     assert!(config.restore(&data[..data.len() - 1]).is_err());
     let mut corrupt = data.clone();
     let middle = corrupt.len() / 2;
@@ -492,6 +497,26 @@ fn wfi_last_tick_rejects_unrepresentable_pipeline_sample_count() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn wfi_after_squashed_division_drains_before_stopping_the_clock() {
+    let mut words = vec![0x00000863, 0x022140b3, 0x13, 0x13];
+    words.extend(WFI_UNTIL_MAX);
+    let mut board = timer_board(&words, 1);
+    board["nodes"][0]["out_of_order"] = json!({"divide_latency":128});
+    board["nodes"][0]["cycle"] = json!(1);
+    let config = Configuration::build(&board.to_string()).unwrap();
+    let mut sim = config.start(true, 3000).unwrap();
+    assert!(matches!(
+        sim.advance(3000, Tick(1000)).unwrap(),
+        Outcome::Paused {
+            tick: Tick(1000),
+            ..
+        }
+    ));
+    let saved = sim.checkpoint().unwrap();
+    assert_eq!(config.restore(&saved).unwrap().checkpoint().unwrap(), saved);
 }
 
 #[test]

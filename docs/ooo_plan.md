@@ -1,6 +1,6 @@
 # 乱序执行（OOO）模型计划
 
-[P7 收尾与验收](p7_plan.md) · [项目范围](PLAN.md) · [文档索引](README.md) · [运行与验证](workflows.md) · [检查点契约](checkpoint.md)
+[P2 至 P4 交接](ooo_p21_handover.md) · [P5 请求契约](timing_port_plan.md) · [P7 收尾与验收](p7_plan.md) · [项目范围](PLAN.md) · [文档索引](README.md) · [运行与验证](workflows.md) · [检查点契约](checkpoint.md)
 
 ## 目标与边界
 
@@ -46,7 +46,7 @@
 | `issueWidth` | 8 条/拍 | `issue_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
 | `wbWidth` | 8 条/拍 | `wb_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
 | `commitWidth` | 8 条/拍 | `commit_width` | 同上限，动态 RV64 指令与微操作粒度有别 | 时序 |
-| `fetchBufferSize` | 64 B | `fetch_buffer_bytes` | 32 B，受平台缓存行限制 | 取指 |
+| `fetchBufferSize` | 64 B | `fetch_buffer_bytes` | 默认 64 B，`minimal()` 为 16 B，实际请求按映射、行宽和权限裁剪 | 取指 |
 | `fetchQueueSize` | 32 项 | `fetch_queue_entries` | 相同容量，单线程 | 取指 |
 | `无` | 无 | `fetch_depth` | 32 条，前端合计上限，非 gem5 FTQ | 取指 |
 | `numROBEntries` | 192 项 | `rob_entries` | 同容量，单 ROB | 时序 |
@@ -62,9 +62,12 @@
 | `renameToROBDelay` | 1 拍 | `rename_to_rob_delay` | 从预留到 ROB 驻留 | 时序 |
 | `iewToRenameDelay` | 1 拍 | `iew_to_rename_delay` | IQ、LQ、SQ 空槽反馈 | 时序 |
 | `commitToRenameDelay` | 1 拍 | `commit_to_rename_delay` | ROB 空槽反馈和映射回收 | 时序 |
-| `commitToIEWDelay` | 1 拍 | `commit_to_iew_delay` | 读队列回收和缓冲写授权 | 访存 |
-| `iewToFetchDelay` | 1 拍 | `iew_to_fetch_delay` | 重定向反馈，回收可能重叠 | 时序 |
+| `commitToIEWDelay` | 1 拍 | `commit_to_iew_delay` | 读队列回收、写回、强序读重放、原子与屏障授权 | 访存 |
+| `iewToFetchDelay` | 1 拍 | `iew_to_fetch_delay` | 保留配置，分支与重放由 Commit 转发 | 时序 |
 | `commitToFetchDelay` | 1 拍 | `commit_to_fetch_delay` | 重定向反馈，回收可能重叠 | 时序 |
+| `commitToDecodeDelay` | 1 拍 | `commit_to_decode_delay` | 清空解码队列，单宽预设为 0 | 时序 |
+| `renameToDecodeDelay` | 1 拍 | `rename_to_decode_delay` | 解码阻塞与解除 | 时序 |
+| `decodeToFetchDelay` | 1 拍 | `decode_to_fetch_delay` | 取指阻塞、解除与目标纠偏 | 时序 |
 | `squashWidth` | 未指定 | `squash_width` | 默认一拍完成标记，队头按序移除 | 时序 |
 | `trapLatency` | 13 拍 | `trap_latency` | 相同数值，起算边沿见 E1 | 陷入 |
 | `fetchTrapLatency` | 1 拍 | `fetch_trap_latency` | 相同数值，起算边沿见 E1 | 陷入 |
@@ -79,10 +82,11 @@
 | `RdWrPort.count` | 4 个 | `memory_units` | 共享发射名额，未含外部背压 | 执行 |
 | `cacheLoadPorts` | 200 次/拍 | `cache_load_ports` | 限制缓存读取，全覆盖前递只占访存单元 | 执行 |
 | `cacheStorePorts` | 200 次/拍 | `cache_store_ports` | 限制普通写回及有序写请求，缓存自行仲裁 | 执行 |
+| `LSQDepCheckShift` | 4 位 | `lsq_dep_check_shift` | 0–63 位，仅用于有效地址违例检测，`minimal()` 取 0 | 访存 |
 | `LFSTSize` | 1024 项 | `lfst_entries` | 本地按表项计，索引及违例检测有别 | 访存 |
 | `SSITSize` | 1024（MemorySize） | `ssit_entries` | 本地按表项计，索引及违例检测有别 | 访存 |
 | `SSITAssoc` | 1 路 | `ssit_assoc` | 本地按表项计，索引及违例检测有别 | 访存 |
-| `store_set_clear_period` | 250000 次访存 | `store_set_clear_period` | 本地按表项计，索引及违例检测有别 | 访存 |
+| `store_set_clear_period` | 250000 | `store_set_clear_period` | [写和原子派发](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/mem_dep_unit.cc#L295-L324)次数超过周期后清空预测表 | 访存 |
 | `branchPred.conditionalBranchPred` | TournamentBP | `direction_predictor` | 本地 [Tournament](../src/cpu/predictor/tournament.rs) 用局部历史与全局历史投票，按全局历史选择 | 预测 |
 | `globalPredictorSize`、`choicePredictorSize` | 各 8192 项 | `direction_entries` | 全局方向表和选择表各 8192 项 | 预测 |
 | 全局历史 | 全局表索引宽度 | `history_bits` | 取 13 位，对应 8192 项 | 预测 |
@@ -90,7 +94,7 @@
 | `SimpleBTB.numEntries` | 4096 项 | `btb_entries` | 同容量 | 预测 |
 | `ReturnAddrStack.numEntries` | 16 项 | `return_stack_entries` | 同容量 | 预测 |
 
-gem5 的双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQCheckLoads` 均无一对一配置。本地对地址区间查重叠，串行操作在提交边界执行。
+本地按固定策略检查读读越序，未单独暴露 `LSQCheckLoads`。反向阻塞通过到期队列传递，设备写仍保留应答后退休的约定。
 
 [构图校验](../src/board/graph.rs) · [接线与类型检查](../tests/typing/check.py) · [检查点契约](checkpoint.md)
 
@@ -100,16 +104,51 @@ gem5 的双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQChe
 
 | 责任 | 实现与验收 |
 | --- | --- |
-| 取指、解码、寄存器重命名、ROB | [核心事件](../src/cpu/ooo.rs) · [前端](../src/cpu/ooo/frontend.rs) · [到期队列](../src/cpu/ooo/stages.rs) · [逐拍测试](../src/cpu/ooo/tests/timing.rs) |
-| 派发、发射与功能单元 | [IEW](../src/cpu/ooo/iew.rs) · [IQ](../src/cpu/ooo/iq.rs) |
-| 访存、重放与排序 | [LSQ](../src/cpu/ooo/lsq.rs) · [Store Set](../src/cpu/ooo/store_set.rs) · [板级访存](../src/board/tests/access.rs) |
+| 取指、解码、寄存器重命名、ROB | [ROB 与动态指令](../src/cpu/ooo/rob.rs) · [重命名](../src/cpu/ooo/rename.rs) · [核心事件](../src/cpu/ooo.rs) · [块取指](../src/cpu/ooo/fetch.rs) · [前端](../src/cpu/ooo/frontend.rs) · [到期队列](../src/cpu/ooo/stages.rs) · [逐拍测试](../src/cpu/ooo/tests/timing.rs) |
+| 派发、发射与功能单元 | [IEW](../src/cpu/ooo/iew.rs) · [功能单元池](../src/cpu/ooo/fu_pool.rs) · [IQ](../src/cpu/ooo/iq.rs) |
+| 访存、重放与排序 | [访存依赖](../src/cpu/ooo/mem_dep.rs) · [数据请求](../src/cpu/ooo/data_request.rs) · [LSQ](../src/cpu/ooo/lsq.rs) · [Store Set](../src/cpu/ooo/store_set.rs) · [板级访存](../src/board/tests/access.rs) |
 | 提交、陷入和重定向 | [提交阶段](../src/cpu/ooo/commit.rs) · [回收](../src/cpu/ooo/recovery.rs) · [异常与中断](../src/cpu/ooo/tests/traps.rs) |
+
+### 非推测执行与设备写回
+
+[Commit](../src/cpu/ooo/commit.rs) 在指令已派发、位于 ROB 队头、本拍尚未退休指令且旧写排空时授权。授权保存在 ROB 项中，冲刷时一起撤销。若 `commit_to_iew_delay` 为正数 d，第 N 拍授权，[IEW](../src/cpu/ooo/iew.rs) 最早 N+d+1 拍发射或发送。零延迟沿用队头检查和同拍发射。参见 [gem5 Commit](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L1120-L1161) 与 [IEW](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc#L1535-L1568)。
+
+| 类型 | 本地行为 |
+| --- | --- |
+| [原子操作](../src/cpu/ooo/tests/memory_order.rs) | 均在 LSQ 等待授权。LR 占 LQ 和读口，退休反馈到 IEW 后回收。SC 和 AMO 占 SQ 和写口，应答后释放 SQ。原子指令保留 IQ 到写回。 |
+| [强序读](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc#L1411-L1430) | 首次执行识别地址策略，经过 `iew_to_commit_delay` 通知提交阶段。正反馈延迟下，授权后重新发射并支付执行延迟。 |
+| 应答型设备写 | 正反馈延迟下，首次执行把请求留在 [SQ](../src/cpu/ooo/lsq.rs) 并释放 IQ。提交阶段收到执行通知并授权后，写请求直接占用写端口，无须再次算址。为保留设备故障和退出码，ROB 等应答后才退休。 |
+| [屏障](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc#L1093-L1097) | 使用独立的 IQ 操作类。普通 FENCE 阻止后续访存越过，独立计算可以先执行。FENCE.I 和 SFENCE.VMA 经授权与执行后，在提交阶段完成同步或特权操作。 |
+
+参见[逐拍用例](../src/cpu/ooo/tests/timing.rs)，包括同拍退休限制、设备故障、错误路径写撤销和访存单元争用。
+
+[指令分类测试](../src/cpu/ooo/tests/op_classes.rs)按 [RISC-V 解码](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/arch/riscv/isa/decoder.isa#L1337-L1342)区分资源。常见 `nop` 是 `ADDI x0,x0,0`，和 MRET、SRET、m5 操作一样计整数 ALU。屏障及 CSR、ECALL、EBREAK、WFI 进入独立 IQ 类，消耗发射宽度，不占整数 ALU。当前支持的编码没有单独的 `IprAccess` 单元需求。
+
+### 前端反压
+
+[块取指](../src/cpu/ooo/fetch.rs)参考 [gem5 取指缓冲](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/fetch.cc#L547-L565)。翻译当前 PC 后按块对齐，限制在 4 KiB 页内，整块无法通过 PMP 或映射检查时缩小请求。响应按 PC 偏移读出指令，块内剩余字节跨拍保留，同块跳转可复用。每拍交付受 `fetch_width`、方向预测与可用槽位限制。
+
+参照 [Rename 的阻塞和解除](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L887-L936)、[Decode 的反馈](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/decode.cc#L505-L551)和 [Fetch 交付](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/fetch.cc#L877-L930)。[核心事件](../src/cpu/ooo.rs)按 Fetch、Decode、Rename 顺序执行，阻塞与解除按 `rename_to_decode_delay` 和 `decode_to_fetch_delay` 传递。默认每级一拍。第 N 拍 Rename 留下已到期的积压，N+1 拍 Decode 暂停，N+2 拍 Fetch 暂停向 Decode 交付。尚未到期的指令不触发阻塞。积压按序消费完后，解除信号按相同延迟返回。
+
+阻塞期间仍可接收取指返回，发起新请求受前端容量和端口限制。[逐拍用例](../src/cpu/ooo/tests/timing.rs)覆盖单槽 IQ、不同前端容量和阻塞前后返回的取指块。[冲刷](../src/cpu/ooo/recovery.rs)清除积压及阻塞状态。
+
+[重定向与重放](../src/cpu/ooo/recovery.rs)经 [Commit 仲裁](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L786-L854)选择到期的最老请求，同序号优先重放。正延迟下，执行拍 N 加 `iew_to_commit_delay` 得到接受拍 C，该拍不退休。Fetch 在 C 加 `commit_to_fetch_delay` 时撤销旧请求，正反馈延迟下再下一拍重取，默认最早 N+3。陷入从 Commit 开始反馈。两段延迟都为零时保留直接处理。Decode 在 C 加 `commit_to_decode_delay` 时清空，等待 Decode 或 Fetch 冲刷期间暂停解码。见[嵌套重定向和迟到应答](../src/cpu/ooo/tests/squash_pipeline.rs)。
+
+### 直接跳转与取指撤回
+
+[Decode](../src/cpu/ooo.rs) 用 [ISA 目标计算](../src/riscv.rs)检查 JAL 和预测跳转的条件分支。目标不符且对齐时，保留该指令和所有较老的解码结果，修正预测目标并丢弃年轻取指。第 N 拍纠偏，按 `decode_to_fetch_delay` 加一拍冲刷计，默认 N+2 最早取目标。条件方向仍由执行判定，异常由原指令报告。参照 [gem5 Decode](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/decode.cc#L729-L753)。
+
+[请求生命周期](../src/memory/system/requests.rs)按输出端口和请求 ID 撤回尚未受理的旧取指。已受理的请求占用窗口直至响应，旧数据不会进入新路径。[取指页表遍历](../src/cpu/ooo/fetch.rs)随前端代际一起请求条件撤回，未受理时由撤回回调释放遍历器，已受理时由迟到响应释放。[板级测试](../src/board/tests/access.rs)覆盖仲裁失败后的单次重试、冲刷前后受理、在途取指排空、慢读反压和原子授权期间的分段排空、重存与恢复。
+
+同一拍提交并到达的请求先参加首跳仲裁。若已获准，冲刷只取消架构结果。若被拒，[Commit](../src/cpu/ooo/recovery.rs) 确定失效后禁止再次尝试，数据请求等到 `commit_to_iew_delay` 对应的清理时刻才交还窗口。外部写触发即时重放时，[内存系统](../src/memory/system.rs)在处理该通知的事件内收取撤回动作。
 
 ### 发射、执行与退休
 
-参考 [IEW 的执行与写回](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc#L1511-L1526)和 [Commit 的阶段顺序](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L608-L631)。[本地发射](../src/cpu/ooo/iew.rs)先分配功能单元，运算保存操作数，访存保留 LSQ 源标签。执行到期后才能解析分支、翻译地址或发送请求。访存受阻后重新参加仲裁，缓存端口按实际执行拍计。冲刷立即取消受影响的待执行项和完成通知。
+参考 [IEW 的执行与写回](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc#L1511-L1526)和 [Commit 的阶段顺序](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L608-L631)。[本地发射](../src/cpu/ooo/iew.rs)先分配功能单元，运算保存操作数，访存保留 LSQ 源标签。执行到期后才能解析分支、翻译地址或发送请求。访存受阻后重新参加仲裁，缓存端口按实际执行拍计。零执行延迟下也先预留访存单元，受阻且未发射时当拍归还。启动 [Sv39 数据遍历](../src/cpu/ooo/tests/squash_pipeline.rs)与翻译后重新发射各计一次访存单元占用，中途续走页表不另占 CPU 发射名额。Commit 接受冲刷时取消受影响的待执行项和完成通知。
 
-第 N 拍发射、执行延迟 d 大于零的 ALU 在 N+d 拍执行。执行拍计入功能单元延迟 L，最早在 N+d+L−1 拍争用写回端口，参见 [单拍操作与多拍完成事件](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L1016-L1051)。d 为零时沿用原先先写回再发射的顺序，最早在 N+L 拍写回。第 W 拍写回的结果可唤醒依赖指令。若 `iew_to_commit_delay` 为 c 且 c 大于零，[提交阶段](../src/cpu/ooo/commit.rs)在 W+c 拍选择退休项之后接收完成通知，最早 W+c+1 拍退休。显式零延迟保留当拍可见性。`minimal()` 将两个延迟均设为零。见[逐拍验证](../src/cpu/ooo/tests/timing.rs)和[板级请求与排空](../src/board/tests/access.rs)。
+第 N 拍发射，执行延迟 d 大于零时，延迟 L 拍的运算在 N+d+L−1 拍完成执行并争用写回端口。分支也在完成时解析。参见 [单拍操作与多拍完成事件](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L1016-L1051)。d 为零时沿用原先先写回再发射的顺序，最早在 N+L 拍写回。第 W 拍写回的结果可唤醒依赖指令。若 `iew_to_commit_delay` 为 c 且 c 大于零，[提交阶段](../src/cpu/ooo/commit.rs)在 W+c 拍选择退休项之后接收完成通知，最早 W+c+1 拍退休。显式零延迟保留当拍可见性。`minimal()` 将两个延迟均设为零。见[逐拍验证](../src/cpu/ooo/tests/timing.rs)和[板级请求与排空](../src/board/tests/access.rs)。
+
+同拍单拍结果按发射顺序进入执行队列，其后是多拍功能单元完成事件。后者按同拍同优先级事件的逆调度顺序处理，依据 [FUCompletion](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L902-L922) 和 [gem5 事件队列](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/sim/eventq.hh#L259-L264)。[IEW](../src/cpu/ooo/iew.rs)按结果到达顺序分配同拍写回槽，等待中的旧结果先行。冲刷取消执行和写回资格，非流水功能单元仍占用至原定释放拍。串行退休也保留这段占用。WFI 将进入休眠时先等待功能单元释放，避免停钟后无法[保存检查点](../src/board/tests/checkpoint.rs)。
 
 ### 重命名与资源反馈
 
@@ -119,11 +158,11 @@ gem5 的双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQChe
 
 [资源反馈](../src/cpu/ooo/feedback.rs)用当前占用加已释放但尚未反馈的数量实现 [Rename 的在途扣减](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L1212-L1255)。每项预留只扣一次。若第 N 拍释放，延迟 d 拍，最早在 N+d 拍的 Rename 复用。零延迟仍受本拍阶段顺序约束。`load_queue_occupancy` 包括预留和已退休但仍等候 IEW 授权的读。所有队列的占用统计均排除空槽反馈。
 
-[旧映射回收](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L446-L490)在收到提交反馈的当拍 Rename 之后进行。默认第 N 拍提交，N+2 拍可重用旧物理寄存器。[冲刷](../src/cpu/ooo/recovery.rs)按宽度逆序恢复映射，最后一批完成后再经同一延迟归还错误路径的目的寄存器。`minimal()` 将 ROB 到达和资源反馈延迟均设为零，映射随提交或逐批回滚同步释放。见[逐拍测试](../src/cpu/ooo/tests/feedback.rs)。
+[旧映射回收](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rename.cc#L446-L490)在收到提交反馈的当拍 Rename 之后进行。默认第 N 拍提交，N+2 拍可重用旧物理寄存器。[冲刷](../src/cpu/ooo/recovery.rs)在 Rename 收到反馈时逆序恢复映射，零延迟时随 ROB 标记回滚。目的寄存器另按回收进度释放。`minimal()` 将 ROB 到达和资源反馈延迟均设为零，映射随提交或逐批回滚同步释放。见[逐拍测试](../src/cpu/ooo/tests/feedback.rs)。
 
 ### ROB 冲刷与移除
 
-参照 [从队尾分批标记](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rob.cc#L307-L381)和 [从队头跳过失效项](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L940-L970)。[重定向](../src/cpu/ooo/recovery.rs)立即撤销错误路径的执行、写回、完成通知与访存请求资格。每拍按 `squash_width` 从新到旧恢复映射，标记期间暂停退休。未到达的预留在处理时撤销，已驻留项仅保留序号，仍占 ROB。更老的重定向可以扩大撤销范围。
+参照 [从队尾分批标记](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/rob.cc#L307-L381)和 [从队头跳过失效项](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/commit.cc#L940-L970)。[重定向](../src/cpu/ooo/recovery.rs)被接受后停止失效指令的执行与写回。派发预留、IQ 和 LSQ 保留到 IEW 收到冲刷反馈。每拍从新到旧标记至多 `squash_width` 项，期间暂停退休。标记后的驻留项仍占 ROB。取指重启独立于标记进度。
 
 标记完成后，[提交阶段](../src/cpu/ooo/commit.rs)按序号合并有效队头和已标记项。移除失效项不消耗有效退休宽度，不提交架构状态。只有槽位真正腾出后才向 Rename 反馈。见[不同提交宽度下的逐拍容量测试](../src/cpu/ooo/tests/timing.rs)。
 
@@ -133,23 +172,41 @@ gem5 的双向时间缓冲、独立 System 单元、`LSQDepCheckShift`、`LSQChe
 
 [IEW 先尝试写回，再接收提交序号](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/iew.cc#L1535-L1589)。第 N 拍退休的写立即可供前递，延迟 d 大于零时最早在 N+d+1 拍发送，默认是 N+2。显式设置为零时可在退休当拍发送。[停机排空](../src/memory/system.rs)也遵守最早发送时间。
 
-本地模型在[执行阶段](../src/cpu/ooo/iew.rs)计访存单元，在[写回阶段](../src/cpu/ooo.rs)计缓存写端口。独立写可以同时在途。字节范围重叠时，较新的写等待旧写应答，后续写不能越过它。受理和重试仍由[内存系统](../src/memory/system.rs)负责。设备与原子操作维持原有串行化规则。五级核仍只允许一笔缓冲写在途。
+本地模型在[执行阶段](../src/cpu/ooo/iew.rs)计访存单元，在[写回阶段](../src/cpu/ooo.rs)计缓存写端口。独立写可以同时在途。字节范围重叠时，较新的写等待旧写应答，后续写不能越过它。拒绝后保留原请求 ID，由[发送端口](../src/memory/system/targets.rs)重试。后续写在相同端口恢复前等待。设备与原子操作遵循[非推测执行与设备写回](#非推测执行与设备写回)的约束。五级核仍只允许一笔缓冲写在途。
 
 `store_queue_occupancy` 包含已预留、执行中和已提交但尚未回收的项。`store_buffer_occupancy` 是其中已提交的子集，包括已收到应答但等待队首回收的项。两者不能相加。全程同一观测点的 `stores_committed - store_writes_completed` 给出尚未收到应答的写入数。单个 ROI 可以确认先前区间提交的写入。
 
 ### 访存依赖与就绪仲裁
 
+[违例检测](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc#L549-L615)对读写有效地址的首尾字节分别右移 `lsq_dep_check_shift` 后比较闭区间。默认同一 16 字节块内的不同字节也可能引起重放和 [Store Set 训练](../src/cpu/ooo/store_set.rs)。前递与部分覆盖等待只比较物理地址的实际字节范围。见[板级重放对照](../src/board/tests/access.rs)和[原子派发清空周期](../src/cpu/ooo/tests.rs)。 [Store Set](../src/cpu/ooo/store_set.rs) 用派发时记录的 SSID 清理发射或冲刷的写，只有 LFST 仍指向该序号时才清除对应项。[依赖单元](../src/cpu/ooo/mem_dep.rs)仅允许更老且仍在等待发射的写作为生产者。
+
 [前递判定](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc#L1464-L1482)从较新的旧写开始查找。全覆盖可前递，[部分覆盖](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/lsq_unit.cc#L1608-L1647)需要重试。本地[加载队列](../src/cpu/ooo/lsq.rs)区分地址未知、等待部分覆盖解除、已执行访问和无访存结果。等待中的读允许地址不重叠的普通读先行。只有已经发出内存请求或完成前递的读参与[违规重放](../src/cpu/ooo/recovery.rs)，由最老的重叠读开始撤销。未完成的请求计取消，已经返回的请求保留完成计数。
+
+[普通读](../src/cpu/ooo/tests/memory_order.rs)可越过地址未知的读和写。执行时复查屏障、强序访问、Store Set 依赖和部分覆盖。有效地址检查之外还检查物理字节别名。读读重排和外部失效均命中时，按最老冲突读重放，两种通知顺序均可。失效来自[存储域](../src/memory/atomic.rs)中的其他发起方写入及 DMA，[缓存路径](../src/memory/access.rs)按首级缓存行比较，直连路径按物理字节比较。冲刷后，[事务系统](../src/memory/system.rs)依据发起者及请求 ID 在其绑定端口中定位在途事务。`WithdrawIfPending` 可撤回仍待到达或等待受理的请求，已受理请求等待应答后释放。同一发起者跨端口重复使用在途 ID 会使条件撤回失败，显式 `Withdraw` 仍按指定端口处理。见[多端口回归](../tests/memory_transactions.rs)。此处未模拟完整缓存一致性。
+
+[数据页表遍历](../src/machine/sv39.rs)需要更新 A/D 位时，若指令尚未到队头或旧写未排空，则撤销本次遍历，等待授权重试。比较交换成功后，重放已读到旧页表项的年轻读。
 
 本地请求发出后可能等待目标受理，因此写入在收到应答前继续参与前递。已应答的非队首写入仅保留容量，不再遮挡内存数据。[真实 RAM 和缓存测试](../src/board/tests/access.rs)覆盖延迟算址、反序应答、单项 MSHR 重试及单次退休。
 
-[发射队列](../src/cpu/ooo/iq.rs)参考 [scheduleReadyInsts](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L949-L1096) 和 [wakeDependents](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L1169-L1197)。写回更新物理寄存器就绪位，同拍各操作类选出最老就绪项，与 LSQ 候选按序号仲裁。功能单元忙时本拍跳过该类，阻塞项不消耗发射宽度。`fu_wait_events` 计实际失败的资源申请，同拍不再反复计入同一忙类。见[逐拍验证](../src/cpu/ooo/tests/timing.rs)。
+[发射队列](../src/cpu/ooo/iq.rs)参考 [scheduleReadyInsts](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L949-L1096) 和 [wakeDependents](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/inst_queue.cc#L1169-L1197)。派发时按物理寄存器登记未就绪的源操作数。写回沿依赖边唤醒消费者，最后一个源就绪时进入候选队列，同拍各操作类选出最老就绪项，与 LSQ 候选按序号仲裁。运算类功能单元忙时本拍跳过该类。访存候选可以继续尝试其他端口，阻塞项不消耗发射宽度。`fu_wait_events` 按运算类计失败申请，访存按共享访存单元、读端口和写端口分别计数，每种资源每拍最多一次。见[逐拍验证](../src/cpu/ooo/tests/timing.rs)。
 
 ### Tournament 方向预测
 
-参照 [gem5 的查询](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/tournament.cc#L133-L191)和[计数器训练](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/tournament.cc#L254-L298)。`PC >> 2` 索引局部历史，局部历史索引局部方向表。全局历史分别索引全局方向表与选择表。三组两位饱和计数器从 0 开始。提交时沿用查询时的索引和两票，只有两票不同时更新选择表。当前 OOO 对条件分支投机推进全局历史，局部历史在提交时推进。旧版 Tournament 存档缺少独立局部历史，需从新构建重新生成，参见[恢复契约](checkpoint.md)。
+参照 [gem5 的查询](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/tournament.cc#L133-L191)和[计数器训练](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/tournament.cc#L254-L298)。OOO 用未移位的 PC 索引局部历史，五级核仍用 `PC >> 2`，局部历史索引局部方向表。全局历史分别索引全局方向表与选择表。三组两位饱和计数器从 0 开始。提交时沿用查询时的索引和两票，只有两票不同时更新选择表。
+
+OOO 按[预测方向](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/fetch.cc#L1286-L1299)截断取指块。即使目标等于下一条顺序地址，预测跳转也结束当前块。所有控制指令投机推进全局历史，只有条件分支推进 [Tournament 局部历史](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/tournament.cc#L198-L222)。预测跳转的调用和返回同时更新[返回地址栈](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/bpred_unit.cc#L243-L269)。
+
+[目标预测](../src/cpu/ooo/tests/prediction.rs)使用直接映射 BTB 和 16 位标签。返回可在 BTB 未命中时使用返回栈。[间接预测器](../src/cpu/predictor/indirect.rs)使用 256 组、每组两路、16 位标签、13 位历史和最近三个目标。替换使用可随检查点恢复的 SplitMix64，序列可能与 [gem5 的随机替换](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/simple_indirect.cc)不同。
+
+[撤销记录](../src/cpu/predictor/speculation.rs)保存控制指令的预测动作、先前全局历史、被修改的局部表项和栈操作，包括满栈时被挤出的地址。Decode 纠偏、执行重定向和访存重放都先逆序恢复到边界指令之前。保留的控制指令再应用修正方向，[纠偏时更新目标](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/pred/bpred_unit.cc#L647-L680)，退休时丢弃记录并训练方向计数器。见[别名恢复测试](../src/cpu/predictor/mod.rs)与[满栈和等目标跳转测试](../src/cpu/ooo/tests/timing.rs)。
+
+[gem5 误预测判断](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/cpu/o3/dyn_inst.hh#L539-L545)比较下一 PC 状态。本地下一地址正确但方向错误时，只从该指令起重算投机历史与返回栈。年轻指令保留原查询结果和训练索引，后续撤销按位置读取更新后的历史，不重复取指或增加重定向计数。
 
 ### 统计与观察
+
+P5 起，`loads_sent` 和 `store_writes_sent` 在[首跳受理](../src/cpu/ooo.rs)时分别计普通读和已退休缓冲写，包含转入故障应答的请求。首跳拒绝和受理前撤回均不计发送。`loads_cancelled` 只计受理后因冲刷失效的读，迟到应答不计 `loads_completed`。读前递单计 `load_forwarded`。P4 及更早报告按提交动作计发送。
+
+访存单元与本拍读写端口名额按[发射和执行](../src/cpu/ooo/iew.rs)计，已提交的请求重试不会重新执行地址计算或重复释放源寄存器。局部名额耗尽仍计 `fu_wait_events`，下游拒绝由事务系统计。等待端口的年轻访存保留 [LSQ](../src/cpu/ooo/lsq.rs) 槽位，由 [IQ](../src/cpu/ooo/iq.rs) 在端口恢复后重新纳入候选。
 
 `fetch_trap_wait_cycles` 从取指故障已知后的首个可计费 CPU 边沿起算，包含同步故障的发现边沿，到期边沿不计。`fetch_walk_wait_cycles` 是 `fetch_wait_cycles` 中因取指页表遍历未完成而阻塞的部分，统计时不能重复相加。见[同步与异步故障](../src/cpu/ooo/tests/traps.rs)及[真实页表读取](../src/board/tests/access.rs)。
 

@@ -115,6 +115,10 @@ def _qos_policy(
 def _node(model: _Model) -> dict[str, object]:
     match model:
         case Cache():
+            if model.prefetcher is not None and model.next_line_prefetch:
+                raise _native.ConfigurationError(
+                    "choose prefetcher or next_line_prefetch"
+                )
             return {
                 "kind": "cache",
                 "config": {
@@ -124,11 +128,20 @@ def _node(model: _Model) -> dict[str, object]:
                     "line_bytes": model.line_bytes,
                     "sets": model.sets,
                     "ways": model.ways,
+                    **(
+                        {"replacement": model.replacement}
+                        if model.replacement is not None
+                        else {}
+                    ),
                     "demand_slots": model.demand_slots,
                     "mshrs": model.mshrs,
                     "targets_per_mshr": model.targets_per_mshr,
                     "writeback_slots": model.writeback_slots,
-                    "next_line_prefetch": model.next_line_prefetch,
+                    **(
+                        {"next_line_prefetch": model.next_line_prefetch}
+                        if model.prefetcher is None
+                        else {"prefetcher": model.prefetcher}
+                    ),
                     "tag_ports": asdict(model.tag_ports)
                     if model.tag_ports is not None
                     else None,

@@ -15,6 +15,14 @@ struct SourcePorts<S> {
 }
 
 impl<S: memory::Source> memory::Source for SourcePorts<S> {
+    fn try_response(
+        &mut self,
+        at: crate::clock::Tick,
+        offer: memory::ResponseOffer<'_>,
+    ) -> memory::ResponseAdmission {
+        self.source.try_response(at, offer)
+    }
+
     fn is_reactive(&self) -> bool {
         self.source.is_reactive()
     }
@@ -35,6 +43,15 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
         self.source.on_stop();
     }
 
+    fn on_admission(
+        &mut self,
+        at: crate::clock::Tick,
+        request: &memory::Request,
+        outcome: memory::TargetSend,
+    ) {
+        self.source.on_admission(at, request, outcome);
+    }
+
     fn on_withdraw(&mut self, at: crate::clock::Tick, id: u64) {
         self.source.on_withdraw(at, id);
     }
@@ -45,6 +62,18 @@ impl<S: memory::Source> memory::Source for SourcePorts<S> {
 }
 
 impl<S: memory::CpuSource> memory::CpuSource for SourcePorts<S> {
+    fn drain_withdrawals(
+        &mut self,
+        at: crate::clock::Tick,
+        emit: &mut dyn FnMut(u64, crate::clock::Tick),
+    ) {
+        self.source.drain_withdrawals(at, emit);
+    }
+
+    fn on_invalidation(&mut self, at: crate::clock::Tick, address: PhysicalAddress, size: usize) {
+        self.source.on_invalidation(at, address, size);
+    }
+
     fn checkpoint_ready(&self) -> bool {
         self.source.checkpoint_ready()
     }
@@ -150,16 +179,16 @@ struct Transaction<'a> {
 }
 
 fn instantiate_core(
-    source: &Source,
-    access: &std::sync::Arc<memory::access::PortAccess>,
+    request: &super::graph::Requestor,
     trace: bool,
     timer: Option<&crate::timer::Line>,
     machine_external: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     reference: Option<&std::rc::Rc<RefCell<crate::difftest::Driver>>>,
 ) -> Option<Box<dyn CoreModel>> {
-    let Source::Core(core) = source else {
+    let Source::Core(core) = &request.source else {
         return None;
     };
+    let access = &request.access;
     let Core {
         image,
         stack_pointer,
@@ -191,8 +220,11 @@ fn instantiate_core(
     arch.machine_external = machine_external;
     if let Some(config) = out_of_order {
         Some(Box::new(
-            crate::cpu::OutOfOrderCore::configured(arch, *cycle, *config)
-                .with_access(access.clone(), core.instruction_access.clone()),
+            crate::cpu::OutOfOrderCore::configured(arch, *cycle, *config).with_access(
+                access.clone(),
+                core.instruction_access.clone(),
+                request.data_port,
+            ),
         ))
     } else if *five_stage {
         let core = crate::cpu::FiveStageCore::configured(arch, *cycle, *pipeline_config)
@@ -249,8 +281,7 @@ pub(super) fn execute(
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let mut cpu = plan.sources.iter().find_map(|request| {
         instantiate_core(
-            &request.source,
-            &request.access,
+            request,
             trace,
             timer.as_ref(),
             plan.interrupts
@@ -335,6 +366,9 @@ pub(super) fn execute(
                 .map(|(id, (name, _))| (*id, name.as_str())),
         )
         .collect::<BTreeMap<_, _>>();
+    for (&id, name) in &names {
+        machine.name_port(id, name);
+    }
     let mut core_source = cpu.as_deref_mut();
     for req in &plan.sources {
         let registration = match &req.source {
@@ -533,6 +567,7 @@ fn encode(
         diagnostics,
         failure: result.failure.as_ref(),
         layers: &result.layers,
+        transport_totals: &result.transport_totals,
         region_layers: &result.region_layers,
         measurement_end: result.measurement_end,
         drain_complete: result.drain_complete,
@@ -587,6 +622,7 @@ struct Report<'a> {
     diagnostics: Diagnostics,
     failure: Option<&'a memory::RunFailure>,
     layers: &'a memory::Layers,
+    transport_totals: &'a memory::Layers,
     region_layers: &'a [memory::Layers],
     measurement_end: u64,
     drain_complete: bool,

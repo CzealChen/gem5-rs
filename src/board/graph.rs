@@ -407,7 +407,14 @@ impl Graph {
                 location: "configuration snapshot",
             })?;
             if let Model::Cache { config } = &node.model {
-                model["replacement"] = "lru".into();
+                model["replacement"] =
+                    serde_json::to_value(config.replacement).context(DecodeSnafu {
+                        location: "cache replacement",
+                    })?;
+                model["prefetcher"] =
+                    serde_json::to_value(config.prefetcher).context(DecodeSnafu {
+                        location: "cache prefetcher",
+                    })?;
                 model["capacity_bytes"] = config.capacity_bytes()?.into();
             }
             #[cfg(feature = "ramulator")]
@@ -626,12 +633,9 @@ impl Graph {
                 Model::Traffic { operations, .. } => operations.len(),
                 Model::MemoryMover { window, .. } => window.get(),
                 Model::Cache { config } => {
-                    cache_offer_limits.insert(id, sender_limits[incoming[&(id, 0)].0]);
-                    config
-                        .demand_slots
-                        .min(sender_limits[incoming[&(id, 0)].0])
-                        .checked_add(config.background_window()?.get())
-                        .ok_or("cache request window overflow")?
+                    let upstream = sender_limits[incoming[&(id, 0)].0];
+                    cache_offer_limits.insert(id, upstream);
+                    config.output_limit(upstream)?
                 }
                 Model::Interconnect {
                     capacity: Some(capacity),

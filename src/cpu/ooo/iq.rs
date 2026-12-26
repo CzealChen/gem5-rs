@@ -1,17 +1,25 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cpu::predictor::Prediction;
 use crate::riscv::Class;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IqClass {
+    Barrier,
+    System,
     Alu,
     Multiply,
     Divide,
 }
 
 impl IqClass {
-    const ALL: [Self; 3] = [Self::Alu, Self::Multiply, Self::Divide];
+    const ALL: [Self; 5] = [
+        Self::Barrier,
+        Self::System,
+        Self::Alu,
+        Self::Multiply,
+        Self::Divide,
+    ];
 
     pub(crate) fn classify(class: Class, atomic: bool) -> Option<Self> {
         if atomic {
@@ -19,6 +27,8 @@ impl IqClass {
         }
         match class {
             Class::Load | Class::Store => None,
+            Class::Barrier => Some(Self::Barrier),
+            Class::System => Some(Self::System),
             Class::Multiply => Some(Self::Multiply),
             Class::Divide => Some(Self::Divide),
             _ => Some(Self::Alu),
@@ -38,118 +48,193 @@ pub(crate) struct IqEntry {
     pub class: Class,
     pub sources: [Option<usize>; 2],
     pub prediction: Prediction,
-    pub branch_history: Option<u64>,
+}
+
+impl IqEntry {
+    fn enqueue(self, ready: &mut [BTreeMap<u64, Self>; IqClass::ALL.len()]) {
+        let class = IqClass::classify(self.class, false).expect("non-memory issue class");
+        ready[class.index()].insert(self.seq, self);
+    }
 }
 
 #[derive(Default)]
 pub(super) struct IssueCursor {
-    positions: [usize; IqClass::ALL.len()],
+    skipped: [bool; IqClass::ALL.len()],
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Candidate {
     pub seq: u64,
     pub class: IqClass,
-    position: usize,
 }
 
 impl IssueCursor {
     pub fn skip(&mut self, class: IqClass) {
-        self.positions[class.index()] = usize::MAX;
+        self.skipped[class.index()] = true;
     }
 }
 
+#[derive(Default)]
+struct Dependencies {
+    consumers: Vec<Vec<u64>>,
+    missing: BTreeMap<u64, usize>,
+}
+
+impl Dependencies {
+    fn register(&mut self, seq: u64, sources: [Option<usize>; 2], ready: &[bool]) -> bool {
+        let mut missing = 0;
+        for phys in sources.into_iter().flatten() {
+            if !ready[phys] {
+                if self.consumers.len() <= phys {
+                    self.consumers.resize_with(ready.len(), Vec::new);
+                }
+                self.consumers[phys].push(seq);
+                missing += 1;
+            }
+        }
+        if missing != 0 {
+            self.missing.insert(seq, missing);
+        }
+        missing == 0
+    }
+
+    fn wake(&mut self, phys: usize) -> impl Iterator<Item = u64> {
+        self.consumers
+            .get_mut(phys)
+            .into_iter()
+            .flat_map(|list| list.drain(..))
+            .filter(|seq| {
+                let missing = self.missing.get_mut(seq).expect("waiting consumer");
+                *missing -= 1;
+                if *missing == 0 {
+                    self.missing.remove(seq);
+                    true
+                } else {
+                    false
+                }
+            })
+    }
+
+    fn squash(&mut self, discarded: &std::ops::Range<u64>) {
+        for consumers in &mut self.consumers {
+            consumers.retain(|seq| !discarded.contains(seq));
+        }
+        self.missing.retain(|seq, _| !discarded.contains(seq));
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct IssueQueue {
-    buckets: [VecDeque<IqEntry>; IqClass::ALL.len()],
+    dependencies: Dependencies,
+    waiting: BTreeMap<u64, IqEntry>,
+    memory: BTreeSet<u64>,
+    waiting_for_port: BTreeSet<u64>,
+    ready: [BTreeMap<u64, IqEntry>; IqClass::ALL.len()],
 }
 
 impl IssueQueue {
     pub(crate) fn new() -> Self {
-        Self {
-            buckets: Default::default(),
+        Self::default()
+    }
+
+    pub(crate) fn push(&mut self, entry: IqEntry, ready: &[bool]) {
+        if self.dependencies.register(entry.seq, entry.sources, ready) {
+            entry.enqueue(&mut self.ready);
+        } else {
+            self.waiting.insert(entry.seq, entry);
         }
     }
 
-    pub(crate) fn push(&mut self, entry: IqEntry) {
-        let class = IqClass::classify(entry.class, false).expect("non-memory issue class");
-        self.buckets[class.index()].push_back(entry);
+    pub(super) fn push_memory(&mut self, seq: u64, sources: [Option<usize>; 2], ready: &[bool]) {
+        if self.dependencies.register(seq, sources, ready) {
+            self.resume_memory(seq);
+        }
+    }
+
+    pub(super) fn next_memory(&self, after: Option<u64>) -> Option<u64> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.memory
+            .range((after.map_or(Unbounded, Excluded), Unbounded))
+            .next()
+            .copied()
+    }
+
+    pub(super) fn suspend_memory(&mut self, seq: u64) {
+        self.memory.remove(&seq);
+    }
+
+    pub(super) fn wait_for_port(&mut self, seq: u64) {
+        self.suspend_memory(seq);
+        self.waiting_for_port.insert(seq);
+    }
+
+    pub(super) fn port_available(&mut self) {
+        self.memory.append(&mut self.waiting_for_port);
+    }
+
+    pub(super) fn resume_memory(&mut self, seq: u64) {
+        if !self.waiting_for_port.contains(&seq) {
+            self.memory.insert(seq);
+        }
+    }
+
+    pub(super) fn wake(&mut self, phys: usize) {
+        for seq in self.dependencies.wake(phys) {
+            if let Some(entry) = self.waiting.remove(&seq) {
+                entry.enqueue(&mut self.ready);
+            } else {
+                self.memory.insert(seq);
+            }
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.buckets.iter().map(VecDeque::len).sum()
+        self.waiting.len() + self.ready.iter().map(BTreeMap::len).sum::<usize>()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    pub(super) fn oldest_ready(
-        &self,
-        cursor: &mut IssueCursor,
-        phys_ready: &[bool],
-    ) -> Option<Candidate> {
+    pub(super) fn oldest_ready(&self, cursor: &IssueCursor) -> Option<Candidate> {
         IqClass::ALL
             .into_iter()
+            .filter(|class| !cursor.skipped[class.index()])
             .filter_map(|class| {
-                let position = &mut cursor.positions[class.index()];
-                let bucket = &self.buckets[class.index()];
-                while let Some(entry) = bucket.get(*position) {
-                    if entry
-                        .sources
-                        .iter()
-                        .all(|source| source.is_none_or(|phys| phys_ready[phys]))
-                    {
-                        return Some(Candidate {
-                            seq: entry.seq,
-                            class,
-                            position: *position,
-                        });
-                    }
-                    *position += 1;
-                }
-                None
+                let (&seq, _) = self.ready[class.index()].first_key_value()?;
+                Some(Candidate { seq, class })
             })
             .min_by_key(|candidate| candidate.seq)
     }
 
     pub(super) fn take(&mut self, candidate: Candidate) -> IqEntry {
-        let entry = self.buckets[candidate.class.index()]
-            .remove(candidate.position)
-            .expect("ready instruction");
-        debug_assert_eq!(entry.seq, candidate.seq);
-        entry
+        self.ready[candidate.class.index()]
+            .remove(&candidate.seq)
+            .expect("ready instruction")
     }
 
-    pub(crate) fn squash(&mut self, seq: u64, include: bool) -> Vec<IqEntry> {
+    pub(crate) fn squash(&mut self, discarded: &std::ops::Range<u64>) -> Vec<IqEntry> {
         let mut removed = Vec::new();
-        for bucket in &mut self.buckets {
-            let mut kept = VecDeque::with_capacity(bucket.len());
-            while let Some(entry) = bucket.pop_front() {
-                let remove = if include {
-                    entry.seq >= seq
-                } else {
-                    entry.seq > seq
-                };
-                if remove {
-                    removed.push(entry);
-                } else {
-                    kept.push_back(entry);
-                }
-            }
-            *bucket = kept;
+        self.dependencies.squash(discarded);
+        self.memory.retain(|seq| !discarded.contains(seq));
+        self.waiting_for_port.retain(|seq| !discarded.contains(seq));
+        removed.extend(
+            self.waiting
+                .extract_if(discarded.clone(), |_, _| true)
+                .map(|(_, entry)| entry),
+        );
+        for queue in &mut self.ready {
+            removed.extend(
+                queue
+                    .extract_if(discarded.clone(), |_, _| true)
+                    .map(|(_, entry)| entry),
+            );
         }
         removed
     }
 
     pub(crate) fn clear(&mut self) {
-        for bucket in &mut self.buckets {
-            bucket.clear();
-        }
-    }
-
-    #[cfg(test)]
-    fn class_len(&self, class: IqClass) -> usize {
-        self.buckets[class.index()].len()
+        *self = Self::default();
     }
 }
 
@@ -171,66 +256,104 @@ mod tests {
                 ras: false,
                 context: Default::default(),
             },
-            branch_history: None,
         }
+    }
+
+    #[test]
+    fn memory_wakes_in_age_order_and_waits_for_retry_after_issue() {
+        let mut iq = IssueQueue::new();
+        iq.push_memory(1, [Some(1), None], &[false; 2]);
+        iq.push_memory(2, [None; 2], &[]);
+        iq.push_memory(3, [Some(1), None], &[false; 2]);
+        iq.push_memory(4, [None; 2], &[]);
+        iq.squash(&(3..5));
+        assert_eq!(iq.next_memory(None), Some(2));
+        iq.wake(1);
+        assert_eq!(iq.next_memory(None), Some(1));
+        assert_eq!(iq.next_memory(Some(1)), Some(2));
+        assert_eq!(iq.next_memory(Some(2)), None);
+        iq.suspend_memory(1);
+        assert_eq!(iq.next_memory(None), Some(2));
+        iq.resume_memory(1);
+        assert_eq!(iq.next_memory(None), Some(1));
+        assert_eq!(iq.len(), 0);
+        iq.clear();
+        assert_eq!(iq.next_memory(None), None);
+    }
+
+    #[test]
+    fn wakeup_satisfies_duplicate_operands_and_preserves_other_waiters() {
+        let mut iq = IssueQueue::new();
+        let ready = [false; 4];
+        iq.push(entry(1, Class::Alu, [Some(2), Some(3)]), &ready);
+        iq.push(entry(2, Class::Alu, [Some(2), Some(2)]), &ready);
+        iq.push(entry(3, Class::Multiply, [Some(3), None]), &ready);
+        iq.squash(&(3..4));
+        let cursor = IssueCursor::default();
+        assert!(iq.oldest_ready(&cursor).is_none());
+        iq.wake(2);
+        let candidate = iq.oldest_ready(&cursor).unwrap();
+        assert_eq!(iq.take(candidate).seq, 2);
+        assert!(iq.oldest_ready(&cursor).is_none());
+        iq.wake(3);
+        let candidate = iq.oldest_ready(&cursor).unwrap();
+        assert_eq!(iq.take(candidate).seq, 1);
+        assert!(iq.oldest_ready(&cursor).is_none());
     }
 
     #[test]
     fn buckets_are_organized_by_issue_class() {
         let mut iq = IssueQueue::new();
-        iq.push(entry(1, Class::Alu, [None; 2]));
-        iq.push(entry(2, Class::Multiply, [None; 2]));
-        iq.push(entry(3, Class::Divide, [None; 2]));
-        iq.push(entry(4, Class::Branch, [None; 2]));
-        assert_eq!(iq.class_len(IqClass::Alu), 2);
-        assert_eq!(iq.class_len(IqClass::Multiply), 1);
-        assert_eq!(iq.class_len(IqClass::Divide), 1);
+        iq.push(entry(1, Class::Alu, [None; 2]), &[]);
+        iq.push(entry(2, Class::Multiply, [None; 2]), &[]);
+        iq.push(entry(3, Class::Divide, [None; 2]), &[]);
+        iq.push(entry(4, Class::Branch, [None; 2]), &[]);
         assert_eq!(iq.len(), 4);
+        let mut cursor = IssueCursor::default();
+        for (seq, class) in [
+            (1, IqClass::Alu),
+            (2, IqClass::Multiply),
+            (3, IqClass::Divide),
+        ] {
+            assert_eq!(iq.oldest_ready(&cursor).unwrap().seq, seq);
+            cursor.skip(class);
+        }
+        assert!(iq.oldest_ready(&cursor).is_none());
     }
 
     #[test]
     fn oldest_ready_merges_classes_in_program_order() {
         let mut iq = IssueQueue::new();
-        iq.push(entry(1, Class::Multiply, [Some(9), None]));
-        iq.push(entry(2, Class::Alu, [Some(8), None]));
-        iq.push(entry(3, Class::Divide, [Some(8), None]));
         let mut ready = [false; 10];
         ready[8] = true;
+        iq.push(entry(1, Class::Multiply, [Some(9), None]), &ready);
+        iq.push(entry(2, Class::Alu, [Some(8), None]), &ready);
+        iq.push(entry(3, Class::Divide, [Some(8), None]), &ready);
         let mut cursor = IssueCursor::default();
-        assert_eq!(iq.oldest_ready(&mut cursor, &ready).unwrap().seq, 2);
+        assert_eq!(iq.oldest_ready(&cursor).unwrap().seq, 2);
         cursor.skip(IqClass::Alu);
-        assert_eq!(iq.oldest_ready(&mut cursor, &ready).unwrap().seq, 3);
-        ready[9] = true;
-        assert_eq!(
-            iq.oldest_ready(&mut IssueCursor::default(), &ready)
-                .unwrap()
-                .seq,
-            1
-        );
+        assert_eq!(iq.oldest_ready(&cursor).unwrap().seq, 3);
+        iq.wake(9);
+        assert_eq!(iq.oldest_ready(&IssueCursor::default()).unwrap().seq, 1);
     }
 
     #[test]
     fn take_and_squash_remove_entries_without_reordering() {
         let mut iq = IssueQueue::new();
-        iq.push(entry(1, Class::Alu, [None; 2]));
-        iq.push(entry(2, Class::Multiply, [None; 2]));
-        iq.push(entry(3, Class::Alu, [None; 2]));
+        iq.push(entry(1, Class::Alu, [None; 2]), &[]);
+        iq.push(entry(2, Class::Multiply, [None; 2]), &[]);
+        iq.push(entry(3, Class::Alu, [None; 2]), &[]);
         let mut cursor = IssueCursor::default();
         cursor.skip(IqClass::Alu);
-        let candidate = iq.oldest_ready(&mut cursor, &[]).unwrap();
+        let candidate = iq.oldest_ready(&cursor).unwrap();
         assert_eq!(iq.take(candidate).seq, 2);
-        let removed = iq.squash(2, true);
+        let removed = iq.squash(&(2..u64::MAX));
         assert_eq!(
             removed.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
             [3]
         );
         assert_eq!(iq.len(), 1);
-        assert_eq!(
-            iq.oldest_ready(&mut IssueCursor::default(), &[])
-                .unwrap()
-                .seq,
-            1
-        );
+        assert_eq!(iq.oldest_ready(&IssueCursor::default()).unwrap().seq, 1);
         iq.clear();
         assert!(iq.is_empty());
     }

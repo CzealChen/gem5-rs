@@ -1,8 +1,40 @@
+mod memory_order;
+mod op_classes;
+mod prediction;
+mod squash_pipeline;
 mod timing;
 mod traps;
 use super::*;
 use crate::clock::{CpuClock, Tick};
 use crate::memory::{Fault as TargetFault, Response, ResponseResult};
+
+fn submitted(action: &SourceAction) -> Option<crate::memory::Request> {
+    let SourceAction::Send {
+        id,
+        address,
+        operation,
+        ..
+    } = action
+    else {
+        return None;
+    };
+    Some(crate::memory::Request {
+        source: 0,
+        initiator: Some(0),
+        id: *id,
+        address: *address,
+        operation: operation.clone(),
+        priority: 0,
+    })
+}
+
+fn wake_and_accept(cpu: &mut OutOfOrderCore, at: u64) -> Vec<SourceAction> {
+    let actions = cpu.on_event(at, SourceEvent::Wake);
+    for request in actions.iter().filter_map(submitted) {
+        cpu.on_admission(Tick(at), &request, crate::memory::TargetSend::Accepted);
+    }
+    actions
+}
 
 fn drive(
     words: &[u32],
@@ -31,13 +63,14 @@ fn drive_core(
     mut observe: impl FnMut(&mut OutOfOrderCore),
 ) -> (OutOfOrderCore, Vec<(u64, u64, Operation)>) {
     let mut cpu = OutOfOrderCore::configured(arch, CpuClock::new(Tick(1)).unwrap(), config);
+    cpu.instruction_access = Some(Arc::new(PortAccess::test_ram(0..(words.len() * 4) as u64)));
     let mut deliveries: BTreeMap<u64, Vec<Response>> = BTreeMap::new();
     let mut requests = Vec::new();
     for at in 0..4096 {
         for response in deliveries.remove(&at).unwrap_or_default() {
             cpu.on_event(at, SourceEvent::Response(response));
         }
-        let actions = cpu.on_event(at, SourceEvent::Wake);
+        let actions = wake_and_accept(&mut cpu, at);
         observe(&mut cpu);
         for action in actions {
             match action {
@@ -99,6 +132,14 @@ fn drive_core(
                     });
                 }
                 SourceAction::Stop(_) | SourceAction::Exit(_) => return (cpu, requests),
+                SourceAction::WithdrawIfPending { id } | SourceAction::WithdrawAt { id, .. } => {
+                    assert!(
+                        deliveries
+                            .values()
+                            .flatten()
+                            .any(|response| response.id == id)
+                    );
+                }
                 SourceAction::WakeAt(_) | SourceAction::ClearReservation => (),
                 other => panic!("unexpected action {other:?}"),
             }
@@ -111,7 +152,7 @@ fn drive_core(
 fn independent_alu_executes_while_an_older_load_waits() {
     let mut out_of_order = false;
     let (cpu, _) = drive(&[0x00013083, 0x00500193, 0x00308233, 0], |cpu| {
-        if !cpu.pending_memory.is_empty() && cpu.rob.get(&1).is_some_and(|entry| entry.ready) {
+        if !cpu.data_requests.is_empty() && cpu.rob.get(&1).is_some_and(|entry| entry.ready()) {
             out_of_order = true;
         }
     });
@@ -140,6 +181,57 @@ fn mispredicted_branch_squashes_younger_instructions_and_refetches_target() {
 }
 
 #[test]
+fn restored_store_cannot_wait_for_its_own_reused_sequence() {
+    let config = OutOfOrderConfig {
+        store_set_clear_period: NonZeroUsize::MIN,
+        fetch_width: NonZeroUsize::new(4).unwrap(),
+        fetch_depth: NonZeroUsize::new(4).unwrap(),
+        ..OutOfOrderConfig::minimal()
+    };
+    let make = || {
+        OutOfOrderCore::configured(
+            ArchState::new(0, 256),
+            CpuClock::new(Tick(1)).unwrap(),
+            config,
+        )
+    };
+    let mut cpu = make();
+    cpu.mem_dep.violation(12, 16, 1);
+    for seq in [1, 3] {
+        cpu.mem_dep.dispatch(12, seq, MemoryKind::Store);
+        cpu.mem_dep.issued_store(seq);
+        cpu.mem_dep.retire(seq);
+    }
+    cpu.mem_dep.violation(12, 16, 2);
+    let saved = cpu.save_cpu().unwrap();
+    let mut restored = make();
+    restored.restore_cpu(saved).unwrap();
+    let actions = restored.on_event(0, SourceEvent::Wake);
+    let SourceAction::Send { id, .. } = actions[0] else {
+        panic!()
+    };
+    let bytes = [0x13_u32, 0x13, 0x13, 0x00213023]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    restored.pause_fetch(true);
+    restored.on_event(
+        1,
+        SourceEvent::Response(Response {
+            source: 0,
+            id,
+            result: ResponseResult::ReadData(bytes.into()),
+        }),
+    );
+    for at in 1..=16 {
+        restored.on_event(at, SourceEvent::Wake);
+    }
+    assert_eq!(restored.metrics.dispatched, 4);
+    assert_eq!(restored.metrics.committed, 4);
+    assert_eq!(restored.metrics.store_set_wait_events, 0);
+}
+
+#[test]
 fn checkpoint_rejects_mismatched_predictor_tables() {
     let make = |config| {
         OutOfOrderCore::configured(
@@ -151,6 +243,18 @@ fn checkpoint_rejects_mismatched_predictor_tables() {
     let config = OutOfOrderConfig::default();
     let mut cpu = make(config);
     let original = cpu.save_cpu().unwrap();
+    let mut live = original.clone();
+    live["store_set"]["pending"] = serde_json::json!({"3": 0});
+    assert!(cpu.restore_cpu(live).is_err());
+    let mut legacy = original.clone();
+    legacy["store_set"]["lfst"][0] = serde_json::json!(3);
+    cpu.restore_cpu(legacy).unwrap();
+    assert_eq!(cpu.save_cpu().unwrap(), original);
+    for key in ["ssit", "lfst", "ssit_replacement"] {
+        let mut broken = original.clone();
+        broken["store_set"][key] = serde_json::json!([]);
+        assert!(cpu.restore_cpu(broken).is_err());
+    }
     let mut saved = original.clone();
     let other = make(OutOfOrderConfig {
         direction_entries: config.direction_entries / 2,
@@ -173,7 +277,7 @@ fn equal_target_branches_repair_history_before_younger_predictions() {
         let mut younger = None;
         let (cpu, _) = drive_with_config(&[word, 0x00001263, 0], config, |cpu| {
             if cpu.last_event == Some(0) {
-                let predicted = cpu.fetch_pending.front().unwrap().prediction;
+                let predicted = cpu.predictor.lookup_decoded(0, &Decoded::new(word));
                 assert!(!predicted.taken);
                 assert_eq!(predicted.next, 4);
                 cpu.pause_fetch(true);
@@ -187,7 +291,7 @@ fn equal_target_branches_repair_history_before_younger_predictions() {
                 cpu.pause_fetch(false);
             }
             if let Some(entry) = cpu.rob.values().find(|e| e.pc == 4) {
-                younger = Some(entry.fetch_history);
+                younger = Some(cpu.predictor.history_at(entry.fetch_history));
             }
         });
         assert!(saved);
@@ -604,7 +708,7 @@ fn configuration_rejects_invalid_resource_sizes() {
 fn multiple_loads_issue_before_earlier_responses_return() {
     let mut overlapped = false;
     let (cpu, _) = drive(&[0x00013083, 0x00813183, 0x00308233, 0], |cpu| {
-        if cpu.pending_memory.len() >= 2 {
+        if cpu.data_requests.len() >= 2 {
             overlapped = true;
         }
     });
@@ -656,9 +760,7 @@ fn younger_load_bypasses_nonoverlapping_uncommitted_store() {
     let (cpu, _) = drive(
         &[0x00002283, 0x00700313, 0x10602023, 0x20002383, 0],
         |cpu| {
-            if cpu.lsq.store_has_data(2)
-                && cpu.pending_memory.values().any(|memory| memory.seq == 3)
-            {
+            if cpu.lsq.store_has_data(2) && cpu.data_requests.transferring(3) {
                 bypassed = true;
             }
         },
@@ -678,7 +780,7 @@ fn younger_load_forwards_from_uncommitted_store() {
     let (cpu, requests) = drive(
         &[0x00002283, 0x00700313, 0x10602023, 0x10002383, 0],
         |cpu| {
-            if cpu.lsq.store_has_data(2) && cpu.rob.get(&3).is_some_and(|entry| entry.ready) {
+            if cpu.lsq.store_has_data(2) && cpu.rob.get(&3).is_some_and(|entry| entry.ready()) {
                 forwarded_early = true;
             }
         },
@@ -720,6 +822,27 @@ fn younger_load_reading_past_unknown_store_replays_after_store_resolves() {
         [0, 4, 8, 12, 16]
     );
     assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 20);
+}
+
+#[test]
+fn atomic_dispatch_counts_toward_store_set_expiration() {
+    for (middle, violations) in [(0x13, 1), (0x0001202f, 2)] {
+        let config = OutOfOrderConfig {
+            store_set_clear_period: NonZeroUsize::new(2).unwrap(),
+            ..OutOfOrderConfig::minimal()
+        };
+        let (cpu, _) = drive_with_config(
+            &[
+                0x00200493, 0x00700313, 0x00002283, 0x0d728293, 0x0062a023, 0x10002383, middle,
+                0xfff48493, 0xfe0494e3, 0,
+            ],
+            config,
+            |_| {},
+        );
+        assert_eq!(cpu.arch.registers[7], 7);
+        assert_eq!(cpu.arch.registers[9], 0);
+        assert_eq!(cpu.metrics.memory_order_violations, violations);
+    }
 }
 
 #[test]
@@ -944,7 +1067,7 @@ fn backward_stage_delays_add_redirect_latency() {
     let branch = [0x00000463, 0x00900293, 0x00300313, 0];
     let (baseline, _) = drive(&branch, |_| {});
     let config = OutOfOrderConfig {
-        iew_to_fetch_delay: 2,
+        commit_to_fetch_delay: 2,
         ..OutOfOrderConfig::minimal()
     };
     let (cpu, _) = drive_with_config(&branch, config, |_| {});
@@ -992,7 +1115,7 @@ fn squashing_delayed_issue_entries_releases_source_registers() {
         [0, 4, 8, 16, 20]
     );
     assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 24);
-    assert_eq!(cpu.free_list.len(), 8);
+    assert_eq!(cpu.rename.available(), 8);
 }
 
 #[test]
@@ -1092,8 +1215,7 @@ fn fetch_stage_predictor_history_advances_before_dispatch() {
             .fetch_queue
             .items()
             .find(|entry| entry.pc == 8 && entry.prediction.taken);
-        if let Some(fetched) = fetched {
-            assert!(fetched.branch_history.is_some());
+        if fetched.is_some() {
             assert_eq!(cpu.predictor.history_value() & 1, 1);
             observed = true;
         }
@@ -1104,34 +1226,176 @@ fn fetch_stage_predictor_history_advances_before_dispatch() {
 }
 
 #[test]
-fn fetch_block_respects_alignment_width_and_capacity() {
-    for pc in (0u64..64).step_by(4) {
-        for width in 1..=8 {
-            for free in 1..=8 {
-                for cap in 4..=32 {
-                    let expected = [32, 16, 8, 4]
-                        .into_iter()
-                        .find(|&n| {
-                            pc.is_multiple_of(n as u64)
-                                && n <= cap
-                                && n <= width * 4
-                                && n <= free * 4
-                        })
-                        .unwrap();
-                    assert_eq!(
-                        OutOfOrderCore::fetch_block_size(pc, width.min(free), cap),
-                        expected,
-                        "pc={pc} width={width} free={free} cap={cap}"
-                    );
-                }
+fn aligned_fetch_reuses_unconsumed_bytes_across_edges() {
+    for (pc, width) in [(0, 8), (4, 8), (12, 2), (60, 1)] {
+        let mut cpu = OutOfOrderCore::configured(
+            ArchState::new(pc, 256).with_trace(true),
+            CpuClock::new(Tick(1)).unwrap(),
+            OutOfOrderConfig {
+                fetch_width: NonZeroUsize::new(width).unwrap(),
+                ..OutOfOrderConfig::default()
+            },
+        );
+        let actions = cpu.on_event(0, SourceEvent::Wake);
+        let SourceAction::Send {
+            id,
+            address,
+            operation: Operation::Fetch { size },
+            ..
+        } = actions[0]
+        else {
+            panic!()
+        };
+        assert_eq!((address.0, size), (0, 64));
+        let bytes = (0..16u32)
+            .flat_map(|i| ((i << 20) | 0x93).to_le_bytes())
+            .collect::<Vec<_>>();
+        cpu.on_event(
+            1,
+            SourceEvent::Response(Response {
+                source: 0,
+                id,
+                result: ResponseResult::ReadData(bytes.into()),
+            }),
+        );
+        let count = (64 - pc) as usize / 4;
+        let last = count.div_ceil(width);
+        for edge in 1..=last {
+            let actions = cpu.on_event(edge as u64, SourceEvent::Wake);
+            assert_eq!(cpu.metrics.fetched, (edge * width).min(count) as u64);
+            let sends = actions
+                .iter()
+                .filter_map(|action| match action {
+                    SourceAction::Send {
+                        address,
+                        operation: Operation::Fetch { size },
+                        ..
+                    } => Some((address.0, *size)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if edge == last {
+                assert_eq!(sends, [(64, 64)]);
+            } else {
+                assert!(sends.is_empty());
             }
         }
+        cpu.pause_fetch(true);
+        for edge in last + 1..=last + 24 {
+            cpu.on_event(edge as u64, SourceEvent::Wake);
+        }
+        assert_eq!(
+            cpu.arch.commits.iter().map(|c| c.pc).collect::<Vec<_>>(),
+            (pc..64).step_by(4).collect::<Vec<_>>()
+        );
+        assert_eq!(cpu.arch.registers[1], 15);
     }
 }
 
 #[test]
+fn aligned_fetch_shrinks_at_both_ends_of_ram() {
+    let mut cpu = OutOfOrderCore::configured(
+        ArchState::new(4, 256).with_trace(true),
+        CpuClock::new(Tick(1)).unwrap(),
+        OutOfOrderConfig::default(),
+    );
+    cpu.instruction_access = Some(Arc::new(PortAccess::test_ram(4..28)));
+    for (tick, (base, size)) in [(4, 4), (8, 8), (16, 8), (24, 4), (28, 4)]
+        .into_iter()
+        .enumerate()
+    {
+        let actions = cpu.on_event(tick as u64, SourceEvent::Wake);
+        let SourceAction::Send {
+            id,
+            address,
+            operation: Operation::Fetch { size: request },
+            ..
+        } = actions[0]
+        else {
+            panic!()
+        };
+        assert_eq!((address.0, request), (base, size));
+        let result = if base == 28 {
+            cpu.pause_fetch(true);
+            ResponseResult::Fault(TargetFault::Unmapped)
+        } else {
+            ResponseResult::ReadData(0x00108093u32.to_le_bytes().repeat(size / 4).into())
+        };
+        cpu.on_event(
+            tick as u64 + 1,
+            SourceEvent::Response(Response {
+                source: 0,
+                id,
+                result,
+            }),
+        );
+    }
+    for tick in 5..=40 {
+        cpu.on_event(tick, SourceEvent::Wake);
+    }
+    assert_eq!(cpu.arch.registers[1], 6);
+    assert_eq!(cpu.arch.fault.as_ref().unwrap().pc, 28);
+}
+
+#[test]
+fn predicted_loop_reuses_the_resident_fetch_block() {
+    let mut cpu = OutOfOrderCore::configured(
+        ArchState::new(4, 256).with_budget(12).with_trace(true),
+        CpuClock::new(Tick(1)).unwrap(),
+        OutOfOrderConfig::default(),
+    );
+    cpu.predictor.train_without_history(
+        8,
+        true,
+        4,
+        false,
+        cpu.predictor.lookup(8),
+        ReturnStackAction::None,
+    );
+    let actions = cpu.on_event(0, SourceEvent::Wake);
+    let SourceAction::Send {
+        id,
+        address,
+        operation: Operation::Fetch { size },
+        ..
+    } = actions[0]
+    else {
+        panic!()
+    };
+    assert_eq!((address.0, size), (0, 64));
+    let mut words = [0u32; 16];
+    words[1] = 0x00108093;
+    words[2] = 0xffdff06f;
+    let bytes = words
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    cpu.on_event(
+        1,
+        SourceEvent::Response(Response {
+            source: 0,
+            id,
+            result: ResponseResult::ReadData(bytes.into()),
+        }),
+    );
+    for tick in 1..=40 {
+        let actions = cpu.on_event(tick, SourceEvent::Wake);
+        assert!(
+            actions
+                .iter()
+                .all(|a| !matches!(a, SourceAction::Send { .. }))
+        );
+        if tick <= 5 {
+            assert_eq!(cpu.metrics.fetched, 2 * tick);
+        }
+    }
+    assert_eq!(cpu.arch.registers[1], 6);
+    assert_eq!(cpu.metrics.branch_redirects, 0);
+}
+
+#[test]
 fn fetch_respects_available_slots() {
-    check_fetch_window(3, 16, 8);
+    check_fetch_window(3, 16, 16);
     check_fetch_window(4, 16, 16);
 }
 

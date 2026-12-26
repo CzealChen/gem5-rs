@@ -19,6 +19,7 @@ pub(super) enum TagAccess {
 }
 
 pub(super) struct PortCache {
+    pub(super) output_limit: usize,
     pub(super) model: cache::Cache,
     pub(super) config: cache::Config,
     pub(super) name: String,
@@ -29,9 +30,7 @@ pub(super) struct PortCache {
     queued_accesses: usize,
     transfers: BTreeMap<usize, Transfer>,
     stalled: VecDeque<(usize, Wait)>,
-    lookup_order: VecDeque<usize>,
-    offer_limit: usize,
-    waiting: VecDeque<usize>,
+    lookup_order: VecDeque<(usize, u64)>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -42,13 +41,188 @@ pub(super) struct PortState {
 }
 
 impl PortCache {
+    fn admit(
+        &mut self,
+        tx: usize,
+        address: u64,
+        now: u64,
+        queue: &mut Queue<Event>,
+    ) -> Result<bool, String> {
+        if self.active == self.config.demand_slots {
+            self.model.stats.rejected += 1;
+            return Ok(false);
+        }
+        let at = if self.config.coverage().contains(&address) {
+            self.tag_ready(now, TagAccess::Lookup)?
+        } else {
+            now.checked_add(self.config.lookup_latency)
+                .ok_or("cache lookup time overflow")?
+        };
+        queue.schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())?;
+        self.busy_since.get_or_insert(now);
+        self.active += 1;
+        self.lookup_order.push_back((tx, address));
+        self.model.stats.accepted += 1;
+        Ok(true)
+    }
+
+    fn retry_at(
+        &mut self,
+        tx: usize,
+        address: u64,
+        wait: &Wait,
+        now: u64,
+    ) -> Result<Option<u64>, String> {
+        let ready = match wait {
+            Wait::Order => !self.blocked_by_older(tx, address),
+            Wait::Resource(stall) => self.model.ready(stall),
+        };
+        if !ready {
+            return Ok(None);
+        }
+        if self.config.coverage().contains(&address) {
+            self.tag_ready(now, TagAccess::Retry).map(Some)
+        } else {
+            Ok(Some(now))
+        }
+    }
+
+    fn blocked_by_older(&self, tx: usize, address: u64) -> bool {
+        let cached = self.config.coverage().contains(&address);
+        let bytes = self.config.line_bytes as u64;
+        self.lookup_order
+            .iter()
+            .take_while(|(id, _)| *id != tx)
+            .any(|(_, older)| {
+                !cached
+                    || !self.config.coverage().contains(older)
+                    || older / bytes == address / bytes
+            })
+    }
+
+    fn lookup(&mut self, tx: usize, req: &Request) -> Option<(cache::Action, u64)> {
+        if self.blocked_by_older(tx, req.address.0) {
+            self.stalled.push_back((tx, Wait::Order));
+            return None;
+        }
+        let cfg = &self.config;
+        let coverage = cfg.coverage();
+        let cached = coverage.contains(&req.address.0);
+        let crosses = |end: u64| {
+            req.address.0 < coverage.end
+                && end >= coverage.start
+                && !(cached && coverage.contains(&end))
+        };
+        let action = match range_end(req.address.0, req.operation.size()) {
+            Err(fault) => Ok(cache::Action::Respond(ResponseResult::Fault(fault))),
+            Ok(end) if crosses(end) => Ok(cache::Action::Respond(ResponseResult::Fault(
+                Fault::CrossesRoute,
+            ))),
+            Ok(_) => self.model.lookup_for(
+                tx,
+                req.initiator,
+                req.address.0,
+                req.operation.clone(),
+                cached,
+            ),
+        };
+        let delay = if cached { 0 } else { cfg.bypass_latency };
+        let action = match action {
+            Ok(action) => action,
+            Err(stall) => {
+                self.stalled.push_back((tx, Wait::Resource(stall)));
+                return None;
+            }
+        };
+
+        self.lookup_order.retain(|(pending, _)| *pending != tx);
+        Some((action, delay))
+    }
+
+    fn prefetch(&self, req: &Request, action: &cache::Action) -> Option<(u64, usize)> {
+        let cfg = &self.config;
+        let coverage = cfg.coverage();
+        if cfg.prefetcher != cache::Prefetcher::Disabled
+            && coverage.contains(&req.address.0)
+            && matches!(
+                action,
+                cache::Action::Send(..) | cache::Action::Replace { .. }
+            )
+            && matches!(
+                req.operation,
+                Operation::Read { .. } | Operation::Fetch { .. }
+            )
+            && !self
+                .transfers
+                .values()
+                .any(|transfer| matches!(transfer, Transfer::Prefetch))
+        {
+            cfg.prefetcher
+                .candidate(req.address.0, cfg.line_bytes as u64)
+                .filter(|next| coverage.contains(next))
+                .map(|next| (next, cfg.line_bytes))
+        } else {
+            None
+        }
+    }
+
+    fn install_at(
+        &mut self,
+        tx: usize,
+        result: Option<&ResponseResult>,
+        now: u64,
+    ) -> Result<u64, String> {
+        let transfer = *self
+            .transfers
+            .get(&tx)
+            .ok_or_else(|| format!("{} received an unexpected response for {tx}", self.name))?;
+        let install = match transfer {
+            Transfer::Demand(parent) => self.model.waiting_for_fill(parent),
+            Transfer::Prefetch => true,
+            Transfer::Writeback { .. } => false,
+        } && matches!(result, Some(ResponseResult::ReadData(_)));
+        let ready = if install {
+            self.data_ready(now)?
+                .checked_add(self.config.install_latency)
+                .ok_or("cache install tick overflow")?
+        } else {
+            now
+        };
+
+        Ok(ready)
+    }
+
+    fn complete(
+        &mut self,
+        transfer: Transfer,
+        child: usize,
+        address: u64,
+        result: ResponseResult,
+    ) -> Result<Vec<(usize, cache::Action)>, cache::TransferError> {
+        match transfer {
+            Transfer::Demand(parent) => self.model.complete_for(parent, result),
+            Transfer::Prefetch => self.model.complete_for(child, result),
+            Transfer::Writeback { .. } => self
+                .model
+                .complete_writeback(address, &result)
+                .map(|()| Vec::new()),
+        }
+    }
+
+    fn release(&mut self, now: u64) {
+        self.model.stats.responses += 1;
+        self.active -= 1;
+        if self.active == 0 {
+            self.model.stats.occupied_ticks += now - self.busy_since.take().unwrap();
+        }
+    }
+
     pub(super) fn save(&self) -> Result<PortState, String> {
         if self.active != 0
             || self.busy_since.is_some()
             || !self.transfers.is_empty()
             || !self.stalled.is_empty()
             || !self.lookup_order.is_empty()
-            || !self.waiting.is_empty()
         {
             return Err(format!("cache {} is not drained", self.name));
         }
@@ -86,13 +260,10 @@ impl PortCache {
         self.model.stats.data_wait_ticks = self.data.wait_ticks;
         Ok(at)
     }
-
-    pub(super) fn withdraw(&mut self, tx: usize) {
-        self.waiting.retain(|pending| *pending != tx);
-    }
 }
 
 pub(super) enum CacheEvent {
+    Resume(SourceId, usize),
     Lookup(usize),
     Prefetch(usize),
     Access(usize),
@@ -109,6 +280,12 @@ impl From<CacheEvent> for Event {
 impl CacheEvent {
     pub(super) fn deliver(self, system: &mut System<'_>) -> Result<(), String> {
         match self {
+            Self::Resume(port, tx) => {
+                if system.cache_senders.get_mut(&port).unwrap().resume(tx) {
+                    system.send_cache(port)?;
+                }
+                Ok(())
+            }
             Self::Lookup(tx) => system.cache_lookup(tx),
             Self::Prefetch(tx) => {
                 let allowed = system.prefetch_allowed();
@@ -128,7 +305,10 @@ impl CacheEvent {
             }
             Self::Access(tx) => system.cache_access(tx),
             Self::Install { child, exit } => system.finish_transfer(child, exit),
-            Self::Issue(tx) => system.issue(tx),
+            Self::Issue(tx) => {
+                system.record_submission(tx);
+                system.issue(tx)
+            }
             Self::Response(tx, exit) => system.cache_response(tx, exit),
         }
     }
@@ -148,9 +328,12 @@ impl System<'_> {
     ) -> Result<(), String> {
         let model = cache::Cache::configured(&config, self.storage.clone())?;
         self.set_request_window(port, config.background_window()?)?;
+        self.cache_senders
+            .insert(port, fabric::Sender::new(offer_limit));
         self.caches.insert(
             port,
             PortCache {
+                output_limit: config.output_limit(offer_limit)?,
                 tags: cache::arrays::Array::new(config.tag_ports)?,
                 data: cache::arrays::Array::new(config.data_ports)?,
                 model,
@@ -162,68 +345,63 @@ impl System<'_> {
                 transfers: BTreeMap::new(),
                 stalled: VecDeque::new(),
                 lookup_order: VecDeque::new(),
-                offer_limit,
-                waiting: VecDeque::new(),
             },
         );
         Ok(())
     }
 
-    pub(super) fn start_cache(
-        &mut self,
-        tx: usize,
-        receiver: SourceId,
-        retry: bool,
-    ) -> Result<(), String> {
+    pub(super) fn offer_cache(&mut self, tx: usize, port: SourceId) -> Result<(), String> {
+        if self
+            .cache_senders
+            .get_mut(&port)
+            .unwrap()
+            .offer(tx, self.queue.now())?
+        {
+            self.send_cache(port)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn wake_cache_sender(&mut self, port: SourceId) -> Result<(), String> {
+        if let Some(tx) = self.cache_senders.get_mut(&port).unwrap().schedule() {
+            self.queue.schedule(
+                self.retry_edge(tx)?,
+                ARBITRATE,
+                CacheEvent::Resume(port, tx).into(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn send_cache(&mut self, port: SourceId) -> Result<(), String> {
+        while let Some((tx, _, retry)) = self.cache_senders[&port].candidate() {
+            if self.suspended.contains(&tx) {
+                break;
+            }
+            if retry {
+                self.caches.get_mut(&port).unwrap().model.stats.retries += 1;
+            }
+            let accepted = self.start_cache(tx, port, retry)?;
+            self.cache_senders.get_mut(&port).unwrap().decide(accepted);
+            if !accepted {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn start_cache(&mut self, tx: usize, receiver: SourceId, retry: bool) -> Result<bool, String> {
         let now = self.queue.now().0;
         let tracked = self.transactions.get_mut(&tx).unwrap();
         let record = &mut tracked.record;
         let cache = self.caches.get_mut(&receiver).unwrap();
-        if self.trace {
-            record.record_attempt(now, retry);
+        if !cache.admit(tx, record.request.address.0, now, &mut self.queue)? {
+            self.record_admission(tx, TargetSend::Rejected, retry);
+            return Ok(false);
         }
-        if cache.active == cache.config.demand_slots {
-            if cache.waiting.len() >= cache.offer_limit {
-                return Err(format!("{} exceeded sender offer limit", cache.name));
-            }
-            cache.waiting.push_back(tx);
-            cache.model.stats.rejected += 1;
-            self.stats.rejected += 1;
-            return Ok(());
-        }
-        let at = if cache.config.coverage().contains(&record.request.address.0) {
-            cache.tag_ready(now, TagAccess::Lookup)?
-        } else {
-            now.checked_add(cache.config.lookup_latency)
-                .ok_or("cache lookup time overflow")?
-        };
-        self.queue
-            .schedule(Tick(at), COMPLETE, CacheEvent::Lookup(tx).into())?;
         tracked.cache_receiver = Some(receiver);
-        cache.busy_since.get_or_insert(now);
-        cache.active += 1;
-        cache.lookup_order.push_back(tx);
-        cache.model.stats.accepted += 1;
-        self.record_acceptance(tx, now);
-        Ok(())
-    }
-
-    fn blocked_by_older(&self, port: SourceId, tx: usize) -> bool {
-        let cache = &self.caches[&port];
-        let cfg = &cache.config;
-        let coverage = cfg.coverage();
-        let req = &self.transactions[&tx].record.request;
-        let cached = coverage.contains(&req.address.0);
-        cache
-            .lookup_order
-            .iter()
-            .take_while(|&&older| older != tx)
-            .any(|older| {
-                let previous = self.transactions[older].record.request.address;
-                !coverage.contains(&previous.0)
-                    || !cached
-                    || previous.0 / cfg.line_bytes as u64 == req.address.0 / cfg.line_bytes as u64
-            })
+        self.record_admission(tx, TargetSend::Accepted, retry);
+        Ok(true)
     }
 
     fn cache_lookup(&mut self, tx: usize) -> Result<(), String> {
@@ -231,68 +409,12 @@ impl System<'_> {
         let tracked = &self.transactions[&tx];
         let req = &tracked.record.request;
         let port = tracked.cache_receiver.expect("cache lookup");
-        if self.blocked_by_older(port, tx) {
-            self.caches
-                .get_mut(&port)
-                .unwrap()
-                .stalled
-                .push_back((tx, Wait::Order));
-            return Ok(());
-        }
         let cache = self.caches.get_mut(&port).unwrap();
-        let cfg = &cache.config;
-        let coverage = cfg.coverage();
-        let cached = coverage.contains(&req.address.0);
-        let crosses = |end: u64| {
-            req.address.0 < coverage.end
-                && end >= coverage.start
-                && !(cached && coverage.contains(&end))
+        let Some((action, delay)) = cache.lookup(tx, req) else {
+            return Ok(());
         };
-        let action = if let Err(fault) = range_end(req.address.0, req.operation.size()) {
-            Ok(cache::Action::Respond(ResponseResult::Fault(fault)))
-        } else if crosses(req.address.0 + (req.operation.size() - 1) as u64) {
-            Ok(cache::Action::Respond(ResponseResult::Fault(
-                Fault::CrossesRoute,
-            )))
-        } else {
-            cache.model.lookup_for(
-                tx,
-                req.initiator,
-                req.address.0,
-                req.operation.clone(),
-                cached,
-            )
-        };
-        let delay = if cached { 0 } else { cfg.bypass_latency };
-        let action = match action {
-            Ok(action) => action,
-            Err(stall) => {
-                cache.stalled.push_back((tx, Wait::Resource(stall)));
-                return Ok(());
-            }
-        };
-        cache.lookup_order.retain(|pending| *pending != tx);
-        let candidate = if cfg.next_line_prefetch
-            && cached
-            && matches!(
-                action,
-                cache::Action::Send(..) | cache::Action::Replace { .. }
-            )
-            && matches!(
-                req.operation,
-                Operation::Read { .. } | Operation::Fetch { .. }
-            )
-            && prefetch_allowed
-            && !cache
-                .transfers
-                .values()
-                .any(|transfer| matches!(transfer, Transfer::Prefetch))
-        {
-            let bytes = cfg.line_bytes as u64;
-            let base = req.address.0 & !(bytes - 1);
-            base.checked_add(bytes)
-                .filter(|next| coverage.contains(next) && next >> 12 == base >> 12)
-                .map(|next| (next, cfg.line_bytes))
+        let candidate = if prefetch_allowed {
+            cache.prefetch(req, &action)
         } else {
             None
         };
@@ -466,9 +588,8 @@ impl System<'_> {
 
     fn cache_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
         let now = self.queue.now().0;
-        let record = &mut self.transactions.get_mut(&tx).unwrap().record;
-        record.completed_at = Some(now);
-        if self.paths.contains_key(&tx) {
+        self.record_completion(tx);
+        if self.transfers.contains_key(&tx) {
             self.return_response(tx, exit)
         } else {
             self.schedule_delivery(now, tx, exit)
@@ -478,20 +599,8 @@ impl System<'_> {
     pub(super) fn release_cache(&mut self, port: SourceId) -> Result<(), String> {
         let now = self.queue.now().0;
         let cache = self.caches.get_mut(&port).unwrap();
-        cache.model.stats.responses += 1;
-        cache.active -= 1;
-        if cache.active == 0 {
-            cache.model.stats.occupied_ticks += now - cache.busy_since.take().unwrap();
-        }
-        if let Some(next) = cache.waiting.pop_front() {
-            cache.model.stats.retries += 1;
-            self.stats.retries += 1;
-            if let Err(error) = self.start_cache(next, port, true) {
-                self.caches.get_mut(&port).unwrap().waiting.push_front(next);
-                return Err(error);
-            }
-        }
-        Ok(())
+        cache.release(now);
+        self.wake_cache_sender(port)
     }
 
     fn finish_transfer(&mut self, child: usize, exit: Option<u64>) -> Result<(), String> {
@@ -506,14 +615,7 @@ impl System<'_> {
         if self.trace {
             record.result = Some(result.clone());
         }
-        let outcome = match transfer {
-            Transfer::Demand(parent) => cache.model.complete_for(parent, result),
-            Transfer::Prefetch => cache.model.complete_for(child, result),
-            Transfer::Writeback { .. } => cache
-                .model
-                .complete_writeback(record.request.address.0, &result)
-                .map(|()| Vec::new()),
-        };
+        let outcome = cache.complete(transfer, child, record.request.address.0, result);
         let action = match outcome {
             Ok(action) => action,
             Err(error) => {
@@ -586,21 +688,12 @@ impl System<'_> {
         pending: &mut VecDeque<(usize, Wait)>,
     ) -> Result<(), String> {
         while let Some(&(tx, ref wait)) = pending.front() {
-            let ready = match wait {
-                Wait::Order => !self.blocked_by_older(port, tx),
-                Wait::Resource(stall) => self.caches[&port].model.ready(stall),
-            };
             let cache = self.caches.get_mut(&port).unwrap();
-            if !ready {
-                cache.stalled.push_back(pending.pop_front().unwrap());
-                continue;
-            }
             let now = self.queue.now().0;
             let address = self.transactions[&tx].record.request.address;
-            let at = if cache.config.coverage().contains(&address.0) {
-                cache.tag_ready(now, TagAccess::Retry)?
-            } else {
-                now
+            let Some(at) = cache.retry_at(tx, address.0, wait, now)? else {
+                cache.stalled.push_back(pending.pop_front().unwrap());
+                continue;
             };
             if at > now {
                 self.queue
@@ -623,28 +716,13 @@ impl System<'_> {
         let Some(cache) = self.caches.get_mut(&port) else {
             return Ok(false);
         };
-        let transfer = *cache
-            .transfers
-            .get(&tx)
-            .ok_or_else(|| format!("{} received an unexpected response for {tx}", cache.name))?;
-        let install = match transfer {
-            Transfer::Demand(parent) => cache.model.waiting_for_fill(parent),
-            Transfer::Prefetch => true,
-            Transfer::Writeback { .. } => false,
-        } && matches!(
-            self.transactions[&tx].record.result,
-            Some(ResponseResult::ReadData(_))
-        );
-        let ready = if install {
-            cache
-                .data_ready(self.queue.now().0)?
-                .checked_add(cache.config.install_latency)
-                .ok_or("cache install tick overflow")?
-        } else {
-            self.queue.now().0
-        };
+        let ready = cache.install_at(
+            tx,
+            self.transactions[&tx].record.result.as_ref(),
+            self.queue.now().0,
+        )?;
+        self.record_delivery(tx);
         let tracked = self.transactions.get_mut(&tx).unwrap();
-        tracked.record.delivered_at = Some(self.queue.now().0);
         if let Some(receiver) = tracked.cache_receiver.take() {
             self.release_cache(receiver)?;
         }
@@ -731,7 +809,10 @@ mod tests {
                 .unwrap();
             assert_eq!(system.retry_cache(1).unwrap_err(), error);
             let cache = &system.caches[&1];
-            assert_eq!(cache.lookup_order, [independent, first, second]);
+            assert_eq!(
+                cache.lookup_order,
+                [(independent, 4), (first, 0), (second, 0)]
+            );
             assert_eq!(cache.stalled.len(), 2);
             assert!(
                 matches!(cache.stalled[0], (id, Wait::Resource(cache::Stall::Fill(fill))) if id == first && fill == leader)
@@ -751,13 +832,20 @@ mod tests {
         let first = read(&mut system, 0, 0);
         let second = read(&mut system, 2, 0);
         system.start_cache(first, 1, false).unwrap();
-        system.start_cache(second, 1, false).unwrap();
+        system.offer_cache(second, 1).unwrap();
+        system.release_cache(1).unwrap();
+        let Some((Tick(0), Event::Model(event))) = system.queue.pop() else {
+            panic!()
+        };
         assert_eq!(
-            system.release_cache(1).unwrap_err(),
+            event.deliver(&mut system).unwrap_err(),
             "array completion tick overflow"
         );
         let cache = &system.caches[&1];
-        assert_eq!(cache.waiting, [second]);
+        assert_eq!(
+            system.cache_senders[&1].candidate(),
+            Some((second, Tick(0), true))
+        );
         assert_eq!(cache.active, 0);
         assert_eq!(cache.model.stats.accepted, 1);
         assert_eq!(system.transactions[&second].record.accepted_at, None);

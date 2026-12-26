@@ -512,7 +512,7 @@ impl FiveStageCore {
             ) || matches!(
                 stage.wb,
                 Some(ResultSlot::Privileged(p))
-                    if p.effect.refetch() || p.commit.instruction == 0x1050_0073
+                    if p.effect.refetch() || p.commit.instruction == riscv::WFI_WORD
             ),
         }
     }
@@ -944,7 +944,7 @@ impl FiveStageCore {
         match wb {
             Some(ResultSlot::Store(..)) => self.stores.len() >= self.config.store_capacity,
             Some(ResultSlot::Privileged(prepared))
-                if prepared.commit.instruction == 0x1050_0073 =>
+                if prepared.commit.instruction == riscv::WFI_WORD =>
             {
                 self.stores.len() != 0
             }
@@ -1231,7 +1231,7 @@ impl FiveStageCore {
                 && self.arch.machine.is_some()
                 && current_execute.as_ref().is_some_and(|(_, _, d)| {
                     d.as_ref()
-                        .is_ok_and(|d| d.word & 0x7f == 0x73 && d.word != 0x1050_0073)
+                        .is_ok_and(|d| d.word & 0x7f == 0x73 && d.word != riscv::WFI_WORD)
                 });
             let issue = !(load_interlock
                 || serialized
@@ -1782,6 +1782,8 @@ mod tests {
                     | SourceAction::WriteFailure { .. }
                     | SourceAction::FinishInput
                     | SourceAction::Withdraw { .. }
+                    | SourceAction::WithdrawIfPending { .. }
+                    | SourceAction::WithdrawAt { .. }
                     | SourceAction::CancelPending => {
                         panic!("unexpected withdrawal")
                     }

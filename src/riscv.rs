@@ -107,6 +107,10 @@ pub struct Pending {
     signed: bool,
 }
 
+pub(crate) const ECALL_WORD: u32 = 0x0000_0073;
+pub(crate) const EBREAK_WORD: u32 = 0x0010_0073;
+pub(crate) const WFI_WORD: u32 = 0x1050_0073;
+
 mod decode;
 pub mod isa;
 mod multiply;
@@ -194,12 +198,26 @@ impl Decoded {
         matches!(self.operation, riscv_isa::Instruction::FENCE_I)
     }
 
+    fn is_sfence_vma(word: u32) -> bool {
+        word & 0xfe00_7fff == 0x1200_0073
+    }
+
     pub(crate) fn fence(&self) -> bool {
-        matches!(
-            self.operation,
-            riscv_isa::Instruction::FENCE { .. } | riscv_isa::Instruction::FENCE_I
-        ) || self.word & 0x707f == 0x000f
-            || self.word & 0xfe00_7fff == 0x1200_0073
+        self.class == Class::Barrier || self.instruction_fence() || Self::is_sfence_vma(self.word)
+    }
+
+    pub(crate) fn direct_target(&self, pc: u64) -> Option<u64> {
+        use riscv_isa::Instruction::*;
+        match self.operation {
+            JAL { offset, .. }
+            | BEQ { offset, .. }
+            | BNE { offset, .. }
+            | BLT { offset, .. }
+            | BGE { offset, .. }
+            | BLTU { offset, .. }
+            | BGEU { offset, .. } => Some(pc.wrapping_add(offset as u64)),
+            _ => None,
+        }
     }
 
     pub(crate) fn branch_taken(&self, [lhs, rhs]: [u64; 2]) -> Option<bool> {
@@ -249,19 +267,13 @@ impl Decoded {
                 signed: false,
             }))
         };
-        let mut branch = |taken, offset: i32| {
-            if taken {
-                commit.next_pc = pc.wrapping_add(offset as u64);
-            }
-            None
-        };
         let write = match self.operation {
             // The decoder supplies an unshifted U immediate and signed byte offsets.
             LUI { rd, imm } => Some((rd, word(imm << 12))),
             AUIPC { rd, imm } => Some((rd, pc.wrapping_add(word(imm << 12)))),
-            JAL { rd, offset } => {
+            JAL { rd, .. } => {
                 let link = commit.next_pc;
-                commit.next_pc = pc.wrapping_add(offset as u64);
+                commit.next_pc = self.direct_target(pc).expect("JAL target");
                 Some((rd, link))
             }
             JALR { rd, offset, .. } => {
@@ -269,15 +281,12 @@ impl Decoded {
                 commit.next_pc = lhs.wrapping_add(offset as u64) & !1;
                 Some((rd, link))
             }
-            BEQ { offset, .. }
-            | BNE { offset, .. }
-            | BLT { offset, .. }
-            | BGE { offset, .. }
-            | BLTU { offset, .. }
-            | BGEU { offset, .. } => branch(
-                self.branch_taken([lhs, rhs]).expect("conditional branch"),
-                offset,
-            ),
+            BEQ { .. } | BNE { .. } | BLT { .. } | BGE { .. } | BLTU { .. } | BGEU { .. } => {
+                if self.branch_taken([lhs, rhs]).expect("conditional branch") {
+                    commit.next_pc = self.direct_target(pc).expect("branch target");
+                }
+                None
+            }
             LB { rd, offset, .. } => return load(rd, offset, 1, true, commit),
             LH { rd, offset, .. } => return load(rd, offset, 2, true, commit),
             LW { rd, offset, .. } => return load(rd, offset, 4, true, commit),
@@ -320,7 +329,7 @@ impl Decoded {
             FENCE { .. } | FENCE_I => None,
             // 0.3.1 decodes fm=0. RV64I treats the other FENCE modes (including TSO)
             // as normal fences; all prior transactions have completed here.
-            UNIMP if instruction & 0x707f == 0x000f => None,
+            UNIMP if self.class == Class::Barrier => None,
             other => {
                 if let Some(kind) = self.atomic_kind() {
                     let width = if instruction & 0x1000 == 0 {

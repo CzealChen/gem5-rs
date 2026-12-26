@@ -1,5 +1,7 @@
 # 下一阶段：可信、可恢复、可扩展的仿真平台
 
+单核框架、内存协议与 CPU 模型的实施和验收记录见 [Rust 重写 P6 至 P9](rust_rewrite.md)。
+
 目标沿用[项目范围](PLAN.md)。后续计划以[运行验证索引](workflows.md)、[原生 DRAM 计划](native_dram_plan.md)和 [checkpoint 契约](checkpoint.md)为基础。
 
 ## 原生 Rust DRAM
@@ -35,6 +37,10 @@
 | 缓存、互连与 RAM | 非一致性互连与缓存覆盖反压、重试和有限资源。[原生 DRAM](native_dram_plan.md) 对照 MemCtrl 和 DRAMInterface 的单通道单 rank 配置。固定延迟和双 bank 实验不能替代 DRAM 命令时序。 |
 | DMA 与第三方库 | gem5 有 [DmaPort](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/dma_device.hh#L62) 和 [PCI CopyEngine](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/dev/pci/copy_engine.hh#L61)。本项目的 [MemoryMover](../src/devices/dma.rs) 使用自定义 MMIO 寄存器验证争用，不能复用该 PCI 设备的驱动。[Ramulator](research/ramulator-integration.md) 是外接库，固定版本 gem5 主仓库未内置该后端。 |
 | checkpoint | gem5 [先排空并写回](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/python/m5/simulate.py#L479-L490)，[Classic Cache](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/cache/base.cc#L2057-L2076) 不保存缓存数据。[Ruby 保存缓存轨迹](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/ruby/system/RubySystem.cc#L349-L357)，[恢复时重放请求预热缓存](https://github.com/gem5/gem5/blob/fed0e07e930fecf1e73dce94dd44e69a5bf70c46/src/mem/ruby/system/RubySystem.cc#L438-L469)。本项目直接保存[缓存行和替换状态](../src/memory/cache.rs)及[阵列端口状态](../src/memory/system/cache_port.rs)。恢复后的缓存热度可能不同，比较性能需统一预热和测量起点。[恢复范围](checkpoint.md)不含 Ramulator。 |
+
+## CPU 与内存请求契约
+
+[P5 Timing Port](timing_port_plan.md)已完成单核首跳受理、端口背压、发送方重试及冲刷。[冻结验收](timing_port_plan.md#p58-首次差异与冻结负载)给出 P4 对照和适用范围。
 
 ## 独立远期路线：双核与缓存一致性
 

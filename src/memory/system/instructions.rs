@@ -98,8 +98,7 @@ impl System<'_> {
                 let sync = self.instruction_sync.as_mut().unwrap();
                 sync.write = Some(tx);
                 sync.scheduled = true;
-                self.queue.schedule(Tick(at), SOURCE, Event::Arrival(tx))?;
-                return Ok(());
+                return self.schedule_arrival(tx, at);
             }
             cache.model.invalidate_clean();
             sync.current = None;
@@ -115,8 +114,8 @@ impl System<'_> {
             sync.scheduled = true;
             let next = now.checked_add(1).ok_or("instruction sync tick overflow")?;
             let at = self
-                .clocks
-                .get(&sync.source)
+                .ports
+                .clock(sync.source)
                 .map_or(Some(next), |clock| {
                     clock.edge_at_or_after(Tick(next)).map(|t| t.0)
                 })
@@ -128,15 +127,16 @@ impl System<'_> {
     }
 
     pub(super) fn finish_instruction_write(&mut self, tx: usize) -> Result<(), String> {
+        self.record_delivery(tx);
         let TrackedTransaction {
             mut record,
             cache_receiver,
+            ..
         } = self
             .transactions
             .remove(&tx)
             .expect("instruction writeback");
         let port = record.request.source;
-        record.delivered_at = Some(self.queue.now().0);
         record.delivery_order = Some(self.deliveries);
         self.deliveries += 1;
         self.finish_live(port, record.request.id);

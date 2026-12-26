@@ -2,7 +2,7 @@ use super::RunError;
 use crate::memory::SystemState;
 use sha2::{Digest, Sha256};
 
-const FORMAT: &[u8] = b"gem5-rs\0\x01";
+const FORMAT: &[u8] = b"gem5-rs\0\x02";
 
 pub(super) fn encode(identity: &[u8; 32], state: &SystemState) -> Result<Vec<u8>, RunError> {
     let mut bytes = FORMAT.to_vec();

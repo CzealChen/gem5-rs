@@ -3,6 +3,8 @@ use super::store::RamStore;
 use super::*;
 use crate::clock::Tick;
 use crate::sim::Queue;
+pub use crate::sim::component::PrivateComponent;
+use crate::sim::component::{Component, ComponentHandle, Components, Delivery, Wakeup};
 use foldhash::HashMap;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -22,14 +24,22 @@ struct Mounted<'a> {
     end: u64,
     kind: MemoryKind,
     target: Box<dyn MemoryTarget + 'a>,
-    pending: Vec<usize>,
+    ready: VecDeque<targets::Sender>,
+    waiting: VecDeque<targets::Sender>,
     next_port: usize,
     arbitrate_scheduled: bool,
-    retry_ready: bool,
     scheduled_wakes: BTreeSet<Tick>,
 }
 
+#[derive(Default)]
+struct Transfer {
+    path: Vec<fabric::ReturnPath>,
+    payload_ticks: u64,
+}
+
 struct TrackedTransaction {
+    submitted_at: u64,
+    invalidated: bool,
     record: Transaction,
     cache_receiver: Option<SourceId>,
 }
@@ -37,6 +47,8 @@ struct TrackedTransaction {
 impl TrackedTransaction {
     fn new(request: Request, at: u64, parent: Option<&Request>) -> Self {
         Self {
+            submitted_at: at,
+            invalidated: false,
             record: Transaction {
                 parent_id: parent.map(|p| p.id),
                 parent_source: parent.map(|p| p.source),
@@ -116,16 +128,17 @@ enum DrainState {
     Active,
 }
 
-pub trait PrivateComponent {
-    fn on_wake(&mut self, at: Tick) -> Result<Option<NonZeroU64>, String>;
-}
-
 mod cache_port;
 mod checkpoint;
 mod functional;
 pub(crate) use checkpoint::SystemState;
 mod instructions;
+mod ports;
+mod requests;
+mod responses;
+mod statistics;
 mod targets;
+mod transfer;
 use cache_port::PortCache;
 use fabric::Receiver;
 use instructions::InstructionSync;
@@ -147,6 +160,7 @@ impl ModelEvent {
 enum Event {
     Model(ModelEvent),
     HopGrant(usize),
+    ResumeHop(fabric::Ingress, usize),
     Forward {
         hop: usize,
         tx: usize,
@@ -165,9 +179,11 @@ enum Event {
         tx: usize,
         exit: Option<u64>,
     },
-    Private(usize),
+    Private(Delivery),
     Wake(SourceId),
     Arrival(usize),
+    Settle(usize, Tick),
+    ResumeTarget(targets::Sender, usize),
     Arbitrate(u64),
     TargetWake {
         base: u64,
@@ -187,33 +203,34 @@ enum Event {
         tx: usize,
         exit: Option<u64>,
     },
+    ResumeResponse {
+        port: SourceId,
+        tx: usize,
+    },
     Respond {
-        owner: SourceId,
         tx: usize,
         exit: Option<u64>,
     },
 }
 
+type AdmissionProbe<'a> = Box<dyn FnMut(Admission<'_>) + 'a>;
+
 pub struct System<'a> {
+    admission_probes: Vec<AdmissionProbe<'a>>,
     storage: StorageDomain,
     queue: Queue<Event>,
-    private: Vec<Box<dyn PrivateComponent + 'a>>,
-    starts: BTreeMap<String, (u64, usize)>,
+    components: Components<'a>,
     source_starts: BTreeMap<usize, (u64, SourceId)>,
-    additional_outputs: BTreeMap<(SourceId, usize), SourceId>,
-    owners: BTreeMap<SourceId, SourceId>,
-    clocks: BTreeMap<SourceId, crate::clock::CpuClock>,
     network: fabric::Network,
     arbiters: Vec<fabric::Arbiter>,
-    awakened: BTreeSet<usize>,
-    paths: BTreeMap<usize, Vec<fabric::ReturnPath>>,
+    transfers: BTreeMap<usize, Transfer>,
     transfer_layers: Vec<fabric::TransferLayers>,
-    payloads: BTreeMap<usize, u64>,
     direct_stats: InterconnectStats,
-    ram_waiters: BTreeSet<usize>,
+    target_senders: BTreeMap<targets::Sender, targets::SendPort>,
+    responses: BTreeMap<SourceId, fabric::Sender<Option<u64>>>,
     target_phase: usize,
     response_latency: u64,
-    ranks: BTreeMap<SourceId, usize>,
+    ports: ports::Ports,
     cpu_name: String,
     sources: BTreeMap<SourceId, RegisteredSource<'a>>,
     interrupt_waiters: BTreeSet<SourceId>,
@@ -221,6 +238,7 @@ pub struct System<'a> {
     in_target: HashMap<TargetRequestId, TargetInFlight>,
     transactions: HashMap<usize, TrackedTransaction>,
     caches: BTreeMap<SourceId, PortCache>,
+    cache_senders: BTreeMap<SourceId, fabric::Sender>,
     completed_transfers: Vec<Transaction>,
     drain_budget: u64,
     region_start: Option<Layers>,
@@ -229,10 +247,11 @@ pub struct System<'a> {
     next_tx: usize,
     deliveries: u64,
     stats: TransactionStats,
+    traffic: BTreeMap<SourceId, statistics::Traffic>,
     live: BTreeMap<SourceId, BTreeMap<u64, usize>>,
-    request_windows: BTreeMap<SourceId, std::num::NonZeroUsize>,
     finished_inputs: BTreeSet<SourceId>,
-    pending_arrivals: BTreeSet<usize>,
+    pending_arrivals: BTreeMap<usize, Option<Tick>>,
+    suspended: BTreeSet<usize>,
     pending_input_wakes: u64,
     in_flight: usize,
     instruction_sync: Option<InstructionSync>,
@@ -243,32 +262,27 @@ pub struct System<'a> {
 
 impl<'a> System<'a> {
     pub fn new(port_order: Vec<SourceId>) -> Result<Self, String> {
-        let mut ranks = BTreeMap::new();
-        for (rank, id) in port_order.into_iter().enumerate() {
-            if ranks.insert(id, rank).is_some() {
-                return Err(format!("duplicate request port for source {id}"));
-            }
-        }
+        let ports = ports::Ports::new(port_order)?;
         Ok(Self {
-            storage: StorageDomain::default(),
+            storage: StorageDomain::monitored(),
             queue: Queue::new(),
-            private: Vec::new(),
-            starts: BTreeMap::new(),
+            components: Components::default(),
+            admission_probes: Vec::new(),
             source_starts: BTreeMap::new(),
-            additional_outputs: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            clocks: BTreeMap::new(),
             network: fabric::Network::default(),
             arbiters: Vec::new(),
-            awakened: BTreeSet::new(),
-            paths: BTreeMap::new(),
+            transfers: BTreeMap::new(),
             transfer_layers: Vec::new(),
-            payloads: BTreeMap::new(),
             direct_stats: InterconnectStats::default(),
-            ram_waiters: BTreeSet::new(),
+            target_senders: BTreeMap::new(),
+            responses: BTreeMap::new(),
             target_phase: usize::from(ARBITRATE),
             response_latency: 0,
-            ranks,
+            traffic: ports
+                .ids()
+                .map(|id| (id, statistics::Traffic::default()))
+                .collect(),
+            ports,
             cpu_name: "cpu".into(),
             sources: BTreeMap::new(),
             interrupt_waiters: BTreeSet::new(),
@@ -276,6 +290,7 @@ impl<'a> System<'a> {
             in_target: HashMap::default(),
             transactions: HashMap::default(),
             caches: BTreeMap::new(),
+            cache_senders: BTreeMap::new(),
             completed_transfers: Vec::new(),
             drain_budget: 1_000_000,
             region_start: None,
@@ -285,9 +300,9 @@ impl<'a> System<'a> {
             deliveries: 0,
             stats: TransactionStats::default(),
             live: BTreeMap::new(),
-            request_windows: BTreeMap::new(),
             finished_inputs: BTreeSet::new(),
-            pending_arrivals: BTreeSet::new(),
+            pending_arrivals: BTreeMap::new(),
+            suspended: BTreeSet::new(),
             pending_input_wakes: 0,
             in_flight: 0,
             instruction_sync: None,
@@ -319,173 +334,13 @@ impl<'a> System<'a> {
         self
     }
 
-    fn schedule_hop(&mut self, hop: usize) -> Result<(), String> {
-        if !self.arbiters[hop].scheduled {
-            self.arbiters[hop].scheduled = true;
-            self.queue.schedule_phase(
-                self.queue.now(),
-                usize::from(ARBITRATE) + 2 * self.network.hops[hop].depth,
-                Event::HopGrant(hop),
-            )?;
-        }
-        Ok(())
-    }
-
-    fn offer(&mut self, input: fabric::Ingress, tx: usize) -> Result<(), String> {
-        self.arbiters[input.hop].offer(input.rank, tx, self.queue.now())?;
-        self.schedule_hop(input.hop)
-    }
-
-    fn grant_hop(&mut self, hop: usize) -> Result<(), String> {
-        let at = self.queue.now().0;
-        let grants =
-            self.arbiters[hop].arbitrate(self.awakened.remove(&hop), |tx, retry, accepted| {
-                let record = &mut self
-                    .transactions
-                    .get_mut(&tx)
-                    .expect("live transaction")
-                    .record;
-                self.stats.retries += u64::from(retry);
-                self.stats.rejected += u64::from(!accepted);
-                if self.trace {
-                    record.record_attempt(at, retry);
-                }
-            });
-        for (tx, rank, offered_at) in grants {
-            self.record_acceptance(tx, at);
-            let record = &self.transactions[&tx].record;
-            let stats = &mut self.arbiters[hop].stats;
-            stats.capacity_wait_ticks = stats
-                .capacity_wait_ticks
-                .checked_add(at - offered_at.0)
-                .ok_or("interconnect capacity wait counter overflow")?;
-            stats.accepted += 1;
-            stats.request_bytes += record.request.operation.payload_bytes();
-            self.paths.entry(tx).or_default().push(fabric::ReturnPath {
-                hop,
-                entered_at: at,
-                input_rank: rank,
-            });
-            let stage = &self.network.hops[hop];
-            let mut start = at;
-            if let Some(rate) = stage.bandwidth {
-                let output = stage
-                    .links
-                    .iter()
-                    .position(|link| link.range.contains(&record.request.address.0))
-                    .unwrap_or(stage.links.len());
-                let bytes = record.request.operation.payload_bytes();
-                let payload = self.payloads.entry(tx).or_default();
-                (start, *payload) = self.transfer_layers[hop]
-                    .requests
-                    .entry(output)
-                    .or_default()
-                    .reserve(rate, at, bytes, *payload)?;
-                stats.request_wait_ticks = stats
-                    .request_wait_ticks
-                    .checked_add(start - at)
-                    .ok_or("request layer wait counter overflow")?;
-            }
-            let send_at = start
-                .checked_add(stage.forward)
-                .ok_or("interconnect forwarding tick overflow")?;
-            self.queue.schedule_phase(
-                Tick(send_at),
-                usize::from(ARBITRATE) + 2 * stage.depth + 1,
-                Event::Forward { hop, tx },
-            )?;
-        }
-        Ok(())
-    }
-
-    fn forward(&mut self, hop: usize, tx: usize) -> Result<(), String> {
-        let req = &self.transactions[&tx].record.request;
-        let next =
-            super::access::AccessSpan::new(req.address, req.operation.size()).and_then(|span| {
-                let link = self.network.hops[hop]
-                    .links
-                    .iter()
-                    .find(|l| l.range.contains(&req.address.0))
-                    .ok_or(Fault::Unmapped)?;
-                span.within(&link.range)?;
-                Ok(link.receiver)
-            });
-        let stats = &mut self.arbiters[hop].stats;
-        stats.forward_ticks = stats
-            .forward_ticks
-            .checked_add(self.network.hops[hop].forward)
-            .ok_or("interconnect forward tick counter overflow")?;
-        self.arbiters[hop].stats.forwarded += u64::from(next.is_ok());
-        match next {
-            Ok(receiver) => self.dispatch(receiver, tx),
-            Err(fault) => self.accept_fault(tx, fault),
-        }
-    }
-
-    fn release_hop(&mut self, hop: usize) -> Result<(), String> {
-        if self.arbiters[hop].release() {
-            self.awakened.insert(hop);
-            self.schedule_hop(hop)?;
-        }
-        Ok(())
-    }
-
-    fn return_response(&mut self, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let path = self
-            .paths
-            .get_mut(&tx)
-            .ok_or("missing buffered response path")?;
-        let Some(&fabric::ReturnPath {
-            hop,
-            entered_at: entered,
-            input_rank: rank,
-        }) = path.last()
-        else {
-            self.paths.remove(&tx);
-            return self.schedule_delivery(self.queue.now().0, tx, exit);
-        };
-        let stage = &self.network.hops[hop];
-        let now = self.queue.now().0;
-        let mut schedule = |start: u64| {
-            let at = start
-                .checked_add(stage.response)
-                .ok_or("response header overflow")?;
-            self.queue.schedule(
-                Tick(at),
-                RESPOND,
-                Event::Return {
-                    hop,
-                    tx,
-                    entered,
-                    exit,
-                },
-            )
-        };
-        if let Some(rate) = stage.bandwidth {
-            let responses = &mut self.transfer_layers[hop].responses;
-            let mut layer = responses.get(&rank).cloned().unwrap_or_default();
-            let bytes = self.transactions[&tx].record.response_bytes();
-            let inherited = self.payloads.get(&tx).copied().unwrap_or_default();
-            let (start, payload) = layer.reserve(rate, now, bytes, inherited)?;
-            let stats = &mut self.arbiters[hop].stats;
-            let wait = stats
-                .response_wait_ticks
-                .checked_add(start - now)
-                .ok_or("response layer wait counter overflow")?;
-            schedule(start)?;
-            responses.insert(rank, layer);
-            self.payloads.insert(tx, payload);
-            stats.response_wait_ticks = wait;
-        } else {
-            schedule(now)?;
-        }
-        path.pop();
-        Ok(())
-    }
-
     pub fn with_drain_budget(mut self, events: u64) -> Self {
         self.drain_budget = events;
         self
+    }
+
+    pub fn observe_admissions(&mut self, probe: impl FnMut(Admission<'_>) + 'a) {
+        self.admission_probes.push(Box::new(probe));
     }
 
     pub fn with_trace(mut self, trace: bool) -> Self {
@@ -499,13 +354,26 @@ impl<'a> System<'a> {
         first: Tick,
         component: impl PrivateComponent + 'a,
     ) -> Result<(), String> {
-        if self.starts.contains_key(name) {
-            return Err(format!("duplicate private component {name}"));
-        }
-        let id = self.private.len();
-        self.starts.insert(name.to_owned(), (first.0, id));
-        self.private.push(Box::new(component));
-        Ok(())
+        self.register_component(name, Wakeup(first, component))
+            .map(|_| ())
+    }
+
+    pub fn register_component<C: Component + 'a>(
+        &mut self,
+        name: &str,
+        component: C,
+    ) -> Result<ComponentHandle<C::Event>, String> {
+        self.components.insert(name, component)
+    }
+
+    pub fn schedule_component<E: 'static>(
+        &mut self,
+        handle: &ComponentHandle<E>,
+        at: Tick,
+        event: E,
+    ) -> Result<(), String> {
+        let delivery = self.components.address(handle, event)?;
+        self.schedule_wake(at, Event::Private(delivery))
     }
 
     pub fn set_request_window(
@@ -513,11 +381,7 @@ impl<'a> System<'a> {
         port: SourceId,
         capacity: std::num::NonZeroUsize,
     ) -> Result<(), String> {
-        if !self.ranks.contains_key(&port) {
-            return Err(format!("unknown request port {port}"));
-        }
-        self.request_windows.insert(port, capacity);
-        Ok(())
+        self.ports.set_window(port, capacity)
     }
 
     fn register_source(
@@ -526,16 +390,13 @@ impl<'a> System<'a> {
         first_at: u64,
         source: RegisteredSource<'a>,
     ) -> Result<(), String> {
-        if !self.ranks.contains_key(&id) {
-            return Err(format!("source {id} has no request port"));
-        }
-        if self.sources.contains_key(&id) || self.owners.contains_key(&id) {
+        if self.sources.contains_key(&id) {
             return Err(format!("source {id} is already registered"));
         }
-        self.source_starts.insert(self.ranks[&id], (first_at, id));
-        self.request_windows
-            .entry(id)
-            .or_insert(source.as_source().request_window());
+        let rank = self
+            .ports
+            .register(id, source.as_source().request_window())?;
+        self.source_starts.insert(rank, (first_at, id));
         self.sources.insert(id, source);
         Ok(())
     }
@@ -564,20 +425,13 @@ impl<'a> System<'a> {
         index: usize,
         port: SourceId,
     ) -> Result<(), String> {
-        if index == 0
-            || !self.sources.contains_key(&owner)
-            || !self.ranks.contains_key(&port)
+        if !self.sources.contains_key(&owner)
             || self.sources.contains_key(&port)
-            || self.owners.contains_key(&port)
-            || self.additional_outputs.contains_key(&(owner, index))
+            || self.caches.contains_key(&port)
         {
             return Err(format!("invalid output {owner}.{index} for port {port}"));
         }
-        self.additional_outputs.insert((owner, index), port);
-        self.owners.insert(port, owner);
-        let capacity = self.request_windows[&owner];
-        self.request_windows.entry(port).or_insert(capacity);
-        Ok(())
+        self.ports.bind(owner, index, port)
     }
 
     pub fn set_input_clock(
@@ -588,7 +442,7 @@ impl<'a> System<'a> {
         if !self.sources.contains_key(&owner) {
             return Err(format!("unknown source {owner}"));
         }
-        self.clocks.insert(owner, clock);
+        self.ports.set_clock(owner, clock);
         Ok(())
     }
 
@@ -717,10 +571,10 @@ impl<'a> System<'a> {
             end,
             kind,
             target,
-            pending: Vec::new(),
+            ready: VecDeque::new(),
+            waiting: VecDeque::new(),
             next_port: 0,
             arbitrate_scheduled: false,
-            retry_ready: false,
             scheduled_wakes: BTreeSet::new(),
         };
         let mut ctx = TargetContext::new(self.queue.now());
@@ -730,7 +584,6 @@ impl<'a> System<'a> {
                 "target at {base:#x} completed requests before startup registration"
             ));
         }
-        mounted.retry_ready = ctx.retry_ready;
         if let Some(at) = ctx.next_wake {
             mounted.schedule_wake(
                 &mut self.queue,
@@ -762,12 +615,20 @@ impl<'a> System<'a> {
     }
 
     fn schedule_wake(&mut self, at: Tick, event: Event) -> Result<(), String> {
-        let pending_input_wakes = self
-            .pending_input_wakes
+        Self::enqueue_wake(&mut self.queue, &mut self.pending_input_wakes, at, event)
+    }
+
+    fn enqueue_wake(
+        queue: &mut Queue<Event>,
+        pending: &mut u64,
+        at: Tick,
+        event: Event,
+    ) -> Result<(), String> {
+        let pending_input_wakes = pending
             .checked_add(1)
             .ok_or("pending input wake counter overflow")?;
-        self.queue.schedule(at, SOURCE, event)?;
-        self.pending_input_wakes = pending_input_wakes;
+        queue.schedule(at, SOURCE, event)?;
+        *pending = pending_input_wakes;
         Ok(())
     }
 
@@ -789,6 +650,8 @@ impl<'a> System<'a> {
         restored: Option<SystemState>,
         mut pause: impl FnMut(u64, Tick, &mut Self) -> Result<Option<RunLimits>, String>,
     ) -> Result<RunResult, String> {
+        self.components.init()?;
+        let fresh = restored.is_none();
         let (mut events, mut tick) = if let Some(state) = restored {
             let position = (state.events, state.tick.0);
             limits.events = limits.events.saturating_add(state.events);
@@ -797,18 +660,23 @@ impl<'a> System<'a> {
         } else {
             (0, self.queue.now().0)
         };
-        if let Some(id) = self.ranks.keys().find(|id| {
-            !self.sources.contains_key(id)
-                && !self.owners.contains_key(id)
-                && !self.caches.contains_key(id)
+        if let Some(id) = self.ports.ids().find(|id| {
+            !self.sources.contains_key(&self.ports.owner(*id)) && !self.caches.contains_key(id)
         }) {
             return Err(format!("request port for source {id} is unbound"));
         }
         for (_, (first, id)) in std::mem::take(&mut self.source_starts) {
             self.schedule_wake(Tick(first), Event::Wake(id))?;
         }
-        for (_, (first, id)) in std::mem::take(&mut self.starts) {
-            self.schedule_wake(Tick(first), Event::Private(id))?;
+        if fresh {
+            self.components.start(self.queue.now(), |at, event| {
+                Self::enqueue_wake(
+                    &mut self.queue,
+                    &mut self.pending_input_wakes,
+                    at,
+                    Event::Private(event),
+                )
+            })?;
         }
 
         let mut measurement_end = None;
@@ -816,6 +684,7 @@ impl<'a> System<'a> {
         let mut drain = DrainState::Running;
         let mut measured_layers = None;
         let stop = 'running: loop {
+            self.discard_obsolete_requests();
             if self
                 .instruction_sync
                 .as_ref()
@@ -892,7 +761,7 @@ impl<'a> System<'a> {
             if self.stopping.is_some()
                 || (self.pending_input_wakes == 0 && self.pending_arrivals.is_empty())
             {
-                let target_waiters = self.routes.values().any(|route| !route.pending.is_empty());
+                let target_waiters = !self.target_senders.is_empty();
                 let source_pending = self
                     .sources
                     .values()
@@ -911,7 +780,8 @@ impl<'a> System<'a> {
                                 && !source.as_source().has_pending_work()
                                 && self.routes.values().all(|route| {
                                     route.kind != MemoryKind::Device
-                                        || (route.pending.is_empty()
+                                        || (route.ready.is_empty()
+                                            && route.waiting.is_empty()
                                             && route.target.pending_work() == 0)
                                 }))
                     })
@@ -1006,6 +876,11 @@ impl<'a> System<'a> {
                 Event::Deliver { tx, exit } => self.schedule_delivery(at, tx, exit)?,
                 Event::Model(event) => event.deliver(&mut self)?,
                 Event::HopGrant(hop) => self.grant_hop(hop)?,
+                Event::ResumeHop(input, tx) => {
+                    if self.arbiters[input.hop].resume(input.rank, tx) {
+                        self.schedule_hop(input.hop)?;
+                    }
+                }
                 Event::Forward { hop, tx } => self.forward(hop, tx)?,
                 Event::Return {
                     hop,
@@ -1035,19 +910,41 @@ impl<'a> System<'a> {
                 } => self.complete_target(base, id, completion)?,
                 Event::FaultComplete { tx, fault } => self.complete_fault(tx, fault)?,
                 Event::RouterResponse { tx, exit } => self.direct_response(at, tx, exit)?,
-                Event::Respond { owner, tx, exit } => self.respond(owner, tx, exit)?,
+                Event::Respond { tx, exit } => self.offer_response(tx, exit)?,
+                Event::ResumeResponse { port, tx } => self.resume_response(port, tx)?,
                 Event::Private(_) | Event::Wake(_) if self.stopping.is_some() => {}
-                Event::Private(id) => {
-                    if let Some(delay) = self.private[id].on_wake(Tick(at))? {
-                        let next = at
-                            .checked_add(delay.get())
-                            .ok_or("private wake tick overflow")?;
-                        self.schedule_wake(Tick(next), Event::Private(id))?;
-                    }
+                Event::Private(event) => {
+                    self.components.deliver(event, Tick(at), |at, event| {
+                        Self::enqueue_wake(
+                            &mut self.queue,
+                            &mut self.pending_input_wakes,
+                            at,
+                            Event::Private(event),
+                        )
+                    })?
                 }
                 Event::Wake(id) => self.notify(id, SourceEvent::Wake)?,
                 Event::Arrival(request) => self.arrive(request)?,
+                Event::Settle(tx, due) => self.settle(tx, due)?,
+                Event::ResumeTarget(sender, tx) => self.resume_target(sender, tx)?,
                 Event::Arbitrate(base) => self.arbitrate(base)?,
+            }
+            let mut withdrawals = Vec::new();
+            self.storage
+                .drain_invalidations(|initiator, address, size| {
+                    for (&id, source) in &mut self.sources {
+                        if Some(id) != initiator
+                            && let Some(cpu) = source.as_cpu_mut()
+                        {
+                            cpu.on_invalidation(Tick(at), address, size);
+                            cpu.drain_withdrawals(Tick(at), &mut |request, due| {
+                                withdrawals.push((id, request, due))
+                            });
+                        }
+                    }
+                });
+            for (owner, request, due) in withdrawals {
+                self.invalidate(owner, request, due)?;
             }
         };
         let buffered = self
@@ -1121,6 +1018,13 @@ impl<'a> System<'a> {
             Some(layers) => layers,
             None => self.snapshot(tick)?,
         };
+        let mut transport_totals = Layers::new();
+        self.snapshot_ports(&mut transport_totals);
+        if drain_complete {
+            for traffic in self.traffic.values() {
+                traffic.validate()?;
+            }
+        }
         for cache in self.caches.values_mut() {
             if let Some(since) = cache.busy_since {
                 cache.model.stats.occupied_ticks += tick - since;
@@ -1135,6 +1039,7 @@ impl<'a> System<'a> {
         Ok(RunResult {
             failure: self.failure,
             layers,
+            transport_totals,
             region_layers: self.region_layers,
             measurement_end: measurement_end.unwrap_or(tick),
             drain_complete,
@@ -1204,6 +1109,8 @@ impl<'a> System<'a> {
 
     fn snapshot(&self, at: u64) -> Result<Layers, String> {
         let mut layers = Layers::new();
+        self.components.snapshot(&mut layers);
+        self.snapshot_ports(&mut layers);
         for source in self.sources.values() {
             let Some(cpu) = source.as_cpu() else {
                 continue;
@@ -1271,8 +1178,20 @@ impl<'a> System<'a> {
             } else {
                 let start = self.region_start.take().ok_or("ROI end without begin")?;
                 for (layer, counts) in &mut snapshot {
+                    let Some(previous) = start.get(layer) else {
+                        continue;
+                    };
                     for (name, value) in counts {
-                        *value -= start[layer][name];
+                        if layer.starts_with("port/")
+                            && let Some(base) = name.strip_suffix("_begin")
+                        {
+                            *value = previous[&format!("{base}_end")];
+                        } else if !layer.starts_with("port/") || !name.ends_with("_end") {
+                            let before = previous.get(name).copied().unwrap_or(0);
+                            *value = value
+                                .checked_sub(before)
+                                .ok_or_else(|| format!("ROI counter decreased: {layer}/{name}"))?;
+                        }
                     }
                 }
                 self.region_layers.push(snapshot);
@@ -1315,31 +1234,19 @@ impl<'a> System<'a> {
                     id: request,
                     output,
                 } => {
-                    let port = if output == 0 {
-                        id
-                    } else {
-                        *self
-                            .additional_outputs
-                            .get(&(id, output))
-                            .ok_or("unbound withdrawal output")?
-                    };
+                    let port = self
+                        .ports
+                        .resolve(id, output)
+                        .ok_or("unbound withdrawal output")?;
                     self.withdraw(port, request)?;
                 }
-                SourceAction::CancelPending => {
-                    let pending: Vec<_> = self
-                        .live
-                        .iter()
-                        .filter(|&(&port, _)| self.owners.get(&port).copied().unwrap_or(port) == id)
-                        .flat_map(|(&port, live)| {
-                            live.iter().map(move |(&request, &tx)| (port, request, tx))
-                        })
-                        .filter(|&(_, _, tx)| self.transactions[&tx].record.accepted_at.is_none())
-                        .map(|(port, request, _)| (port, request))
-                        .collect();
-                    for (port, request) in pending {
-                        self.withdraw(port, request)?;
-                    }
+                SourceAction::WithdrawIfPending { id: request } => {
+                    self.invalidate(id, request, self.queue.now())?;
                 }
+                SourceAction::WithdrawAt { id: request, at } => {
+                    self.invalidate(id, request, at)?;
+                }
+                SourceAction::CancelPending => self.cancel_pending(id)?,
                 SourceAction::WaitForInterrupt => {
                     self.interrupt_waiters.insert(id);
                 }
@@ -1382,123 +1289,6 @@ impl<'a> System<'a> {
         Ok(())
     }
 
-    fn send_request(
-        &mut self,
-        id: SourceId,
-        at: u64,
-        tx: u64,
-        address: PhysicalAddress,
-        operation: Operation,
-    ) -> Result<(), String> {
-        let index = self.sources[&id].as_source().output(&operation);
-        let port = if index == 0 {
-            id
-        } else {
-            *self
-                .additional_outputs
-                .get(&(id, index))
-                .ok_or_else(|| format!("unbound output {id}.{index}"))?
-        };
-        let priority = self.sources[&id].as_source().priority();
-        let tx = self.reserve(
-            Request {
-                source: port,
-                initiator: Some(id),
-                id: tx,
-                address,
-                operation,
-                priority,
-            },
-            at,
-        )?;
-        self.queue.schedule(Tick(at), SOURCE, Event::Arrival(tx))?;
-        self.pending_arrivals.insert(tx);
-        Ok(())
-    }
-
-    fn buffered_request(&self, port: SourceId, id: u64) -> bool {
-        let owner = self.owners.get(&port).copied().unwrap_or(port);
-        self.sources
-            .get(&owner)
-            .and_then(|s| s.as_cpu())
-            .is_some_and(|s| s.is_buffered_write(id))
-    }
-
-    fn reserve(&mut self, request: Request, at: u64) -> Result<usize, String> {
-        let port = request.source;
-        let live = self.live.get(&port);
-        if live.is_some_and(|live| live.contains_key(&request.id)) {
-            return Err(format!(
-                "source {} reused in-flight transaction ID {}",
-                port, request.id
-            ));
-        }
-        let capacity = self
-            .request_windows
-            .get(&port)
-            .copied()
-            .unwrap_or(std::num::NonZeroUsize::MIN)
-            .get();
-        if live.map_or(0, BTreeMap::len) >= capacity {
-            return Err(format!(
-                "source {port} exceeded its request window of {capacity}"
-            ));
-        }
-        let tx = self.next_tx;
-        self.next_tx = tx.checked_add(1).ok_or("transaction sequence exhausted")?;
-        self.live.entry(port).or_default().insert(request.id, tx);
-        self.transactions
-            .insert(tx, TrackedTransaction::new(request, at, None));
-        Ok(tx)
-    }
-
-    fn arrive(&mut self, tx: usize) -> Result<(), String> {
-        self.pending_arrivals.remove(&tx);
-        let Some(tracked) = self.transactions.get(&tx) else {
-            return Ok(());
-        };
-        if tracked.record.withdrawn_at.is_some() {
-            return Ok(());
-        }
-        self.issue(tx)
-    }
-
-    fn withdraw(&mut self, port: SourceId, id: u64) -> Result<(), String> {
-        let tx = *self
-            .live
-            .get(&port)
-            .and_then(|requests| requests.get(&id))
-            .ok_or("withdrawal requires a live request")?;
-        let record = &mut self.transactions.get_mut(&tx).unwrap().record;
-        if record.accepted_at.is_some() {
-            return Err("cannot withdraw an accepted request".into());
-        }
-        let at = self.queue.now();
-        record.withdrawn_at = Some(at.0);
-        self.live.get_mut(&port).unwrap().remove(&id);
-        self.pending_arrivals.remove(&tx);
-        self.ram_waiters.remove(&tx);
-        for route in self.routes.values_mut() {
-            route.pending.retain(|pending| *pending != tx);
-        }
-        for arbiter in &mut self.arbiters {
-            arbiter.withdraw(tx);
-        }
-        for cache in self.caches.values_mut() {
-            cache.withdraw(tx);
-        }
-        if !self.trace {
-            self.transactions.remove(&tx);
-        }
-        let owner = self.owners.get(&port).copied().unwrap_or(port);
-        self.sources
-            .get_mut(&owner)
-            .expect("registered source")
-            .as_source_mut()
-            .on_withdraw(at, id);
-        Ok(())
-    }
-
     fn issue(&mut self, tx: usize) -> Result<(), String> {
         let port = self.transactions[&tx].record.request.source;
         if let Some(&receiver) = self.network.entries.get(&port) {
@@ -1510,12 +1300,18 @@ impl<'a> System<'a> {
         }
     }
 
+    fn take_request_delay(&mut self, tx: usize) -> u64 {
+        self.transfers
+            .get_mut(&tx)
+            .map_or(0, |t| std::mem::take(&mut t.payload_ticks))
+    }
+
     fn dispatch(&mut self, receiver: Receiver, tx: usize) -> Result<(), String> {
         if !matches!(receiver, Receiver::Router(_))
-            && let Some(delay) = self.payloads.remove(&tx).filter(|d| *d > 0)
+            && let Some(delay) = NonZeroU64::new(self.take_request_delay(tx))
         {
             return self.queue.schedule_after(
-                Tick(delay),
+                Tick(delay.get()),
                 ARBITRATE,
                 Event::Receive { receiver, tx },
             );
@@ -1523,7 +1319,7 @@ impl<'a> System<'a> {
         let request = &self.transactions[&tx].record.request;
         match receiver {
             Receiver::Router(input) => self.offer(input, tx),
-            Receiver::Cache(id) => self.start_cache(tx, id, false),
+            Receiver::Cache(id) => self.offer_cache(tx, id),
             Receiver::DirectRouter | Receiver::Target(_) => {
                 let target = self
                     .route(request.address.0, request.operation.size())
@@ -1539,19 +1335,8 @@ impl<'a> System<'a> {
         }
     }
 
-    fn record_acceptance(&mut self, tx: usize, at: u64) {
-        let record = &mut self.transactions.get_mut(&tx).unwrap().record;
-        if record.accepted_at.is_none() {
-            record.accepted_at = Some(at);
-            if record.parent_id.is_none() {
-                self.stats.accept(&record.request.operation);
-                self.in_flight += 1;
-            }
-        }
-    }
-
-    fn accept_fault(&mut self, tx: usize, fault: Fault) -> Result<(), String> {
-        self.payloads.remove(&tx);
+    fn accept_fault(&mut self, tx: usize, fault: Fault, retry: bool) -> Result<(), String> {
+        self.take_request_delay(tx);
         let at = self.queue.now().0;
         let complete_at = at
             .checked_add(1)
@@ -1561,7 +1346,7 @@ impl<'a> System<'a> {
             COMPLETE,
             Event::FaultComplete { tx, fault },
         )?;
-        self.record_acceptance(tx, at);
+        self.record_admission(tx, TargetSend::Fault(fault), retry);
         Ok(())
     }
 
@@ -1576,14 +1361,14 @@ impl<'a> System<'a> {
         exit: Option<u64>,
     ) -> Result<(), String> {
         let at = self.queue.now().0;
+        self.record_completion(tx);
         let record = &mut self
             .transactions
             .get_mut(&tx)
             .expect("live transaction")
             .record;
-        record.completed_at = Some(at);
         record.result = Some(result);
-        if self.paths.contains_key(&tx) {
+        if self.transfers.contains_key(&tx) {
             self.return_response(tx, exit)?;
         } else if self.response_latency == 0
             || matches!(
@@ -1615,10 +1400,14 @@ impl<'a> System<'a> {
     }
 
     fn schedule_delivery(&mut self, at: u64, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        if let Some(delay) = self.payloads.remove(&tx).filter(|d| *d > 0) {
-            return self
-                .queue
-                .schedule_after(Tick(delay), RESPOND, Event::Deliver { tx, exit });
+        if let Some(transfer) = self.transfers.remove(&tx)
+            && transfer.payload_ticks > 0
+        {
+            return self.queue.schedule_after(
+                Tick(transfer.payload_ticks),
+                RESPOND,
+                Event::Deliver { tx, exit },
+            );
         }
         let port = self.transactions[&tx].record.request.source;
         if self
@@ -1631,8 +1420,7 @@ impl<'a> System<'a> {
         if self.receive_transfer(port, tx, exit)? {
             return Ok(());
         }
-        let owner = self.owners.get(&port).copied().unwrap_or(port);
-        let delivery = if let Some(clock) = self.clocks.get(&owner) {
+        let delivery = if let Some(clock) = self.ports.clock(port) {
             clock
                 .edge_at_or_after(Tick(at))
                 .ok_or("response edge tick overflow")?
@@ -1641,57 +1429,12 @@ impl<'a> System<'a> {
             at
         };
         self.queue
-            .schedule(Tick(delivery), RESPOND, Event::Respond { owner, tx, exit })
+            .schedule(Tick(delivery), RESPOND, Event::Respond { tx, exit })
     }
 
     fn finish_live(&mut self, port: SourceId, id: u64) {
         self.live.get_mut(&port).unwrap().remove(&id);
         self.in_flight -= 1;
-    }
-
-    fn respond(&mut self, owner: SourceId, tx: usize, exit: Option<u64>) -> Result<(), String> {
-        let tracked = self.transactions.get_mut(&tx).unwrap();
-        let receiver = tracked.cache_receiver.take();
-        let record = &mut tracked.record;
-        record.delivered_at = Some(self.queue.now().0);
-        record.delivery_order = Some(self.deliveries);
-        self.deliveries += 1;
-        let response = Response {
-            source: record.request.source,
-            id: record.request.id,
-            result: if self.trace {
-                record.result.clone()
-            } else {
-                record.result.take()
-            }
-            .expect("completed transaction has a response"),
-        };
-        self.finish_live(response.source, response.id);
-        if !self.trace {
-            self.transactions.remove(&tx);
-        }
-        if let Some(code) = exit
-            && self.stopping.is_none()
-            && !self
-                .sources
-                .get_mut(&owner)
-                .unwrap()
-                .as_cpu_mut()
-                .is_some_and(|cpu| cpu.defer_exit(code))
-        {
-            self.sources
-                .get_mut(&owner)
-                .unwrap()
-                .as_source_mut()
-                .on_event(self.queue.now().0, SourceEvent::Response(response));
-            self.stopping = Some(StopReason::Exit(code));
-        } else {
-            self.notify(owner, SourceEvent::Response(response))?;
-        }
-        if let Some(receiver) = receiver {
-            self.release_cache(receiver)?;
-        }
-        Ok(())
     }
 }
 
@@ -1704,6 +1447,143 @@ mod tests {
     use super::*;
     use Tick;
     use std::cell::RefCell;
+
+    #[test]
+    fn only_the_first_hop_reports_admission_to_the_source() {
+        #[derive(Default)]
+        struct Reader {
+            admissions: Vec<(Tick, u64, TargetSend)>,
+            cleanup: Option<Tick>,
+            withdrawn: Vec<(Tick, u64)>,
+        }
+        impl Source for Reader {
+            fn request_window(&self) -> std::num::NonZeroUsize {
+                2.try_into().unwrap()
+            }
+            fn on_admission(&mut self, at: Tick, request: &Request, outcome: TargetSend) {
+                self.admissions.push((at, request.id, outcome));
+            }
+            fn on_withdraw(&mut self, at: Tick, id: u64) {
+                self.withdrawn.push((at, id));
+            }
+            fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction> {
+                if !matches!(event, SourceEvent::Wake) {
+                    return Vec::new();
+                }
+                (0..2)
+                    .map(|id| SourceAction::Send {
+                        at,
+                        id,
+                        address: PhysicalAddress(id * 4),
+                        operation: Operation::Read { size: 1 },
+                    })
+                    .chain(
+                        self.cleanup
+                            .map(|at| SourceAction::WithdrawAt { id: 1, at }),
+                    )
+                    .collect()
+            }
+        }
+        for cleanup in [None, Some(Tick(0)), Some(Tick(20))] {
+            for (capacity, period, accepted) in [
+                (None, 1, 11),
+                (Some(1), 1, 13),
+                (Some(2), 1, 0),
+                (None, 4, 12),
+                (Some(1), 4, 16),
+                (Some(2), 4, 0),
+            ] {
+                let mut reader = Reader {
+                    cleanup,
+                    ..Reader::default()
+                };
+                let mut network = fabric::Network::default();
+                let cache = Receiver::Cache(1);
+                let first = if let Some(capacity) = capacity {
+                    network.hops.push(fabric::Hop {
+                        name: "bus".into(),
+                        depth: 0,
+                        capacity,
+                        bandwidth: None,
+                        forward: 1,
+                        response: 1,
+                        offer_limits: vec![2],
+                        links: vec![fabric::Link {
+                            range: 0..8,
+                            receiver: cache,
+                        }],
+                    });
+                    Receiver::Router(fabric::Ingress { hop: 0, rank: 0 })
+                } else {
+                    cache
+                };
+                network.entries.insert(0, first);
+                let mut system = System::new(vec![0, 1]).unwrap().with_network(network);
+                system.add_source(0, 0, &mut reader).unwrap();
+                system
+                    .set_input_clock(0, crate::clock::CpuClock::new(Tick(period)).unwrap())
+                    .unwrap();
+                let config = serde_json::from_value(serde_json::json!({
+                    "read_only":false,"start":0,"size_bytes":8,"line_bytes":4,"sets":2,
+                    "lookup_latency":1,"response_latency":0,"bypass_latency":0,"install_latency":0,
+                    "observe":[],"demand_slots":1,"next_line_prefetch":false
+                }))
+                .unwrap();
+                system.add_cache(1, "data".into(), config, 2).unwrap();
+                system
+                    .mount(Route {
+                        base: 0,
+                        target: Target::FixedRam {
+                            bandwidth: None,
+                            issue_interval: Tick(0),
+                            size_bytes: 8,
+                            latency: 10,
+                            capacity: 1,
+                        },
+                    })
+                    .unwrap();
+                let run = system
+                    .run(RunLimits {
+                        events: 100,
+                        ticks: 100,
+                    })
+                    .unwrap();
+                assert!(run.drain_complete);
+                if let Some(due) = cleanup
+                    && accepted != 0
+                {
+                    assert_eq!(
+                        reader.admissions,
+                        [
+                            (Tick(0), 0, TargetSend::Accepted),
+                            (Tick(0), 1, TargetSend::Rejected)
+                        ]
+                    );
+                    assert_eq!(reader.withdrawn, [(due, 1)]);
+                    assert_eq!(run.transactions[1].withdrawn_at, Some(due.0));
+                    assert_eq!(run.stats.retries, 0);
+                    assert_eq!(run.cache_transfers.len(), 1);
+                    continue;
+                }
+                assert!(reader.withdrawn.is_empty());
+                assert_eq!(run.stats.accepted, 2);
+                assert_eq!(
+                    run.stats.rejected, 1,
+                    "capacity {capacity:?} period {period} {:?}",
+                    run.transactions
+                );
+                assert_eq!(run.stats.retries, 1);
+                assert_eq!(run.cache_transfers.len(), 2);
+                let mut expected = vec![(Tick(0), 0, TargetSend::Accepted)];
+                if accepted != 0 {
+                    expected.push((Tick(0), 1, TargetSend::Rejected));
+                }
+                expected.push((Tick(accepted), 1, TargetSend::Accepted));
+                assert_eq!(reader.admissions, expected, "capacity {capacity:?}");
+                assert_eq!(run.transactions[1].accepted_at, Some(accepted));
+            }
+        }
+    }
 
     struct Countdown<'a> {
         name: &'static str,
@@ -1779,27 +1659,28 @@ mod tests {
             links: vec![],
         });
         let (mut system, tx) = pending_read_response(network);
+        system.record_submission(tx);
+        system.record_admission(tx, TargetSend::Accepted, false);
         system
-            .paths
+            .transfers
             .entry(tx)
             .or_default()
+            .path
             .push(fabric::ReturnPath {
                 hop: 0,
                 entered_at: 0,
                 input_rank: 0,
             });
+        system.record_admission(tx, TargetSend::Accepted, false);
         system.transfer_layers[0]
-            .responses
-            .entry(0)
-            .or_default()
-            .reserve(rate, 0, 0, 0)
+            .reserve_response(0, rate, 0, 0, 0, |_| Ok(()))
             .unwrap();
         assert_eq!(
             system.return_response(tx, None).unwrap_err(),
             "response header overflow"
         );
-        assert_eq!(system.paths[&tx].len(), 1);
-        assert!(!system.payloads.contains_key(&tx));
+        assert_eq!(system.transfers[&tx].path.len(), 1);
+        assert_eq!(system.transfers[&tx].payload_ticks, 0);
         assert_eq!(system.arbiters[0].stats.response_wait_ticks, 0);
         assert_eq!(system.queue.next_tick(), None);
         system.network.hops[0].response = 1;
@@ -1811,10 +1692,13 @@ mod tests {
         assert_eq!(system.arbiters[0].stats.response_wait_ticks, u64::MAX);
         system.arbiters[0].stats.response_wait_ticks = 0;
         system.return_response(tx, None).unwrap();
-        assert!(system.paths[&tx].is_empty());
-        assert_eq!(system.payloads[&tx], 2);
+        assert!(system.transfers[&tx].path.is_empty());
+        assert_eq!(system.transfers[&tx].payload_ticks, 2);
         assert_eq!(system.arbiters[0].stats.response_wait_ticks, 1);
         assert_eq!(system.queue.next_tick(), Some(Tick(2)));
+        let mut totals = Layers::new();
+        system.snapshot_ports(&mut totals);
+        assert_eq!(totals["hop/0.0/1"]["responses"], 1);
     }
 
     #[test]
@@ -1915,6 +1799,32 @@ mod tests {
         assert_eq!(run.interconnects["buffer"].responses, 1);
         assert_eq!(run.interconnects["buffer"].capacity_wait_ticks, 0);
         assert_eq!(run.transactions.len(), 3);
+    }
+
+    #[test]
+    fn component_identity_rejects_empty_and_duplicate_names_without_scheduling_them() {
+        let log = RefCell::default();
+        let mut system = System::new(vec![]).unwrap();
+        for (name, valid) in [("", false), ("timer", true), ("timer", false)] {
+            let result = system.add_component(
+                name,
+                Tick(2),
+                Countdown {
+                    name,
+                    log: &log,
+                    remaining: 1,
+                },
+            );
+            assert_eq!(result.is_ok(), valid, "{name:?}");
+        }
+        let run = system
+            .run(RunLimits {
+                ticks: 3,
+                events: 5,
+            })
+            .unwrap();
+        assert_eq!(run.events, 1);
+        assert_eq!(log.into_inner(), [("timer", Tick(2))]);
     }
 
     #[test]

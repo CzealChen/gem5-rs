@@ -4,6 +4,8 @@ use riscv_isa::{Instruction, decode_full};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
     Other,
+    Barrier,
+    System,
     Alu,
     Multiply,
     Divide,
@@ -224,6 +226,16 @@ impl Decoded {
                     Some(((word >> 20) & 31) as usize),
                 ],
             ),
+            _ if word & 0x707f == 0x000f => (Class::Barrier, [None; 2]),
+            FENCE_I => (Class::System, [None; 2]),
+            _ if matches!(
+                word,
+                super::ECALL_WORD | super::EBREAK_WORD | super::WFI_WORD
+            ) || super::isa::is_csr(word)
+                || Self::is_sfence_vma(word) =>
+            {
+                (Class::System, [None; 2])
+            }
             _ => (Class::Other, [None; 2]),
         };
         Self {

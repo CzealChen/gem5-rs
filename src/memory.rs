@@ -171,12 +171,36 @@ pub enum SourceAction {
         id: u64,
         output: usize,
     },
+    WithdrawIfPending {
+        id: u64,
+    },
+    WithdrawAt {
+        id: u64,
+        at: Tick,
+    },
     CancelPending,
     Stop(String),
     Exit(u64),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResponseAdmission {
+    Accepted,
+    RetryAt(crate::clock::Tick),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ResponseOffer<'a> {
+    pub request: &'a Request,
+    pub result: &'a ResponseResult,
+    pub retry: bool,
+}
+
 pub trait Source {
+    fn try_response(&mut self, _at: Tick, _offer: ResponseOffer<'_>) -> ResponseAdmission {
+        ResponseAdmission::Accepted
+    }
+
     fn is_reactive(&self) -> bool {
         false
     }
@@ -199,6 +223,8 @@ pub trait Source {
 
     fn on_stop(&mut self) {}
 
+    fn on_admission(&mut self, _at: Tick, _request: &Request, _outcome: TargetSend) {}
+
     fn on_withdraw(&mut self, _at: Tick, _id: u64) {}
 
     fn on_event(&mut self, at: u64, event: SourceEvent) -> Vec<SourceAction>;
@@ -211,6 +237,10 @@ pub enum InterruptWake {
 }
 
 pub trait CpuSource: Source {
+    fn on_invalidation(&mut self, _at: Tick, _address: PhysicalAddress, _size: usize) {}
+
+    fn drain_withdrawals(&mut self, _at: Tick, _emit: &mut dyn FnMut(u64, Tick)) {}
+
     fn checkpoint_ready(&self) -> bool {
         false
     }
@@ -257,6 +287,10 @@ pub trait CpuSource: Source {
 }
 
 impl<S: Source + ?Sized> Source for &mut S {
+    fn try_response(&mut self, at: Tick, offer: ResponseOffer<'_>) -> ResponseAdmission {
+        (**self).try_response(at, offer)
+    }
+
     fn is_reactive(&self) -> bool {
         (**self).is_reactive()
     }
@@ -277,6 +311,10 @@ impl<S: Source + ?Sized> Source for &mut S {
         (**self).on_stop();
     }
 
+    fn on_admission(&mut self, at: Tick, request: &Request, outcome: TargetSend) {
+        (**self).on_admission(at, request, outcome);
+    }
+
     fn on_withdraw(&mut self, at: Tick, id: u64) {
         (**self).on_withdraw(at, id);
     }
@@ -287,6 +325,14 @@ impl<S: Source + ?Sized> Source for &mut S {
 }
 
 impl<S: CpuSource + ?Sized> CpuSource for &mut S {
+    fn drain_withdrawals(&mut self, at: Tick, emit: &mut dyn FnMut(u64, Tick)) {
+        (**self).drain_withdrawals(at, emit);
+    }
+
+    fn on_invalidation(&mut self, at: Tick, address: PhysicalAddress, size: usize) {
+        (**self).on_invalidation(at, address, size);
+    }
+
     fn checkpoint_ready(&self) -> bool {
         (**self).checkpoint_ready()
     }
@@ -373,6 +419,15 @@ pub enum TargetSend {
     Fault(Fault),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Admission<'a> {
+    pub at: crate::clock::Tick,
+    pub request: &'a Request,
+    pub depth: usize,
+    pub retry: bool,
+    pub outcome: TargetSend,
+}
+
 pub struct TargetCompletionEvent {
     pub id: TargetRequestId,
     pub completion: TargetCompletion,
@@ -438,7 +493,28 @@ pub enum DeviceState {
     Exit,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Packet<'a> {
+    pub id: TargetRequestId,
+    pub offset: usize,
+    pub request: &'a Request,
+    pub depth: usize,
+    pub retry: bool,
+}
+
 pub trait MemoryTarget {
+    fn atomic_latency(&self) -> Option<Tick> {
+        None
+    }
+
+    fn try_packet(
+        &mut self,
+        packet: Packet<'_>,
+        ctx: &mut TargetContext,
+    ) -> Result<TargetSend, String> {
+        self.try_send(packet.id, packet.offset, packet.request, ctx)
+    }
+
     fn checkpoint_source(&self) -> Option<SourceId> {
         None
     }
@@ -615,12 +691,11 @@ impl TransactionStats {
     }
 }
 
-pub type Counters = std::collections::BTreeMap<String, u64>;
+pub use crate::sim::{Counters, Layers};
 pub(crate) fn counters(stats: &impl serde::Serialize) -> Counters {
     serde_json::from_value(serde_json::to_value(stats).expect("numeric counters"))
         .expect("unsigned counter fields")
 }
-pub type Layers = std::collections::BTreeMap<String, Counters>;
 
 pub type Observations = std::collections::BTreeMap<String, Vec<(u64, u8, u8)>>;
 
@@ -628,6 +703,7 @@ pub type Observations = std::collections::BTreeMap<String, Vec<(u64, u8, u8)>>;
 pub struct RunResult {
     pub failure: Option<RunFailure>,
     pub layers: Layers,
+    pub transport_totals: Layers,
     pub region_layers: Vec<Layers>,
     pub measurement_end: u64,
     pub drain_complete: bool,

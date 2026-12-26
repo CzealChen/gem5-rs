@@ -15,6 +15,7 @@ from ._types import (
     DifftestStatistics,
     DramStatistics,
     Fault,
+    HopStatistics,
     InterconnectCounters,
     InterconnectStatistics,
     LayerStatistics,
@@ -24,6 +25,7 @@ from ._types import (
     OperandStatistics,
     OutOfOrderStatistics,
     PipelineStatistics,
+    PortStatistics,
     Region,
     RegisterWrite,
     RunFailure,
@@ -36,6 +38,7 @@ from ._types import (
     Transaction,
     TransactionState,
     TranslationStatistics,
+    TransportStatistics,
 )
 
 
@@ -433,7 +436,34 @@ def _layers(value: object) -> LayerStatistics:
     for raw_name, raw_stats in _record(value).items():
         kind, _, name = _text(raw_name).partition("/")
         stats = {_text(k): _uint(v) for k, v in _record(raw_stats).items()}
-        if kind == "cpu":
+        if kind == "port":
+            layers.ports[name] = PortStatistics(
+                first_attempts=stats["first_attempts"],
+                retries=stats["retries"],
+                rejected=stats["rejected"],
+                accepted=stats["accepted"],
+                responses=stats["responses"],
+                submitted=stats["submitted"],
+                withdrawn=stats["withdrawn"],
+                completed=stats["completed"],
+                delivered=stats["delivered"],
+                invalidated=stats["invalidated"],
+                late_responses=stats["late_responses"],
+                pending_begin=stats["pending_begin"],
+                pending_end=stats["pending_end"],
+                inflight_begin=stats["inflight_begin"],
+                inflight_end=stats["inflight_end"],
+                returning_begin=stats["returning_begin"],
+                returning_end=stats["returning_end"],
+                response_rejected=stats["response_rejected"],
+                response_retries=stats["response_retries"],
+                admission_ticks=Tick(stats["admission_ticks"]),
+                service_ticks=Tick(stats["service_ticks"]),
+                delivery_ticks=Tick(stats["delivery_ticks"]),
+            )
+        elif kind == "hop":
+            layers.hops[name] = HopStatistics(**stats)
+        elif kind == "cpu":
             layers.cpus[name] = CpuStatistics(
                 fetch_stall_ticks=Tick(stats["fetch_stall_ticks"]),
                 data_stall_ticks=Tick(stats["data_stall_ticks"]),
@@ -537,7 +567,9 @@ def decode_result(payload: str) -> RunResult:
     if not isinstance(drain_complete, bool):
         raise ValueError("drain_complete must be a boolean")
     exit_code = result["exit_code"]
+    totals = _layers(result["transport_totals"])
     return RunResult(
+        transport_totals=TransportStatistics(ports=totals.ports, hops=totals.hops),
         stop_reason=StopReason(_text(result["stop_reason"])),
         drain_complete=drain_complete,
         failure=_failure(result["failure"]),

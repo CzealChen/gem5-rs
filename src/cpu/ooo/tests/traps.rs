@@ -57,7 +57,7 @@ fn fetch_fault_latency_precedes_trap_and_feedback() {
                 }),
             );
             let applied = 1 + fetch + trap;
-            let restart = applied + feedback.max(1);
+            let restart = applied + feedback + 1;
             for edge in 1..=restart {
                 let actions = cpu.on_event(edge as u64 * period, SourceEvent::Wake);
                 assert_eq!(
@@ -89,10 +89,7 @@ fn fetch_fault_latency_precedes_trap_and_feedback() {
             }
             assert_eq!(cpu.metrics.fetch_trap_wait_cycles, fetch as u64);
             assert_eq!(cpu.metrics.trap_wait_cycles, trap as u64);
-            assert_eq!(
-                cpu.metrics.restart_wait_cycles,
-                feedback.saturating_sub(1) as u64
-            );
+            assert_eq!(cpu.metrics.restart_wait_cycles, u64::from(feedback > 0));
             assert_eq!(cpu.arch.committed, 0);
         }
     }

@@ -128,6 +128,13 @@ fn admission_failure(error: AdmissionError) -> Result<TargetSend, String> {
 }
 
 impl MemoryTarget for RamTarget {
+    fn atomic_latency(&self) -> Option<Tick> {
+        match &self.timing {
+            TimingBackend::Fixed { latency, .. } => Some(Tick(latency.get())),
+            TimingBackend::Native(_) => None,
+        }
+    }
+
     fn supports_checkpoint(&self) -> bool {
         true
     }

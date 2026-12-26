@@ -1099,6 +1099,7 @@ def completion_report(result: RunResult) -> dict[str, object]:
             "error": None if result.failure is None else asdict(result.failure),
         },
         "transport_totals": {
+            **asdict(result.transport_totals),
             "caches": {k: asdict(v) for k, v in result.caches.items()},
             "interconnects": {k: asdict(v) for k, v in result.interconnects.items()},
         },

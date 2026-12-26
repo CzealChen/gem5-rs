@@ -30,59 +30,8 @@ pub(crate) struct ReturnPath {
     pub input_rank: usize,
 }
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TransferLayers {
-    pub requests: BTreeMap<usize, super::bandwidth::TransferLayer>,
-    pub responses: BTreeMap<usize, super::bandwidth::TransferLayer>,
-}
-
-impl TransferLayers {
-    pub fn validate(
-        &self,
-        hop: &Hop,
-        (next, stats): &(usize, InterconnectStats),
-        tick: Tick,
-    ) -> Result<(), String> {
-        let invalid = || format!("invalid transfer layers for {}", hop.name);
-        let Some(rate) = hop.bandwidth.filter(|_| stats.accepted > 0) else {
-            return (self.requests.is_empty() && self.responses.is_empty())
-                .then_some(())
-                .ok_or_else(invalid);
-        };
-        if self.requests.is_empty()
-            || self.responses.is_empty()
-            || self.requests.len() as u64 > stats.accepted
-            || self.responses.len() as u64 > stats.accepted
-        {
-            return Err(invalid());
-        }
-        for (&output, layer) in &self.requests {
-            if output > hop.links.len()
-                || (output == hop.links.len() && stats.forwarded == stats.accepted)
-                || layer
-                    .payload_end(rate)
-                    .is_none_or(|end| stats.request_bytes == 0 && end > tick.0)
-            {
-                return Err(invalid());
-            }
-        }
-        for (&rank, layer) in &self.responses {
-            if rank >= hop.offer_limits.len()
-                || layer.payload_end(rate).is_none_or(|end| end > tick.0)
-            {
-                return Err(invalid());
-            }
-        }
-        if !self
-            .responses
-            .keys()
-            .any(|rank| (rank + 1) % hop.offer_limits.len() == *next)
-        {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-}
+mod layer;
+pub(crate) use layer::TransferLayers;
 
 #[derive(Clone)]
 pub(crate) struct Hop {
@@ -191,11 +140,102 @@ impl InterconnectStats {
     }
 }
 
-#[derive(Default)]
-struct Sender {
-    offers: VecDeque<(usize, Tick)>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    Ready,
+    Waiting,
+    Scheduled { retry: bool },
+    Retry,
+}
+
+pub(crate) struct Sender<T = Tick> {
+    offers: VecDeque<(usize, T)>,
     limit: usize,
-    rejected: bool,
+    state: Head,
+}
+
+impl<T: Copy> Sender<T> {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            offers: VecDeque::new(),
+            limit,
+            state: Head::Ready,
+        }
+    }
+
+    pub fn offer(&mut self, tx: usize, context: T) -> Result<bool, String> {
+        if self.offers.len() >= self.limit {
+            return Err("sender offer limit exceeded".into());
+        }
+        self.offers.push_back((tx, context));
+        Ok(self.offers.len() == 1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.offers.is_empty()
+    }
+
+    pub fn head(&self) -> Option<(usize, T)> {
+        self.offers.front().copied()
+    }
+
+    pub fn candidate(&self) -> Option<(usize, T, bool)> {
+        let retry = match self.state {
+            Head::Ready => false,
+            Head::Retry => true,
+            _ => return None,
+        };
+        self.head().map(|(tx, context)| (tx, context, retry))
+    }
+
+    pub fn decide(&mut self, accepted: bool) {
+        if accepted {
+            self.offers.pop_front().expect("offered request");
+            self.state = Head::Ready;
+        } else {
+            self.state = Head::Waiting;
+        }
+    }
+
+    pub fn withdraw(&mut self, tx: usize) -> bool {
+        if self.offers.front().is_some_and(|&(id, _)| id == tx) {
+            self.offers.pop_front();
+            self.state = Head::Ready;
+            !self.offers.is_empty()
+        } else {
+            self.offers.retain(|&(id, _)| id != tx);
+            false
+        }
+    }
+
+    pub fn schedule(&mut self) -> Option<usize> {
+        let &(tx, _) = self.offers.front()?;
+        let retry = match self.state {
+            Head::Ready => false,
+            Head::Waiting => true,
+            _ => return None,
+        };
+        self.state = Head::Scheduled { retry };
+        Some(tx)
+    }
+
+    pub fn resume(&mut self, tx: usize) -> bool {
+        if let Head::Scheduled { retry } = self.state
+            && self.offers.front().is_some_and(|&(head, _)| head == tx)
+        {
+            self.state = if retry { Head::Retry } else { Head::Ready };
+            return true;
+        }
+        false
+    }
+}
+
+pub(crate) struct Decision {
+    pub tx: usize,
+    pub rank: usize,
+    pub offered_at: Tick,
+    pub retry: bool,
+    pub accepted: bool,
 }
 
 pub(crate) struct Arbiter {
@@ -209,13 +249,7 @@ pub(crate) struct Arbiter {
 
 impl Arbiter {
     pub fn save(&self) -> Result<(usize, InterconnectStats), String> {
-        if self.scheduled
-            || self.occupied != 0
-            || self
-                .senders
-                .iter()
-                .any(|s| s.rejected || !s.offers.is_empty())
-        {
+        if self.scheduled || self.occupied != 0 || self.senders.iter().any(|s| !s.is_empty()) {
             return Err("interconnect is not drained".into());
         }
         Ok((self.next, self.stats))
@@ -243,10 +277,7 @@ impl Arbiter {
         Self {
             senders: offer_limits
                 .iter()
-                .map(|&limit| Sender {
-                    limit,
-                    ..Sender::default()
-                })
+                .map(|&limit| Sender::new(limit))
                 .collect(),
             next: 0,
             occupied: 0,
@@ -256,54 +287,46 @@ impl Arbiter {
         }
     }
 
-    pub fn withdraw(&mut self, tx: usize) {
-        for sender in &mut self.senders {
-            if sender.offers.front().is_some_and(|(id, _)| *id == tx) {
-                sender.rejected = false;
-            }
-            sender.offers.retain(|(pending, _)| *pending != tx);
-        }
+    pub fn withdraw(&mut self, rank: usize, tx: usize) -> bool {
+        self.senders[rank].withdraw(tx)
     }
 
-    pub fn offer(&mut self, rank: usize, tx: usize, at: Tick) -> Result<(), String> {
-        let sender = &mut self.senders[rank];
-        if sender.offers.len() >= sender.limit {
-            return Err(format!("input {rank} exceeded its sender offer limit"));
-        }
-        sender.offers.push_back((tx, at));
-        Ok(())
+    pub fn offer(&mut self, rank: usize, tx: usize, at: Tick) -> Result<bool, String> {
+        self.senders[rank].offer(tx, at)
     }
 
-    /// A rejected head stays at its sender until a release wakes that input.
-    pub fn arbitrate(
-        &mut self,
-        wake: bool,
-        mut attempt: impl FnMut(usize, bool, bool),
-    ) -> Vec<(usize, usize, Tick)> {
+    pub fn resume(&mut self, rank: usize, tx: usize) -> bool {
+        self.senders[rank].resume(tx)
+    }
+
+    pub fn arbitrate(&mut self, suspended: &BTreeSet<usize>) -> Vec<Decision> {
         self.scheduled = false;
-        let mut grants = Vec::new();
+        let mut decisions = Vec::new();
         let count = self.senders.len();
         let mut rank = self.next;
         let mut idle = 0;
         while idle < count {
             let sender = &mut self.senders[rank];
-            if let Some(&(tx, offered_at)) = sender.offers.front()
-                && (!sender.rejected || wake)
+            if let Some((tx, offered_at, retry)) = sender.candidate()
+                && !suspended.contains(&tx)
             {
                 let accepted = self.occupied < self.capacity;
-                self.stats.retries += u64::from(sender.rejected);
+                self.stats.retries += u64::from(retry);
                 self.stats.rejected += u64::from(!accepted);
-                attempt(tx, sender.rejected, accepted);
+                decisions.push(Decision {
+                    tx,
+                    rank,
+                    offered_at,
+                    retry,
+                    accepted,
+                });
+                sender.decide(accepted);
                 if accepted {
-                    sender.offers.pop_front();
-                    sender.rejected = false;
                     self.occupied += 1;
                     self.stats.peak_occupied = self.stats.peak_occupied.max(self.occupied);
-                    grants.push((tx, rank, offered_at));
                     self.next = (rank + 1) % count;
                     idle = 0;
                 } else {
-                    sender.rejected = true;
                     idle += 1;
                 }
             } else {
@@ -311,12 +334,21 @@ impl Arbiter {
             }
             rank = (rank + 1) % count;
         }
-        grants
+        decisions
     }
 
-    pub fn release(&mut self) -> bool {
+    pub fn release(&mut self) -> Vec<(usize, usize)> {
         self.occupied -= 1;
-        self.senders.iter().any(|s| !s.offers.is_empty())
+        self.senders
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(rank, sender)| {
+                if sender.state != Head::Waiting {
+                    return None;
+                }
+                sender.schedule().map(|tx| (rank, tx))
+            })
+            .collect()
     }
 }
 
@@ -324,23 +356,56 @@ impl Arbiter {
 mod tests {
     use super::*;
 
+    fn grants(
+        bus: &mut Arbiter,
+        mut attempt: impl FnMut(usize, bool, bool),
+    ) -> Vec<(usize, usize, Tick)> {
+        bus.arbitrate(&BTreeSet::new())
+            .into_iter()
+            .filter_map(|d| {
+                attempt(d.tx, d.retry, d.accepted);
+                d.accepted.then_some((d.tx, d.rank, d.offered_at))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn withdrawn_retry_cannot_wake_a_replacement_on_the_same_input() {
+        let mut bus = Arbiter::new(&[2], 1);
+        bus.offer(0, 1, Tick(0)).unwrap();
+        bus.offer(0, 2, Tick(0)).unwrap();
+        assert_eq!(grants(&mut bus, |_, _, _| {}), [(1, 0, Tick(0))]);
+        assert_eq!(bus.release(), [(0, 2)]);
+        assert!(!bus.withdraw(0, 2));
+        bus.offer(0, 3, Tick(1)).unwrap();
+        bus.offer(0, 4, Tick(1)).unwrap();
+        assert_eq!(grants(&mut bus, |_, _, _| {}), [(3, 0, Tick(1))]);
+        assert_eq!(bus.release(), [(0, 4)]);
+        assert!(!bus.resume(0, 2));
+        assert!(grants(&mut bus, |_, _, _| panic!()).is_empty());
+        assert!(bus.resume(0, 4));
+        assert!(!bus.resume(0, 4));
+        assert_eq!(grants(&mut bus, |_, _, _| {}), [(4, 0, Tick(1))]);
+        assert_eq!(bus.stats.retries, 1);
+    }
+
     #[test]
     fn withdrawing_a_rejected_head_preserves_the_next_offers_arrival() {
         let mut bus = Arbiter::new(&[3], 1);
         bus.offer(0, 1, Tick(0)).unwrap();
         bus.offer(0, 2, Tick(0)).unwrap();
-        assert_eq!(bus.arbitrate(false, |_, _, _| {}), [(1, 0, Tick(0))]);
+        assert_eq!(grants(&mut bus, |_, _, _| {}), [(1, 0, Tick(0))]);
         bus.offer(0, 3, Tick(4)).unwrap();
-        bus.withdraw(2);
-        assert!(bus.release());
+        assert!(bus.withdraw(0, 2));
+        assert!(bus.release().is_empty());
         assert_eq!(
-            bus.arbitrate(true, |tx, retry, accepted| assert_eq!(
+            grants(&mut bus, |tx, retry, accepted| assert_eq!(
                 (tx, retry, accepted),
                 (3, false, true)
             )),
             [(3, 0, Tick(4))]
         );
-        assert!(!bus.release());
+        assert!(bus.release().is_empty());
         assert_eq!(bus.stats.retries, 0);
         bus.save().unwrap();
     }
@@ -353,20 +418,24 @@ mod tests {
         }
         let mut attempts = Vec::new();
         assert_eq!(
-            bus.arbitrate(false, |i, r, a| attempts.push((i, r, a))),
+            grants(&mut bus, |i, r, a| attempts.push((i, r, a))),
             [(0, 0, Tick(7))]
         );
-        assert!(bus.release());
+        for (rank, tx) in bus.release() {
+            assert!(bus.resume(rank, tx));
+        }
         assert_eq!(
-            bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))),
+            grants(&mut bus, |i, r, a| attempts.push((i, r, a))),
             [(1, 1, Tick(7))]
         );
-        assert!(bus.release());
+        for (rank, tx) in bus.release() {
+            assert!(bus.resume(rank, tx));
+        }
         assert_eq!(
-            bus.arbitrate(true, |i, r, a| attempts.push((i, r, a))),
+            grants(&mut bus, |i, r, a| attempts.push((i, r, a))),
             [(2, 2, Tick(7))]
         );
-        assert!(!bus.release());
+        assert!(bus.release().is_empty());
         assert!(attempts.contains(&(2, true, false)));
         assert!(attempts.contains(&(2, true, true)));
     }

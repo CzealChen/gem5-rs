@@ -320,6 +320,15 @@ class OutOfOrderConfig:
     iew_to_commit_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_COMMIT_DELAY
     iew_to_fetch_delay: int = _defaults.OUT_OF_ORDER_IEW_TO_FETCH_DELAY
     commit_to_fetch_delay: int = _defaults.OUT_OF_ORDER_COMMIT_TO_FETCH_DELAY
+    decode_to_fetch_delay: int = field(
+        default=_defaults.OUT_OF_ORDER_DECODE_TO_FETCH_DELAY, kw_only=True
+    )
+    rename_to_decode_delay: int = field(
+        default=_defaults.OUT_OF_ORDER_RENAME_TO_DECODE_DELAY, kw_only=True
+    )
+    commit_to_decode_delay: int = field(
+        default=_defaults.OUT_OF_ORDER_COMMIT_TO_DECODE_DELAY, kw_only=True
+    )
     trap_latency: int = field(default=_defaults.OUT_OF_ORDER_TRAP_LATENCY, kw_only=True)
     fetch_trap_latency: int = field(
         default=_defaults.OUT_OF_ORDER_FETCH_TRAP_LATENCY, kw_only=True
@@ -331,6 +340,9 @@ class OutOfOrderConfig:
     multiply_divide_units: int = _defaults.OUT_OF_ORDER_MULTIPLY_DIVIDE_UNITS
     multiply_latency: int = _defaults.OUT_OF_ORDER_MULTIPLY_LATENCY
     multiply_pipelined: bool = _defaults.OUT_OF_ORDER_MULTIPLY_PIPELINED
+    divide_units: int | None = field(
+        default=_defaults.OUT_OF_ORDER_DIVIDE_UNITS, kw_only=True
+    )
     divide_latency: int = _defaults.OUT_OF_ORDER_DIVIDE_LATENCY
     divide_pipelined: bool = _defaults.OUT_OF_ORDER_DIVIDE_PIPELINED
     memory_units: int = _defaults.OUT_OF_ORDER_MEMORY_UNITS
@@ -355,6 +367,9 @@ class OutOfOrderConfig:
     )
     return_stack_entries: int = _defaults.OUT_OF_ORDER_RETURN_STACK_ENTRIES
     history_bits: int = _defaults.OUT_OF_ORDER_HISTORY_BITS
+    lsq_dep_check_shift: int = field(
+        default=_defaults.OUT_OF_ORDER_LSQ_DEP_CHECK_SHIFT, kw_only=True
+    )
     lfst_entries: int = _defaults.OUT_OF_ORDER_LFST_ENTRIES
     ssit_entries: int = _defaults.OUT_OF_ORDER_SSIT_ENTRIES
     ssit_assoc: int = _defaults.OUT_OF_ORDER_SSIT_ASSOC
@@ -384,11 +399,15 @@ class OutOfOrderConfig:
             iew_to_commit_delay=_defaults.MINIMAL_OUT_OF_ORDER_IEW_TO_COMMIT_DELAY,
             iew_to_fetch_delay=_defaults.MINIMAL_OUT_OF_ORDER_IEW_TO_FETCH_DELAY,
             commit_to_fetch_delay=_defaults.MINIMAL_OUT_OF_ORDER_COMMIT_TO_FETCH_DELAY,
+            decode_to_fetch_delay=_defaults.MINIMAL_OUT_OF_ORDER_DECODE_TO_FETCH_DELAY,
+            rename_to_decode_delay=_defaults.MINIMAL_OUT_OF_ORDER_RENAME_TO_DECODE_DELAY,
+            commit_to_decode_delay=_defaults.MINIMAL_OUT_OF_ORDER_COMMIT_TO_DECODE_DELAY,
             trap_latency=_defaults.MINIMAL_OUT_OF_ORDER_TRAP_LATENCY,
             fetch_trap_latency=_defaults.MINIMAL_OUT_OF_ORDER_FETCH_TRAP_LATENCY,
             alu_units=_defaults.MINIMAL_OUT_OF_ORDER_ALU_UNITS,
             multiply_divide_units=_defaults.MINIMAL_OUT_OF_ORDER_MULTIPLY_DIVIDE_UNITS,
             multiply_latency=_defaults.MINIMAL_OUT_OF_ORDER_MULTIPLY_LATENCY,
+            divide_units=_defaults.MINIMAL_OUT_OF_ORDER_DIVIDE_UNITS,
             divide_latency=_defaults.MINIMAL_OUT_OF_ORDER_DIVIDE_LATENCY,
             memory_units=_defaults.MINIMAL_OUT_OF_ORDER_MEMORY_UNITS,
             rob_entries=_defaults.MINIMAL_OUT_OF_ORDER_ROB_ENTRIES,
@@ -403,6 +422,7 @@ class OutOfOrderConfig:
             ),
             return_stack_entries=_defaults.MINIMAL_OUT_OF_ORDER_RETURN_STACK_ENTRIES,
             history_bits=_defaults.MINIMAL_OUT_OF_ORDER_HISTORY_BITS,
+            lsq_dep_check_shift=_defaults.MINIMAL_OUT_OF_ORDER_LSQ_DEP_CHECK_SHIFT,
         )
 
 
@@ -440,12 +460,16 @@ class Cache:
     install_latency: Tick = Tick(0)
     observe: Sequence[Address] = ()
     ways: int = field(default=1, kw_only=True)
+    replacement: Literal["lru", "fifo"] | None = field(default=None, kw_only=True)
     demand_slots: int = field(default=1, kw_only=True)
     mshrs: int = field(default=1, kw_only=True)
     targets_per_mshr: int = field(default=1, kw_only=True)
     writeback_slots: int = field(default=1, kw_only=True)
     next_line_prefetch: bool = field(
         default=_defaults.CACHE_NEXT_LINE_PREFETCH, kw_only=True
+    )
+    prefetcher: Literal["disabled", "next_line", "previous_line"] | None = field(
+        default=None, kw_only=True
     )
     tag_ports: ArrayPorts | None = field(default=None, kw_only=True)
     data_ports: ArrayPorts | None = field(default=None, kw_only=True)
@@ -934,7 +958,43 @@ class DramStatistics:
 
 
 @dataclass(frozen=True, slots=True)
-class LayerStatistics:
+class HopStatistics:
+    first_attempts: int
+    retries: int
+    rejected: int
+    accepted: int
+    responses: int
+
+
+@dataclass(frozen=True, slots=True)
+class PortStatistics(HopStatistics):
+    submitted: int
+    withdrawn: int
+    completed: int
+    delivered: int
+    invalidated: int
+    late_responses: int
+    pending_begin: int
+    pending_end: int
+    inflight_begin: int
+    inflight_end: int
+    returning_begin: int
+    returning_end: int
+    admission_ticks: Tick
+    service_ticks: Tick
+    delivery_ticks: Tick
+    response_rejected: int = 0
+    response_retries: int = 0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TransportStatistics:
+    ports: dict[str, PortStatistics] = field(default_factory=dict)
+    hops: dict[str, HopStatistics] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class LayerStatistics(TransportStatistics):
     cpus: dict[str, CpuStatistics] = field(default_factory=dict)
     caches: dict[str, CacheStatistics] = field(default_factory=dict)
     interconnects: dict[str, InterconnectCounters] = field(default_factory=dict)
@@ -982,6 +1042,7 @@ class RunResult:
     drain_complete: bool = True
     failure: RunFailure | None = None
     cache_transfers: tuple[Transaction, ...] = ()
+    transport_totals: TransportStatistics = field(default_factory=TransportStatistics)
 
 
 @dataclass(frozen=True, slots=True)

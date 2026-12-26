@@ -1,6 +1,9 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Serialize, Deserialize)]
 enum Wake {
     Cpu(SourceId),
@@ -12,7 +15,6 @@ struct RouteState {
     target: TargetState,
     stats: TargetStats,
     next_port: usize,
-    retry_ready: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -25,6 +27,8 @@ pub(crate) struct SystemState {
     queue: Queue<Wake>,
     interrupt_waiter: Option<SourceId>,
     cpu: serde_json::Value,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    components: BTreeMap<String, serde_json::Value>,
     storage: atomic::Reservations,
     routes: BTreeMap<u64, RouteState>,
     caches: BTreeMap<SourceId, cache_port::PortState>,
@@ -38,6 +42,7 @@ pub(crate) struct SystemState {
     next_tx: usize,
     deliveries: u64,
     stats: TransactionStats,
+    traffic: BTreeMap<SourceId, statistics::Traffic>,
 }
 
 impl System<'_> {
@@ -57,8 +62,9 @@ impl System<'_> {
                 return Err("invalid checkpoint device request port".into());
             }
         }
-        if !self.private.is_empty() || self.sources.len() != devices.len() + 1 {
-            return Err("checkpoint requires a single CPU without private components".into());
+        self.components.check_support()?;
+        if self.sources.len() != devices.len() + 1 {
+            return Err("checkpoint requires a single CPU".into());
         }
         if let Some(route) = self
             .routes
@@ -84,6 +90,7 @@ impl System<'_> {
             .checked_add(1)
             .ok_or("checkpoint drain tick overflow")?;
         self.begin_drain_targets(Tick(at))?;
+        self.components.begin_drain();
         self.sources
             .get_mut(&id)
             .unwrap()
@@ -94,6 +101,7 @@ impl System<'_> {
     }
 
     pub(crate) fn end_checkpoint_drain(&mut self) {
+        self.components.end_drain();
         for source in self.sources.values_mut() {
             if let Some(cpu) = source.as_cpu_mut() {
                 cpu.pause_fetch(false);
@@ -108,14 +116,15 @@ impl System<'_> {
 
     pub(crate) fn checkpoint_ready(&self) -> bool {
         if self.stopping.is_some()
+            || !self.components.drained()
             || self.failure.is_some()
             || self.exit_latched
             || self.in_flight != 0
             || !self.in_target.is_empty()
-            || !self.paths.is_empty()
-            || !self.payloads.is_empty()
-            || !self.ram_waiters.is_empty()
-            || !self.awakened.is_empty()
+            || !self.transfers.is_empty()
+            || !self.target_senders.is_empty()
+            || !self.responses.is_empty()
+            || self.cache_senders.values().any(|sender| !sender.is_empty())
             || !self.pending_arrivals.is_empty()
             || self.live.values().any(|live| !live.is_empty())
             || self.instruction_sync.is_some()
@@ -127,17 +136,18 @@ impl System<'_> {
         self.sources.values().all(|s| match s {
             RegisteredSource::Cpu(cpu) => cpu.checkpoint_ready(),
             RegisteredSource::Generic(source) => source.is_reactive() && !source.has_pending_work(),
-        }) && self
-            .routes
-            .values()
-            .all(|r| r.pending.is_empty() && !r.arbitrate_scheduled && r.target.pending_work() == 0)
-            && self.queue.len()
-                == self.pending_input_wakes as usize
-                    + self
-                        .routes
-                        .values()
-                        .map(|r| r.scheduled_wakes.len())
-                        .sum::<usize>()
+        }) && self.routes.values().all(|r| {
+            r.ready.is_empty()
+                && r.waiting.is_empty()
+                && !r.arbitrate_scheduled
+                && r.target.pending_work() == 0
+        }) && self.queue.len()
+            == self.pending_input_wakes as usize
+                + self
+                    .routes
+                    .values()
+                    .map(|r| r.scheduled_wakes.len())
+                    .sum::<usize>()
     }
 
     pub(crate) fn save(&self, events: u64, tick: Tick) -> Result<SystemState, String> {
@@ -163,7 +173,6 @@ impl System<'_> {
                     target: route.target.save_target()?,
                     stats: route.stats.clone(),
                     next_port: route.next_port,
-                    retry_ready: route.retry_ready,
                 },
             );
         }
@@ -180,6 +189,7 @@ impl System<'_> {
             queue,
             interrupt_waiter: self.interrupt_waiters.first().copied(),
             cpu,
+            components: self.components.save()?,
             routes,
             caches: self
                 .caches
@@ -203,6 +213,7 @@ impl System<'_> {
             next_tx: self.next_tx,
             deliveries: self.deliveries,
             stats: self.stats,
+            traffic: self.traffic.clone(),
         })
     }
 
@@ -214,6 +225,7 @@ impl System<'_> {
                 .next_tick()
                 .is_some_and(|next| next < state.tick)
             || self.caches.keys().ne(state.caches.keys())
+            || self.traffic.keys().ne(state.traffic.keys())
             || self.routes.keys().ne(state.routes.keys())
             || self.arbiters.len() != state.arbiters.len()
             || self.transfer_layers.len() != state.transfer_layers.len()
@@ -223,7 +235,7 @@ impl System<'_> {
         if state
             .routes
             .values()
-            .any(|route| route.next_port >= self.ranks.len())
+            .any(|route| route.next_port >= self.ports.ids().len())
         {
             return Err("invalid target arbitration cursor".into());
         }
@@ -263,6 +275,7 @@ impl System<'_> {
             _ => return Err("invalid checkpoint CPU wake or interrupt waiter".into()),
         }
         self.source_starts.clear();
+        self.components.restore(state.components)?;
         self.sources
             .get_mut(&id)
             .unwrap()
@@ -277,13 +290,16 @@ impl System<'_> {
             route.target.restore_target(saved.target)?;
             route.stats = saved.stats;
             route.next_port = saved.next_port;
-            route.retry_ready = saved.retry_ready;
         }
         for (arbiter, saved) in self.arbiters.iter_mut().zip(state.arbiters) {
             arbiter.restore(saved)?;
         }
         self.transfer_layers = state.transfer_layers;
         self.direct_stats = state.direct_stats;
+        for traffic in state.traffic.values() {
+            traffic.validate()?;
+        }
+        self.traffic = state.traffic;
         self.transactions = state
             .transactions
             .into_iter()
@@ -291,6 +307,8 @@ impl System<'_> {
                 (
                     id,
                     TrackedTransaction {
+                        submitted_at: record.arrived_at,
+                        invalidated: false,
                         record,
                         cache_receiver: None,
                     },

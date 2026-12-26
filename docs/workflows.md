@@ -20,6 +20,8 @@
 
 基准报告的 `run_limit` 保存运行预算。`result.measurement_end` 是计量结束时间，`result.final_tick` 包括停止后的排空；`result.drain` 和 `result.transport_totals` 采用 [AM 报告](../tools/am_benchmark.py)的格式。预热和正式测量都必须成功退出、完成排空，且完整运行结果与首轮一致。结果比较与报告序列化不计入宿主耗时。
 
+P5 的[端口统计](timing_port_plan.md#p57-端口与逐跳统计)同时出现在 `layers`、`region_layers` 和 `transport_totals`。比较退出后完成的访问时使用 `transport_totals`。观察 ROI 时结合期初和期末余额。
+
 [内存单因素扫描](../tools/memory_experiments.py)和 FiveStage 基准共用 `l2-next-line-prefetch` 变体，仅开启二级缓存的下一行预取。基准采用 `PipelineConfig.performance()`，扫描使用五级核默认配置。应在同一入口内保持输入、流水线和内存后端一致，核对逐项 ROI 退休指令数，再比较周期、L2 填充字节与预取效果。
 
 ## 暂停与继续
