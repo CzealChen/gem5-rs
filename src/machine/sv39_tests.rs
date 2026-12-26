@@ -12,6 +12,28 @@ fn configured() -> Machine {
 }
 
 #[test]
+fn concurrent_superpage_fill_replaces_overlapping_small_pages() {
+    for kind in [AccessKind::Fetch, AccessKind::Read] {
+        let mut m = configured();
+        let small = request(0x3000, kind);
+        let first = m.translate(small, 0);
+        let second = m.translate(request(0, kind), 1);
+        let first = pte(&mut m, first, 0x1000, (2 << 10) | 1);
+        let first = pte(&mut m, first, 0x2000, (3 << 10) | 1);
+        assert!(matches!(
+            pte(&mut m, first, 0x3018, 0x4b),
+            Translation::Physical(PhysicalAddress(0))
+        ));
+        assert!(matches!(
+            pte(&mut m, second, 0x1000, 0x4b),
+            Translation::Physical(PhysicalAddress(0))
+        ));
+        m.mmu.as_mut().unwrap().fence(Some(VirtualAddress(0)), None);
+        assert!(matches!(m.translate(small, 11), Translation::Walk(..)));
+    }
+}
+
+#[test]
 fn canonical_endpoints_of_each_half_and_forbidden_gap() {
     let mut m = configured();
     for va in [0, (1 << 38) - 4, u64::MAX << 38, u64::MAX - 3] {

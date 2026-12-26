@@ -1,7 +1,11 @@
 use super::{AccessKind, Fault, FaultReason, Privilege, pmp::Pmp};
 use crate::address::{PhysicalAddress, VirtualAddress};
 use crate::memory::{Operation, ResponseResult};
-use std::{collections::VecDeque, num::NonZeroUsize};
+use std::num::NonZeroUsize;
+mod tlb;
+mod walker;
+use tlb::Tlb;
+pub(crate) use walker::Walk;
 
 const ROOT_LEVEL: u8 = 2;
 const PPN: u64 = (1 << 44) - 1;
@@ -53,12 +57,12 @@ pub(crate) struct TranslationRequest {
 }
 
 impl TranslationRequest {
-    fn fault(self, reason: FaultReason) -> Translation {
-        Translation::Fault(Fault {
+    fn fault(self, reason: FaultReason) -> Fault {
+        Fault {
             pc: self.pc,
             reason,
             address: Some(self.virtual_address.0),
-        })
+        }
     }
 
     pub(super) fn physical(self, pa: u64, mode: Privilege, pmp: &Pmp) -> Translation {
@@ -67,7 +71,7 @@ impl TranslationRequest {
         {
             Translation::Physical(PhysicalAddress(pa))
         } else {
-            self.fault(FaultReason::AccessFault(self.kind))
+            Translation::Fault(self.fault(FaultReason::AccessFault(self.kind)))
         }
     }
 }
@@ -179,37 +183,14 @@ impl TranslationStats {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct Walk {
-    request: TranslationRequest,
-    context: Context,
-    generation: u64,
-    started: u64,
-    level: u8,
-    table: u64,
-    global: bool,
-    compare: Option<(u64, Entry)>,
-}
-
-impl Walk {
-    pub(crate) fn same_base_page(&self, address: VirtualAddress) -> bool {
-        (self.request.virtual_address.0 ^ address.0) & !Entry::mask(0) == 0
-    }
-
-    fn pte_address(&self) -> u64 {
-        let index = (self.request.virtual_address.0 >> (12 + 9 * self.level)) & 511;
-        (self.table << 12) + index * 8
-    }
-}
-
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Sv39 {
     pub config: Sv39Config,
     pub satp: u64,
     pub menvcfg: u64,
     pub senvcfg: u64,
-    instruction: VecDeque<Entry>,
-    data: VecDeque<Entry>,
+    instruction: Tlb,
+    data: Tlb,
     stats: TranslationStats,
     generation: u64,
     active: usize,
@@ -227,13 +208,10 @@ impl Sv39 {
             && self.menvcfg & !MENVCFG_MASK == 0
             && self.senvcfg & !SENVCFG_MASK == 0
             && self.stats.validate().is_ok()
-            && self.instruction.len() <= self.config.instruction_entries.get()
-            && self.data.len() <= self.config.data_entries.get()
             && self
                 .instruction
-                .iter()
-                .all(|e| e.checkpoint_ready() && u64::from(e.flags) & EXEC != 0)
-            && self.data.iter().all(Entry::checkpoint_ready)
+                .checkpoint_ready(self.config.instruction_entries, true)
+            && self.data.checkpoint_ready(self.config.data_entries, false)
     }
 
     pub fn new(config: Sv39Config) -> Self {
@@ -242,8 +220,8 @@ impl Sv39 {
             satp: 0,
             menvcfg: ADUE,
             senvcfg: 0,
-            instruction: VecDeque::new(),
-            data: VecDeque::new(),
+            instruction: Tlb::default(),
+            data: Tlb::default(),
             stats: TranslationStats::default(),
             generation: 0,
             active: 0,
@@ -266,18 +244,8 @@ impl Sv39 {
     }
 
     pub fn fence(&mut self, address: Option<VirtualAddress>, asid: Option<u16>) {
-        let keep = |entry: &Entry| {
-            address.is_some_and(|va| !entry.contains(va))
-                || asid.is_some_and(|tag| entry.global || entry.asid != tag)
-        };
-        for (tlb, count) in [
-            (&mut self.instruction, &mut self.stats.itlb_invalidations),
-            (&mut self.data, &mut self.stats.dtlb_invalidations),
-        ] {
-            let before = tlb.len();
-            tlb.retain(keep);
-            *count += (before - tlb.len()) as u64;
-        }
+        self.stats.itlb_invalidations += self.instruction.invalidate(address, asid);
+        self.stats.dtlb_invalidations += self.data.invalidate(address, asid);
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -291,7 +259,7 @@ impl Sv39 {
     ) -> Translation {
         let va = req.virtual_address.0;
         if !canonical(va) {
-            return req.fault(FaultReason::PageFault(req.kind));
+            return Translation::Fault(req.fault(FaultReason::PageFault(req.kind)));
         }
         let context = Context {
             mode,
@@ -314,23 +282,9 @@ impl Sv39 {
                 &mut self.stats.dtlb_misses,
             )
         };
-        if let Some(index) = tlb
-            .iter()
-            .rposition(|e| (e.global || e.asid == context.asid) && e.contains(req.virtual_address))
-        {
-            let entry = tlb[index];
-            if index + 1 != tlb.len() {
-                tlb.remove(index);
-                tlb.push_back(entry);
-            }
-            if !entry.allowed(req, context) {
-                *hits += 1;
-                return req.fault(FaultReason::PageFault(req.kind));
-            }
-            if req.kind != AccessKind::Write || u64::from(entry.flags) & DIRTY != 0 {
-                *hits += 1;
-                return entry.translate(req, context, pmp);
-            }
+        if let Some(result) = tlb.lookup(req, context, pmp) {
+            *hits += 1;
+            return result;
         }
         if self.active >= self.config.walkers.get() {
             return Translation::Busy;
@@ -338,20 +292,7 @@ impl Sv39 {
         *misses += 1;
         self.active += 1;
         self.stats.ptw_started += 1;
-        self.issue(
-            Walk {
-                request: req,
-                context,
-                generation: self.generation,
-                started: at,
-                level: ROOT_LEVEL,
-                table: context.root,
-                global: false,
-                compare: None,
-            },
-            pmp,
-            at,
-        )
+        self.issue(Walk::new(req, context, self.generation, at), pmp, at)
     }
 
     fn finish(&mut self, walk: &Walk, at: u64) {
@@ -360,32 +301,19 @@ impl Sv39 {
     }
 
     fn issue(&mut self, walk: Walk, pmp: &Pmp, at: u64) -> Translation {
-        let address = walk.pte_address();
-        let write = walk.compare.is_some();
-        if !pmp.permits(Privilege::Supervisor, AccessKind::Read, address, 8)
-            || (write && !pmp.permits(Privilege::Supervisor, AccessKind::Write, address, 8))
-        {
-            self.finish(&walk, at);
-            return walk
-                .request
-                .fault(FaultReason::AccessFault(walk.request.kind));
-        }
-        let operation = if let Some((expected, entry)) = walk.compare {
-            Operation::CompareExchange {
-                expected,
-                replacement: expected | u64::from(entry.flags),
+        match walk.issue(pmp, &mut self.stats) {
+            Ok((address, operation)) => Translation::Walk(walk, address, operation),
+            Err(fault) => {
+                self.finish(&walk, at);
+                Translation::Fault(fault)
             }
-        } else {
-            self.stats.ptw_pte_reads += 1;
-            Operation::PageTableRead
-        };
-        Translation::Walk(walk, PhysicalAddress(address), operation)
+        }
     }
 
     pub fn cancel(&mut self, walk: Walk, response: Option<&ResponseResult>, at: u64) {
-        if let (Some((expected, _)), Some(ResponseResult::ReadData(observed))) =
-            (walk.compare, response)
-            && observed.as_slice() == expected.to_le_bytes()
+        if response
+            .and_then(|result| walk.updated_pte(result))
+            .is_some()
         {
             self.stats.ptw_ad_updates += 1;
         }
@@ -406,14 +334,7 @@ impl Sv39 {
         } else {
             (&mut self.data, self.config.data_entries)
         };
-        tlb.retain(|e| {
-            !((e.global || entry.global || e.asid == entry.asid)
-                && e.contains(walk.request.virtual_address))
-        });
-        if tlb.len() >= capacity.get() {
-            tlb.pop_front();
-        }
-        tlb.push_back(entry);
+        tlb.install(entry, capacity);
         entry.translate(walk.request, walk.context, pmp)
     }
 
@@ -428,74 +349,13 @@ impl Sv39 {
             self.cancel(walk, Some(response), at);
             return Translation::Stale;
         }
-        let req = walk.request;
-        let (response, _) = crate::riscv::Response::from_memory(response);
-        let value = match response.read_exact(req.pc, req.virtual_address.0, req.kind) {
-            Ok(bytes) => u64::from_le_bytes(bytes),
+        match walk.advance(response, &mut self.stats) {
+            Ok(Some(entry)) => self.install(walk, entry, pmp, at),
+            Ok(None) => self.issue(walk, pmp, at),
             Err(fault) => {
                 self.finish(&walk, at);
-                return Translation::Fault(fault);
+                Translation::Fault(fault)
             }
-        };
-        if let Some((expected, entry)) = walk.compare.take() {
-            if value == expected {
-                self.stats.ptw_ad_updates += 1;
-                return self.install(walk, entry, pmp, at);
-            }
-            self.stats.ptw_cas_retries += 1;
-            walk.level = ROOT_LEVEL;
-            walk.table = walk.context.root;
-            walk.global = false;
-            return self.issue(walk, pmp, at);
         }
-        let pointer = value & (READ | EXEC) == 0;
-        let ppn = (value >> 10) & PPN;
-        let invalid = value >> 54 != 0
-            || (pointer
-                && (walk.level == 0 || value & (VALID | WRITE | USER | ACCESSED | DIRTY) != VALID));
-        if invalid {
-            self.finish(&walk, at);
-            return walk
-                .request
-                .fault(FaultReason::PageFault(walk.request.kind));
-        }
-        walk.global |= value & GLOBAL != 0;
-        if pointer {
-            walk.level -= 1;
-            walk.table = ppn;
-            return self.issue(walk, pmp, at);
-        }
-        let mut entry = Entry {
-            va_base: walk.request.virtual_address.0 & !Entry::mask(walk.level),
-            ppn,
-            level: walk.level,
-            flags: value as u8,
-            asid: walk.context.asid,
-            global: walk.global,
-        };
-        if !entry.valid_leaf() || !entry.allowed(walk.request, walk.context) {
-            self.finish(&walk, at);
-            return walk
-                .request
-                .fault(FaultReason::PageFault(walk.request.kind));
-        }
-        let ad = ACCESSED
-            | if walk.request.kind == AccessKind::Write {
-                DIRTY
-            } else {
-                0
-            };
-        if value & ad != ad {
-            if !walk.context.update_ad {
-                self.finish(&walk, at);
-                return walk
-                    .request
-                    .fault(FaultReason::PageFault(walk.request.kind));
-            }
-            entry.flags |= ad as u8;
-            walk.compare = Some((value, entry));
-            return self.issue(walk, pmp, at);
-        }
-        self.install(walk, entry, pmp, at)
     }
 }
